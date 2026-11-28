@@ -337,6 +337,39 @@ textarea.x2f-textarea--tall {
   letter-spacing: 0.04em;
 }
 
+/* Owner demo note (28 Nov 2026): a recovery code is a read-only field (RecoveryCodeBox), so a
+   long-press and Select All on a phone selects only the code, not the page. It keeps the
+   .x2f-codes look; word-spacing opens the gap between the groups of four. 16px: iOS zooms into
+   a field whose text is smaller. */
+textarea.x2f-codebox {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--x2f-space-2);
+  border: 0;
+  border-radius: var(--x2f-radius-sm);
+  background: var(--x2f-surface-raised);
+  color: var(--x2f-ink);
+  font-family: var(--x2f-font-mono);
+  font-size: 16px;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  word-spacing: 0.6em;
+  white-space: pre;
+  overflow-x: auto;
+  overflow-y: hidden;
+  resize: none;
+  caret-color: transparent;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+textarea.x2f-codebox:focus-visible {
+  outline: 2px solid var(--x2f-ink);
+  outline-offset: 2px;
+}
+
 /* QR code: dark modules on a light ground, drawn as SVG rects (CSP-safe, no data: URI). */
 .x2f-qr {
   width: min(220px, 70vw);

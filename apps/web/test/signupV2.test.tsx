@@ -244,7 +244,7 @@ describe('/setup/backup: one long recovery code, written down, then typed back u
 
   it('screen A shows the code with "I\'ve written it down" and Next, which waits for the tick; nothing to type yet', async () => {
     const { host } = await shown();
-    expect(byPart(host, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    expect((byPart(host, 'recovery-code') as HTMLTextAreaElement).value.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
     expect(host.querySelector('#recovery-typeback')).toBeNull();
     expect(disabled(byPart(host, 'recovery-next'))).toBe(true);
     click(byPart(host, 'recovery-written'));
@@ -293,7 +293,7 @@ describe('/setup/backup: one long recovery code, written down, then typed back u
     click(byPart(host, 'recovery-next'));
     type(host.querySelector<HTMLInputElement>('#recovery-typeback')!, 'WRONG');
     click(byPart(host, 'recovery-back'));
-    expect(byPart(host, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    expect((byPart(host, 'recovery-code') as HTMLTextAreaElement).value.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
     expect(made).toBe(1);
     // And forward again the box starts empty.
     expect(disabled(byPart(host, 'recovery-next'))).toBe(false);
@@ -308,7 +308,7 @@ describe('/setup/backup: one long recovery code, written down, then typed back u
     host.remove();
     const again = show(<Backup />, setup({ registered: true, recoveryCode: CODE }));
     expect(byPart(again, 'recovery-make')).toBeNull();
-    expect(byPart(again, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    expect((byPart(again, 'recovery-code') as HTMLTextAreaElement).value.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
     expect(made).toBe(1);
   });
 });

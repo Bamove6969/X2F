@@ -81,7 +81,8 @@ test('a wrong password in the confirm sheet keeps the sheet and the action; the 
 
   await page.fill('#confirm-password', 'Correct-Horse-9!');
   await page.click('[data-method="password"] >> text=Confirm');
-  await expect(page.locator('[data-part="code-list"] li')).toHaveCount(10);
+  await expect(page.locator('[data-part="code-list"]')).toBeVisible();
+  expect((await page.locator('[data-part="code-list"]').inputValue()).split('\n\n')).toHaveLength(10);
   await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 });
 
@@ -139,7 +140,8 @@ test('making recovery codes opens the confirm sheet exactly once, then shows the
   await page.fill('#confirm-password', 'Correct-Horse-9!');
   await page.click('[data-method="password"] >> text=Confirm');
 
-  await expect(page.locator('[data-part="code-list"] li')).toHaveCount(10);
+  await expect(page.locator('[data-part="code-list"]')).toBeVisible();
+  expect((await page.locator('[data-part="code-list"]').inputValue()).split('\n\n')).toHaveLength(10);
   await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 });
 
@@ -252,7 +254,7 @@ test('with an authenticator app, the confirm sheet needs the code before Confirm
   await page.fill('#confirm-totp', '123456');
   await expect(confirm).toBeEnabled();
   await confirm.click();
-  await expect(page.locator('[data-part="code-list"] li')).toHaveCount(1);
+  await expect(page.locator('[data-part="code-list"]')).toHaveValue('code 1');
   expect(body).toMatchObject({ password: 'Correct-Horse-9!', totp: '123456' });
 });
 
@@ -470,7 +472,7 @@ test('a new recovery code is shown once, after the reminder, and must be written
   const card = page.locator('[data-part="new-recovery-code"]');
   await expect(card).toContainText('only an emergency way back in');
   await card.locator('[data-part="new-code-show"]').click();
-  await expect(card.locator('[data-part="new-code"] li')).toHaveText(['K7QM', '4XD2', 'VT9B', 'HP3A']);
+  await expect(card.locator('[data-part="new-code"]')).toHaveValue('K7QM 4XD2\nVT9B HP3A');
   await expect(card).toContainText('You will not see it again.');
   await expect(card.locator('[data-part="new-code-done"]')).toBeDisabled();
   await card.locator('input[type="checkbox"]').check();

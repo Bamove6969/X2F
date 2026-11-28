@@ -514,8 +514,13 @@ describe('the new recovery code (G32), shown once', () => {
     expect(byPart(host, 'new-code')).toBeNull();
     click(byPart(host, 'new-code-show'));
     await settle();
-    expect(allByPart(host, 'new-code')[0]!.querySelectorAll('li')).toHaveLength(4);
-    expect(byPart(host, 'new-code')!.textContent).toBe('K7QM4XD2VT9BHP3A');
+    // Owner demo note (28 Nov 2026): a read-only field, so a long-press and Select All selects only the code.
+    const box = byPart(host, 'new-code') as HTMLTextAreaElement;
+    expect(allByPart(host, 'new-code')).toHaveLength(1);
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(box.readOnly).toBe(true);
+    expect(box.getAttribute('aria-label')).toBe(NEW_CODE_COPY.codeLabel);
+    expect(box.value).toBe('K7QM 4XD2\nVT9B HP3A');
     expect(byPart(host, 'new-code-save')!.textContent).toContain('You will not see it again.');
     expect(calls.filter((c) => c.url === '/v1/account/recovery-code/reveal')).toHaveLength(1);
     const done = byPart(host, 'new-code-done') as HTMLButtonElement;

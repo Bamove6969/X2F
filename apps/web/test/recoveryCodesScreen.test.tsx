@@ -60,10 +60,12 @@ describe('RecoveryCodes screen component', () => {
     expect(host.querySelector('.x2f-note--staged')).toBeNull();
 
     // Codes list
-    const list = host.querySelector('[data-part="code-list"]');
-    expect(list).not.toBeNull();
-    const items = [...host.querySelectorAll('[data-part="code-list"] li')].map((li) => li.textContent);
-    expect(items).toEqual(fakeCodes);
+    // Owner demo note (28 Nov 2026): a read-only field, so a long-press and Select All selects only the codes.
+    const list = host.querySelector<HTMLTextAreaElement>('[data-part="code-list"]');
+    expect(list?.tagName).toBe('TEXTAREA');
+    expect(list!.readOnly).toBe(true);
+    expect(list!.getAttribute('aria-label')).toBe('Your recovery code');
+    expect(list!.value).toBe('ABCD 1234\n\nEFGH 5678\n\nIJKL 9012');
 
     // Done button
     const doneBtn = host.querySelector('[data-part="recovery-done"]')!;
@@ -92,8 +94,7 @@ describe('RecoveryCodes screen component', () => {
       fire(makeBtn, new MouseEvent('click', { bubbles: true }));
     });
 
-    const items = [...host.querySelectorAll('[data-part="code-list"] li')].map((li) => li.textContent);
-    expect(items).toEqual(fakeCodes);
+    expect(host.querySelector<HTMLTextAreaElement>('[data-part="code-list"]')!.value).toBe('STAG ED1\n\nSTAG ED2');
 
     // Staged draft note should be present
     expect(host.textContent).toContain('Saved as a draft. Nothing changes until you submit it.');

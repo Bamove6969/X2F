@@ -10,6 +10,7 @@ import { isConfirmAbort, usePrimaryVariant } from '../auth/ConfirmSheet.js';
 import { authApi } from '../auth/authApi.js';
 import { refusalText } from '../auth/refusals.js';
 import { StagedNote, reportChangesCap } from './HoldChanges.js';
+import { RecoveryCodeBox } from './RecoveryCodeBox.js';
 
 export function RecoveryCodes({ prove, onDone }: { prove: (a: ConfirmAction) => Promise<string>; onDone: () => void }) {
   const primary = usePrimaryVariant();
@@ -40,13 +41,8 @@ export function RecoveryCodes({ prove, onDone }: { prove: (a: ConfirmAction) => 
         {/* COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026) */}
         <p className="x2f-note">Save this now. It works once, and you will not see it again.</p>
         {staged ? <StagedNote /> : null}
-        <ul className="x2f-codes" data-part="code-list">
-          {codes.map((c) => (
-            <li className="x2f-codes__item" key={c}>
-              {c}
-            </li>
-          ))}
-        </ul>
+        {/* Owner demo note (28 Nov): a read-only field, so a long-press and Select All selects only the code. COPY-UNSIGNED */}
+        <RecoveryCodeBox codes={codes} perRow={4} label="Your recovery code" data-part="code-list" />
         {/* COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026) */}
         <Button variant={primary} onClick={onDone} data-part="recovery-done">
           I have saved it

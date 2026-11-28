@@ -12,7 +12,8 @@ import { Button } from '../../ui/Button.js';
 import { Checkbox } from '../../ui/Checkbox.js';
 import { Notice } from '../../ui/Notice.js';
 import { authApi } from '../auth/authApi.js';
-import { NEW_CODE_COPY as C, codeGroups } from './holdCopy.js';
+import { NEW_CODE_COPY as C } from './holdCopy.js';
+import { RecoveryCodeBox } from './RecoveryCodeBox.js';
 
 type Step = { kind: 'ask' } | { kind: 'shown'; code: string } | { kind: 'gone' };
 
@@ -94,13 +95,8 @@ export function NewRecoveryCode() {
       {step.kind === 'shown' ? (
         <>
           <p className="x2f-label">{C.codeLabel}</p>
-          <ol className="x2f-codes" data-part="new-code" aria-label={`${C.codeLabel} ${codeGroups(step.code).join(' ')}`}>
-            {codeGroups(step.code).map((g, i) => (
-              <li className="x2f-codes__item" key={i}>
-                {g}
-              </li>
-            ))}
-          </ol>
+          {/* Owner demo note (28 Nov): a read-only field, so a long-press and Select All selects only the code. */}
+          <RecoveryCodeBox codes={[step.code]} label={C.codeLabel} data-part="new-code" />
           <Notice tone="caution" live="status" data-part="new-code-save">
             <p>{C.save}</p>
           </Notice>
