@@ -865,11 +865,17 @@ describe('dispute compliance vs lien grace & off-platform repayment (fix-comply-
     expect(compliedLogs.rowCount).toBe(1);
   });
 
-  /** Polls pg_stat_activity until a query is blocked by `holderPid` (fails immediately if `done()` or after timeout). */
-  async function waitUntilBlockedBy(holderPid: number, done: () => boolean, timeoutMs = 5000): Promise<void> {
+  /**
+   * Polls pg_stat_activity until a query is blocked by `holderPid`. Fails at once if `done()` (the
+   * request `what` finished without blocking) or after `timeoutMs`; each failure names `what`, the
+   * holder pid and the holder's last query, so a failing test says which lock it waited on.
+   */
+  async function waitUntilBlockedBy(holderPid: number, what: string, done: () => boolean, timeoutMs = 5000): Promise<void> {
+    const holderQuery = async (): Promise<string> =>
+      (await deps.db.query<{ query: string }>('select query from pg_stat_activity where pid = $1', [holderPid])).rows[0]?.query ?? '(gone)';
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (done()) throw new Error('/v1/account/liens/:id/paid finished without blocking on accounts FOR NO KEY UPDATE');
+      if (done()) throw new Error(`${what} finished without blocking on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
       const { rows } = await deps.db.query(
         'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
         [holderPid],
@@ -877,7 +883,7 @@ describe('dispute compliance vs lien grace & off-platform repayment (fix-comply-
       if (rows.length > 0) return;
       await new Promise((res) => setTimeout(res, 10));
     }
-    throw new Error(`timed out waiting for /paid to block on holder pid ${holderPid}`);
+    throw new Error(`timed out after ${timeoutMs} ms waiting for ${what} to block on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
   }
 
   it('POST /v1/account/liens/:id/paid locks account FOR NO KEY UPDATE before lien FOR UPDATE so it never deadlocks with recovery-address (fix-lien-lock-order)', async () => {
@@ -898,7 +904,7 @@ describe('dispute compliance vs lien grace & off-platform repayment (fix-comply-
       paidPromise = r.buyer.browser.post(`/v1/account/liens/${l.id}/paid`, {}).finally(() => {
         finished = true;
       });
-      await waitUntilBlockedBy(holderPid, () => finished);
+      await waitUntilBlockedBy(holderPid, 'POST /v1/account/liens/:id/paid', () => finished);
       await c.query('select 1 from liens where id = $1 for update', [l.id]);
       await c.query('commit');
     } catch (err) {
@@ -928,7 +934,7 @@ describe('dispute compliance vs lien grace & off-platform repayment (fix-comply-
       paidPromise = r.buyer.browser.post(`/v1/account/liens/${l.id}/paid`, {}).finally(() => {
         finished = true;
       });
-      await waitUntilBlockedBy(holderPid, () => finished);
+      await waitUntilBlockedBy(holderPid, 'POST /v1/account/liens/:id/paid', () => finished);
       await c.query('update sessions set revoked_at = $2 where account_id = $1 and revoked_at is null', [r.buyer.id, deps.clock()]);
       await c.query('commit');
     } catch (err) {
@@ -970,7 +976,7 @@ describe('dispute compliance vs lien grace & off-platform repayment (fix-comply-
       approvePromise = senior.b.post(`/staff/v1/liens/${l.id}/rate/${req.id}/approve`, {}).finally(() => {
         finished = true;
       });
-      await waitUntilBlockedBy(holderPid, () => finished);
+      await waitUntilBlockedBy(holderPid, 'POST /staff/v1/liens/:id/rate/:req/approve', () => finished);
       await c.query('commit');
     } catch (err) {
       await c.query('rollback').catch(() => {});
@@ -1006,7 +1012,7 @@ describe('dispute compliance vs lien grace & off-platform repayment (fix-comply-
       approvePromise = senior.b.post(`/staff/v1/liens/${l.id}/rate/${req.id}/approve`, {}).finally(() => {
         finished = true;
       });
-      await waitUntilBlockedBy(holderPid, () => finished);
+      await waitUntilBlockedBy(holderPid, 'POST /staff/v1/liens/:id/rate/:req/approve', () => finished);
       await c.query('select 1 from chats where trade_code = $1 for update', [r.code]);
       await c.query('commit');
     } catch (err) {

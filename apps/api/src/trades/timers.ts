@@ -94,7 +94,7 @@ export function startTimers(deps: TimerDeps): TimerHandle {
           ev.event.type === 'resume'
             ? async (client) => {
                 // Re-check under the trade row lock: a recovery-code hold placed since the scan
-                // keeps the trade paused until the hold ends (trades/held.ts).
+                // keeps the trade paused until the hold ends (trades/held.ts). Skipped as `held`.
                 const stillHeld = await client.query('select 1 from held_trades where code = $1 and released_at is null limit 1', [ev.code]);
                 if ((stillHeld.rowCount ?? 0) > 0) {
                   stopped = true;
@@ -103,7 +103,12 @@ export function startTimers(deps: TimerDeps): TimerHandle {
               }
             : undefined,
         );
-        if (!stopped) applied.push({ code: ev.code, type: ev.event.type });
+        if (stopped) {
+          skipped.push({ code: ev.code, reason: 'held' });
+          log({ reason: 'timer-skipped-held' });
+        } else {
+          applied.push({ code: ev.code, type: ev.event.type });
+        }
       } catch (e) {
         const reason = e instanceof TradeRuleError ? e.code : 'error';
         skipped.push({ code: ev.code, reason });

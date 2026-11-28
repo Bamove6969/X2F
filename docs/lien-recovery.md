@@ -254,30 +254,31 @@ seller's device holds the buyer's.
 - `POST /v1/staff/liens/:id/rate` (`disputes.handle`): `{ rateBps, reason }` (1..10000); every
   request needs a reason, so any rate other than the 10000 default does, and so does going back to
   it; creates a pending request (logged `lien.rate-proposed`).
-- `POST /v1/staff/liens/:id/rate/:req/approve|reject` (`rulings.approve`, a senior or the owner, never
-  the proposer): logged `lien.rate-approved` / `lien.rate-rejected`. Owner change 26 Nov 2026
-  (5:53 PM): approve takes **no key tap** any more (body `{}`; a `tapId` is refused as a bad request).
-  The senior reads the dispute's chat first: `GET /staff/v1/liens/:id` returns the source trade's
-  code and whether its dispute is still open, the senior opens the case chat with the existing
-  `POST /staff/v1/disputes/:code/chat` (seniors and the owner may join any disputed case; logged as
-  every staff chat read is, `chat.read`), and opening a pending request they may decide is logged on
-  the source trade once per request and person (`lien.rate-review-opened { lienId, requestId }`, under
-  an advisory lock on that pair). Enforced (review of feat/lien-grace item 4): while the dispute is
-  open and the trade's chat is keyed, approve needs a `chat.read` by that decider on the source
-  trade since the request was made, otherwise 409 `review-chat-first`. The moderation service refuses a chat read once the dispute is
-  closed (OWNER p12-1), so a request on a closed dispute is decided from the case alone (lead answer:
-  fine). The moderation service accepts an approved request as the
-  API records it (`lienRateRequestApprovals`, read through `x2f_mod_reader`, migration 900's grant):
-  rate 1..10000, decided by the owner or a senior moderator in its own gate registry (joined, not
-  switched off, not removed), never by the proposer; refusals log `gate.refused.lien-rate-self` /
-  `gate.refused.lien-rate-role`. Each request counts once for the lien (`req:<lienId>:<id>`, spent in
-  `mod_lien_rate_taps` like a tap). An approval goes dead if its senior leaves: the moderation
-  service checks the decider against its registry each time, so once that senior is switched off or
-  removed (before the rate was first applied) the API keeps naming the rate and the service refuses it
-  (`lien-refused-rate-unverified`, the trades wait unsigned) until another senior approves a new request. A `lien-rate` tap stored before this change is still verified as
-  before. The rate just replaced stays good for `LIEN_RATE_GRACE_HOURS` (24), for a trade whose
-  buyer accepted the figure before the change. A lien it pinned before migration 890 keeps the 50% it
-  applied (see Q1). See Security for what this costs.
+- `POST /v1/staff/liens/:id/rate/:req/approve|reject` (`rulings.approve`, a senior or the owner,
+  never the proposer): logged `lien.rate-approved` / `lien.rate-rejected`. Owner change 26 Nov 2026
+  (5:53 PM): approve takes **no key tap** any more (body `{}`; a `tapId` is refused as a bad
+  request). The senior reads the dispute's chat first: `GET /staff/v1/liens/:id` returns the source
+  trade's code and whether its dispute is still open, the senior opens the case chat with the
+  existing `POST /staff/v1/disputes/:code/chat` (seniors and the owner may join any disputed case;
+  logged as every staff chat read is, `chat.read`), and opening a pending request they may decide is
+  logged on the source trade once per request and person (`lien.rate-review-opened { lienId,
+  requestId }`, under an advisory lock on that pair). Enforced (review of feat/lien-grace item 4):
+  while the dispute is open and the trade's chat is keyed, approve needs a `chat.read` by that
+  decider on the source trade since the request was made, otherwise 409 `review-chat-first`. The
+  moderation service refuses a chat read once the dispute is closed (OWNER p12-1), so a request on a
+  closed dispute is decided from the case alone (lead answer: fine). The moderation service accepts
+  an approved request as the API records it (`lienRateRequestApprovals`, read through
+  `x2f_mod_reader`, migration 900's grant): rate 1..10000, decided by the owner or a senior
+  moderator in its own gate registry (joined, not switched off, not removed), never by the proposer;
+  refusals log `gate.refused.lien-rate-self` / `gate.refused.lien-rate-role`. Each request counts
+  once for the lien (`req:<lienId>:<id>`, spent in `mod_lien_rate_taps` like a tap). An approval
+  goes dead if its senior leaves: the moderation service checks the decider against its registry
+  each time, so once that senior is switched off or removed (before the rate was first applied) the
+  API keeps naming the rate and the service refuses it (`lien-refused-rate-unverified`, the trades
+  wait unsigned) until another senior approves a new request. A `lien-rate` tap stored before this
+  change is still verified as before. The rate just replaced stays good for `LIEN_RATE_GRACE_HOURS`
+  (24), for a trade whose buyer accepted the figure before the change. A lien it pinned before
+  migration 890 keeps the 50% it applied (see Q1). See Security for what this costs.
 - `POST .../rate` is refused while the lien waits in its 7 days to pay the agreed way (409
   `lien-in-grace`; the share is set with the switch to collecting) or once it was paid off the
   platform. A pending request expires (`expired`, decided by nobody) when its lien ends (repaid, void,
