@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { banTier, parseBanNotice } from '../src/api/ban.js';
 import {
-  AccountBanned, BAN_NOTICE_LEAD, BAN_REASON_TEXT, BAN_REASON_UNKNOWN, BAN_TIER_COPY, BAN_UNFINISHED_LEAD, SUSPENSION_NOTICE_LEAD, type BanNotice,
+  AccountBanned, BAN_END_UNKNOWN, BAN_NOTICE_LEAD, BAN_REASON_TEXT, BAN_REASON_UNKNOWN, BAN_TIER_COPY, BAN_UNFINISHED_LEAD, SUSPENSION_NOTICE_LEAD, type BanNotice,
 } from '../src/screens/account/AccountBanned.js';
 import { render } from './render.js';
 
@@ -130,9 +130,12 @@ describe('AccountBanned (Task 27, D-020)', () => {
     expect(banTier({ kind: 'trade', until: null })).toBe('trade');
     expect(banTier({ kind: 'site', until: '2026-11-19T12:00:00.000Z' })).toBe('suspension');
     expect(banTier({ kind: 'site', until: null })).toBe('lifetime');
+    expect(banTier({ kind: 'site', until: null, permanent: true })).toBe('lifetime');
+    // An end the app could not read: a suspension, never a lifetime ban.
+    expect(banTier({ kind: 'site', until: null, permanent: false })).toBe('suspension');
   });
 
-  it('api/ban.ts reads the notice: implementedAt kept when it is a moment, dropped otherwise; malformed bans left out', () => {
+  it('api/ban.ts reads the notice: implementedAt kept when it is a moment, dropped otherwise; an unknown kind is a site ban, an unreadable end is not known', () => {
     const n = parseBanNotice({
       bans: [
         { kind: 'site', reasonCode: 'abuse', until: '2026-11-19T12:00:00.000Z', permanent: false, implementedAt: '2026-11-12T09:30:00.000Z' },
@@ -147,11 +150,58 @@ describe('AccountBanned (Task 27, D-020)', () => {
       bans: [
         { kind: 'site', reasonCode: 'abuse', until: '2026-11-19T12:00:00.000Z', permanent: false, implementedAt: '2026-11-12T09:30:00.000Z' },
         { kind: 'trade', reasonCode: 'terms', until: null, permanent: true },
+        { kind: 'site', reasonCode: 'abuse', until: null, permanent: true },
+        { kind: 'site', reasonCode: 'abuse', until: null, permanent: false },
       ],
       unfinished: [{ code: 'K7M2-9QXA-4FTR-8WPN', dispute: true }],
       contacts: { moderatorUrl: 'https://example.org/mods', matrixUrl: null, telegramUrl: null },
     });
     expect(parseBanNotice(null)).toEqual({ bans: [], contacts: { moderatorUrl: null, matrixUrl: null, telegramUrl: null } });
+  });
+
+  it('review follow-up: bans the app cannot fully read never empty the notice (an empty one loops through the 403 redirect)', () => {
+    // Every ban with an unknown kind or an unreadable end: all kept.
+    const n = parseBanNotice({
+      bans: [
+        { kind: 'account-freeze', reasonCode: 'abuse', until: null },
+        { reasonCode: 'terms', until: '2026-11-19T12:00:00.000Z' },
+        { kind: 'trade', reasonCode: 'terms', until: 'next Tuesday' },
+        { kind: 'site', reasonCode: 'abuse', until: 1763553600000 },
+        { kind: 'site', reasonCode: 'abuse' },
+      ],
+      contacts: CONTACTS,
+    });
+    expect(n.bans).toEqual([
+      { kind: 'site', reasonCode: 'abuse', until: null, permanent: true },
+      { kind: 'site', reasonCode: 'terms', until: '2026-11-19T12:00:00.000Z', permanent: false },
+      { kind: 'trade', reasonCode: 'terms', until: null, permanent: false },
+      { kind: 'site', reasonCode: 'abuse', until: null, permanent: false },
+      { kind: 'site', reasonCode: 'abuse', until: null, permanent: false },
+    ]);
+    // An unknown kind alone: shown as a site ban (a notice, the safe reading).
+    const unknownKind = parseBanNotice({ bans: [{ kind: 'newer-kind', reasonCode: 'abuse', until: '2026-11-19T12:00:00.000Z' }], contacts: CONTACTS });
+    expect(unknownKind.bans).toHaveLength(1);
+    expect(mount(unknownKind).host.querySelector('h1')?.textContent).toBe('Your account has been suspended');
+  });
+
+  it('review follow-up: an end the app cannot read shows no date and a generic line, never "Permanent"', () => {
+    expect(BAN_END_UNKNOWN).toBe('Ask a moderator for the end date');
+    const susp = parseBanNotice({ bans: [{ kind: 'site', reasonCode: 'abuse', until: 'soon' }], contacts: CONTACTS });
+    expect(banTier(susp.bans[0]!)).toBe('suspension');
+    const s1 = mount(susp).host;
+    expect(s1.querySelector('h1')?.textContent).toBe('Your account has been suspended');
+    expect(s1.querySelector('[data-part="ban-end"]')?.textContent).toBe(BAN_END_UNKNOWN);
+    expect(s1.textContent).not.toMatch(/permanent/i);
+    const trade = parseBanNotice({ bans: [{ kind: 'trade', reasonCode: 'terms', until: 'soon' }], contacts: CONTACTS });
+    const t1 = mount(trade).host;
+    expect(t1.querySelector('[data-part="ban-end"]')?.textContent).toBe(BAN_END_UNKNOWN);
+    expect(t1.textContent).not.toMatch(/permanent/i);
+    // A trade ban with an end not known, beside a suspension: no "continues for good" line.
+    const both = parseBanNotice({
+      bans: [{ kind: 'trade', reasonCode: 'terms', until: 'soon' }, { kind: 'site', reasonCode: 'abuse', until: '2026-11-19T12:00:00.000Z' }],
+      contacts: CONTACTS,
+    });
+    expect(mount(both).host.querySelector('[data-part="ban-trade-after"]')).toBeNull();
   });
 
   it('review S1: a site ban with unfinished trades lists each with a link to its room, or its dispute', () => {

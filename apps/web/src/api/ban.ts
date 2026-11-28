@@ -7,6 +7,12 @@
  * - `suspension`: a Suspension (kind `site` with an end): no normal login until it is lifted
  *   automatically at `until`; what is already under way can still be finished.
  * - `lifetime`: a Lifetime ban (kind `site`, no end): a permanent site ban.
+ *
+ * Review follow-up: the reader never drops a ban for a field it cannot read, since an empty notice
+ * sends the person home, where the API's 403 `banned` sends them back (client.ts), a redirect loop.
+ * An unknown `kind` (a newer API) is read as a site ban, the safe reading because a notice is then
+ * shown; an `until` that is not null but cannot be read is an end not known here (`until` null,
+ * `permanent` false): the notice shows no end date and never says permanent.
  */
 import { BAN_REASON_TEXT, type BanReasonCode } from '../ui/cantDoCodes.js';
 import { api } from './client.js';
@@ -17,6 +23,7 @@ export interface BanInForce {
   kind: 'trade' | 'site';
   /** The general reason; null when this app does not know the code (the notice says a generic line). */
   reasonCode: BanReasonCode | null;
+  /** The end; null when there is none (`permanent`) or it could not be read (not `permanent`). */
   until: string | null;
   permanent: boolean;
   /** When the ban was placed (its `created_at`); absent from an older API. */
@@ -30,10 +37,10 @@ export interface BanNotice {
   contacts: { moderatorUrl: string | null; matrixUrl: string | null; telegramUrl: string | null };
 }
 
-/** The tier a ban in force is (owner, 28 Nov 2026). */
-export function banTier(b: Pick<BanInForce, 'kind' | 'until'>): BanTier {
+/** The tier a ban in force is (owner, 28 Nov 2026); a site ban with an end not known here is a suspension. */
+export function banTier(b: Pick<BanInForce, 'kind' | 'until'> & Partial<Pick<BanInForce, 'permanent'>>): BanTier {
   if (b.kind === 'trade') return 'trade';
-  return b.until === null ? 'lifetime' : 'suspension';
+  return b.until === null && b.permanent !== false ? 'lifetime' : 'suspension';
 }
 
 const rec = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -42,23 +49,25 @@ const link = (v: unknown): string | null => (typeof v === 'string' && v !== '' ?
 
 function parseBan(raw: unknown): BanInForce | null {
   const b = rec(raw);
-  if (b === null || (b.kind !== 'trade' && b.kind !== 'site')) return null;
-  // An unknown reason keeps the ban: dropping it would leave an empty notice, and the notice route
-  // would send the person home, where the API's 403 `banned` sends them back (client.ts).
+  if (b === null) return null;
+  // Nothing unreadable drops the ban (see the top): dropping it could leave an empty notice.
+  // An unknown kind is a site ban; an unknown reason is null (a generic line).
+  const kind = b.kind === 'trade' ? 'trade' : 'site';
   const reasonCode = typeof b.reasonCode === 'string' && Object.hasOwn(BAN_REASON_TEXT, b.reasonCode) ? (b.reasonCode as BanReasonCode) : null;
-  const until = b.until === null ? null : isoTime(b.until);
-  if (until === null && b.until !== null) return null;
+  // Only an explicit null is "no end"; anything else unreadable is an end not known here.
+  const permanent = b.until === null;
+  const until = permanent ? null : isoTime(b.until);
   const implementedAt = isoTime(b.implementedAt);
   return {
-    kind: b.kind,
+    kind,
     reasonCode,
     until,
-    permanent: until === null,
+    permanent,
     ...(implementedAt !== null ? { implementedAt } : {}),
   };
 }
 
-/** The notice as the API sent it, keeping only well-formed bans (an unreadable `implementedAt` is dropped). */
+/** The notice as the API sent it: every ban object kept, read as above (an unreadable `implementedAt` is dropped). */
 export function parseBanNotice(raw: unknown): BanNotice {
   const r = rec(raw) ?? {};
   const bans = (Array.isArray(r.bans) ? r.bans : []).map(parseBan).filter((b): b is BanInForce => b !== null);

@@ -81,6 +81,12 @@ export function tradeBanAfterText(until: string | null): string {
     : `After the suspension is lifted, your trade ban continues until ${formatDateTime(until)}, so new trades stay off until then.`;
 }
 
+/**
+ * The end line for a ban whose end this app could not read (review follow-up): no date, and never
+ * "Permanent". The Ban-Notice board has no such state. COPY-UNSIGNED, DESIGNER-REVIEW
+ */
+export const BAN_END_UNKNOWN = 'Ask a moderator for the end date';
+
 /** Review S1: above the links to what is still open. COPY-UNSIGNED, DESIGNER-REVIEW (no board) */
 export const BAN_UNFINISHED_LEAD = 'You can still finish these:';
 
@@ -91,9 +97,10 @@ export function AccountBanned({ notice }: { notice: BanNotice }) {
   const tier = banTier(ban);
   const copy = BAN_TIER_COPY[tier];
   // A trade ban standing with a suspension, and ending later (or never): it outlasts the suspension.
+  // An end not known on either side says nothing either way.
   const trade = site ? notice.bans.find((b) => b.kind === 'trade') : undefined;
   const tradeAfter =
-    tier === 'suspension' && trade !== undefined && ban.until !== null && (trade.until === null || Date.parse(trade.until) > Date.parse(ban.until)) ? trade : null;
+    tier === 'suspension' && trade !== undefined && ban.until !== null && (trade.permanent || (trade.until !== null && Date.parse(trade.until) > Date.parse(ban.until))) ? trade : null;
   const c = notice.contacts;
   const links = [
     ...(c.matrixUrl ? [{ label: 'Matrix', href: c.matrixUrl }] : []),
@@ -122,7 +129,9 @@ export function AccountBanned({ notice }: { notice: BanNotice }) {
             <dt>{tier === 'suspension' ? 'Lifted automatically' : 'Ends'}</dt>
             <dd data-part="ban-end">
               {ban.until === null
-                ? 'Permanent'
+                ? ban.permanent
+                  ? 'Permanent'
+                  : BAN_END_UNKNOWN
                 : tier === 'suspension'
                   ? `Your suspension will be lifted automatically on ${formatDateTime(ban.until)}.`
                   : `Your trade ban ends on ${formatDateTime(ban.until)}.`}
