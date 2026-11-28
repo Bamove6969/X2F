@@ -8,7 +8,7 @@ import { ApiError } from '../errors.js';
 import { appendLog } from '../log/append.js';
 import { consumeKeyTap } from '../staff/keyTap.js';
 import { requireStaff } from '../staff/guard.js';
-import { LIEN_FIGURES_SQL, lienFigures, pickRecovery, pickSellerRecovery, type LienFiguresRow } from './recovery.js';
+import { LIEN_FIGURES_SQL, lienFigures, lockAddresses, pickRecovery, pickSellerRecovery, type LienFiguresRow } from './recovery.js';
 import { alertRateDeciders, applyLienUncollectible } from './lien.js';
 import { pushRateDeciders } from './lienGrace.js';
 import { graceOf, remainingWith } from './lienCase.js';
@@ -356,13 +356,23 @@ export function accountLienRoutes(app: FastifyInstance): void {
       if (lien.statement?.issuedAt !== undefined && !(issued > Date.parse(lien.statement.issuedAt))) throw new ApiError(409, 'wrong-state');
       // Review B2 with Q2: never an address another account holds as a wallet (the debtor's payout, say).
       // Nor X2F's fee wallet (B2: the completed trade's payout could not be built). Audit 28 Nov 2026:
-      // only a wallet still listed (a removed one pays nothing), and when the creditor signs again the
+      // only a wallet still listed, or a one-time one a trade in setup has used up and may give back
+      // (a removed one pays nothing), and when the creditor signs again the
       // address already in force, never a wallet saved after that address was signed: someone who saw
       // it in a trade's signed terms and saved it (the wallet add refuses it now, `lienAddressInUse`)
       // must not lock the creditor out of its own address.
+      // Review of fix-lien-wallet-block, item 5: the address as the wallet add takes one (a plain
+      // address on this network, nothing around it): what the creditor's device signed is used as is.
+      if (s.address !== s.address.trim()) throw new ApiError(400, 'address-invalid');
+      const verdict = await req.server.deps.addresses.check(s.address);
+      if (verdict === 'integrated') throw new ApiError(400, 'address-integrated');
+      if (verdict !== 'ok') throw new ApiError(400, 'address-invalid');
+      // Item 2: under the address's lock, as every wallet add of it (recovery.ts `lockAddresses`), so
+      // an add racing this signature is either seen below or sees this address.
+      await lockAddresses(c, [s.address]);
       const since = s.address === lien.address && lien.statement?.issuedAt !== undefined ? new Date(Date.parse(lien.statement.issuedAt)) : null;
       const taken = await c.query(
-        `select 1 from wallets where address = $1 and account_id <> $2 and removed_at is null
+        `select 1 from wallets where address = $1 and account_id <> $2 and (removed_at is null or used_by_trade is not null)
             and ($3::timestamptz is null or created_at <= $3::timestamptz) limit 1`,
         [s.address, me, since !== null && !Number.isNaN(since.getTime()) ? since : null],
       );

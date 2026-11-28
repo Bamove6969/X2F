@@ -220,24 +220,45 @@ async function pickFor(
 }
 
 /**
+ * SQL: whether address `addr` is a lien recovery address of an account other than `acct` (both SQL
+ * expressions): the signed `creditor_address` of a lien that may still collect (active or
+ * suspended), or the address an open hold's signed terms pay. `lienAddressInUse` and the one-time
+ * wallet restore (wallets/routes.ts `restoreOneTimeWallets`) read it.
+ */
+export const LIEN_ADDRESS_IN_USE_SQL = (addr: string, acct: string) =>
+  `(exists (select 1 from liens l
+             where l.creditor_address = ${addr} and l.creditor_account_id <> ${acct} and l.status in ('active', 'suspended'))
+    or exists (select 1 from lien_recovery_holds h join liens l on l.id = h.lien_id
+                where h.status = 'open' and h.address = ${addr} and l.creditor_account_id <> ${acct}))`;
+
+/**
  * Audit 28 Nov 2026: whether any of `addresses` is a lien recovery address of an account other than
- * `accountId`: the signed `creditor_address` of a lien that may still collect (active or suspended),
- * or the address an open hold's signed terms pay. The wallet add refuses such an address (409
+ * `accountId` (`LIEN_ADDRESS_IN_USE_SQL`). The wallet add refuses such an address (409
  * `recovery-address-refused`), so no debtor, trade partner or second account can hold the
  * creditor's address as a wallet of its own. The creditor itself may save its own address.
  */
 export async function lienAddressInUse(c: Queryable, addresses: readonly string[], accountId: string): Promise<boolean> {
   if (addresses.length === 0) return false;
   const { rowCount } = await c.query(
-    `select 1 from liens l
-      where l.creditor_address = any($1::text[]) and l.creditor_account_id <> $2 and l.status in ('active', 'suspended')
-     union all
-     select 1 from lien_recovery_holds h join liens l on l.id = h.lien_id
-      where h.status = 'open' and h.address = any($1::text[]) and l.creditor_account_id <> $2
-     limit 1`,
+    `select 1 from unnest($1::text[]) as a(address) where ${LIEN_ADDRESS_IN_USE_SQL('a.address', '$2')} limit 1`,
     [addresses, accountId],
   );
   return (rowCount ?? 0) > 0;
+}
+
+/**
+ * Audit 28 Nov 2026 (review of fix-lien-wallet-block, item 2): a transaction lock per address
+ * (`pg_advisory_xact_lock`, in sorted order), held by every write that lists an address as a wallet
+ * (`insertWallets`, the add route before it decides, `restoreOneTimeWallets`) and by the creditor's
+ * recovery-address route, so a wallet add and the creditor's signature of the same address never
+ * both pass on stale reads. It touches no table: taken last, after the account and lien row locks
+ * (trade -> dispute -> totals -> accounts -> liens -> address locks -> chats).
+ */
+export async function lockAddresses(c: Queryable, addresses: readonly string[]): Promise<void> {
+  // One statement per address, in sorted order: two batches sharing addresses never wait on each other in a cycle.
+  for (const a of [...new Set(addresses)].sort()) {
+    await c.query("select pg_advisory_xact_lock(hashtextextended('x2f-wallet-address/' || $1, 0))", [a]);
+  }
 }
 
 async function liensOn(c: Queryable): Promise<boolean> {

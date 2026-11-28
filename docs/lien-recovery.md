@@ -444,7 +444,11 @@ one constant or one rule, so a different answer changes one place (plus its test
   2026: that is decided when the creditor signs (a listed wallet of another account refuses it, 409
   `recovery-address-refused`; a removed one does not, nor, when the creditor signs the address already
   in force again, one saved after it was signed) and when a wallet is added (another account's signed
-  address, or one an open hold pays, is refused with the same code; the creditor may save its own).
+  address, or one an open hold pays, is refused with the same code once the add's confirm is redeemed,
+  so it is no free oracle; the creditor may save its own). A one-time wallet a trade in setup used up
+  still refuses the signature, and never comes back as another account's recovery address when that
+  trade ends. The add and the signature take one lock per address, so neither passes on a stale read.
+  The signed address must be a plain address on this network (`address-integrated`, `address-invalid`).
   It is never read at take: any account can save any address as a wallet, so a debtor who saw the
   address in a trade's signed terms could otherwise stop every recovery. Until the
   creditor signs one nothing is reserved: the lien stays, recovery waits, and the creditor's screen

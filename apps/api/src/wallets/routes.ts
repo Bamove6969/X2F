@@ -8,7 +8,7 @@ import { gateChange, holdInTx, holdRefusal, settleOf, stagedReply, requireLiveSe
 import { dailyCapInTx } from '../auth/throttle.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
-import { lienAddressInUse } from '../disputes/recovery.js';
+import { LIEN_ADDRESS_IN_USE_SQL, lienAddressInUse, lockAddresses } from '../disputes/recovery.js';
 import type { RetentionJob } from '../retention.js';
 
 /** The wallet apps a person can pick when adding a wallet (spec 6.4). */
@@ -199,9 +199,9 @@ function checkItemShape(raw: unknown): WalletItem & { oneTime: boolean } {
  * `app` from the list, `label` 1-40 characters once trimmed, `address` trimmed and checked by the
  * validator (`invalid` or wrong network → 400 `address-invalid`, `integrated` → 400
  * `address-integrated`), and not already listed (409 `wallet-exists`; the unique index decides races).
- * Nor another account's lien recovery address (audit 28 Nov 2026, 409 `recovery-address-refused`,
- * `lienAddressInUse`): a debtor, its trade partner or a second account that saw the creditor's
- * address in a trade's signed terms must not hold it as a wallet.
+ * Another account's lien recovery address is refused later, in `addHandler`'s transaction once the
+ * confirm is redeemed (`refuseLienAddresses`), never here: a check before the confirm would tell
+ * anyone with a session, for free, whether an address is someone's recovery address.
  */
 const checkWalletInput: preHandlerAsyncHookHandler = async function (req) {
   const deps = req.server.deps;
@@ -232,13 +232,21 @@ const checkWalletInput: preHandlerAsyncHookHandler = async function (req) {
     [req.auth.accountId, addresses],
   );
   if (listed.rows.length > 0) throw new ApiError(409, 'wallet-exists');
-  // Audit 28 Nov 2026: never another account's lien recovery address (checked again in the insert's transaction).
-  if (await lienAddressInUse(deps.db, addresses, req.auth.accountId)) throw new ApiError(409, 'recovery-address-refused');
   const action: WalletInput['action'] = batch
     ? { kind: 'add-wallets', addressesHash: await addressesHash(addresses), addressEnds: addressEnds(addresses) }
     : { kind: 'add-wallet', addressHash: await addressHash(addresses[0]!), addressEnd: addressEnd(addresses[0]!) };
   walletInputs.set(req, { items: shapes, batch, action });
 };
+
+/**
+ * Audit 28 Nov 2026: 409 `recovery-address-refused` when any of `addresses` is another account's lien
+ * recovery address (`lienAddressInUse`), decided under the addresses' locks (`lockAddresses`), so a
+ * creditor signing one of them at the same moment is either seen here or sees this wallet.
+ */
+async function refuseLienAddresses(db: Queryable, addresses: readonly string[], accountId: string): Promise<void> {
+  await lockAddresses(db, addresses);
+  if (await lienAddressInUse(db, addresses, accountId)) throw new ApiError(409, 'recovery-address-refused');
+}
 
 /** Every address the account has had as a wallet (open, removed, used up; purged ones are gone). */
 async function accountAddresses(db: Queryable, accountId: string): Promise<string[]> {
@@ -300,7 +308,7 @@ async function insertWallets(
   now: Date,
 ): Promise<Wallet[]> {
   const wallets: Wallet[] = [];
-  if (await lienAddressInUse(db, items.map((i) => i.address), accountId)) throw new ApiError(409, 'recovery-address-refused');
+  await refuseLienAddresses(db, items.map((i) => i.address), accountId);
   for (const item of items) {
     let inserted: WalletRow;
     try {
@@ -366,6 +374,11 @@ async function addHandler(req: FastifyRequest, reply: FastifyReply) {
         method = await redeemConfirm({ db: client, clock: deps.clock }, req, input.action, typeof raw === 'string' ? raw : '');
       }
       req.confirmedAction = input.action;
+      // Audit 28 Nov 2026: never another account's lien recovery address, decided after the confirm
+      // (review item 3: no free oracle; probing now costs a confirm for each address list) and before
+      // the hold stages anything. The refusal rolls the transaction back, so the token redeemed
+      // above is left unused (M1), never burned.
+      await refuseLienAddresses(client, input.items.map((i) => i.address), req.auth.accountId);
       // Plan 2 Task 17 review round 2 N-I4 (lead decision 2026-10-30, the owner's 14:12 ruling over
       // the wallet rule of 10-24): a session whose login waits (a username and password; a PGP key login is strong since Q81) adds no wallet
       // at once, whatever it confirmed with: hold model v3, the add is staged like any security
@@ -481,11 +494,26 @@ export async function restoreOneTimeWallets(db: Queryable, tradeCode: string, ac
   );
   if (owners.rows.length === 0) return 0;
   await db.query('select id from accounts where id = any($1) order by id for update', [owners.rows.map((r) => r.account_id)]);
+  // Audit 28 Nov 2026 (review of fix-lien-wallet-block, item 1): a wallet that is another account's
+  // lien recovery address now (the creditor signed it while the trade had it used up) stays removed,
+  // decided under the addresses' locks as any add is.
+  const back = await db.query<{ address: string }>(
+    'select address from wallets where used_by_trade = $1 and account_id = any($2) and address is not null',
+    [tradeCode, [...accountIds]],
+  );
+  await lockAddresses(db, back.rows.map((r) => r.address));
   const { rows } = await db.query<{ account_id: string; app: WalletApp; label: string; address: string }>(
     `update wallets w set removed_at = null, used_by_trade = null
       where w.used_by_trade = $1 and w.account_id = any($2) and w.one_time and w.removed_at is not null and w.address is not null
         and not exists (select 1 from wallets o where o.account_id = w.account_id and o.address = w.address and o.removed_at is null)
+        and not ${LIEN_ADDRESS_IN_USE_SQL('w.address', 'w.account_id')}
       returning w.account_id, w.app, w.label, w.address`,
+    [tradeCode, [...accountIds]],
+  );
+  // The ones kept back for a lien address are removed for good, like a removal during the trade:
+  // no longer tied to the trade that ended (never listed as in use by it).
+  await db.query(
+    `update wallets w set used_by_trade = null where w.used_by_trade = $1 and w.account_id = any($2) and ${LIEN_ADDRESS_IN_USE_SQL('w.address', 'w.account_id')}`,
     [tradeCode, [...accountIds]],
   );
   // Review 17 Nov (b), M1: the return is told in the app too (the Jabber notice already goes out from

@@ -2629,6 +2629,12 @@ describe('lien recovery at take', () => {
       const res = await creditor.browser.post(`/v1/account/liens/${src.lien}/recovery-address`, { statement: s, sig: await signRecoveryAddress(s, src.secret) });
       return res;
     };
+    /** A wallet add through the route, confirmed with a passkey. */
+    const add = async (who: Who, a: string) => {
+      const sessionId = (await deps.db.query<{ id: string }>('select id from sessions where account_id = $1 and revoked_at is null', [who.id])).rows[0]!.id;
+      const confirmToken = await issueConfirmToken(deps, { sessionId, accountId: who.id, method: 'passkey', action: { kind: 'add-wallet', addressHash: await addressHash(a), addressEnd: addressEnd(a) } });
+      return who.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: a, confirmToken });
+    };
     const plant = async (accountId: string, address: string, at: Date, removed: boolean) =>
       deps.db.query(
         `insert into wallets (account_id, app, label, address, created_at, usable_from, removed_at) values ($1, 'cake', 'x', $2, $3, $3, $4)`,
@@ -2665,17 +2671,19 @@ describe('lien recovery at take', () => {
       const src = await sourceTrade(debtor, creditor);
       const address = fakeAddress();
       expect((await signed(creditor, src, address)).statusCode).toBe(204);
-      const add = async (who: Who, a: string) => {
-        const sessionId = (await deps.db.query<{ id: string }>('select id from sessions where account_id = $1 and revoked_at is null', [who.id])).rows[0]!.id;
-        const confirmToken = await issueConfirmToken(deps, { sessionId, accountId: who.id, method: 'passkey', action: { kind: 'add-wallet', addressHash: await addressHash(a), addressEnd: addressEnd(a) } });
-        return who.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: a, confirmToken });
-      };
       const stranger = await person();
       for (const who of [debtor, stranger]) {
         const res = await add(who, address);
         expect(res.statusCode, res.body).toBe(409);
         expect(res.json()).toMatchObject({ error: 'recovery-address-refused' });
       }
+      // Review item 3: decided after the confirm was redeemed (no answer about the address without one),
+      // and the refusal rolls it back: the token is not burned.
+      const bare = await stranger.browser.post('/v1/wallets', { app: 'cake', label: 'New', address });
+      expect(bare.statusCode, bare.body).toBe(403);
+      expect(bare.json()).toMatchObject({ error: 'confirm-required' });
+      expect((await deps.db.query('select count(*)::int as n from confirm_tokens where account_id = $1 and used_at is not null', [stranger.id])).rows[0]).toEqual({ n: 0 });
+      expect((await deps.db.query('select count(*)::int as n from confirm_tokens where account_id = $1 and used_at is null', [stranger.id])).rows[0]).toEqual({ n: 1 });
       expect((await deps.db.query('select 1 from wallets where address = $1', [address])).rows).toEqual([]);
       // In the insert's transaction too (a held add applied a day later, an add racing the signature).
       const client = await deps.db.connect();
@@ -2692,7 +2700,85 @@ describe('lien recovery at take', () => {
       expect((await signed(creditor, src, fakeAddress(), new Date(deps.clock().getTime() + 1000))).statusCode).toBe(204);
       expect((await add(stranger, address)).statusCode).toBe(409);
       // The creditor itself may save its own recovery address as a wallet.
-      expect((await add(creditor, address)).statusCode).not.toBe(409);
+      const own = await add(creditor, address);
+      expect(own.statusCode, own.body).toBe(201);
+      expect(own.json()).toMatchObject({ address });
+    });
+
+    it('review item 4: a suspended lien\'s signed address is refused to a wallet add as an active one is; a lien that is over is not', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      await deps.db.query(`update liens set status = 'suspended' where id = $1`, [src.lien]);
+      const res = await add(debtor, address);
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({ error: 'recovery-address-refused' });
+      await deps.db.query(`update liens set status = 'void', lifted_at = $2 where id = $1`, [src.lien, deps.clock()]);
+      expect((await add(debtor, address)).statusCode).toBe(201);
+    });
+
+    it('review item 1: a one-time wallet used up by a trade in setup does not come back as the creditor\'s address, and holds that address against the signature meanwhile', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const accomplice = await person();
+      const address = fakeAddress();
+      const once = await addWallet(accomplice.id);
+      await deps.db.query('update wallets set one_time = true, address = $2 where id = $1', [once.id, address]);
+      const code = await taken(accomplice, await postOffer(await person()), body(accomplice, tenth, undefined, { walletId: once.id }));
+      // Used up (removed) by the trade in setup, which may give it back: it still refuses the signature.
+      const refused = await signed(creditor, src, address);
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ error: 'recovery-address-refused' });
+      // A lien that carries it anyway (signed before this rule): the cancel in setup does not re-list it.
+      await deps.db.query(`update liens set creditor_address = $2, creditor_address_statement = '{}'::jsonb, creditor_address_sig = repeat('0', 128) where id = $1`, [src.lien, address]);
+      expect((await accomplice.browser.post(`/v1/trades/${code}/events`, { type: 'buyer-cancel' })).statusCode).toBe(200);
+      expect((await loadTradeRow(deps.db, code))!.state).toBe('cancelled');
+      expect((await deps.db.query('select removed_at is not null as removed, used_by_trade from wallets where id = $1', [once.id])).rows[0]).toEqual({ removed: true, used_by_trade: null });
+      expect((await deps.db.query(`select 1 from alerts where account_id = $1 and kind = 'wallet-restored'`, [accomplice.id])).rows).toEqual([]);
+    });
+
+    it('review item 2: a wallet add and the creditor\'s signature of one address serialise on its lock (each sees the other)', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const lock = (a: string) => `select pg_advisory_xact_lock(hashtextextended('x2f-wallet-address/' || '${a}', 0))`;
+      // A wallet add of A commits while the creditor's signature of A waits: the signature sees it.
+      const a = fakeAddress();
+      const [sig] = await allAtOnce(
+        [lock(a), `insert into wallets (account_id, app, label, address, created_at, usable_from) values ('${debtor.id}', 'cake', 'x', '${a}', now(), now())`],
+        1, () => [signed(creditor, src, a)],
+      );
+      expect(sig!.statusCode, sig!.body).toBe(409);
+      // The creditor's signature of B commits while a wallet add of B waits: the add sees it.
+      const b = fakeAddress();
+      const [res] = await allAtOnce(
+        [lock(b), `update liens set creditor_address = '${b}', creditor_address_statement = '{}'::jsonb, creditor_address_sig = repeat('0', 128) where id = '${src.lien}'`],
+        1, () => [add(debtor, b)],
+      );
+      expect(res!.statusCode, res!.body).toBe(409);
+      expect(res!.json()).toMatchObject({ error: 'recovery-address-refused' });
+    });
+
+    it('review item 5: the signed address must be a plain address on this network, as a wallet add takes it', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const integrated = fakeAddress();
+      const wrong = fakeAddress();
+      const check = deps.addresses.check;
+      deps.addresses.check = async (x: string) => (x === integrated ? 'integrated' : x === wrong ? 'invalid' : check(x));
+      try {
+        expect((await signed(creditor, src, integrated)).json()).toMatchObject({ error: 'address-integrated' });
+        expect((await signed(creditor, src, wrong)).json()).toMatchObject({ error: 'address-invalid' });
+        const padded = await signed(creditor, src, ` ${fakeAddress()}`);
+        expect(padded.statusCode).toBe(400);
+        expect((await deps.db.query('select creditor_address from liens where id = $1', [src.lien])).rows[0]).toEqual({ creditor_address: null });
+      } finally {
+        deps.addresses.check = check;
+      }
     });
 
     it('audit: a wallet saved after the address was signed, or removed, never locks the creditor out of signing it again; a listed one of another account from before still does', async () => {
