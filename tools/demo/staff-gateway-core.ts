@@ -111,6 +111,11 @@ export function createStaffGateway(cfg: StaffGatewayConfig): (req: IncomingMessa
   const ours = (origin: string | undefined, req: IncomingMessage): boolean =>
     typeof origin === 'string' && (cfg.origins.has(origin) || isSelfOrigin(origin, req.headers));
 
+  // Every answer that is the login page (the first one and the re-rendered one after a failed
+  // login) is same-origin, not no-referrer: under no-referrer a browser sends `Origin: null` on the
+  // form's POST, which the origin check below refuses. same-origin still sends nothing cross-origin.
+  const LOGIN_PAGE = { 'referrer-policy': 'same-origin' } as const;
+
   const demo = (req: IncomingMessage, res: ServerResponse): void => {
     const send = (status: number, type: string, body: string, extra: Record<string, string | string[]> = {}): void => {
       res.writeHead(status, {
@@ -128,7 +133,7 @@ export function createStaffGateway(cfg: StaffGatewayConfig): (req: IncomingMessa
     const path = (req.url ?? '').split(/[?#]/, 1)[0];
     if (path === '/__demo/staff') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'application/json', '{"error":"demo-staff-method"}');
-      return send(200, 'text/html; charset=utf-8', staffLoginPage(cfg.people()));
+      return send(200, 'text/html; charset=utf-8', staffLoginPage(cfg.people()), LOGIN_PAGE);
     }
     if (path !== '/__demo/staff/login') return send(404, 'application/json', '{"error":"demo-staff-not-found"}');
     if (req.method !== 'POST') return send(405, 'application/json', '{"error":"demo-staff-method"}');
@@ -136,13 +141,13 @@ export function createStaffGateway(cfg: StaffGatewayConfig): (req: IncomingMessa
     if (!ours(typeof req.headers.origin === 'string' ? req.headers.origin : undefined, req)) return send(403, 'application/json', '{"error":"demo-staff-origin"}');
     readForm(req).then(async (form) => {
       const as = form.get('as') ?? '';
-      if (!cfg.people().some((p) => p.loginName === as)) return send(400, 'text/html; charset=utf-8', staffLoginPage(cfg.people(), 'not a seeded staff account'));
+      if (!cfg.people().some((p) => p.loginName === as)) return send(400, 'text/html; charset=utf-8', staffLoginPage(cfg.people(), 'not a seeded staff account'), LOGIN_PAGE);
       const cookies = parseCookieHeader(withoutCookies(req.headers.cookie, [TRADER_SESSION_COOKIE]));
       const setCookie = await cfg.login(as, cookies);
       send(303, 'text/plain; charset=utf-8', 'Logged in\n', { location: '/', 'set-cookie': setCookie });
     }).catch((e: unknown) => {
       console.log(JSON.stringify({ reason: 'demo-staff-login-failed', error: (e as Error).message }));
-      if (!res.headersSent) send(502, 'text/html; charset=utf-8', staffLoginPage(cfg.people(), (e as Error).message));
+      if (!res.headersSent) send(502, 'text/html; charset=utf-8', staffLoginPage(cfg.people(), (e as Error).message), LOGIN_PAGE);
     });
   };
 

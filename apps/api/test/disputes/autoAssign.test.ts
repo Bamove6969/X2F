@@ -4,7 +4,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../../src/app.js';
-import { AUTO_ASSIGN_LOCK_KEY } from '../../src/disputes/autoAssign.js';
+import { AUTO_ASSIGN_LOCK_KEY, onShiftCandidates } from '../../src/disputes/autoAssign.js';
 import { NO_MODERATION } from '../../src/disputes/moderationClient.js';
 import { disputeTimerJob } from '../../src/disputes/timers.js';
 import { appendLog } from '../../src/log/append.js';
@@ -899,5 +899,36 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
     await running;
 
     expect((await row(code)).assignee).toBe(mod2.id);
+  });
+
+  it('the first-pass candidate list itself leaves out moderators outside their login hours or with invalid hours (review follow-up)', async () => {
+    // onShiftCandidates is also the pass's "anyone on shift?" gate (runAutoAssign), so its own
+    // filter matters even though the FOR SHARE re-read checks the hours again.
+    const realH = new Date().getUTCHours();
+    const now = at(((realH + 6 - at(0).getUTCHours() + 24) % 24) * H);
+    setNow(now);
+    const allDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const hh = (n: number) => `${String((n + 24) % 24).padStart(2, '0')}:00`;
+    const outMod = await onShift('mod');
+    const badMod = await onShift('mod');
+    const inMod = await onShift('mod');
+    const anyMod = await onShift('mod');
+    const setHours = (id: string, hours: unknown) =>
+      deps.db.query('update staff_members set hours = $2::jsonb where account_id = $1', [id, JSON.stringify(hours)]);
+    // Covers the real current UTC hour but not `now`, so checking `new Date()` instead of `now` fails too.
+    await setHours(outMod.id, { tz: 'UTC', days: allDays, start: hh(realH), end: hh(realH + 2) });
+    await setHours(badMod.id, { invalid: true });
+    await setHours(inMod.id, { tz: 'UTC', days: allDays, start: hh(now.getUTCHours()), end: hh(now.getUTCHours() + 2) });
+    await setHours(anyMod.id, 'any');
+
+    const ids = (await onShiftCandidates(deps.db, now)).map((c) => c.id);
+    expect(ids).toContain(inMod.id);
+    expect(ids).toContain(anyMod.id);
+    expect(ids).not.toContain(outMod.id);
+    expect(ids).not.toContain(badMod.id);
+
+    // Only out-of-hours people on shift: the list is empty, so the pass locks no case at all.
+    await deps.db.query('update sessions set revoked_at = $1 where id = any($2::uuid[])', [now, [inMod.sessionId, anyMod.sessionId]]);
+    expect(await onShiftCandidates(deps.db, now)).toEqual([]);
   });
 });

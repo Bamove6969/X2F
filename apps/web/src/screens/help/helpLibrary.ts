@@ -546,6 +546,19 @@ const ENTRIES: readonly Entry[] = [
     sources: [`${WEB}/dispute/DoNotPay.tsx:15-17 before tapping "I've paid"`, `${WEB}/dispute/DoNotPay.tsx:27 Don't send any payment`, 'apps/api/src/team/abilities.ts:132 Answer the moderator', `${T}/payouts.ts:26-32 A moderator-built set for a published ruling`],
   },
   {
+    // Owner rule 28 Nov: moderators require video evidence, not only photos.
+    id: 'dispute-evidence',
+    topic: 'disputes',
+    q: 'What evidence does a moderator need?',
+    a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Uploading video is not in the app yet, so keep the recording on your device until the dispute closes.',
+    sources: [
+      `${WEB}/dispute/rules.ts:44 Video evidence is required`,
+      `${WEB}/dispute/rules.ts:45 Record your screen while you open your bank or payment app`,
+      `${WEB}/dispute/rules.ts:46 Uploading video is not in the app yet`,
+      "packages/proof/src/payloads.ts:28 ProofMime = 'image/png' | 'image/jpeg'",
+    ],
+  },
+  {
     id: 'moderator-time',
     topic: 'disputes',
     q: 'How long until a moderator steps in?',

@@ -11,7 +11,7 @@ import { Notice } from '../../ui/Notice.js';
 import { TradeHeader } from '../../ui/TradeHeader.js';
 import type { DisputeTrade, Reason } from './api.js';
 import { DisputeIcon } from './icons.js';
-import { disputeEntry, HOURGLASS_LINE, NOTE_MAX, reasonsFor, xmrInText } from './rules.js';
+import { disputeEntry, HOURGLASS_LINE, NOTE_MAX, reasonsFor, VIDEO_EVIDENCE, xmrInText } from './rules.js';
 import { EvidenceUpload, tradeProofs } from './seams.js';
 import './dispute.css';
 
@@ -21,6 +21,22 @@ export function TradeTitle({ trade }: { trade: DisputeTrade }) {
       {trade.role === 'buyer' ? 'Buying from ' : 'Selling to '}
       <span data-username="">{trade.counterparty}</span>
     </>
+  );
+}
+
+/**
+ * Owner rule 28 Nov: moderators require video evidence, not only photos (rules.ts VIDEO_EVIDENCE).
+ * Next to the evidence on DisputeOpen and DisputeRoom, so the side that did not open the dispute
+ * reads it too. Part of the page (an info note), never an alert. COPY-UNSIGNED; DESIGNER-REVIEW.
+ */
+export function VideoEvidenceNotice() {
+  return (
+    <Notice tone="info" title={VIDEO_EVIDENCE.title} data-part="video-evidence">
+      <span className="dispute-stack-4">
+        <span>{VIDEO_EVIDENCE.body}</span>
+        <span>{VIDEO_EVIDENCE.keep}</span>
+      </span>
+    </Notice>
   );
 }
 
@@ -160,6 +176,8 @@ export function DisputeOpen({
 
         <section aria-label="Evidence" className="dispute-stack-8">
           <h2 className="dispute-strong-16">Evidence</h2>
+          {/* Owner rule 28 Nov: video, not only photos (rules.ts VIDEO_EVIDENCE). COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}
+          <VideoEvidenceNotice />
           {proofs.map((p) => (
             <div key={p.label} className="dispute-proof">
               <span className="dispute-proof__thumb" aria-hidden="true" />

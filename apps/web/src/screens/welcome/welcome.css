@@ -26,9 +26,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 20px;
-  border: 1px solid var(--x2f-surface-raised);
-  background: radial-gradient(120% 90% at 50% 40%, color-mix(in srgb, var(--x2f-escrow) 10%, var(--x2f-surface)), var(--x2f-ground));
+  /* Owner note (Jess, 28 Nov): "Ditch the grey background". No panel fill or outline: the hero sits
+     on the screen's own ground (.x2f-hello), so it follows the light and dark themes. Overrides the
+     FirstScreen board's radial-gradient panel. DESIGNER-REVIEW. */
+  background: none;
+  border: 0;
   container-type: size;
   overflow: hidden;
 }

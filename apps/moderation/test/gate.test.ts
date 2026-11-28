@@ -1987,6 +1987,36 @@ describe('lienRulingVerifier (review B1)', () => {
     });
   });
 
+  it("review follow-up: an appeal served with a round 1 it does not name verifies nothing (checked on the pair itself)", async () => {
+    const w = await world();
+    const mod = w.hire('mod');
+    const senior = w.hire('senior');
+    const r1 = ruling(mod, { outcome: 'release-to-buyer' });
+    w.api.taps.push(tapBy(mod, r1.intent('propose')));
+    const r2 = ruling(senior, { round: 2, round1Id: r1.ruling.id, code: r1.ruling.code, outcome: 'refund-to-seller' });
+    w.api.taps.push(tapBy(senior, r2.intent('propose')));
+    // Another round-1 ruling on the same trade, properly tapped: not the one the appeal names.
+    const other = ruling(mod, { code: r1.ruling.code, outcome: 'seller-sends-xmr' });
+    w.api.taps.push(tapBy(mod, other.intent('propose')));
+    w.api.rulings.set(r1.ruling.code, { current: r2.ruling, round1: r1.ruling, involved: [] });
+    await withStore(w, async (store) => {
+      const l = logging();
+      const v = lienRulingVerifier({ store, source: w.api, ctx: l.ctx });
+      expect(await v.creditors(r1.ruling.code, recorded(41_250n))).toEqual(['seller']);
+      expect(l.logs).toEqual([]);
+      // The API pairs the appeal with the other round 1: refused on the pairing itself, before any
+      // gate check, not left to examine()'s stale-round check (which today also refuses it).
+      w.api.rulings.set(r1.ruling.code, { current: r2.ruling, round1: other.ruling, involved: [] });
+      expect(await v.creditors(r1.ruling.code, recorded(41_250n))).toBeNull();
+      expect(l.logs).toEqual(['gate.refused.lien-round1-mismatch']);
+      // An appeal naming no round 1 at all: the same.
+      const { round1Id: _, ...bare } = r2.ruling;
+      w.api.rulings.set(r1.ruling.code, { current: bare, round1: r1.ruling, involved: [] });
+      expect(await v.creditors(r1.ruling.code, recorded(41_250n))).toBeNull();
+      expect(l.logs).toEqual(['gate.refused.lien-round1-mismatch', 'gate.refused.lien-round1-mismatch']);
+    });
+  });
+
   it('re-review N2: a round-2 ruling the gate saw for another trade does not stop this one', async () => {
     const w = await world();
     const mod = w.hire('mod');

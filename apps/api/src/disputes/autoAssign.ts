@@ -1,9 +1,10 @@
-import { autoAssignDispute, can, DisputeRuleError, inWindow, validateHours, type Dispute, type Perm, type StaffRole } from '@x2f/staff';
+import { autoAssignDispute, can, DisputeRuleError, type Dispute, type Perm, type StaffRole } from '@x2f/staff';
 import type pg from 'pg';
 import { addAlert, addOwnerAlert } from '../alerts.js';
 import type { Queryable } from '../db/pool.js';
 import { appendLog } from '../log/append.js';
 import { pushOwnerAlert, type OwnerAlertDeps } from '../push/ownerAlert.js';
+import { insideHours } from '../team/limits.js';
 import { tradeHeldSql } from '../tickets/held.js';
 import { disputeSettings } from './settings.js';
 import { withDispute, type DisputeDeps } from './store.js';
@@ -22,8 +23,14 @@ import { withDispute, type DisputeDeps } from './store.js';
  * - **On shift.** A staff member is on shift while one of their staff-app sessions is live with its
  *   shift running (migration 420: clock-in is the staff login, one `staff_shifts` row per staff
  *   session, `ended` set at a clock-out, a logout, a switch-off or an automatic logout; a session
- *   past `expires_at`, which already counts the idle limit, the 12-hour cap and the login-hours
- *   window, is over even before the purge records it). Not the traders' Away switch (856).
+ *   past `expires_at`, which counts the idle limit, the 12-hour cap and the end of the login-hours
+ *   window the session started in, is over even before the purge records it), and inside their
+ *   login hours at that moment (`insideHours`, team/limits.ts; fail closed: stored hours that are
+ *   not valid count as outside). The hours are checked directly, not only through `expires_at`,
+ *   because `expires_at` does not follow a later change of the hours and staff/guard.ts ends a
+ *   session outside its hours only at its next request; both the candidate list
+ *   (`onShiftCandidates`) and the `for share` re-read under the locks check them. Not the traders'
+ *   Away switch (856).
  * - **Who.** A moderator or a senior moderator (lead default, owner question: never the owner, who
  *   may still take any case; an owner who opens the staff app to change a setting is not on
  *   shift for cases), switched on, not removed, the account neither disabled nor locked by a
@@ -81,15 +88,6 @@ export interface AutoAssignCandidate {
   lastAssignedAt: Date | null;
 }
 
-/** Fail-closed login-hours check (matches staff/guard.ts): valid hours containing `now` only. */
-function inLoginHours(raw: unknown, now: Date): boolean {
-  try {
-    return inWindow(validateHours(raw), now);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The staff on shift at `now` who could take a case, least busy first (then least recently
  * assigned, never assigned first, then id); `exclude` are the trade's parties. The machine's rules
@@ -108,7 +106,7 @@ export async function onShiftCandidates(q: Queryable, now: Date, exclude: readon
     [now, LOAD_STATUSES, exclude, AUTO_ASSIGN_ROLES],
   );
   return rows
-    .filter((r) => can(r.role, 'disputes.handle', r.grants) && inLoginHours(r.hours, now))
+    .filter((r) => can(r.role, 'disputes.handle', r.grants) && insideHours(r.hours, now))
     .map((r) => ({ id: r.id, role: r.role, grants: r.grants, load: r.load, lastAssignedAt: r.last_at }));
 }
 
@@ -150,7 +148,7 @@ async function assignOne(client: pg.PoolClient, d: Dispute, at: Date, got: (id: 
         [at, c.id, AUTO_ASSIGN_ROLES],
       )
     ).rows[0];
-    if (fresh === undefined || !can(fresh.role, 'disputes.handle', fresh.grants) || !inLoginHours(fresh.hours, at)) continue;
+    if (fresh === undefined || !can(fresh.role, 'disputes.handle', fresh.grants) || !insideHours(fresh.hours, at)) continue;
     try {
       const updated = { ...c, role: fresh.role, grants: fresh.grants };
       next = autoAssignDispute(d, updated, at, s);

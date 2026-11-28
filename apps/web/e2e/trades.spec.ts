@@ -98,8 +98,8 @@ for (const viewport of PHONE_VIEWPORTS) {
 }
 
 for (const viewport of PHONE_VIEWPORTS) {
-  // My trades has no tab bar of its own (like Wallets and Post offer, App.tsx nav={false}); the bar on
-  // Trade carries it, after Trade.
+  // My trades is a tab, after Trade; the bar stays on My trades (the MyTrades board, design 12 Nov
+  // D-005: "Phone: /trades keeps the bottom tab bar"; owner note, Jess, 28 Nov: no way out without it).
   test(`the phone tab bar on Trade at ${viewport}: My trades after Trade, five 44 px tabs, it opens My trades`, async ({ page }) => {
     await base(page, normal);
     await page.route(/\/v1\/methods\?/, json({ live: [], all: [] }));
@@ -113,6 +113,12 @@ for (const viewport of PHONE_VIEWPORTS) {
     await bar.getByRole('link', { name: 'My trades' }).click();
     await expect(page).toHaveURL(/\/trades$/);
     await expect(rows(page)).toHaveCount(2);
+    // On My trades the bar is still there, My trades current, and Trade leads back out.
+    await expect(bar.getByRole('link')).toHaveText(['Trade', 'My trades', 'Post offer', 'Wallets', 'Profile']);
+    await expect(bar.getByRole('link', { name: 'My trades' })).toHaveAttribute('aria-current', 'page');
+    await expectPhoneLayout(page);
+    await bar.getByRole('link', { name: 'Trade', exact: true }).click();
+    await expect(page).toHaveURL(/\/sell$/);
   });
 }
 

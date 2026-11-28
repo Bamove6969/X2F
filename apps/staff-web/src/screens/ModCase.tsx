@@ -49,8 +49,12 @@ import {
   rulingIntent,
   span,
   usdText,
+  VIDEO_EVIDENCE_CHOICES,
+  VIDEO_RULE_LINE,
+  videoEvidenceReady,
   xmrShort,
   xmrSix,
+  type VideoEvidence,
 } from './modModel.js';
 import { takeable } from './ModQueue.js';
 import { EMPTY_PLAN, LienPanel, LienPlanFields, planOf, planWords, type PlanDraft } from './LienPlan.js';
@@ -625,6 +629,10 @@ function ProofCard({ c, buyer, seller, work }: { c: DisputeCase; buyer: string; 
       {/* not-a-refusal: an explanation: viewing the proof is not built yet */}
       <p className="x2f-staff-hint">The proof can't be viewed here yet. You can still ask a trader for the unblurred copy.</p>
       <ProofLookFor fiatCents={c.escrow.fiatCents} currency={c.escrow.currency} code={codeText(c.code)} />
+      {/* Owner rule 28 Nov: video evidence, not only photos (modModel VIDEO_RULE_LINE). COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}
+      <p className="x2f-staff-hint" data-part="video-evidence">
+        {VIDEO_RULE_LINE}
+      </p>
       {work && asked === null ? (
         <div className="x2f-stack" data-part="proof-actions">
           <Button variant="secondary" onClick={() => void ask('buyer')}>
@@ -955,7 +963,11 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
   const reasonId = useId();
   const evidenceId = useId();
   const headId = useId();
+  const videoId = useId();
   const [outcome, setOutcome] = useState<RulingOutcome | null>(null);
+  // Owner rule 28 Nov: what evidence the moderator saw; photos only needs its own tick (modModel videoEvidenceReady).
+  const [seen, setSeen] = useState<VideoEvidence | null>(null);
+  const [ruleOnPhotos, setRuleOnPhotos] = useState(false);
   const [reason, setReason] = useState('');
   const [evidence, setEvidence] = useState('');
   const [fault, setFault] = useState<string | null>(null);
@@ -966,7 +978,9 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
   const evidenceOk = lines.length <= EVIDENCE_MAX && lines.every((l) => l.length <= EVIDENCE_LINE_MAX);
   const asksPlan = outcome !== null && rulingMayPlaceLien({ round: replaces !== undefined ? 1 : c.round, afterRefund: c.afterRefund, round1: replaces !== undefined ? null : (c.ruling.round1 ?? null) }, outcome);
   const plan = asksPlan ? planOf(planDraft) : null;
-  const ready = outcome !== null && reason.trim().length >= REASON_MIN && evidenceOk && (!asksPlan || plan !== null);
+  const filled = outcome !== null && reason.trim().length >= REASON_MIN && evidenceOk && (!asksPlan || plan !== null);
+  const videoOk = videoEvidenceReady(seen, ruleOnPhotos);
+  const ready = filled && videoOk;
   const label = replaces !== undefined ? (c.overLimit ? 'Send new ruling for approval' : 'Send new ruling') : c.overLimit ? 'Send ruling for approval' : 'Send ruling';
   // A re-proposal is always a round 1 (review p4t22 N1).
   const round = replaces !== undefined ? 1 : c.round;
@@ -1026,6 +1040,20 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
         {/* not-a-refusal: an input check on the evidence lines */}
         {!evidenceOk ? <p className="x2f-staff-hint">{`At most ${EVIDENCE_MAX} lines, each up to ${EVIDENCE_LINE_MAX} characters.`}</p> : null}
       </div>
+      <h3 className="x2f-staff-eyebrow" id={videoId}>
+        What evidence did you see?
+      </h3>
+      <ChoiceGroup look="card" labelledBy={videoId} options={VIDEO_EVIDENCE_CHOICES} value={seen} onChange={setSeen} part="video-seen" />
+      {seen === 'photos-only' ? (
+        // Owner rule 28 Nov: a clear warning, never a hard block. COPY-UNSIGNED; DESIGNER-REVIEW (no board).
+        <Notice tone="caution" title="No video evidence" data-part="photos-only-warning">
+          The rule is video evidence, not only photos: photos and screenshots can be faked. Rule on photos only when nothing better can be had.
+          <label className="x2f-check">
+            <input type="checkbox" checked={ruleOnPhotos} onChange={(e) => setRuleOnPhotos(e.target.checked)} data-part="rule-on-photos" />
+            <span>Rule on photos only</span>
+          </label>
+        </Notice>
+      ) : null}
       {asksPlan ? <LienPlanFields value={planDraft} onChange={setPlanDraft} /> : null}
       {c.overLimit && c.secondReason === 'non-usd' ? (
         // Review p4t22 M1 (lead default, owner question OQ1). COPY-UNSIGNED
@@ -1045,9 +1073,13 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
           ? c.overLimit
             ? 'The traders see the ruling once it is approved.'
             : 'The traders see the ruling as soon as you tap.'
-          : outcome !== null
-            ? 'Write the reason to continue.'
-            : 'Pick an outcome and write the reason.'}
+          : filled
+            ? seen === null
+              ? 'Say what evidence you saw to continue.'
+              : 'Tick "Rule on photos only" to continue.'
+            : outcome !== null
+              ? 'Write the reason to continue.'
+              : 'Pick an outcome and write the reason.'}
       </p>
       {fault !== null ? <Notice tone="danger">{fault}</Notice> : null}
     </section>
