@@ -128,7 +128,9 @@ export function createStaffGateway(cfg: StaffGatewayConfig): (req: IncomingMessa
     const path = (req.url ?? '').split(/[?#]/, 1)[0];
     if (path === '/__demo/staff') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'application/json', '{"error":"demo-staff-method"}');
-      return send(200, 'text/html; charset=utf-8', staffLoginPage(cfg.people()));
+      // same-origin (not no-referrer): under no-referrer a browser sends `Origin: null` on the form's
+      // POST, which the origin check below refuses. same-origin still sends nothing cross-origin.
+      return send(200, 'text/html; charset=utf-8', staffLoginPage(cfg.people()), { 'referrer-policy': 'same-origin' });
     }
     if (path !== '/__demo/staff/login') return send(404, 'application/json', '{"error":"demo-staff-not-found"}');
     if (req.method !== 'POST') return send(405, 'application/json', '{"error":"demo-staff-method"}');
