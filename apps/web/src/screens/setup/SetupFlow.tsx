@@ -4,11 +4,12 @@
  *
  *   0 Terms (`/setup`)  1 the private username, the Login ID (`name`, with the live "is available"
  *   tick)  2 the public display name (`display-name`; its own step since owner demo note #199)
- *   3 login methods (`login`: every one wanted is ticked, owner demo notes 12 Nov 2026), then each
+ *   3 login methods (`login`: at least two ticked, no password, owner Jess 28 Nov 2026), then each
  *   ticked method in turn, still step 3 (kit.ts SIGNUP_ORDER): PGP key and code (`pgp-key`,
- *   `pgp-code`), a security key (`security-key`), a passkey (`passkey`), a password (`password`),
- *   an authenticator app (`authenticator`); the first one makes the account (a passkey or security
- *   key ticked first straight from the `login` screen)  4 backup login (`backup`: the
+ *   `pgp-code`), a security key (`security-key`), a passkey (`passkey`); the first one makes the
+ *   account (a passkey or security key ticked first straight from the `login` screen). The backup,
+ *   wallet and Welcome steps wait until two login methods are set up (kit.ts MIN_LOGIN_METHODS)
+ *   4 backup login (`backup`: the
  *   recovery code, required (owner S-017), after all the ticked methods, then an optional security
  *   key or second PGP key, "Skip for now")  5 first payout wallet (`wallet`)  then Welcome
  *   (`welcome`) with Start trading back to `returnTo`.
@@ -32,11 +33,10 @@ import { PASSWORD_ALONE_CODE, SECOND_METHOD_SIGNUP, SECOND_METHOD_TITLE } from '
 import { authApi } from '../auth/authApi.js';
 import { Backup } from './Backup.js';
 import { DisplayName } from './DisplayName.js';
-import { INITIAL, SetupContext, nextStep, stepOf, stepPath, useSetup, type SetupState, type SignupMethod, type Step } from './kit.js';
+import { INITIAL, SetupContext, needsMoreMethods, nextStep, stepOf, stepPath, useSetup, type SetupState, type SignupMethod, type Step } from './kit.js';
 import { Login } from './Login.js';
 import { errorCode } from './register.js';
-import { AuthenticatorStep, FirstKeySaved, KeyStep } from './MoreMethods.js';
-import { Password } from './Password.js';
+import { FirstKeySaved, KeyStep } from './MoreMethods.js';
 import { PgpChallenge } from './PgpChallenge.js';
 import { PgpKey } from './PgpKey.js';
 import { clearPendingSignup, readPendingSignup, writePendingSignup } from './signupPending.js';
@@ -52,6 +52,14 @@ import { Welcome } from './Welcome.js';
  */
 export function needsBackup(state: Pick<SetupState, 'registered' | 'backup'>): boolean {
   return state.registered && state.backup === null;
+}
+
+/**
+ * Owner Jess, 28 Nov 2026: once this flow has made the account, the backup, wallet and Welcome steps
+ * wait until at least two login methods are set up (kit.ts MIN_LOGIN_METHODS).
+ */
+export function owesMethods(state: Pick<SetupState, 'registered' | 'done'>): boolean {
+  return state.registered && needsMoreMethods(state);
 }
 
 /**
@@ -87,7 +95,7 @@ export function SetupFlow() {
   const before = (ok: boolean, el: ReactNode) => (state.registered ? <Navigate to={path(next)} replace /> : need(ok, el));
   // A ticked method's own step, once the account exists: open in SIGNUP_ORDER when that method is next.
   const more = (m: SignupMethod, el: ReactNode) => (state.registered ? (next === stepOf(m) ? el : <Navigate to={path(next)} replace />) : need(false, el));
-  const after = (el: ReactNode) => (needsBackup(state) ? <Navigate to={path(next)} replace /> : el);
+  const after = (el: ReactNode) => (needsBackup(state) || owesMethods(state) ? <Navigate to={path(next)} replace /> : el);
 
   return (
     <SetupContext.Provider value={api}>
@@ -96,14 +104,13 @@ export function SetupFlow() {
         {/* NEEDS_OWNER_SITE_RULES (owner p11-24): a site rules step, if the owner makes one, goes between the Terms and `name` (see SetupTerms). */}
         <Route path="name" element={before(state.terms !== null, <Username />)} />
         <Route path="display-name" element={before(state.terms !== null && state.loginName !== '', <DisplayName />)} />
+        {/* Owner Jess, 28 Nov 2026: no password or authenticator-app step; their old addresses fall to `*`. */}
         {/* Owner 25 Nov security-key report: a passkey or security key just made here is acknowledged and named first. */}
         <Route path="login" element={state.keySaved !== null ? <FirstKeySaved /> : before(named, <Login />)} />
         <Route path="pgp-key" element={before(named, <PgpKey />)} />
         <Route path="pgp-code" element={need(state.challenge !== null, <PgpChallenge />)} />
-        <Route path="password" element={state.registered ? more('password', <Password />) : before(named, <Password />)} />
         <Route path="security-key" element={more('security-key', <KeyStep key="security-key" kind="security-key" />)} />
         <Route path="passkey" element={more('passkey', <KeyStep key="passkey" kind="passkey" />)} />
-        <Route path="authenticator" element={more('totp', <AuthenticatorStep />)} />
         <Route path="backup" element={state.registered && next !== 'backup' ? <Navigate to={path(next)} replace /> : <Backup />} />
         <Route path="wallet" element={after(<Wallet />)} />
         <Route path="welcome" element={after(<EndSignup registered={state.registered}><Welcome /></EndSignup>)} />

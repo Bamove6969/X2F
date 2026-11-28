@@ -46,6 +46,9 @@ test('/setup/welcome: the lead line, three ticked items with the methods best to
   ]);
   // Owner #168: every login method, set up or not, a big check or cross each, then the level reached.
   await expect(screen.locator('#welcome-logins-title')).toHaveText('Secure X2F login methods');
+  // Owner Jess (28 Nov 2026): at least two login methods, and no passwords for new accounts (COPY-UNSIGNED).
+  await expect(screen.locator('[data-part="login-rule"]')).toHaveText('Every X2F account sets up at least two of these login methods. X2F does not offer passwords.');
+  // This account was made before passwords went, so its password and authenticator app rows stay.
   await expect(screen.locator('[data-part="method-row"] .x2f-welcome__row-name')).toHaveText(['PGP key', 'Security key', 'Passkey', 'Authenticator app', 'Password', 'Recovery code']);
   await expect(screen.locator('[data-part="method-state"]')).toHaveText(['Not set up', 'Set up', 'Not set up', 'Set up', 'Set up', 'Set up']);
   await expect(screen.locator('[data-part="mark-set"]')).toHaveCount(4);

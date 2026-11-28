@@ -294,7 +294,7 @@ export const KNOWN_EXCEPTIONS: Partial<Record<string, { text: string; why: strin
   SetupLogin: [
     {
       text: 'New to PGP?',
-      why: "Owner demo note #221 (25 Nov 2026): the button is now 'Learn About' with PGP, Security Key, Passkey, OTP and Password; 'PGP' opens the same paragraph.",
+      why: "Owner demo note #221 (25 Nov 2026): the button is now 'Learn About'; since passwords went (owner Jess, 28 Nov 2026) it lists PGP, Security Key and Passkey, and 'PGP' opens the same paragraph.",
     },
     {
       text: 'Step 2 of 5',
@@ -400,12 +400,6 @@ export const KNOWN_EXCEPTIONS: Partial<Record<string, { text: string; why: strin
     {
       text: 'Cake Wallet …k3Fz',
       why: 'Owner demo notes 12 Nov #32 and 16 Nov #96: setup no longer picks a wallet app (a plain recommendation list, then one address field), so the first wallet is saved as Other with the neutral label "Wallet 1", and the row reads "Wallet 1 …k3Fz" (setup.spec asserts the saved app and label). Owner demo note #226 (25 Nov): "Traders want to know where each wallet is going", so the row leads with the name the person gave the wallet ("Cake Wallet savings …k3Fz"), and a wallet in a named app reads "Wallet 1 · Cake Wallet …k3Fz". The board predates the notes.',
-    },
-  ],
-  SetupPassword: [
-    {
-      text: 'At least 10 characters, with upper and lower case letters, a number and a symbol.',
-      why: 'Owner demo note #108 (17 Nov 2026): no spaces in a password, so the lead reads "At least 10 characters, with upper and lower case letters, a number and a symbol, and no spaces." and the rules list gains "No spaces" (COPY-UNSIGNED). The board predates the note.',
     },
   ],
   SetupWallet: [

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Owner demo notes 12 Nov 2026 (#27 a8b080ad, #30 4a8a6e47): when multiple login methods are
 // ticked on /setup/login, the setup flow walks through every ticked method in SIGNUP_ORDER
-// (pgp -> security-key -> passkey -> password -> totp) and opens the recovery-code screen
+// (pgp -> security-key -> passkey; no password or authenticator app since owner Jess, 28 Nov 2026) and opens the recovery-code screen
 // (/setup/backup) only after all chosen methods have been set up.
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
@@ -62,11 +62,12 @@ describe('setup flow multi-method checklist order (#27, #30)', () => {
     writePendingSignup({
       displayName: 'Lumen.K',
       method: 'pgp',
-      methods: ['pgp', 'security-key', 'passkey', 'password', 'totp'],
+      methods: ['pgp', 'security-key', 'passkey'],
       done: ['pgp'],
     });
 
-    for (const path of ['/setup/backup', '/setup/wallet', '/setup/welcome', '/setup/password', '/setup/authenticator']) {
+    // The old password and authenticator-app steps are gone, so their addresses land there too.
+    for (const path of ['/setup/backup', '/setup/wallet', '/setup/welcome', '/setup/passkey', '/setup/password', '/setup/authenticator']) {
       const { host, unmount } = mountAt(path);
       await flush();
       expect(host.querySelector('[data-screen]')?.getAttribute('data-screen'), path).toBe('setup-security-key');
@@ -75,19 +76,17 @@ describe('setup flow multi-method checklist order (#27, #30)', () => {
   });
 
   it('walks through each remaining ticked method in SIGNUP_ORDER and reaches /setup/backup only after all are done', async () => {
-    const steps: Array<{ done: ('pgp' | 'security-key' | 'passkey' | 'password' | 'totp')[]; expectedScreen: string }> = [
+    const steps: Array<{ done: ('pgp' | 'security-key' | 'passkey')[]; expectedScreen: string }> = [
       { done: ['pgp'], expectedScreen: 'setup-security-key' },
       { done: ['pgp', 'security-key'], expectedScreen: 'setup-passkey' },
-      { done: ['pgp', 'security-key', 'passkey'], expectedScreen: 'setup-password' },
-      { done: ['pgp', 'security-key', 'passkey', 'password'], expectedScreen: 'setup-authenticator' },
-      { done: ['pgp', 'security-key', 'passkey', 'password', 'totp'], expectedScreen: 'setup-backup' },
+      { done: ['pgp', 'security-key', 'passkey'], expectedScreen: 'setup-backup' },
     ];
 
     for (const { done, expectedScreen } of steps) {
       writePendingSignup({
         displayName: 'Lumen.K',
         method: 'pgp',
-        methods: ['pgp', 'security-key', 'passkey', 'password', 'totp'],
+        methods: ['pgp', 'security-key', 'passkey'],
         done,
       });
       const { host, unmount } = mountAt('/setup/backup');
@@ -123,7 +122,7 @@ describe('setup flow multi-method checklist order (#27, #30)', () => {
       displayName: 'Lumen.K',
       loginName: 'juniper.oak',
       method: 'pgp',
-      methods: ['pgp', 'security-key', 'password'],
+      methods: ['pgp', 'security-key'],
       done: [],
       challenge: {
         challengeId: 'c1',

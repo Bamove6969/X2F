@@ -8,6 +8,10 @@
  * Owner, 16 Nov 2026: the authenticator app goes only with a password (`@x2f/accounts`
  * METHOD_PARTNERS), so it is offered only on an account with a password, and the password is not
  * removed while it is on (the API refuses both: 409 `totp-needs-password`, `password-has-totp`).
+ *
+ * Owner Jess, 28 Nov 2026: passwords are no longer an option, so this screen never offers to set a
+ * first one. An account that already has a password keeps it and can still change it ("Change your
+ * password", with S-110's recovery code); whether those accounts move off passwords is open.
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -234,9 +238,12 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
         <Button variant="secondary" disabled={busy} onClick={() => setAdding('pgp')} data-add="pgp">
           Add a PGP key
         </Button>
-        <Button variant="secondary" disabled={busy} onClick={() => setAdding('password')} data-add="password">
-          Set a password
-        </Button>
+        {methods !== null && methods.some((x) => x.type === 'password') ? (
+          // COPY-UNSIGNED (owner Jess, 28 Nov 2026: no new passwords; an existing one can still be changed)
+          <Button variant="secondary" disabled={busy} onClick={() => setAdding('password')} data-add="password">
+            Change your password
+          </Button>
+        ) : null}
         {methods !== null && partnerMissing('totp', methods.map((x) => x.type)) === null ? (
           <Button variant="secondary" disabled={busy} onClick={() => setAdding('totp')} data-add="totp">
             Add an authenticator app
@@ -292,7 +299,7 @@ export function AddPassword({ prove, onDone, onCancel }: { prove: (a: ConfirmAct
       if (e instanceof AuthApiError && e.code === 'password-weak') setError('That password is too weak: use at least 10 characters with upper and lower case, a number and a symbol, and no spaces.');
       else if (e instanceof AuthApiError && e.code === 'password-leaked') setError('That password has been seen in a breach. Pick another.');
       else if (code !== '' && e instanceof AuthApiError && e.code === 'credentials-invalid') setError(BURNED.passwordCodeWrong);
-      else if (!isConfirmAbort(e) && !reportChangesCap(e)) setError(refusalText(e, 'Could not set a password. Try again.'));
+      else if (!isConfirmAbort(e) && !reportChangesCap(e)) setError(refusalText(e, 'Could not change your password. Try again.'));
     } finally {
       setBusy(false);
     }

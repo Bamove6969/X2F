@@ -15,6 +15,10 @@
  * Owner demo note 16 Nov #97: the screen also says what the account's security rating is, always
  * lists the username with the login methods ("Username and password" when there is a password), and
  * each checklist item links back to the setting where it can be changed or made more secure.
+ *
+ * Owner Jess, 28 Nov 2026 ("Remember the change that they will have to select at least 2 login
+ * methods and passwords will no longer be an option"): the screen says so under the login methods,
+ * and the password and the authenticator app are rows only on an account that already has them.
  */
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -43,6 +47,8 @@ export const WELCOME_COPY = {
    * COPY-UNSIGNED
    */
   loginsTitle: 'Secure X2F login methods',
+  /** Owner Jess, 28 Nov 2026: at least two login methods, and no passwords. COPY-UNSIGNED */
+  loginRule: 'Every X2F account sets up at least two of these login methods. X2F does not offer passwords.',
   methodSet: 'Set up',
   methodNotSet: 'Not set up',
   verdict: 'You have achieved level:',
@@ -105,17 +111,22 @@ const BEST_FIRST: Array<{ id: MethodType; word: string }> = [
 ];
 
 /**
- * Owner demo note #168: every login method X2F offers, in his order (PGP key, security key, passkey,
- * authenticator app, password), then the recovery code, each marked set up or not from the account's
- * methods as this setup leaves them.
+ * Owner demo note #168: every login method X2F offers, in his order (PGP key, security key, passkey),
+ * then the recovery code, each marked set up or not from the account's methods as this setup leaves
+ * them. Owner Jess, 28 Nov 2026: X2F no longer offers a password (nor the authenticator app that
+ * goes only with one), so those two are rows only when the account already has them (`KEPT`).
  */
 const OFFERED: Array<{ id: MethodType; word: string }> = [
   { id: 'pgp', word: 'PGP key' },
   { id: 'security-key', word: 'Security key' },
   { id: 'passkey', word: 'Passkey' },
+  { id: 'recovery-codes', word: WELCOME_COPY.recoveryCode },
+];
+
+/** An existing account's password and authenticator app, shown after the passkey only when set. */
+const KEPT: Array<{ id: MethodType; word: string }> = [
   { id: 'totp', word: 'Authenticator app' },
   { id: 'password', word: 'Password' },
-  { id: 'recovery-codes', word: WELCOME_COPY.recoveryCode },
 ];
 
 export interface MethodRow {
@@ -127,7 +138,9 @@ export interface MethodRow {
 export function methodRows(me: Pick<Me, 'methods'>, flow: Pick<SetupState, 'registered' | 'method' | 'backup'>): MethodRow[] {
   const have = methodsNow(me, flow);
   if (flow.backup === 'recovery-codes') have.add('recovery-codes');
-  return OFFERED.map((m) => ({ ...m, set: have.has(m.id) }));
+  const kept = KEPT.filter((m) => have.has(m.id));
+  const rows = [...OFFERED.slice(0, 3), ...kept, ...OFFERED.slice(3)];
+  return rows.map((m) => ({ ...m, set: have.has(m.id) }));
 }
 
 /** The account's login methods best to worst; what this setup just did counts before the account is read again. */
@@ -359,6 +372,9 @@ export function Welcome() {
           <h2 className="x2f-welcome__logins-title" id="welcome-logins-title">
             {WELCOME_COPY.loginsTitle}
           </h2>
+          <p className="x2f-welcome__next" data-part="login-rule">
+            {WELCOME_COPY.loginRule}
+          </p>
           <ul className="x2f-welcome__rows" data-part="login-rows">
             {rows.map((m) => (
               <li key={m.id} className="x2f-welcome__row" data-part="method-row" data-method={m.id} data-set={m.set ? 'true' : 'false'}>

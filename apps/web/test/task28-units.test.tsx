@@ -7,7 +7,6 @@ import { AuthApiError, type Wallet } from '@x2f/auth-client';
 import { ApiCallError } from '../src/api/client.js';
 import * as BackupStep from '../src/screens/setup/Backup.js';
 import { stepPath } from '../src/screens/setup/kit.js';
-import { passwordRules } from '../src/screens/setup/Password.js';
 import { groupFingerprint } from '../src/screens/setup/PgpKey.js';
 import { KEY_UNAVAILABLE } from '../src/screens/auth/refusals.js';
 import { KEY_IN_USE, nameError, setupError, termsChanged } from '../src/screens/setup/register.js';
@@ -54,21 +53,7 @@ describe('setup backups', () => {
 
 // The Welcome rows became the owner's checklist (12 Nov 2026): ownerCopy1.test.tsx.
 
-describe('passwordRules', () => {
-  it('ticks each board line as it is met; ok only with every rule and a match', () => {
-    expect(passwordRules('', '')).toEqual({ length: false, cases: false, numberSymbol: false, noSpaces: false, match: false, ok: false });
-    expect(passwordRules('short', 'short')).toMatchObject({ length: false, match: true, ok: false });
-    expect(passwordRules('alllowercase-1', 'alllowercase-1')).toMatchObject({ length: true, cases: false, numberSymbol: true, ok: false });
-    expect(passwordRules('Orbit-lantern', 'Orbit-lantern')).toMatchObject({ cases: true, numberSymbol: false, ok: false });
-    expect(passwordRules('Orbit-lantern-74', 'Orbit-lantern-7')).toMatchObject({ length: true, cases: true, numberSymbol: true, match: false, ok: false });
-    expect(passwordRules('Orbit-lantern-74', 'Orbit-lantern-74').ok).toBe(true);
-  });
-
-  it('owner demo note #108: a space unticks "No spaces" and the password cannot be set', () => {
-    expect(passwordRules('Orbit-lantern-74', 'Orbit-lantern-74')).toMatchObject({ noSpaces: true, ok: true });
-    expect(passwordRules('Orbit lantern-74', 'Orbit lantern-74')).toMatchObject({ length: true, cases: true, numberSymbol: true, noSpaces: false, match: true, ok: false });
-  });
-});
+// The setup password screen and its rules are gone (owner Jess, 28 Nov 2026: no passwords).
 
 describe('groupFingerprint', () => {
   it('groups of four with a wider gap half way, upper case', () => {

@@ -313,7 +313,7 @@ describe('owner note #94: test the security key right after adding it', () => {
 
 describe('owner 25 Nov: the key the account was made with is acknowledged and named too', () => {
   it('FirstKeySaved: "Security key saved", "Security key 1", stored; Continue clears it and goes on', async () => {
-    const api = { ...setup(), state: { ...setup().state, methods: ['security-key', 'password'] as never, done: ['security-key'] as never, keySaved: { kind: 'security-key' as const, credentialId: 'CRED-FIRST' } } };
+    const api = { ...setup(), state: { ...setup().state, methods: ['security-key', 'passkey'] as never, done: ['security-key'] as never, keySaved: { kind: 'security-key' as const, credentialId: 'CRED-FIRST' } } };
     const host = render(
       <MemoryRouter>
         <SetupContext.Provider value={api}>
@@ -328,7 +328,7 @@ describe('owner 25 Nov: the key the account was made with is acknowledged and na
     expect(renames).toEqual([{ credentialId: 'CRED-FIRST', label: 'Titan' }]);
     click(byPart(host, 'key-continue'));
     expect(api.update).toHaveBeenCalledWith({ keySaved: null });
-    expect(api.go).toHaveBeenCalledWith('password', { replace: true });
+    expect(api.go).toHaveBeenCalledWith('passkey', { replace: true });
   });
 
   it('a passkey made first is "Passkey saved", "Passkey 1", with no key test', async () => {
@@ -345,6 +345,7 @@ describe('owner 25 Nov: the key the account was made with is acknowledged and na
     await saveName(host);
     expect(byPart(host, 'key-test-run')).toBeNull();
     click(byPart(host, 'key-continue'));
-    expect(api.go).toHaveBeenCalledWith('backup', { replace: true });
+    // Owner Jess, 28 Nov 2026: one login method is not enough to finish, so a second is owed first.
+    expect(api.go).toHaveBeenCalledWith('security-key', { replace: true });
   });
 });

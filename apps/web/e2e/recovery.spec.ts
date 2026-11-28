@@ -61,11 +61,18 @@ for (const viewport of PHONE_VIEWPORTS) {
   });
 }
 
-/** Security signed in with a passkey only, and the password PUT answered by `answer`. */
+/**
+ * Security signed in with a passkey, on an account that already has a password (owner Jess, 28 Nov
+ * 2026: no new passwords, but one made before can still be changed), and the password PUT answered
+ * by `answer`.
+ */
 async function security(page: Page, answer: (body: Record<string, unknown>) => (r: Route) => Promise<void>): Promise<Record<string, unknown>[]> {
   const puts: Record<string, unknown>[] = [];
   await page.route('**/v1/account/me', json(me()));
-  await page.route('**/v1/account/methods', json([{ type: 'passkey', id: 'k1', label: 'Passkey', createdAt: null, lastUsedAt: null }]));
+  await page.route('**/v1/account/methods', json([
+    { type: 'passkey', id: 'k1', label: 'Passkey', createdAt: null, lastUsedAt: null },
+    { type: 'password', id: 'password', label: 'Password', createdAt: null, lastUsedAt: null },
+  ]));
   await page.route('**/v1/account/sessions', json([]));
   await page.route('**/v1/account/alerts', json([]));
   await page.route('**/v1/account/password', (r) => {

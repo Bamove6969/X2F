@@ -103,7 +103,7 @@ test('a wrong authenticator code keeps the secret on screen and says so', async 
   await expect(page).toHaveURL(/\/settings\/security$/);
 });
 
-test('with the confirm sheet open over Set a password, exactly one primary button is visible', async ({ page }) => {
+test('with the confirm sheet open over Change your password, exactly one primary button is visible', async ({ page }) => {
   await base(page, { me: { methods: ['password', 'pgp'] } });
   await page.route('**/v1/account/password', json({ error: 'confirm-required', action: 'set-password' }, 403));
   await page.route('**/v1/confirm/pgp/start', json({ challengeId: 'pc1', encryptedMessage: '-----BEGIN PGP MESSAGE-----\nx\n-----END PGP MESSAGE-----', expiresAt: '2099-01-01T00:00:00.000Z' }));
