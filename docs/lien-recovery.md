@@ -67,8 +67,10 @@ A lien carries `amount_atomic` (owed to the creditor, the trade's XMR) and `fee_
 ## Where proceeds come from (debtor is the buyer)
 
 At take (or the poster-buyer's set-up), if the buyer has an active lien with something left, the
-creditor has signed a recovery address (Q2) that is none of the trade's own addresses, not X2F's fee
-wallet (`X2F_FEE_WALLET`) and no other account's wallet (review B2), the API reserves exactly
+creditor has signed a recovery address (Q2) that is none of the trade's own addresses and not X2F's fee
+wallet (`X2F_FEE_WALLET`) (review B2; another account's wallet is refused when the creditor signs the
+address and when anyone else adds it as a wallet, never read at take: audit 28 Nov 2026, see Q2), the
+API reserves exactly
 
     recovery = expectedRecovery(proceeds, rate, left)
              = min(floor(proceeds × rate / 10000), left, lienRecoveryCap(proceeds)), or 0 when under 0.01 XMR
@@ -438,7 +440,17 @@ one constant or one rule, so a different answer changes one place (plus its test
 - **Q2, where recoveries go:** only to an address the CREDITOR's device signed for this purpose
   (@x2f/trade `RecoveryAddressStatement`, signed with its trade identity from the disputed trade),
   verified by the API and again by the moderation service against that identity as it attested it;
-  never "newest wallet", never an address another account holds as a wallet (review B2). Until the
+  never "newest wallet", never an address another account holds as a wallet (review B2). Audit 28 Nov
+  2026: that is decided when the creditor signs (a listed wallet of another account refuses it, 409
+  `recovery-address-refused`; a removed one does not, nor, when the creditor signs the address already
+  in force again, one saved after it was signed) and when a wallet is added (another account's signed
+  address, or one an open hold pays, is refused with the same code once the add's confirm is redeemed,
+  so it is no free oracle; the creditor may save its own). A one-time wallet a trade in setup used up
+  still refuses the signature, and never comes back as another account's recovery address when that
+  trade ends. The add and the signature take one lock per address, so neither passes on a stale read.
+  The signed address must be a plain address on this network (`address-integrated`, `address-invalid`).
+  It is never read at take: any account can save any address as a wallet, so a debtor who saw the
+  address in a trade's signed terms could otherwise stop every recovery. Until the
   creditor signs one nothing is reserved: the lien stays, recovery waits, and the creditor's screen
   asks for a wallet. A newer signed statement replaces it; trades already reserved keep theirs.
 - **Q3, the seller:** not shown the lien or the creditor's address in the UI (the seller's TradeView

@@ -95,7 +95,8 @@ export type ApiErrorCode =
   | 'lien-recovery-in-flight'
   // Review B1: the take would reserve a lien recovery other than the one the buyer's quote showed.
   | 'lien-recovery-changed'
-  // Q2/B2: a creditor's recovery address another account holds as a wallet.
+  // Q2/B2: a creditor's recovery address another account holds as a wallet; and (audit 28 Nov 2026)
+  // a wallet add of an address that is another account's lien recovery address.
   | 'recovery-address-refused'
   | 'trading-paused'
   | 'too-many-offers'
