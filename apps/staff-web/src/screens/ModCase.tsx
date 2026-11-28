@@ -963,7 +963,6 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
   const reasonId = useId();
   const evidenceId = useId();
   const headId = useId();
-  const videoId = useId();
   const [outcome, setOutcome] = useState<RulingOutcome | null>(null);
   // Owner rule 28 Nov: what evidence the moderator saw; photos only needs its own tick (modModel videoEvidenceReady).
   const [seen, setSeen] = useState<VideoEvidence | null>(null);
@@ -1040,20 +1039,7 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
         {/* not-a-refusal: an input check on the evidence lines */}
         {!evidenceOk ? <p className="x2f-staff-hint">{`At most ${EVIDENCE_MAX} lines, each up to ${EVIDENCE_LINE_MAX} characters.`}</p> : null}
       </div>
-      <h3 className="x2f-staff-eyebrow" id={videoId}>
-        What evidence did you see?
-      </h3>
-      <ChoiceGroup look="card" labelledBy={videoId} options={VIDEO_EVIDENCE_CHOICES} value={seen} onChange={setSeen} part="video-seen" />
-      {seen === 'photos-only' ? (
-        // Owner rule 28 Nov: a clear warning, never a hard block. COPY-UNSIGNED; DESIGNER-REVIEW (no board).
-        <Notice tone="caution" title="No video evidence" data-part="photos-only-warning">
-          The rule is video evidence, not only photos: photos and screenshots can be faked. Rule on photos only when nothing better can be had.
-          <label className="x2f-check">
-            <input type="checkbox" checked={ruleOnPhotos} onChange={(e) => setRuleOnPhotos(e.target.checked)} data-part="rule-on-photos" />
-            <span>Rule on photos only</span>
-          </label>
-        </Notice>
-      ) : null}
+      <VideoEvidenceField seen={seen} onSeen={setSeen} ruleOnPhotos={ruleOnPhotos} onRuleOnPhotos={setRuleOnPhotos} />
       {asksPlan ? <LienPlanFields value={planDraft} onChange={setPlanDraft} /> : null}
       {c.overLimit && c.secondReason === 'non-usd' ? (
         // Review p4t22 M1 (lead default, owner question OQ1). COPY-UNSIGNED
@@ -1132,17 +1118,58 @@ function SecondApprovalPanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t
   );
 }
 
+/**
+ * Owner rule 28 Nov: what evidence the moderator or second approver saw; photos only shows a clear
+ * warning with its own tick, never a hard block. COPY-UNSIGNED; DESIGNER-REVIEW (no board).
+ */
+function VideoEvidenceField({
+  seen,
+  onSeen,
+  ruleOnPhotos,
+  onRuleOnPhotos,
+}: {
+  seen: VideoEvidence | null;
+  onSeen: (v: VideoEvidence) => void;
+  ruleOnPhotos: boolean;
+  onRuleOnPhotos: (v: boolean) => void;
+}) {
+  const videoId = useId();
+  return (
+    <>
+      <h3 className="x2f-staff-eyebrow" id={videoId}>
+        What evidence did you see?
+      </h3>
+      <ChoiceGroup look="card" labelledBy={videoId} options={VIDEO_EVIDENCE_CHOICES} value={seen} onChange={onSeen} part="video-seen" />
+      {seen === 'photos-only' ? (
+        // Owner rule 28 Nov: a clear warning, never a hard block. COPY-UNSIGNED; DESIGNER-REVIEW (no board).
+        <Notice tone="caution" title="No video evidence" data-part="photos-only-warning">
+          The rule is video evidence, not only photos: photos and screenshots can be faked. Rule on photos only when nothing better can be had.
+          <label className="x2f-check">
+            <input type="checkbox" checked={ruleOnPhotos} onChange={(e) => onRuleOnPhotos(e.target.checked)} data-part="rule-on-photos" />
+            <span>Rule on photos only</span>
+          </label>
+        </Notice>
+      ) : null}
+    </>
+  );
+}
+
 function ApprovePanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) => void; reload: () => Promise<void> }) {
   const noteId = useId();
   const p = c.ruling.proposal!;
   const outcome = c.ruling.draft?.outcome ?? null;
+  // Owner rule 28 Nov: the second approver also says what evidence they saw; photos only needs its own tick.
+  const [seen, setSeen] = useState<VideoEvidence | null>(null);
+  const [ruleOnPhotos, setRuleOnPhotos] = useState(false);
   const [back, setBack] = useState(false);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [fault, setFault] = useState<string | null>(null);
+  const videoOk = videoEvidenceReady(seen, ruleOnPhotos);
+  const ready = outcome !== null && videoOk;
 
   const approve = () => {
-    if (outcome === null) return;
+    if (!ready || outcome === null) return;
     setFault(null);
     setTap({
       intent: rulingIntent('approve', { rulingId: p.rulingId, code: c.code, round: c.round, round1Id: c.ruling.round1?.id ?? null, outcome, amountAtomic: c.escrow.amountAtomic, reason: p.reason, evidence: p.evidence }),
@@ -1189,12 +1216,18 @@ function ApprovePanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) 
           ))}
         </ul>
       ) : null}
-      <Button variant="primary" disabled={outcome === null} onClick={approve}>
+      <VideoEvidenceField seen={seen} onSeen={setSeen} ruleOnPhotos={ruleOnPhotos} onRuleOnPhotos={setRuleOnPhotos} />
+      <Button variant="primary" disabled={!ready} onClick={approve}>
         Approve ruling
       </Button>
       <Button variant="secondary" onClick={() => setBack(true)}>
         Send back
       </Button>
+      {outcome !== null && !videoOk ? (
+        <p className="x2f-staff-hint" data-part="approve-video-hint">
+          {seen === null ? 'Say what evidence you saw to continue.' : 'Tick "Rule on photos only" to continue.'}
+        </p>
+      ) : null}
       {back ? (
         <div className="x2f-field" data-part="send-back-form">
           <label className="x2f-label" htmlFor={noteId}>

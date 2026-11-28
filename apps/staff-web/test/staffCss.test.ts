@@ -40,4 +40,13 @@ describe('staff.css', () => {
     // The ModCase stack below 900 px stays inside its @media.
     expect(nested).toContain('.x2f-staff-case');
   });
+
+  it('.x2f-check has flex layout at every width and top spacing inside a Notice warning', () => {
+    const { balanced, nested } = blocks(css);
+    expect(balanced).toBe(true);
+    expect(nested.some((s) => s.includes('.x2f-check'))).toBe(false);
+    expect(css).toMatch(/\.x2f-check\s*\{[^}]*display:\s*flex;[^}]*gap:/s);
+    expect(css).toMatch(/\.x2f-check\s+input\s*\{[^}]*flex-shrink:\s*0;/s);
+    expect(css).toMatch(/\.x2f-outcome__body\s+\.x2f-check\s*\{[^}]*margin-top:/s);
+  });
 });
