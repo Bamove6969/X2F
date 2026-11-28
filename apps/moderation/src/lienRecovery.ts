@@ -26,7 +26,7 @@ import { fromJson } from './shadow.js';
  * Lien recovery, review B1 (security, 2026-11-16; docs/lien-recovery.md), with the provisional owner
  * answers of 17 Nov 2026. Under the threat model of the reviews (the API and its database
  * compromised; gate.bin, the MOD_* secrets and honest staff keys not), this service signs a
- * `lienRecovery` only when its own records back it, and then only the exact figure:
+ * `lienRecovery` only when its own records back it, and then never more than its own figure:
  *
  * 1. the work item names the recovery's source and lien (`lienSource`: the disputed trade, the
  *    creditor's side in it, the lien, its parties, this trade's buyer and the rate), and that trade
@@ -49,10 +49,12 @@ import { fromJson } from './shadow.js';
  *    records it also counts (`lienRateRequestApprovals`: 1..100%, decided by the owner or a senior in
  *    this gate's registry, never the proposer, each request once). That rate is the API's word: a
  *    compromised API can pick any rate from 1% to 100%, never above 100% and never to another address;
- * 6. the amount is exactly @x2f/trade `expectedRecovery` of the buyer's proceeds at that rate, on
+ * 6. the amount is at most @x2f/trade `expectedRecovery` of the buyer's proceeds at that rate, on
  *    what is left of the lien (its amount less every recovery this service signed for it and has not
- *    seen end without paying), never past the source trade's XMR in total (`mod_lien_recoveries`,
- *    rule 2), under the same advisory lock;
+ *    seen end without paying), and at least LIEN_RECOVERY_MIN_ATOMIC, never past the source trade's
+ *    XMR in total (`mod_lien_recoveries`, rule 2), under the same advisory lock. Not exactly that
+ *    figure (fix-lien-reserve-order): the API's is lower when it also counted the hold of a trade
+ *    this service has not signed yet, and that must not depend on which trade is signed first;
  * 7. it then signs a LienStatement for the lien (kept in `mod_liens`, posted to the API).
  *
  * What a compromised API can still do (docs/lien-recovery.md): name a real lien against a buyer
@@ -139,7 +141,7 @@ export interface CheckedRecovery {
   /** The source trade's XMR, as the gate verified the rulings against it: the lien's most. */
   owedAtomic: bigint;
   /**
-   * The basis of the exact figure: the buyer's proceeds on this trade (`expectedRecovery`), or for a
+   * The basis of the upper bound on the figure: the buyer's proceeds on this trade (`expectedRecovery`), or for a
    * seller recovery the amount at take (`expectedSellerRecovery`).
    */
   proceedsAtomic: bigint;
@@ -265,7 +267,7 @@ async function checkSide(w: LienWork, side: 'buyer' | 'seller', d: LienCheckDeps
   // The basis: the buyer's proceeds, or the seller's earnings (the amount at take, owner 27 Nov 2026).
   const proceeds = side === 'buyer' ? buyerProceeds(w.terms.deal) : BigInt(w.terms.deal.takeAmountAtomic);
   const cap = side === 'buyer' ? lienRecoveryCap(proceeds) : sellerLienRecoveryCap(proceeds);
-  // The shared limits every co-signer applies (B1, B3, Q1, Q5); the exact figure comes later.
+  // The shared limits every co-signer applies (B1, B3, Q1, Q5); the upper bound on what is left comes later (recordLienRecovery).
   if (amount < LIEN_RECOVERY_MIN_ATOMIC || amount > cap) throw new LienRefused('over-rate');
   if (d.rulings === null) throw new LienRefused('no-authority');
   const facts = await sourceFacts(d.db, fromCode, d.feeWallet, d.payrollWallet);
@@ -367,8 +369,8 @@ async function resolveRateSpends(
 
 /**
  * Rules 6 and 7, inside the transaction that stores the attestation, serialised per source
- * (advisory lock): the amount is exactly `expectedRecovery` on what is left of the lien after every
- * recovery signed for it and not freed, and with every recovery signed for the same source it stays
+ * (advisory lock): the amount is at most `expectedRecovery` on what is left of the lien after every
+ * recovery signed for it and not freed (and at least LIEN_RECOVERY_MIN_ATOMIC), and with every recovery signed for the same source it stays
  * within the source's XMR; then the lien is pinned (first sight) and its LienStatement signed and
  * kept (`mod_liens`) when new or its rate changed. Throws LienRefused, and the caller rolls back.
  * Returns the statement to post to the API, or null when it was already kept.
@@ -409,7 +411,12 @@ export async function recordLienRecovery(
   const expected = r.side === 'buyer'
     ? expectedRecovery({ proceedsAtomic: r.proceedsAtomic, rateBps: r.rateBps, leftAtomic: left })
     : expectedSellerRecovery({ takeAmountAtomic: r.proceedsAtomic, rateBps: r.rateBps, leftAtomic: left });
-  if (expected !== r.amountAtomic) throw new LienRefused('not-expected');
+  // fix-lien-reserve-order: at most the exact figure, never more. The API reserves against every open
+  // hold of the lien, also those of trades this service has not signed yet, so its figure can be lower
+  // than this one (the trades are signed in another order than they were taken). A lower figure only
+  // under-collects on this trade (the rest carries forward, and a compromised API could already
+  // reserve nothing); it never takes more than is left, so the total stays within the lien.
+  if (r.amountAtomic < LIEN_RECOVERY_MIN_ATOMIC || r.amountAtomic > expected) throw new LienRefused('not-expected');
   let out: { statement: LienStatement; sig: string } | null = null;
   // First sight, or a rate change this recovery applies (it spends taps); a recovery at the rate just
   // replaced (the grace period) changes nothing kept.

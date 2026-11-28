@@ -188,9 +188,11 @@ describe('startTimers', () => {
 
     let maintenance: Date | null = new Date(t0.getTime() + 60_000);
     now = maintenance;
-    const timers = startTimers({ db: deps.db, clock, intervalMs: 0, maintenanceSince: async () => maintenance });
+    const reasons: string[] = [];
+    const timers = startTimers({ db: deps.db, clock, intervalMs: 0, maintenanceSince: async () => maintenance, log: (e) => reasons.push(e.reason) });
     await timers.tick();
     expect((await loadTrade(deps.db, t.code))!.pausedAt).not.toBeNull();
+    expect(reasons).not.toContain('timer-skipped-held');
 
     // Maintenance ends: tick() will try to resume `t.code`.
     maintenance = null;
@@ -218,9 +220,13 @@ describe('startTimers', () => {
     } finally {
       c.release();
     }
-    await pass;
+    const result = (await pass)!;
     await timers.stop();
 
     expect((await loadTrade(deps.db, t.code))!.pausedAt).not.toBeNull();
+    // The stopped resume is logged and reported as skipped, never as applied.
+    expect(reasons).toContain('timer-skipped-held');
+    expect(result.skipped).toContainEqual({ code: t.code, reason: 'held' });
+    expect(result.applied).not.toContainEqual({ code: t.code, type: 'resume' });
   });
 });

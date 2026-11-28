@@ -1120,7 +1120,8 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
   // An attestation the moderation service signed. Stored only if it is signed by MOD_SIGNING_PUBLIC,
   // names a known trade, and lists exactly the buyer and seller keys the two traders registered
   // (so even a buggy moderation cannot bind a key the real trader never registered), with channels
-  // that equal channelFor(trade, kind), and terms equal to the trade record's (409 terms-mismatch).
+  // that equal channelFor(trade, kind), and terms equal to the trade record's (409 terms-mismatch),
+  // never for a sale whose seller lien hold was released before signing (409 seller-lien-released).
   //
   // Or the moderation service's terminal refusal of a trade: exactly `{ kind: 'refused', trade,
   // reason }`, authenticated like every internal request by the moderation request signature over
@@ -1165,11 +1166,13 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
     const code = typeof a.trade === 'string' ? normalizeTradeCode(a.trade) : null;
     if (code === null) throw new Refused(400, 'bad-attestation');
     if (!isAttestedTerms(a.terms)) throw new Refused(400, 'bad-attestation');
-    const { rows } = await o.db.query<RegisteredRow>(
+    const { rows } = await o.db.query<RegisteredRow & { seller_lien_void: boolean }>(
       `select t.code,
               bi.sign_public as buyer_sign, bi.box_public as buyer_box, bi.proof as buyer_proof,
               si.sign_public as seller_sign, si.box_public as seller_box, si.proof as seller_proof,
-              ${TERMS_COLUMNS}
+              ${TERMS_COLUMNS},
+              (t.seller_lien_recovery_atomic > 0
+               and not exists (select 1 from lien_recovery_holds h where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open')) as seller_lien_void
          from trades t
          join trade_identities bi on bi.code = t.code and bi.role = 'buyer'
          join trade_identities si on si.code = t.code and si.role = 'seller'
@@ -1190,6 +1193,11 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
       throw new Refused(400, 'bad-channel');
     }
     if (reg.buyer_payout === null || reg.seller_refund === null || !sameTerms(a.terms, termsOf(reg))) throw new Refused(409, 'terms-mismatch');
+    // Review of #83: a sale whose seller lien extra is fixed on the trade but whose seller hold is no
+    // longer open (voided or written off before signing) is never work (GET /internal/v1/work), and
+    // if one slips through it is never attested either: its terms would carry no extra while its
+    // funding plan keeps it. The timer loop cancels it (stalledSellerLienSales).
+    if (reg.seller_lien_void) throw new Refused(409, 'seller-lien-released');
 
     const refused = await o.db.query('select 1 from trade_refusals where code = $1', [code]);
     if (refused.rows.length > 0) throw new Refused(409, 'refused');

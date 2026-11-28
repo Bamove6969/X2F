@@ -491,6 +491,8 @@ function onResume(t: Trade, now: Date): Trade {
 }
 
 function onDispute(t: Trade, by: Party, now: Date): Trade {
+  // One dispute per trade (F6): once opened, the case runs on through its ruling (an after-refund
+  // case included, see `settling` below) and a trade that had one is never disputed again.
   if (t.dispute !== null) return fail('wrong-state');
   const open = (): Trade => ({ ...t, state: 'disputed', dispute: { by, at: now }, closedAt: null });
   switch (t.state) {
@@ -521,10 +523,10 @@ function onDispute(t: Trade, by: Party, now: Date): Trade {
       if (by !== 'buyer') return fail('wrong-party');
       // A cancel itself can't be disputed (owner 2026-10-29, question 4): the buyer's own cancel,
       // or one both agreed to, with the buyer never having marked paid. A cancel refund that lands
-      // after "I've paid" (a held-back refund broadcast once the buyer paid) keeps the dispute
-      // (review I1). A moderator's refund to the seller is built as mutual-cancel, but only after
-      // a dispute, which this leaves as it was.
-      if (t.dispute === null && t.paidAt === null && (t.settling === 'buyer-cancel' || t.settling === 'mutual-cancel')) return fail('wrong-state');
+      // after "I've paid" (a held-back refund broadcast once the buyer paid) can still be disputed
+      // (review I1). A moderator's refund to the seller (built as mutual-cancel) only follows a
+      // dispute, so the guard above already refuses it.
+      if (t.paidAt === null && (t.settling === 'buyer-cancel' || t.settling === 'mutual-cancel')) return fail('wrong-state');
       const closed = t.closedAt ?? fail('wrong-state');
       const limit = closed.getTime() + TIMERS.disputeAfterRefundHours * 60 * 60_000;
       if (now.getTime() > limit) return fail('too-late');

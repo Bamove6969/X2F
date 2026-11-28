@@ -14,6 +14,8 @@ import {
   LIEN_BUYER_KEEPS_ATOMIC,
   LIEN_DEFAULT_RATE_BPS,
   LIEN_RECOVERY_MIN_ATOMIC,
+  expectedRecovery,
+  expectedSellerRecovery,
   lienStatementValid,
   signRecoveryAddress,
   verifyAttestation,
@@ -555,9 +557,9 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
       ['lien-refused-bad-source', await debtorTrade(null, ok, creditorBuyer)],
       ['lien-refused-bad-source', await debtorTrade(rec(FULL), { fromCode: src.code, creditor: 'buyer' }, creditorBuyer)],
       ['lien-refused-source-unknown', await debtorTrade(rec(FULL), await sourceOf({ code: newTradeCode(), creditor: src.creditor }), creditorBuyer)],
-      // Inflated: one atomic unit under the exact figure; one over it, which at the 100% default is
-      // also over the cap (lienRecoveryCap); all of the proceeds; under 0.01 XMR.
-      ['lien-refused-not-expected', await debtorTrade(rec(FULL - 1n), ok, creditorBuyer)],
+      // Inflated: one atomic unit over the exact figure, which at the 100% default is also over the
+      // cap (lienRecoveryCap); all of the proceeds; under 0.01 XMR. (A figure under the exact one is
+      // signed: fix-lien-reserve-order, below.)
       ['lien-refused-over-rate', await debtorTrade(rec(FULL + 1n), ok, creditorBuyer)],
       ['lien-refused-over-rate', await debtorTrade(rec(250_000_000_000n), ok, creditorBuyer)],
       ['lien-refused-over-rate', await debtorTrade(rec(9_999_999_999n), ok, creditorBuyer)],
@@ -910,6 +912,139 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
     expect(d.signed).toBe(true);
   });
 
+  // fix-lien-reserve-order (audit, medium): the API reserves at take against every open hold of the
+  // lien, also the holds of trades whose terms this service has not signed yet; this service counts
+  // only what it signed. Trade A is taken first and reserves all it can; B, taken before A is signed,
+  // reserves the rest. Whatever order the two are signed in, both are signed, and the total never
+  // passes the lien. The figures are the API's own arithmetic (pickRecovery: expectedRecovery on
+  // owed − recovered − open holds; apps/api take.test.ts covers the API side of the same story).
+  describe('fix-lien-reserve-order: the figure the API reserved while another trade was unsigned', () => {
+    const OWED = 250_000_000_000n; // the source trade's XMR
+    const PROCEEDS = 250_000_000_000n; // N_TERMS: each of the debtor's buys pays 0.25 XMR
+    const holdA = expectedRecovery({ proceedsAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED });
+    const holdB = expectedRecovery({ proceedsAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED - holdA });
+    const signedTotal = async () =>
+      BigInt((await db.query<{ s: string }>('select coalesce(sum(amount_atomic), 0)::text as s from mod_lien_recoveries where lien_id = $1 and freed_at is null', [LIEN])).rows[0]!.s);
+
+    it('the API figures: A reserves all it can, B (taken before A is signed) the rest, at least 0.01 XMR', () => {
+      expect(holdA).toBe(FULL);
+      expect(holdB).toBe(OWED - FULL);
+      expect(holdB).toBeGreaterThanOrEqual(LIEN_RECOVERY_MIN_ATOMIC);
+      expect(holdB).toBeLessThan(holdA);
+    });
+
+    for (const order of ['A then B', 'B then A'] as const) {
+      it(`${order}: both are signed with the figures the buyers accepted, and the total is the lien`, async () => {
+        const src = await sourceTrade();
+        const ok = await sourceOf(src);
+        const first = order === 'A then B' ? holdA : holdB;
+        const second = order === 'A then B' ? holdB : holdA;
+        const x = await debtorTrade(rec(first), ok, creditorBuyer);
+        expect(x.reasons.filter((m) => m.startsWith('lien-refused'))).toEqual([]);
+        expect([x.signed, x.done]).toEqual([true, [x.code]]);
+        const y = await debtorTrade(rec(second), ok, creditorBuyer);
+        expect(y.reasons.filter((m) => m.startsWith('lien-refused'))).toEqual([]);
+        expect([y.signed, y.done]).toEqual([true, [y.code]]);
+        for (const [t, amount] of [[x, first], [y, second]] as const) {
+          const report = t.net.reports.find((r) => r.attestation.trade === t.code)!;
+          expect(report.attestation.terms?.lienRecovery).toEqual({ address: CREDITOR_ADDRESS, amountAtomic: amount.toString() });
+        }
+        expect(await signedTotal()).toBe(OWED);
+        // Nothing more for the lien: a third trade's figure (any, even the 0.01 XMR floor) is refused.
+        const z = await debtorTrade(rec(LIEN_RECOVERY_MIN_ATOMIC), ok, creditorBuyer);
+        expect(z.signed).toBe(false);
+        expect(z.reasons).toContain('lien-refused-over-owed');
+        expect(await signedTotal()).toBe(OWED);
+      });
+    }
+
+    it('A is cancelled before it is signed: B is still signed (it no longer waits for good), and the next trade gets what A had', async () => {
+      const src = await sourceTrade();
+      const ok = await sourceOf(src);
+      // A never comes up as work (the API released its hold at the cancel). B does.
+      const b = await debtorTrade(rec(holdB), ok, creditorBuyer);
+      expect(b.reasons).not.toContain('lien-refused-not-expected');
+      expect([b.signed, b.done]).toEqual([true, [b.code]]);
+      // The API's next figure: owed − B's hold, as this service now counts it too.
+      const holdC = expectedRecovery({ proceedsAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED - holdB });
+      expect(holdC).toBe(holdA);
+      const c = await debtorTrade(rec(holdC), ok, creditorBuyer);
+      expect([c.signed, c.done]).toEqual([true, [c.code]]);
+      expect(await signedTotal()).toBe(OWED);
+    });
+
+    it('never more than its own figure: one atomic unit over what is left at an approved 50% rate is refused, under it is signed', async () => {
+      const src = await sourceTrade();
+      const lienRates = { approvals: async () => [{ rateBps: 5000, nonce: 'c1'.repeat(32) }] };
+      const half = await sourceOf(src, { rateBps: 5000 });
+      // At 50% the rate figure (HALF) is under the cap, so a figure over it is not-expected, not over-rate.
+      const over = await debtorTrade(rec(HALF + 1n), half, creditorBuyer, { lienRates });
+      expect(over.signed).toBe(false);
+      expect(over.reasons).toContain('lien-refused-not-expected');
+      const under = await debtorTrade(rec(HALF - 1n), half, creditorBuyer, { lienRates });
+      expect(under.signed).toBe(true);
+      // What is left is now OWED − (HALF − 1) = HALF + 1: the next figure is HALF again; HALF + 1 is past the rate.
+      const next = await debtorTrade(rec(HALF + 1n), half, creditorBuyer, { lienRates });
+      expect(next.signed).toBe(false);
+      expect(next.reasons).toContain('lien-refused-not-expected');
+      expect(await signedTotal()).toBe(HALF - 1n);
+    });
+
+    it('recordLienRecovery itself (the audit\'s probe): a lower figure is recorded; over what is left, or under 0.01 XMR, is refused', async () => {
+      const src = await sourceTrade();
+      const secret = sodium.crypto_sign_keypair().privateKey;
+      const base = {
+        side: 'buyer' as const, source: src.code, creditor: 'buyer' as const, owedAtomic: OWED, proceedsAtomic: PROCEEDS,
+        lienId: LIEN, debtor: DEBTOR, creditorAccount: CREDITOR, rateBps: LIEN_DEFAULT_RATE_BPS, rateApprovals: [],
+      };
+      const attempt = async (amountAtomic: bigint, trade = newTradeCode()) => {
+        const c = await db.connect();
+        try {
+          await c.query('begin');
+          const out = await recordLienRecovery(c, trade, { ...base, amountAtomic }, { signingSecret: secret, now: NOW }).then(() => 'ok', (e: unknown) => e);
+          await c.query(out === 'ok' ? 'commit' : 'rollback');
+          return out;
+        } finally {
+          c.release();
+        }
+      };
+      for (const bad of [LIEN_RECOVERY_MIN_ATOMIC - 1n, 0n, FULL + 1n]) {
+        const e = await attempt(bad);
+        expect(e, String(bad)).toBeInstanceOf(LienRefused);
+      }
+      expect(((await attempt(FULL + 1n)) as LienRefused).reason).toBe('not-expected');
+      expect(await attempt(holdB)).toBe('ok');
+      // Left is now FULL: one atomic unit more is refused, the figure itself is recorded.
+      expect(((await attempt(FULL + 1n)) as LienRefused).reason).toBe('over-owed');
+      expect(await attempt(FULL)).toBe('ok');
+      expect(await signedTotal()).toBe(OWED);
+    });
+
+    it('a seller who owes: a sale taken while another was unsigned (the rest of the lien) is signed first, then the other', async () => {
+      // The seller's extra is the same remainder (pickFor): A reserves the whole lien, B the rest; with
+      // a 0.25 XMR take and lien, B's rest is under the floor, so here A is a buy and B a sale.
+      const src = await sourceTrade();
+      const sale = expectedSellerRecovery({ takeAmountAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED - holdA });
+      expect(sale).toBe(OWED - FULL);
+      const { buyerAccount: _b, ...rest } = await sourceOf(src);
+      const code = newTradeCode();
+      const buyer = await trader(code, 'buyer');
+      const seller = await trader(code, 'seller');
+      const item = {
+        trade: code, participants: { buyer: buyer.reg, seller: seller.reg },
+        terms: { ...N_TERMS, sellerLienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: sale.toString() } },
+        sellerLienSource: { ...rest, sellerAccount: DEBTOR },
+      } as WorkItem;
+      const r = reasonsOf();
+      const net = fakeNetwork(() => [item]);
+      expect(await (await moderation(net.fetch, () => {}, r.log, { lienRulings: creditorBuyer })).tick()).toEqual([code]);
+      expect(r.reasons.filter((m) => m.startsWith('lien-refused'))).toEqual([]);
+      const a = await debtorTrade(rec(holdA), await sourceOf(src), creditorBuyer);
+      expect(a.signed).toBe(true);
+      expect(await signedTotal()).toBe(OWED);
+    });
+  });
+
   it('a restart re-posts a trade it already signed without counting its recovery twice', async () => {
     const src = await sourceTrade();
     const a = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
@@ -985,7 +1120,6 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
         // The buyer's source shape (buyerAccount) is not a seller source.
         ['lien-refused-bad-source', await sellerTrade(rec(TAKE), await sourceOf(src))],
         ['lien-refused-not-debtor', await sellerTrade(rec(TAKE), await sellerSourceOf(src, { sellerAccount: '33333333-3333-4333-8333-333333333333' }))],
-        ['lien-refused-not-expected', await sellerTrade(rec(TAKE - 1n), ok)],
         ['lien-refused-over-rate', await sellerTrade(rec(TAKE + 1n), ok)],
         ['lien-refused-over-rate', await sellerTrade(rec(LIEN_RECOVERY_MIN_ATOMIC - 1n), ok)],
         ['lien-refused-wrong-address', await sellerTrade(rec(TAKE, '4'.padEnd(95, 'Z')), ok)],

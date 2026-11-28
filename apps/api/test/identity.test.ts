@@ -85,10 +85,10 @@ function dealOf(t: AttestedTerms): ConfirmedDeal {
 /** A fresh trade with a buyer and seller account, each with a browser; returns the stored code. */
 async function freshTrade(
   sides: Partial<SeededTrade['sides']> = {},
-  extra: { payWindowMin?: number; sellerLienRecoveryAtomic?: bigint } = {},
+  { seller: given, ...extra }: { payWindowMin?: number; sellerLienRecoveryAtomic?: bigint; seller?: { id: string; b: Browser } } = {},
 ): Promise<{ code: string; buyer: { id: string; b: Browser }; seller: { id: string; b: Browser } }> {
   const buyer = await trader();
-  const seller = await trader();
+  const seller = given ?? (await trader());
   const seeded = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'seller', ...sides, ...extra });
   if (seeded.sides.buyerPayout !== null && seeded.sides.sellerRefund !== null) termsByCode.set(seeded.code, termsOf(seeded));
   return { code: seeded.code, buyer, seller };
@@ -150,6 +150,18 @@ function stubModKeys(): { signPublic: string; boxPublic: string } {
 
 /** The moderation service's job, done here with the shared trade package only (no moderation code in the API). */
 async function attestAndPost(code: string, buyer: Identity, seller: Identity, terms: AttestedTerms = termsByCode.get(code)!): Promise<Attestation> {
+  const { attestation, res } = await postAttestation(code, buyer, seller, terms);
+  expect(res.statusCode).toBe(201);
+  return attestation;
+}
+
+/** As `attestAndPost`, but returns the listener's answer whatever it is. */
+async function postAttestation(
+  code: string,
+  buyer: Identity,
+  seller: Identity,
+  terms: AttestedTerms = termsByCode.get(code)!,
+): Promise<{ attestation: Attestation; res: LightMyRequestResponse }> {
   const mod = stubModKeys();
   const attestation: Attestation = {
     v: 1,
@@ -165,8 +177,7 @@ async function attestAndPost(code: string, buyer: Identity, seller: Identity, te
   };
   const sig = sodium.to_hex(sodium.crypto_sign_detached(attestationBytes(attestation), modSign.secret));
   const res = await signedInject('POST', '/internal/v1/reports', { kind: 'attestation', attestation, sig });
-  expect(res.statusCode).toBe(201);
-  return attestation;
+  return { attestation, res };
 }
 
 beforeAll(async () => {
@@ -756,38 +767,73 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
     expect((await buyer.b.get(`/v1/trades/${code}/attestation`)).statusCode).toBe(200);
   });
 
-  it('skips a seller-lien setup trade whose seller hold was released (B1, fix-work-voided-lien)', async () => {
-    const { code, buyer, seller } = await freshTrade({}, { sellerLienRecoveryAtomic: 20_000_000_000n });
+  /** A 2e10 seller lien hold on `code` for a fresh lien owed by `debtor` (a fresh source trade's buyer is the creditor). */
+  async function sellerHold(code: string, debtor: string, address: string): Promise<void> {
     const src = await freshTrade();
     const srcRow = (await deps.db.query<{ buyer_account_id: string }>('select buyer_account_id::text from trades where code = $1', [src.code])).rows[0]!;
-    const sAddr = '4'.padEnd(95, 'V');
-    const statement = { v: 1, fromCode: src.code, creditorSide: 'buyer', address: sAddr, issuedAt: now.toISOString() };
+    const statement = { v: 1, fromCode: src.code, creditorSide: 'buyer', address, issuedAt: now.toISOString() };
     const lien = (await deps.db.query<{ id: string }>(
       `insert into liens (debtor_account_id, creditor_account_id, amount_atomic, fee_atomic, from_code, dispute_seq, round, cause, created_at, changed_at,
          recovery_rate_bps, creditor_address, creditor_address_statement, creditor_address_sig)
        values ($1, $2, 100000000000, 0, $3, 1, 1, 'restitution', now(), now(), 10000, $4, $5, $6) returning id::text`,
-      [seller.id, srcRow.buyer_account_id, src.code, sAddr, statement, 'ab'.repeat(64)],
+      [debtor, srcRow.buyer_account_id, src.code, address, statement, 'ab'.repeat(64)],
     )).rows[0]!.id;
     await deps.db.query(
       `insert into lien_recovery_holds (lien_id, trade_code, debtor_side, amount_atomic, rate_bps, address, address_statement, address_sig, created_at)
        values ($1, $2, 'seller', 20000000000, 10000, $3, $4, $5, now())`,
-      [lien, code, sAddr, statement, 'ab'.repeat(64)],
+      [lien, code, address, statement, 'ab'.repeat(64)],
     );
-    await buyer.b.post(`/v1/trades/${code}/identity`, identityFor(code, 'buyer').body);
-    await seller.b.post(`/v1/trades/${code}/identity`, identityFor(code, 'seller').body);
+  }
 
-    const before = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string }> };
-    expect(before.work.find((w) => w.trade === code)).toBeDefined();
+  it('skips exactly the seller-lien setup trade whose seller hold was released; the same seller\'s other trades stay work (B1, fix-work-voided-lien)', async () => {
+    const seller = await trader();
+    // The voided sale, a plain sale and another seller-lien sale whose hold stays open: one seller.
+    const voided = await freshTrade({}, { sellerLienRecoveryAtomic: 20_000_000_000n, seller });
+    const plain = await freshTrade({}, { seller });
+    const held = await freshTrade({}, { sellerLienRecoveryAtomic: 20_000_000_000n, seller });
+    await sellerHold(voided.code, seller.id, '4'.padEnd(95, 'V'));
+    await sellerHold(held.code, seller.id, '4'.padEnd(95, 'W'));
+    const ids = new Map<string, { buyer: Identity; seller: Identity }>();
+    for (const t of [voided, plain, held]) {
+      const b = identityFor(t.code, 'buyer');
+      const s = identityFor(t.code, 'seller');
+      expect((await t.buyer.b.post(`/v1/trades/${t.code}/identity`, b.body)).statusCode).toBe(201);
+      expect((await seller.b.post(`/v1/trades/${t.code}/identity`, s.body)).statusCode).toBe(201);
+      ids.set(t.code, { buyer: b.id, seller: s.id });
+    }
+    const mine = [voided.code, plain.code, held.code];
+    const listed = async (): Promise<string[]> => {
+      await deps.db.query('delete from trade_work_served where code = any($1)', [mine]);
+      const res = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string }> };
+      return res.work.map((w) => w.trade).filter((c) => mine.includes(c)).sort();
+    };
+    expect(await listed()).toEqual([...mine].sort());
 
-    // Lien voided/uncollectible before attestation: seller hold is released.
+    // Lien voided/uncollectible before attestation: only the voided sale's seller hold is released.
     await deps.db.query(
-      `update lien_recovery_holds set status = 'released', closed_at = now(), address = null, address_statement = null, address_sig = null where trade_code = $1 and debtor_side = 'seller'`,
-      [code],
+      `update lien_recovery_holds set status = 'released', closed_at = now(), address = null, address_statement = null, address_sig = null
+        where trade_code = $1 and debtor_side = 'seller'`,
+      [voided.code],
     );
-    // Clear served stamp so this trade would be first in line if still eligible.
-    await deps.db.query('delete from trade_work_served where code = $1', [code]);
+    expect(await listed()).toEqual([plain.code, held.code].sort());
+    // The held sale's terms as moderation sees them: they carry the seller extra its open hold keeps.
+    await deps.db.query('delete from trade_work_served where code = any($1)', [mine]);
+    const work = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string; terms: AttestedTerms }> };
+    const heldTerms = work.work.find((w) => w.trade === held.code)!.terms;
+    expect(heldTerms.sellerLienRecovery).toBeDefined();
 
-    const after = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string }> };
-    expect(after.work.find((w) => w.trade === code)).toBeUndefined();
+    // Review of #83: an attestation for the voided sale that slipped through is never stored (its
+    // terms, without the released extra, would match the record), while the seller's plain sale is.
+    const slipped = await postAttestation(voided.code, ids.get(voided.code)!.buyer, ids.get(voided.code)!.seller);
+    expect([slipped.res.statusCode, (slipped.res.json() as { error: string }).error]).toEqual([409, 'seller-lien-released']);
+    expect((await deps.db.query('select 1 from trade_attestations where code = $1', [voided.code])).rowCount).toBe(0);
+    expect((await voided.buyer.b.get(`/v1/trades/${voided.code}/attestation`)).statusCode).toBe(202);
+    await attestAndPost(plain.code, ids.get(plain.code)!.buyer, ids.get(plain.code)!.seller);
+    expect((await plain.buyer.b.get(`/v1/trades/${plain.code}/attestation`)).statusCode).toBe(200);
+    // The same seller's other seller-lien sale, whose hold is still open, is attested: the guard
+    // refuses only a released hold, not every seller-lien trade.
+    const accepted = await postAttestation(held.code, ids.get(held.code)!.buyer, ids.get(held.code)!.seller, heldTerms);
+    expect(accepted.res.statusCode).toBe(201);
+    expect((await held.buyer.b.get(`/v1/trades/${held.code}/attestation`)).statusCode).toBe(200);
   });
 });
