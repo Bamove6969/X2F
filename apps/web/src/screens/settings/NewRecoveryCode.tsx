@@ -94,9 +94,11 @@ export function NewRecoveryCode() {
       ) : null}
       {step.kind === 'shown' ? (
         <>
-          <p className="x2f-label">{C.codeLabel}</p>
+          <p className="x2f-label" id={`${id}-code`}>
+            {C.codeLabel}
+          </p>
           {/* Owner demo note (28 Nov): a read-only field, so a long-press and Select All selects only the code. */}
-          <RecoveryCodeBox codes={[step.code]} label={C.codeLabel} data-part="new-code" />
+          <RecoveryCodeBox codes={[step.code]} aria-labelledby={`${id}-code`} data-part="new-code" />
           <Notice tone="caution" live="status" data-part="new-code-save">
             <p>{C.save}</p>
           </Notice>

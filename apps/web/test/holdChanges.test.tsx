@@ -519,7 +519,12 @@ describe('the new recovery code (G32), shown once', () => {
     expect(allByPart(host, 'new-code')).toHaveLength(1);
     expect(box.tagName).toBe('TEXTAREA');
     expect(box.readOnly).toBe(true);
-    expect(box.getAttribute('aria-label')).toBe(NEW_CODE_COPY.codeLabel);
+    const labelledBy = box.getAttribute('aria-labelledby');
+    expect(labelledBy).toBeTruthy();
+    expect(host.querySelector(`[id="${labelledBy}"]`)?.textContent).toBe(NEW_CODE_COPY.codeLabel);
+    expect(box.getAttribute('aria-label')).toBeNull();
+    expect(box.getAttribute('data-gramm')).toBe('false');
+    expect(box.hasAttribute('data-1p-ignore')).toBe(true);
     expect(box.value).toBe('K7QM 4XD2\nVT9B HP3A');
     expect(byPart(host, 'new-code-save')!.textContent).toContain('You will not see it again.');
     expect(calls.filter((c) => c.url === '/v1/account/recovery-code/reveal')).toHaveLength(1);
