@@ -22,7 +22,12 @@ export const DISPUTE_TIMER_MS = 30_000;
  *    marked paused from the later of `maintenance_since` and its opening, and nothing else runs:
  *    no appeal window closes during maintenance. Once maintenance is off, each paused dispute's
  *    running deadlines (reply, ruling, appeal window, comply-by) move by the time it was paused
- *    (`shiftDeadlines`), once.
+ *    (`shiftDeadlines`), once. A case waiting in the pool (open or appealed, unassigned) also has
+ *    its pool time moved (#73): `pooled_at` becomes the earlier of when it entered the pool
+ *    (`pooled_at`, else the appeal's time, else its opening) and when the pause began, plus the
+ *    time paused. One already in the pool keeps the pool time it had left; one that entered it
+ *    during the pause (a switch-off) starts its full pool time at the resume. An assigned or
+ *    closed case's `pooled_at` is left as it is.
  *    D-059 (J-14, ported; owner "open trades are PAUSED (all timers stop)"): outside maintenance, a
  *    dispute whose trade's buyer or seller account is locked by a "My account has been compromised"
  *    report is paused the same way, from the later of the lock and its opening, and is resumed (its
