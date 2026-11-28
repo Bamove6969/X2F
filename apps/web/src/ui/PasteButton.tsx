@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from './Button.js';
 
 /**
@@ -8,7 +8,10 @@ import { Button } from './Button.js';
  * and hands the text to `onPaste`, which puts it in the box, so the box's own check runs on it as on
  * typed or pasted text. No clipboard API (an older browser, or a page not served over https) or a
  * refused read gives one short line under the button; nothing throws, and the box still takes a
- * normal paste. The kit's secondary button: 48 px tall, so a phone tap fits (44 px or more).
+ * normal paste. The line clears when the box's text changes (pass the box's `value`), so it never
+ * sits under text the person has typed or pasted since. The button is off while a read is in
+ * flight and while `disabled` (the screen's own request). The kit's secondary button: 48 px tall,
+ * so a phone tap fits (44 px or more).
  * No board draws it. DESIGNER-REVIEW. Words: COPY-UNSIGNED
  */
 export const PASTE_LABEL = 'Paste from clipboard';
@@ -42,9 +45,11 @@ const NOTE: Record<'unavailable' | 'denied' | 'empty', string> = {
   empty: PASTE_EMPTY,
 };
 
-export function PasteButton({ onPaste, disabled = false }: { onPaste: (text: string) => void; disabled?: boolean }) {
+export function PasteButton({ onPaste, value, disabled = false }: { onPaste: (text: string) => void; value?: string; disabled?: boolean }) {
   const [note, setNote] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  // The box changed (typed, a normal paste, or this button): the last line no longer applies.
+  useEffect(() => setNote(null), [value]);
 
   const paste = async () => {
     setReading(true);
@@ -61,7 +66,7 @@ export function PasteButton({ onPaste, disabled = false }: { onPaste: (text: str
         {PASTE_LABEL}
       </Button>
       {note !== null ? (
-        <p className="x2f-error" role="status" data-part="paste-note">
+        <p className="x2f-error" role="alert" data-part="paste-note">
           {note}
         </p>
       ) : null}

@@ -12,6 +12,8 @@ import { fire, render } from './render.js';
 
 const inspect = vi.hoisted(() => vi.fn());
 vi.mock('@x2f/auth-client', async (orig) => ({ ...(await orig<typeof import('@x2f/auth-client')>()), inspectPublicKey: inspect }));
+const pgpStart = vi.hoisted(() => vi.fn());
+vi.mock('../src/screens/setup/register.js', async (orig) => ({ ...(await orig<typeof import('../src/screens/setup/register.js')>()), registerPgpStart: pgpStart }));
 
 const KEY = '-----BEGIN PGP PUBLIC KEY BLOCK-----\nmDMEZx3kQhYJKwYBBAHaRw8BAQdA0r9p\n-----END PGP PUBLIC KEY BLOCK-----\n';
 
@@ -43,6 +45,10 @@ const tick = (ms: number) =>
   act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
+function type(el: HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, value);
+  fire(el, new Event('input', { bubbles: true }));
+}
 async function tapPaste(host: HTMLElement) {
   fire(byPart(host, 'paste-key')!, new MouseEvent('click', { bubbles: true }));
   await tick(0);
@@ -53,6 +59,7 @@ describe('/setup/pgp-key: Paste from clipboard', () => {
     vi.useFakeTimers();
     inspect.mockReset();
     inspect.mockResolvedValue({ ok: false, reason: 'key-unreadable', detail: 'Checked.' });
+    pgpStart.mockReset();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -89,6 +96,7 @@ describe('/setup/pgp-key: Paste from clipboard', () => {
     const host = mount();
     await tapPaste(host);
     expect(byPart(host, 'paste-note')!.textContent).toBe(PASTE_DENIED);
+    expect(byPart(host, 'paste-note')!.getAttribute('role')).toBe('alert');
     expect(host.querySelector('textarea')!.value).toBe('');
     expect((byPart(host, 'paste-key') as HTMLButtonElement).disabled).toBe(false);
     await tick(KEY_CHECK_DEBOUNCE_MS + 10);
@@ -117,5 +125,41 @@ describe('/setup/pgp-key: Paste from clipboard', () => {
     await tapPaste(host);
     expect(byPart(host, 'paste-note')).toBeNull();
     expect(host.querySelector('textarea')!.value).toBe(KEY);
+  });
+
+  it('typing in the box by hand clears the line', async () => {
+    clipboardIs(undefined);
+    const host = mount();
+    await tapPaste(host);
+    expect(byPart(host, 'paste-note')).not.toBeNull();
+    type(host.querySelector('textarea')!, KEY);
+    expect(byPart(host, 'paste-note')).toBeNull();
+  });
+
+  it('the button is off while a read is in flight, and on again after it', async () => {
+    let answer!: (t: string) => void;
+    clipboardIs({ readText: vi.fn(() => new Promise<string>((r) => (answer = r))) });
+    const host = mount();
+    const button = byPart(host, 'paste-key') as HTMLButtonElement;
+    await tapPaste(host);
+    expect(button.disabled).toBe(true);
+    await act(async () => answer(KEY));
+    expect(button.disabled).toBe(false);
+    expect(host.querySelector('textarea')!.value).toBe(KEY);
+  });
+
+  it('the button is off while Continue is in flight', async () => {
+    inspect.mockResolvedValue({ ok: true, fingerprint: 'ab'.repeat(20), algorithm: 'ed25519', bits: null, expiresAt: null, createdAt: new Date(), name: null, hasEmail: false });
+    pgpStart.mockReturnValue(new Promise(() => undefined));
+    clipboardIs({ readText: vi.fn().mockResolvedValue(KEY) });
+    const host = mount();
+    await tapPaste(host);
+    await tick(KEY_CHECK_DEBOUNCE_MS + 10);
+    const paste = byPart(host, 'paste-key') as HTMLButtonElement;
+    expect(paste.disabled).toBe(false);
+    fire(byPart(host, 'key-continue')!, new MouseEvent('click', { bubbles: true }));
+    await tick(0);
+    expect(pgpStart).toHaveBeenCalledTimes(1);
+    expect(paste.disabled).toBe(true);
   });
 });

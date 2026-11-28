@@ -171,7 +171,7 @@ export function PgpKey() {
         Paste the public key from your PGP app. X2F never asks for your private key, so don't paste it here.
       </SetupIntro>
       {/* Owner note at /setup/pgp-key (28 Nov 2026): "Paste from clipboard" at the top of the box. */}
-      <PasteButton onPaste={setKey} />
+      <PasteButton onPaste={setKey} value={key} disabled={busy} />
       <label className="x2f-field x2f-label" htmlFor="pub">
         Public key
         {/* Owner demo note (12 Nov 2026): a much bigger box, so the whole key shows. */}

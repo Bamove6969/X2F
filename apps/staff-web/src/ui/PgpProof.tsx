@@ -3,6 +3,11 @@ import type { PgpChallenge } from '../api.js';
 import { faultText, refusalOf, type StaffRefusal } from '../refusals.js';
 import { Button, CantDoThat, Notice, PasteButton } from './kit.js';
 
+/** An armored private key block (OpenPGP armor header "PGP PRIVATE KEY BLOCK"), anywhere in the box. */
+const PRIVATE_BLOCK = /-----BEGIN PGP PRIVATE KEY BLOCK-----/i;
+/** The trader app's sentence for a private key (@x2f/accounts inspectPublicKey, key-private). COPY-UNSIGNED */
+export const PRIVATE_KEY_REFUSED = 'This is a private key. Paste your public key; never share the private one.';
+
 /**
  * Proving a PGP key, for staff login, invite acceptance and owner setup (Plan 4 Task 16): paste the
  * public key, X2F sends a message encrypted to it, decrypt it in the PGP app and paste the code.
@@ -43,6 +48,11 @@ export function PgpProof({
   };
 
   const send = async () => {
+    // Never send a private key to X2F, not even to be refused: stopped here, before start(key).
+    if (PRIVATE_BLOCK.test(key)) {
+      setFault(PRIVATE_KEY_REFUSED);
+      return;
+    }
     if (!key.includes('-----BEGIN PGP')) {
       setFault('Paste your whole public key, from -----BEGIN PGP PUBLIC KEY BLOCK----- to the end.');
       return;
@@ -81,7 +91,7 @@ export function PgpProof({
     <div className="x2f-stack" data-part="pgp-proof">
       {challenge === null ? (
         <>
-          <PasteButton onPaste={setKey} disabled={busy} />
+          <PasteButton onPaste={setKey} value={key} disabled={busy} />
           <div className="x2f-field">
             <label className="x2f-label" htmlFor={keyId}>
               {keyLabel}
