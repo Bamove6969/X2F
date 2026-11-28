@@ -576,7 +576,9 @@ export async function freeLienRecoveries(db: Pick<pg.Pool, 'query'>, trade: stri
  * as the API stores them, each checked by the gate with its stored taps (`gateCheck` with
  * `verifyOnly`: nothing is settled or co-signed), then `lienCreditorsOf`. Any ruling that does not
  * verify: null. Re-review N2: also null when the gate has seen a round-2 ruling for the trade and the
- * API presents none (a hidden appeal). Partial: an appeal the gate never saw cannot be known here.
+ * API presents none (a hidden appeal), and when the appeal presented does not name the round 1
+ * presented with it (`round1Id`, logged `gate.refused.lien-round1-mismatch`). Partial: an appeal the
+ * gate never saw cannot be known here.
  * Review F2: a `verifyOnly` check of round 1 is not refused as stale once the appeal is authorised
  * (so the verifier answers the same on every call). Round 1 must verify on its own: one the gate
  * authorised while its signers were in good standing still does after they lose it (F1's re-check on
@@ -591,8 +593,14 @@ export function lienRulingVerifier(o: { store: GateStore; source: Pick<RulingSou
       const stored = await o.source.storedRulings(code);
       const r1 = stored.current?.round === 1 ? stored.current : stored.round1;
       if (r1 === null) return null;
-      const a1 = await gateCheck(o.store, o.source, { ruling: r1, recorded, balanceAtomic: 0n, verifyOnly: true }, o.ctx);
       const appeal = stored.current !== null && stored.current.round === 2 ? stored.current : null;
+      // The appeal must review this very round 1: its creditors are worked out from the pair. Checked
+      // here on its own, not left to examine()'s stale-round check keeping a trade to one round 1.
+      if (appeal !== null && appeal.round1Id !== r1.id) {
+        o.ctx.log({ reason: 'gate.refused.lien-round1-mismatch' });
+        return null;
+      }
+      const a1 = await gateCheck(o.store, o.source, { ruling: r1, recorded, balanceAtomic: 0n, verifyOnly: true }, o.ctx);
       if (!a1.ok) {
         o.ctx.log({ reason: `gate.refused.lien-round1-${a1.reason}` });
         return null;
