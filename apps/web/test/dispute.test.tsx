@@ -374,13 +374,42 @@ describe('owner rule 28 Nov: moderators require video evidence, not only photos'
     expect(VIDEO_EVIDENCE.body).toMatch(/Record your screen/);
   });
 
-  it('DisputeRoom says it to the side that did not open the dispute too, until the ruling', () => {
+  it('DisputeRoom keeps the notice until the appeal window closes or the dispute is final', () => {
     const t = trade({ state: 'disputed', role: 'seller', dispute: { by: 'buyer', at: iso(130) } });
+
+    // Open dispute (before any ruling): shown to the side that did not open it too.
     const open = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
     expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.title);
+    expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.keep);
     open.unmount();
-    const after = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={ruled()} serverClock={at(500)} />));
-    expect(videoNote(after.host)).toBeNull();
+
+    // Round-1 ruling with appeal window still open (ruledAt 400, appealUntil 400 + 48h): still shown.
+    const r1Open = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={ruled()} serverClock={at(500)} />));
+    expect(videoNote(r1Open.host)?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    r1Open.unmount();
+
+    // Appeal in progress (even after round-1 appealUntil has passed): still shown.
+    const appealed = ruled({}, { status: 'appealed', appeal: { by: 'seller', at: iso(450) } });
+    const inAppeal = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={appealed} serverClock={at(400 + 49 * 60)} />));
+    expect(videoNote(inAppeal.host)?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    inAppeal.unmount();
+
+    // Appeal window closed (at exact appealUntil deadline): hidden.
+    const windowClosed = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={ruled()} serverClock={at(400 + 48 * 60)} />));
+    expect(videoNote(windowClosed.host)).toBeNull();
+    windowClosed.unmount();
+
+    // Final / closed / round-2 / no-appeal-window rulings: hidden.
+    for (const [label, d] of [
+      ['round 2 final', ruled({ round: 2, appealUntil: null }, { status: 'final' })],
+      ['status final', ruled({}, { status: 'final' })],
+      ['status closed', ruled({}, { status: 'closed' })],
+      ['no appeal window', ruled({ appealUntil: null })],
+    ] as const) {
+      const done = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={d} serverClock={at(500)} />));
+      expect(videoNote(done.host), label).toBeNull();
+      done.unmount();
+    }
   });
 });
 
