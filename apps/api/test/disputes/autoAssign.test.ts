@@ -597,11 +597,20 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
     expect((await owner.b.send('PUT', '/staff/v1/settings', { autoAssignMin: 15.5 })).statusCode).toBe(400);
   });
 
+  /** Closes and unpauses every earlier dispute so `tick()` only processes `code` (no backlog of paused rows). */
+  const closeOthers = (code: string) =>
+    deps.db.query(
+      "update disputes set status = 'closed', closed_at = coalesce(closed_at, $1), paused_since = null where (status <> 'closed' or paused_since is not null) and code <> $2",
+      [deps.clock(), code],
+    );
+
   /** Polls pg_stat_activity until a query is blocked by `holderPid` (fails immediately if `done()` or after timeout). */
   async function waitUntilBlockedBy(holderPid: number, done: () => boolean, timeoutMs = 5000): Promise<void> {
+    const holderQuery = async (): Promise<string> =>
+      (await deps.db.query<{ query: string }>('select query from pg_stat_activity where pid = $1', [holderPid])).rows[0]?.query ?? '(gone)';
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (done()) throw new Error('auto-assign finished without blocking on staff_members FOR SHARE');
+      if (done()) throw new Error(`auto-assign finished without blocking on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
       const { rows } = await deps.db.query(
         'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
         [holderPid],
@@ -609,16 +618,16 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
       if (rows.length > 0) return;
       await new Promise((r) => setTimeout(r, 10));
     }
-    throw new Error(`timed out waiting for auto-assign to block on holder pid ${holderPid}`);
+    throw new Error(`timed out after ${timeoutMs} ms waiting for auto-assign to block on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
   }
 
   it('locks staff_members FOR SHARE and skips a moderator switched off concurrently (fix-assign-lock)', async () => {
     const { code } = await openCase();
     const a = await onShift('mod');
     const b = await onShift('mod');
-    const [mod1, mod2] = [a, b].sort((x, y) => x.id.localeCompare(y.id)) as [typeof a, typeof b];
+    const [mod1, mod2] = [a, b].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)) as [typeof a, typeof b];
     setNow(at(15 * MIN));
-    await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+    await closeOthers(code);
 
     const c = await deps.db.connect();
     let running: Promise<unknown> | undefined;
@@ -635,6 +644,7 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
       await c.query('commit');
     } catch (err) {
       await c.query('rollback').catch(() => {});
+      await running?.catch(() => {});
       throw err;
     } finally {
       c.release();
@@ -656,9 +666,9 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
 
     const a = await onShift('senior');
     const b = await onShift('senior');
-    const [sen1, sen2] = [a, b].sort((x, y) => x.id.localeCompare(y.id)) as [typeof a, typeof b];
+    const [sen1, sen2] = [a, b].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)) as [typeof a, typeof b];
     setNow(at(H + 15 * MIN));
-    await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+    await closeOthers(code);
 
     const c = await deps.db.connect();
     let running: Promise<unknown> | undefined;
@@ -677,6 +687,7 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
       await c.query('commit');
     } catch (err) {
       await c.query('rollback').catch(() => {});
+      await running?.catch(() => {});
       throw err;
     } finally {
       c.release();
@@ -690,7 +701,7 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
     const { code } = await openCase();
     const mod = await onShift('mod');
     // Close any earlier tests' open disputes so only `code` is in the pool.
-    await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+    await closeOthers(code);
 
     try {
       // Pause at t = 5 min via maintenance.
@@ -722,7 +733,7 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
   it('hides autoAssignAt while held by a trade account lock and shifts pooled_at on release (fix-pooled-at-pause)', async () => {
     const { code, buyer } = await openCase();
     const mod = await onShift('mod');
-    await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+    await closeOthers(code);
 
     // Hold via account lock at t = 5 min.
     setNow(at(5 * MIN));
@@ -751,7 +762,7 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
     const { code, buyer } = await openCase();
     const mod1 = await onShift('mod');
     const mod2 = await onShift('mod');
-    await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+    await closeOthers(code);
     // mod1 takes the case at t = 0.
     expect((await mod1.b.post(`/staff/v1/disputes/${code}/take`)).statusCode).toBe(200);
 
@@ -797,7 +808,7 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
       const bb = new Browser(app);
       expect((await bb.post('/t/login', { accountId: buyer })).statusCode).toBe(200);
       expect((await bb.post(`/v1/trades/${code}/appeal`, { why: 'Need senior review.' })).statusCode).toBe(200);
-      await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+      await closeOthers(code);
       expect((await row(code)).pooled_at?.toISOString()).toBe(at(H).toISOString());
       if (legacy) await deps.db.query('update disputes set pooled_at = null where code = $1', [code]);
       const senior = await onShift('senior');
@@ -869,9 +880,9 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
     const { code } = await openCase(openAt);
     const a = await onShift('mod');
     const b = await onShift('mod');
-    const [mod1, mod2] = [a, b].sort((x, y) => x.id.localeCompare(y.id)) as [typeof a, typeof b];
+    const [mod1, mod2] = [a, b].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)) as [typeof a, typeof b];
     setNow(dueAt);
-    await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+    await closeOthers(code);
 
     const allDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const hh = (n: number) => `${String((n + 24) % 24).padStart(2, '0')}:00`;
@@ -892,6 +903,7 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
       await c.query('commit');
     } catch (err) {
       await c.query('rollback').catch(() => {});
+      await running?.catch(() => {});
       throw err;
     } finally {
       c.release();
