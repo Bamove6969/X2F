@@ -1280,23 +1280,7 @@
   font-weight: 600;
 }
 
-/* Checkbox rows across staff screens, and top spacing when placed inside a Notice warning (ModCase). */
-.x2f-check {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--x2f-space-2);
-  font-size: 16px;
-  line-height: 22px;
-  cursor: pointer;
-}
-
-.x2f-check input {
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  margin: 0;
-}
-
+/* ModCase photos-only warning: separate the checkbox row from the warning text inside Notice (.x2f-check itself comes from setup.css via main.tsx). */
 .x2f-outcome__body .x2f-check {
   margin-top: var(--x2f-space-3);
   align-items: center;

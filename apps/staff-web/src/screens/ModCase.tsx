@@ -1080,8 +1080,13 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
  */
 function SecondApprovalPanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) => void; reload: () => Promise<void> }) {
   const p = c.ruling.gateRefusal!.secondApproval!;
+  // Owner rule 28 Nov: the rescue second approver also says what evidence they saw; photos only needs its own tick.
+  const [seen, setSeen] = useState<VideoEvidence | null>(null);
+  const [ruleOnPhotos, setRuleOnPhotos] = useState(false);
   const [fault, setFault] = useState<string | null>(null);
+  const videoOk = videoEvidenceReady(seen, ruleOnPhotos);
   const approve = () => {
+    if (!videoOk) return;
     setFault(null);
     setTap({
       intent: rulingIntent('approve', { rulingId: p.rulingId, code: c.code, round: 1, round1Id: null, outcome: p.outcome, amountAtomic: c.escrow.amountAtomic, reason: p.reason, evidence: p.evidence }),
@@ -1110,9 +1115,16 @@ function SecondApprovalPanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t
           ))}
         </ul>
       ) : null}
-      <Button variant="primary" onClick={approve}>
+      <VideoEvidenceField seen={seen} onSeen={setSeen} ruleOnPhotos={ruleOnPhotos} onRuleOnPhotos={setRuleOnPhotos} />
+      <Button variant="primary" disabled={!videoOk} onClick={approve}>
         Add the second approval
       </Button>
+      {!videoOk ? (
+        // Owner rule 28 Nov: what is still needed to add the second approval. COPY-UNSIGNED
+        <p className="x2f-staff-hint" data-part="approve-video-hint">
+          {seen === null ? 'Say what evidence you saw to continue.' : 'Tick "Rule on photos only" to continue.'}
+        </p>
+      ) : null}
       {fault !== null ? <Notice tone="danger">{fault}</Notice> : null}
     </section>
   );
@@ -1224,6 +1236,7 @@ function ApprovePanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) 
         Send back
       </Button>
       {outcome !== null && !videoOk ? (
+        // Owner rule 28 Nov: what is still needed to approve. COPY-UNSIGNED
         <p className="x2f-staff-hint" data-part="approve-video-hint">
           {seen === null ? 'Say what evidence you saw to continue.' : 'Tick "Rule on photos only" to continue.'}
         </p>

@@ -763,7 +763,23 @@ describe('ModCase (board ModCase)', () => {
     const panel = part('second-approval')!;
     expect(panel.textContent).toContain('Release to buyer');
     expect(panel.textContent).toContain(REASON);
-    await click(button('Add the second approval', panel));
+    const add = button('Add the second approval', panel)!;
+    // Owner rule 28 Nov: the rescue second approval also asks what evidence was seen and warns on photos only.
+    expect(add.disabled).toBe(true);
+    expect(panel.textContent).toContain('Say what evidence you saw to continue.');
+    expect(part('photos-only-warning')).toBeNull();
+    await click(panel.querySelector('input[value="photos-only"]'));
+    const warning = part('photos-only-warning')!;
+    expect(warning.getAttribute('role')).toBe('alert');
+    expect(warning.textContent).toContain('No video evidence');
+    expect(add.disabled).toBe(true);
+    expect(panel.textContent).toContain('Tick "Rule on photos only" to continue.');
+    await click(panel.querySelector('[data-part="rule-on-photos"]'));
+    expect(add.disabled).toBe(false);
+    await click(panel.querySelector('input[value="video"]'));
+    expect(part('photos-only-warning')).toBeNull();
+    expect(add.disabled).toBe(false);
+    await click(add);
     await click(button('Tap security key'));
     // Exactly the approve tap of the published ruling: nothing a normal approval would not sign.
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')!.body).toEqual({
