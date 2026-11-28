@@ -816,6 +816,11 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
       [voided.code],
     );
     expect(await listed()).toEqual([plain.code, held.code].sort());
+    // The held sale's terms as moderation sees them: they carry the seller extra its open hold keeps.
+    await deps.db.query('delete from trade_work_served where code = any($1)', [mine]);
+    const work = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string; terms: AttestedTerms }> };
+    const heldTerms = work.work.find((w) => w.trade === held.code)!.terms;
+    expect(heldTerms.sellerLienRecovery).toBeDefined();
 
     // Review of #83: an attestation for the voided sale that slipped through is never stored (its
     // terms, without the released extra, would match the record), while the seller's plain sale is.
@@ -825,5 +830,10 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
     expect((await voided.buyer.b.get(`/v1/trades/${voided.code}/attestation`)).statusCode).toBe(202);
     await attestAndPost(plain.code, ids.get(plain.code)!.buyer, ids.get(plain.code)!.seller);
     expect((await plain.buyer.b.get(`/v1/trades/${plain.code}/attestation`)).statusCode).toBe(200);
+    // The same seller's other seller-lien sale, whose hold is still open, is attested: the guard
+    // refuses only a released hold, not every seller-lien trade.
+    const accepted = await postAttestation(held.code, ids.get(held.code)!.buyer, ids.get(held.code)!.seller, heldTerms);
+    expect(accepted.res.statusCode).toBe(201);
+    expect((await held.buyer.b.get(`/v1/trades/${held.code}/attestation`)).statusCode).toBe(200);
   });
 });
