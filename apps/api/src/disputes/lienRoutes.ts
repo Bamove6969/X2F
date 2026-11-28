@@ -9,7 +9,7 @@ import { appendLog } from '../log/append.js';
 import { consumeKeyTap } from '../staff/keyTap.js';
 import { requireStaff } from '../staff/guard.js';
 import { LIEN_FIGURES_SQL, lienFigures, lockAddresses, pickRecovery, pickSellerRecovery, type LienFiguresRow } from './recovery.js';
-import { alertRateDeciders, applyLienUncollectible } from './lien.js';
+import { alertRateDeciders, applyLienUncollectible, lockLienHoldTrades } from './lien.js';
 import { pushRateDeciders } from './lienGrace.js';
 import { graceOf, remainingWith } from './lienCase.js';
 import { ownerDeviceOnly } from '../team/perms.js';
@@ -116,6 +116,7 @@ export function lienRoutes(app: FastifyInstance): void {
     const { db, clock } = req.server.deps;
     return withTx(db, async (c) => {
       const now = clock();
+      await lockLienHoldTrades(c, id);
       const lien = (await c.query<{ status: string }>('select status from liens where id = $1 for update', [id])).rows[0];
       if (!lien) throw new ApiError(404, 'not-found');
       if (lien.status !== 'active' && lien.status !== 'suspended') throw new ApiError(409, 'wrong-state');

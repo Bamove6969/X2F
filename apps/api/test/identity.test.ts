@@ -17,6 +17,7 @@ import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import sodium from 'libsodium-wrappers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
+import { applyLienUncollectible, applyLienVoid } from '../src/disputes/lien.js';
 import { buildInternalListener } from '../src/internal/routes.js';
 import { seedAccount } from './helpers/accounts.js';
 import { testApp } from './helpers/app.js';
@@ -768,7 +769,7 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
   });
 
   /** A 2e10 seller lien hold on `code` for a fresh lien owed by `debtor` (a fresh source trade's buyer is the creditor). */
-  async function sellerHold(code: string, debtor: string, address: string): Promise<void> {
+  async function sellerHold(code: string, debtor: string, address: string): Promise<{ lienId: string; creditorId: string }> {
     const src = await freshTrade();
     const srcRow = (await deps.db.query<{ buyer_account_id: string }>('select buyer_account_id::text from trades where code = $1', [src.code])).rows[0]!;
     const statement = { v: 1, fromCode: src.code, creditorSide: 'buyer', address, issuedAt: now.toISOString() };
@@ -783,6 +784,7 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
        values ($1, $2, 'seller', 20000000000, 10000, $3, $4, $5, now())`,
       [lien, code, address, statement, 'ab'.repeat(64)],
     );
+    return { lienId: lien, creditorId: srcRow.buyer_account_id };
   }
 
   it('skips exactly the seller-lien setup trade whose seller hold was released; the same seller\'s other trades stay work (B1, fix-work-voided-lien)', async () => {
@@ -836,4 +838,159 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
     expect(accepted.res.statusCode).toBe(201);
     expect((await held.buyer.b.get(`/v1/trades/${held.code}/attestation`)).statusCode).toBe(200);
   });
+
+  /**
+   * Polls pg_stat_activity until at least `expectedCount` backends are blocked by `holderPid`.
+   * Fails immediately if `anyFinished()` (a racer completed without blocking) or on timeout.
+   */
+  async function waitUntilBlockedBy(
+    holderPid: number,
+    expectedCount: number,
+    what: string,
+    anyFinished: () => boolean,
+    timeoutMs = 5000,
+  ): Promise<void> {
+    const holderQuery = async (): Promise<string> =>
+      (await deps.db.query<{ query: string }>('select query from pg_stat_activity where pid = $1', [holderPid])).rows[0]?.query ?? '(gone)';
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (anyFinished()) {
+        throw new Error(`${what} finished without blocking on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
+      }
+      const { rows } = await deps.db.query<{ n: number }>(
+        `with recursive blocked(pid) as (
+           select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
+           union
+           select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+         )
+         select count(*)::int as n from blocked`,
+        [holderPid],
+      );
+      if (rows[0]!.n >= expectedCount) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`timed out after ${timeoutMs} ms waiting for ${expectedCount} backend(s) (${what}) to block on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
+  }
+
+  /** Seeds a seller-lien trade with registered identities and returns its work terms (carrying sellerLienRecovery). */
+  async function readySellerLienTrade(addrChar: string): Promise<{
+    code: string;
+    lienId: string;
+    creditorId: string;
+    buyerId: Identity;
+    sellerId: Identity;
+    terms: AttestedTerms;
+  }> {
+    const seller = await trader();
+    const sale = await freshTrade({}, { sellerLienRecoveryAtomic: 20_000_000_000n, seller });
+    const { lienId, creditorId } = await sellerHold(sale.code, seller.id, '4'.padEnd(95, addrChar));
+    const b = identityFor(sale.code, 'buyer');
+    const s = identityFor(sale.code, 'seller');
+    expect((await sale.buyer.b.post(`/v1/trades/${sale.code}/identity`, b.body)).statusCode).toBe(201);
+    expect((await seller.b.post(`/v1/trades/${sale.code}/identity`, s.body)).statusCode).toBe(201);
+    await deps.db.query('delete from trade_work_served where code = $1', [sale.code]);
+    const work = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string; terms: AttestedTerms }> };
+    const entry = work.work.find((w) => w.trade === sale.code);
+    expect(entry?.terms.sellerLienRecovery).toBeDefined();
+    return { code: sale.code, lienId, creditorId, buyerId: b.id, sellerId: s.id, terms: entry!.terms };
+  }
+
+  it.each(['void', 'uncollectible'] as const)(
+    'serialises POST /internal/v1/reports attestation against applyLien%s on the trade row lock (fix-attest-void-race)',
+    async (end) => {
+      const endAt = new Date(Date.now() + 1000);
+      // 1. Both racers must block on `trades FOR UPDATE` and never leave an attested trade with a released hold.
+      const t1 = await readySellerLienTrade(end === 'void' ? 'A' : 'B');
+      const holder = await deps.db.connect();
+      let attestDone = false;
+      let endDone = false;
+      let attestPromise: ReturnType<typeof postAttestation> | undefined;
+      let endPromise: Promise<void> | undefined;
+      try {
+        await holder.query('begin');
+        const holderPid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+        await holder.query('select 1 from trades where code = $1 for update', [t1.code]);
+
+        attestPromise = postAttestation(t1.code, t1.buyerId, t1.sellerId, t1.terms).finally(() => {
+          attestDone = true;
+        });
+        endPromise = (async () => {
+          const c = await deps.db.connect();
+          try {
+            await c.query('begin');
+            if (end === 'void') await applyLienVoid(c, t1.lienId, endAt, t1.code);
+            else await applyLienUncollectible(c, t1.lienId, t1.creditorId, '00000000-0000-4000-8000-000000000000', endAt);
+            await c.query('commit');
+          } catch (e) {
+            await c.query('rollback').catch(() => undefined);
+            throw e;
+          } finally {
+            c.release();
+          }
+        })().finally(() => {
+          endDone = true;
+        });
+
+        await waitUntilBlockedBy(
+          holderPid,
+          2,
+          `POST /internal/v1/reports and applyLien${end}`,
+          () => attestDone || endDone,
+        );
+        await holder.query('commit');
+      } catch (e) {
+        await holder.query('rollback').catch(() => undefined);
+        throw e;
+      } finally {
+        holder.release();
+      }
+      const [attested] = await Promise.all([attestPromise!, endPromise!]);
+      const attCount = (await deps.db.query('select 1 from trade_attestations where code = $1', [t1.code])).rowCount ?? 0;
+      const holdStatus = (
+        await deps.db.query<{ status: string }>(
+          `select status from lien_recovery_holds where trade_code = $1 and debtor_side = 'seller'`,
+          [t1.code],
+        )
+      ).rows[0]!.status;
+      if (attested.res.statusCode === 201) {
+        expect(attCount).toBe(1);
+        expect(holdStatus).toBe('open');
+      } else {
+        expect([attested.res.statusCode, (attested.res.json() as { error: string }).error]).toEqual([409, 'terms-mismatch']);
+        expect(attCount).toBe(0);
+        expect(holdStatus).toBe('released');
+      }
+
+      // 2. When the lien end commits while attestation is blocked on the trade lock, attestation
+      //    must read a fresh snapshot after acquiring the lock and refuse (never store an attestation
+      //    for a trade whose seller hold was released).
+      const t2 = await readySellerLienTrade(end === 'void' ? 'C' : 'D');
+      const endTx = await deps.db.connect();
+      let attest2Done = false;
+      let attest2Promise: ReturnType<typeof postAttestation> | undefined;
+      try {
+        await endTx.query('begin');
+        const endPid = (await endTx.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+        if (end === 'void') await applyLienVoid(endTx, t2.lienId, endAt, t2.code);
+        else await applyLienUncollectible(endTx, t2.lienId, t2.creditorId, '00000000-0000-4000-8000-000000000000', endAt);
+
+        attest2Promise = postAttestation(t2.code, t2.buyerId, t2.sellerId, t2.terms).finally(() => {
+          attest2Done = true;
+        });
+        await waitUntilBlockedBy(endPid, 1, 'POST /internal/v1/reports', () => attest2Done);
+        await endTx.query('commit');
+      } catch (e) {
+        await endTx.query('rollback').catch(() => undefined);
+        throw e;
+      } finally {
+        endTx.release();
+      }
+      const res2 = (await attest2Promise!).res;
+      expect([res2.statusCode, (res2.json() as { error: string }).error]).toEqual([409, 'terms-mismatch']);
+      expect((await deps.db.query('select 1 from trade_attestations where code = $1', [t2.code])).rowCount).toBe(0);
+      expect(
+        (await deps.db.query<{ status: string }>(`select status from lien_recovery_holds where trade_code = $1 and debtor_side = 'seller'`, [t2.code])).rows[0]!.status,
+      ).toBe('released');
+    },
+  );
 });

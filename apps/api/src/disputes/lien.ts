@@ -292,6 +292,22 @@ export async function alertRateDeciders(c: Queryable, a: { lienId: string; reque
 }
 
 /**
+ * Locks every trade with an open recovery hold on lien `lienId` in deterministic `code` order
+ * (`FOR UPDATE`) before any read/update of `lien_recovery_holds` or `liens`. Preserves the
+ * canonical lock order (`trade -> dispute -> totals -> accounts -> liens -> chats`) and serialises
+ * hold release (`applyLienVoid`, `applyLienUncollectible`) with `POST /internal/v1/reports`
+ * attestation.
+ */
+export async function lockLienHoldTrades(client: pg.PoolClient, lienId: string): Promise<void> {
+  await client.query(
+    `select 1 from trades
+      where code in (select trade_code from lien_recovery_holds where lien_id = $1 and status = 'open')
+      order by code for update`,
+    [lienId],
+  );
+}
+
+/**
  * Voids lien `id` (a round-2 overturn, from `lienSteps`) on `client` inside the dispute's
  * transaction, logged on `logCode` (the dispute's trade). Q6 (provisional owner answer, 17 Nov
  * 2026; docs/lien-recovery.md): the holds of the debtor's trades whose terms are not signed yet are
@@ -300,6 +316,7 @@ export async function alertRateDeciders(c: Queryable, a: { lienId: string; reque
  * (`lien.recovered-after-end`; no automatic clawback). True when the lien changed.
  */
 export async function applyLienVoid(client: pg.PoolClient, id: string, now: Date, logCode?: string): Promise<boolean> {
+  await lockLienHoldTrades(client, id);
   const released = await client.query<{ trade_code: string; amount_atomic: string }>(
     `update lien_recovery_holds h set status = 'released', closed_at = $2, address = null, address_statement = null, address_sig = null
       where h.lien_id = $1 and h.status = 'open' and not exists (select 1 from trade_attestations a where a.code = h.trade_code)
@@ -327,6 +344,7 @@ export async function applyLienVoid(client: pg.PoolClient, id: string, now: Date
  * Any ban stays as it is. False when the lien is not active or suspended.
  */
 export async function applyLienUncollectible(client: pg.PoolClient, id: string, by: string, tapId: string, now: Date): Promise<string | null> {
+  await lockLienHoldTrades(client, id);
   const released = await client.query<{ trade_code: string; amount_atomic: string }>(
     `update lien_recovery_holds h set status = 'released', closed_at = $2, address = null, address_statement = null, address_sig = null
       where h.lien_id = $1 and h.status = 'open' and not exists (select 1 from trade_attestations a where a.code = h.trade_code)

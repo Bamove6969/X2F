@@ -293,7 +293,17 @@ export async function withDispute(
       // totals rows. A decided save (saveDispute) erases a reversed trade's reviews and moves those
       // totals, and `fn` appends to the log before it: every lock that work needs is taken here,
       // before the site-wide log lock, so nothing after the append waits on a contended lock (N3).
-      await client.query('select 1 from trades where code = $1 for update', [target.code]);
+      await client.query(
+        `select 1 from trades
+          where code = $1
+             or code in (
+               select h.trade_code from lien_recovery_holds h
+                 join liens l on l.id = h.lien_id
+                where l.from_code = $1 and h.status = 'open'
+             )
+          order by code for update`,
+        [target.code],
+      );
       const rec = await loadDisputeRecord(client, target.code, { ...(target.seq === undefined ? {} : { seq: target.seq }), lock: true });
       if (rec === null) throw new DisputeRuleError('wrong-state');
       await lockPartyTotals(client, target.code);
