@@ -46,7 +46,7 @@ describe('/setup/welcome (owner, 12 Nov)', () => {
       'Security key', 'Passkey', 'PGP key', 'Authenticator app', 'Username and password',
     ]);
     // What this setup just did counts before the account is read again.
-    expect(loginMethodsBestFirst({ methods: [] }, { registered: true, method: 'password', backup: 'security-key' })).toEqual(['Security key', 'Username and password']);
+    expect(loginMethodsBestFirst({ methods: ['password'] }, { registered: false, method: 'pgp', backup: 'security-key' })).toEqual(['Security key', 'Username and password']);
     // A second PGP key as the backup.
     expect(loginMethodsBestFirst({ methods: ['pgp'] }, { registered: true, method: 'pgp', backup: 'pgp' })).toEqual(['PGP keys (2)', 'Username']);
   });
@@ -60,7 +60,7 @@ describe('/setup/welcome (owner, 12 Nov)', () => {
     expect(checklist({ methods: ['password'] }, [wallet({ usable: false })], fresh)).toEqual({ logins: ['Username and password'], loginDone: true, recoveryDone: false, wallet: null });
     expect(checklist({ methods: [] }, [], fresh)).toMatchObject({ logins: [], loginDone: false });
     // The recovery codes made in this setup count before the account is read again.
-    expect(checklist({ methods: ['password'] }, [], { registered: true, method: 'password', backup: 'recovery-codes' }).recoveryDone).toBe(true);
+    expect(checklist({ methods: ['password'] }, [], { registered: false, method: 'pgp', backup: 'recovery-codes' }).recoveryDone).toBe(true);
   });
 });
 
@@ -68,7 +68,7 @@ describe('/setup/welcome (owner, 12 Nov)', () => {
 describe('carried over from summarize() (lead check, 12 Nov)', () => {
   it('reads the flow first: the method just set up, the recovery codes just made, the wallet', () => {
     // was: summarize(password + recovery-codes, flow password/recovery-codes) -> Password, Recovery codes, Cake Wallet …k3Fz
-    expect(checklist({ methods: ['password', 'recovery-codes'] }, [wallet()], { registered: true, method: 'password', backup: 'recovery-codes' })).toEqual({
+    expect(checklist({ methods: ['password', 'recovery-codes'] }, [wallet()], { registered: false, method: 'pgp', backup: 'recovery-codes' })).toEqual({
       logins: ['Username and password'], loginDone: true, recoveryDone: true, wallet: { name: 'Wallet 1', app: 'Cake Wallet', end: 'k3Fz' },
     });
     // was: a second PGP key from the flow -> "Second PGP key"

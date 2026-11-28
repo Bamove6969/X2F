@@ -133,16 +133,17 @@ const ENTRIES: readonly Entry[] = [
     id: 'login-methods',
     topic: 'getting-started',
     q: 'Which ways can I log in?',
-    a: 'With a PGP key, a passkey, a security key or a password. You tick the ones you want when you sign up and can add others later in Settings. An authenticator app can be added as a second step after your password, and works only with one, so remove the app before you remove the password. Settings also refuses a removal that would leave a password with no authenticator app and no other way to log in.',
+    // COPY-UNSIGNED (owner Jess, 28 Nov 2026: at least two login methods, no passwords)
+    a: 'With a PGP key, a passkey or a security key. The sign-up screens ask you to set up at least 2 of them, and a second key of the same kind counts; you can add more later in Settings. X2F does not offer passwords. An account made before that change keeps its password and can still change it, and its authenticator app works only with that password, so remove the app before you remove the password.',
     sources: [
-      `${AUTH}/methods.ts:29 PRIMARY`,
-      `${WEB}/setup/Login.tsx:240 can be added later`,
-      `${AUTH}/strength.ts:25 'password', 'totp'`,
+      `${WEB}/setup/kit.tsx:26 ['pgp', 'security-key', 'passkey']`,
+      `${WEB}/setup/kit.tsx:28 MIN_LOGIN_METHODS = 2`,
+      `${WEB}/setup/Login.tsx:190 can add more ways to log in later`,
+      `${WEB}/setup/kit.tsx:126 methodCount`,
       `${AUTH}/totp.ts:176 totp-needs-password`,
       `${AUTH}/methods.ts:426 password-has-totp`,
-      `${AUTH}/methods.ts:436 password-alone`,
-      'apps/web/src/ui/cantDoCodes.ts:601 A password needs the authenticator app or another way to log in.',
     ],
+    facts: ['minLoginMethods'],
   },
   {
     id: 'pgp-login',
@@ -157,7 +158,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'getting-started',
     q: 'Which PGP keys does X2F accept?',
     a: 'RSA keys of 4096 bits or more, Ed25519 keys and Ed448 keys. X2F never makes keys for you and never sees your private key.',
-    sources: ['packages/accounts/src/pgp.ts:28 MIN_RSA_BITS', 'packages/accounts/src/pgp.ts:212 Ed25519 and Ed448', `${WEB}/setup/Login.tsx:140 X2F never generates keys on your behalf`, `${SPEC}:42 users' PGP private keys`],
+    sources: ['packages/accounts/src/pgp.ts:28 MIN_RSA_BITS', 'packages/accounts/src/pgp.ts:212 Ed25519 and Ed448', `${WEB}/setup/Login.tsx:96 X2F never generates keys on your behalf`, `${SPEC}:42 users' PGP private keys`],
     facts: ['pgpRsaBits'],
   },
   {
@@ -175,8 +176,9 @@ const ENTRIES: readonly Entry[] = [
     id: 'password-rules',
     topic: 'getting-started',
     q: 'What does my password need?',
-    a: 'At least 10 characters, with upper and lower case letters, a number and a symbol. X2F also checks it against a list of leaked passwords.',
-    sources: ['packages/accounts/src/password.ts:7 PASSWORD_MIN', `${WEB}/setup/Login.tsx:96 a number and a symbol`, `${SPEC}:213 leaked-password list`],
+    // COPY-UNSIGNED (owner Jess, 28 Nov 2026: only an account made before passwords went still has one)
+    a: 'X2F does not offer new passwords, but an account made before that change can still change its own. Use at least 10 characters, with upper and lower case letters, a number and a symbol. X2F also checks it against a list of leaked passwords.',
+    sources: ['packages/accounts/src/password.ts:7 PASSWORD_MIN', `${WEB}/settings/Methods.tsx:343 a number and a symbol`, `${SPEC}:213 leaked-password list`],
     facts: ['passwordMin'],
   },
   {
@@ -721,7 +723,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'safety',
     q: 'What will X2F never ask me for?',
     a: 'Your PGP private key, your escrow key, your email or your phone number. X2F does not need any of them, so anyone asking for them in X2F\'s name is not X2F.',
-    sources: [`${SPEC}:38-43 X2F never holds`, `${SPEC}:15 X2F asks for no name, email or phone`, `${WEB}/setup/Login.tsx:140 X2F never generates keys on your behalf`],
+    sources: [`${SPEC}:38-43 X2F never holds`, `${SPEC}:15 X2F asks for no name, email or phone`, `${WEB}/setup/Login.tsx:96 X2F never generates keys on your behalf`],
   },
 
   // ---- Teams -----------------------------------------------------------------------------------

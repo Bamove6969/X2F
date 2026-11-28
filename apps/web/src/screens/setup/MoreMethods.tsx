@@ -1,27 +1,44 @@
 /**
  * Setup step 3 for a method ticked after the first one (owner demo notes, 12 Nov 2026: after the
  * first chosen method is set up, the next chosen one follows): a security key or a passkey
- * (`/setup/security-key`, `/setup/passkey`), or the authenticator app (`/setup/authenticator`,
- * after the password it belongs to). The account exists by now, so these use the account's own
- * add-method calls. While the sign-up window is open the server asks no confirm-it's-you for them;
- * the confirm sheet is wired in anyway, as on the backup step, so someone who comes back later is
- * asked to confirm rather than refused. "Set up later" goes on without it (Settings can add it).
+ * (`/setup/security-key`, `/setup/passkey`). The account exists by now, so these use the account's
+ * own add-method calls. While the sign-up window is open the server asks no confirm-it's-you for
+ * them; the confirm sheet is wired in anyway, as on the backup step, so someone who comes back later
+ * is asked to confirm rather than refused.
+ *
+ * Owner Jess, 28 Nov 2026: setup does not finish until two login methods are set up. "Set up later"
+ * (Settings can add it) is offered only while two are set up or still to come without this one;
+ * otherwise the step offers the other kind of key instead, so a device that cannot make one kind
+ * is not a dead end.
+ *
+ * Reviewer, 28 Nov 2026 (no dead end once the account exists): the methods are counted as keys, not
+ * kinds, so a second security key or a second passkey counts; the step offers every other way this
+ * device can still take ("Use a security key instead", "Add another security key"). If adding a key
+ * fails, or the device cannot make this kind, "Finish on another device" explains the way out: log
+ * out with the account kept safe behind the login method already set up, log in on a device that
+ * can add a key, and add the second method and the recovery code in Settings, Security. Nothing is
+ * finished here and no weaker method is offered.
  */
-import { useEffect, useState } from 'react';
-import { STANDS_ALONE, addWebAuthnKeyWithId, defaultKeyName, isStaged, withConfirm, type Staged } from '@x2f/auth-client';
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { browserPushEnv, logOut } from '../../push/usePush.js';
+import { refreshSession } from '../../session/useSession.js';
+import { addWebAuthnKeyWithId, defaultKeyName, isStaged, withConfirm, type Staged } from '@x2f/auth-client';
 import { Button } from '../../ui/Button.js';
 import { ConfirmOpenProvider, isConfirmAbort, useConfirm, usePrimaryVariant } from '../auth/ConfirmSheet.js';
 import { authApi } from '../auth/authApi.js';
 import { keyErrorText } from '../auth/keyErrors.js';
 import { KEY_SAVED_COPY, KeySaved } from '../auth/KeySaved.js';
 import { HOLD_COPY } from '../settings/holdCopy.js';
-import { Totp } from '../settings/Totp.js';
-import { SetupFrame, SetupIntro, finishMethod, nextStep, useSetup } from './kit.js';
+import { DEVICE_CANT, useDeviceKeys } from './deviceKeys.js';
+import { SetupFrame, SetupIntro, alternatives, canLeaveForLater, finishMethod, leaveForLater, nextStep, takeAlternative, useSetup, type Alternative, type KeyKind } from './kit.js';
+import { clearPendingSignup } from './signupPending.js';
 import { SecurityKeyArt } from './SecurityKeyArt.js';
 
 /** A staged addition (hold model v3) says so before going on; nothing staged goes straight on. */
-function useFinish(m: 'security-key' | 'passkey' | 'totp') {
+function useFinish(m: KeyKind) {
   const api = useSetup();
+  const device = useDeviceKeys();
   const [held, setHeld] = useState(false);
   return {
     held,
@@ -30,7 +47,64 @@ function useFinish(m: 'security-key' | 'passkey' | 'totp') {
       else finishMethod(api, m);
     },
     next: () => finishMethod(api, m),
+    /** "Set up later": offered only while two login methods are still reached without this one. */
+    later: canLeaveForLater(api.state, m) ? () => leaveForLater(api, m) : null,
+    /** Every other way forward this device can take (kit.ts `alternatives`). */
+    instead: alternatives(api.state, m, device).map((alt) => ({ ...alt, go: () => takeAlternative(api, m, alt) })),
+    /** Whether this device can make this step's kind of key (null while the browser is asked). */
+    able: device === null ? null : device[m],
   };
+}
+
+// COPY-UNSIGNED (owner Jess, 28 Nov 2026: at least two login methods; reviewer 28 Nov: a second key counts)
+export function insteadWords(alt: Alternative): string {
+  if (alt.another) return alt.kind === 'security-key' ? 'Add another security key' : 'Add another passkey';
+  return alt.kind === 'security-key' ? 'Use a security key instead' : 'Use a passkey instead';
+}
+
+// COPY-UNSIGNED (reviewer, 28 Nov 2026: a clear way out when no key can be added here)
+export const ELSEWHERE_COPY = {
+  open: 'Finish on another device',
+  note: 'Your account stays safe behind the login method you set up. Log out, then log in with it on a phone or computer that can add a security key or a passkey, and add your second login method and your recovery code in Settings, Security.',
+  go: 'Log out',
+} as const;
+
+/** "Finish on another device": what happens, then Log out (logOut(env), the L2 tripwire). */
+function Elsewhere() {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  if (!open) {
+    return (
+      <Button variant="quiet" onClick={() => setOpen(true)} data-part="method-elsewhere">
+        {ELSEWHERE_COPY.open}
+      </Button>
+    );
+  }
+  return (
+    <>
+      <p className="x2f-note" role="status" data-part="method-elsewhere-note">
+        {ELSEWHERE_COPY.note}
+      </p>
+      <Button
+        variant="secondary"
+        disabled={leaving}
+        onClick={() => {
+          setLeaving(true);
+          clearPendingSignup();
+          void logOut(browserPushEnv())
+            .catch(() => undefined)
+            .then(() => {
+              refreshSession();
+              void navigate('/login', { replace: true });
+            });
+        }}
+        data-part="method-elsewhere-go"
+      >
+        {ELSEWHERE_COPY.go}
+      </Button>
+    </>
+  );
 }
 
 function Later({ onClick }: { onClick: () => void }) {
@@ -122,12 +196,29 @@ export function KeyStep({ kind }: { kind: 'security-key' | 'passkey' }) {
               <Button variant={primary} disabled={busy} onClick={() => void add()} data-part="key-add">
                 {words.cta}
               </Button>
-              <Later onClick={finish.next} />
+              {finish.later !== null ? <Later onClick={finish.later} /> : null}
+              {finish.instead.map((alt) => (
+                <Button key={alt.kind} variant="quiet" onClick={alt.go} data-part="method-instead" data-kind={alt.kind} data-another={alt.another ? 'true' : 'false'}>
+                  {insteadWords(alt)}
+                </Button>
+              ))}
+              {finish.later === null && (error !== null || finish.able === false) ? <Elsewhere /> : null}
             </div>
           )
         }
       >
         <SetupIntro title={words.title}>{words.lead}</SetupIntro>
+        {finish.able === false ? (
+          <p className="x2f-error" role="alert" data-part="method-cant">
+            {DEVICE_CANT[kind]}
+          </p>
+        ) : null}
+        {finish.later === null && added === null && !finish.held ? (
+          // COPY-UNSIGNED (owner Jess, 28 Nov 2026)
+          <p className="x2f-start__help" role="status" data-part="method-second">
+            Every X2F account sets up at least two login methods, so this one comes before your recovery code.
+          </p>
+        ) : null}
         {kind === 'security-key' && added === null ? <SecurityKeyArt /> : null}
         {busy ? (
           <p className="x2f-note" role="status" data-part="key-waiting">
@@ -169,36 +260,5 @@ export function FirstKeySaved() {
         }}
       />
     </SetupFrame>
-  );
-}
-
-export function AuthenticatorStep() {
-  const { prove, confirmUi, open } = useConfirm();
-  const finish = useFinish('totp');
-  const { state } = useSetup();
-  // Owner decision, 16 Nov 2026: the authenticator app goes only with a password (the server refuses
-  // it otherwise, 409 `totp-needs-password`). The sign-up screen never ticks it alone; a flow saved
-  // before that (signup round 3) goes straight on, as "Set up later" would.
-  const noPassword = !state.methods.includes('password');
-  useEffect(() => {
-    if (noPassword) finish.next();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
-  }, [noPassword]);
-  if (noPassword) return null;
-  // Owner decision, 16 Nov 2026: a password does not stand alone, so with no PGP key, security key
-  // or passkey ticked the authenticator app is not left for later (sign-up cannot finish without it).
-  const required = !state.methods.some((m) => STANDS_ALONE.has(m));
-
-  return (
-    <ConfirmOpenProvider value={open}>
-      <SetupFrame screen="setup-authenticator" step={3} footer={finish.held || required ? null : <Later onClick={finish.next} />}>
-        {/* COPY-UNSIGNED */}
-        <SetupIntro title="Add your authenticator app">
-          Each time you log in with your password, you then type the 6-digit code your authenticator app shows.
-        </SetupIntro>
-        {finish.held ? <Held onNext={finish.next} /> : <Totp prove={prove} onDone={finish.done} onCancel={finish.next} />}
-        {confirmUi}
-      </SetupFrame>
-    </ConfirmOpenProvider>
   );
 }

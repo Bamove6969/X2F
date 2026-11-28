@@ -52,7 +52,6 @@ async function shown(types: string[]) {
 describe('Settings: the authenticator app goes with a password (owner, 16 Nov 2026)', () => {
   it('without a password there is no "Add an authenticator app"', async () => {
     const host = await shown(['pgp', 'passkey']);
-    expect(host.querySelector('[data-add="password"]')).not.toBeNull();
     expect(host.querySelector('[data-add="totp"]')).toBeNull();
   });
 
@@ -92,5 +91,26 @@ describe('Settings: a password does not stand alone (owner, 16 Nov 2026)', () =>
     await flush();
     expect(document.body.textContent).toContain(PASSWORD_ALONE_MESSAGE);
     expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual([]);
+  });
+});
+
+// Owner Jess, 28 Nov 2026: passwords are no longer an option. Settings never offers a first one; an
+// account made before keeps its password and can still change it.
+describe('Settings: no new passwords (owner Jess, 28 Nov 2026)', () => {
+  it('an account without a password is offered no way to set one', async () => {
+    const host = await shown(['pgp', 'passkey']);
+    expect(host.querySelector('[data-add="password"]')).toBeNull();
+    expect(host.querySelector('[data-part="add-method"]')!.textContent).not.toMatch(/password/i);
+    // The other ways are all still there.
+    expect([...host.querySelectorAll('[data-add]')].map((b) => b.getAttribute('data-add'))).toEqual(['passkey', 'security-key', 'pgp', 'recovery-codes']);
+  });
+
+  it('an account that already has a password can still change it', async () => {
+    const host = await shown(['pgp', 'password']);
+    const change = host.querySelector('[data-add="password"]')!;
+    expect(change.textContent).toBe('Change your password');
+    click(change);
+    await flush();
+    expect(host.querySelector('[data-part="add-password"]')).not.toBeNull();
   });
 });

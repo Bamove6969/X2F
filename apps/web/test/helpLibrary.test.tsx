@@ -115,6 +115,7 @@ function buildFacts(c: Imported = IMPORTED, read: (p: string) => string = source
     pgpCodeMinutes: `${k('apps/api/src/auth/pgp.ts', 'PGP_CHALLENGE_TTL_MS') / MIN} minutes`,
     pgpRsaBits: `${k('packages/accounts/src/pgp.ts', 'MIN_RSA_BITS')} bits`,
     passwordMin: `${k('packages/accounts/src/password.ts', 'PASSWORD_MIN')} characters`,
+    minLoginMethods: `at least ${k('apps/web/src/screens/setup/kit.tsx', 'MIN_LOGIN_METHODS')} of them`,
     traderSessionHours: `${orList(hoursList('trader', read))} hours`,
     vendorSessionHours: `${orList(hoursList('vendor', read))} hours`,
     sessionPromptMinutes: `${k('packages/accounts/src/sessionLength.ts', 'SESSION_PROMPT_MS') / MIN} minutes`,

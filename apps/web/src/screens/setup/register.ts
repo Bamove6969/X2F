@@ -22,13 +22,6 @@ export interface TermsAcceptance {
   version: string;
 }
 
-export function registerPassword(names: Names, password: string, terms: TermsAcceptance): Promise<{ displayName: string }> {
-  return authApi.registerPassword({
-    displayName: names.displayName, loginName: names.loginName, password, deviceLabel: deviceLabel(),
-    acceptedTerms: terms.version,
-  });
-}
-
 export function registerPgpStart(names: Names, publicKey: string): Promise<RegisterPgpStart> {
   return authApi.registerPgpStart({ displayName: names.displayName, loginName: names.loginName, publicKey });
 }

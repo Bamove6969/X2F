@@ -19,6 +19,18 @@ import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { PORT } from './playwright.config.js';
 
 const ORIGIN = `http://localhost:${PORT}`;
+
+/**
+ * Reviewer, 28 Nov 2026: /setup/login asks the browser which kinds of key it can make
+ * (setup/deviceKeys.ts). The sign-up here ticks a passkey beside the security key, so the device
+ * answers that it has its own passkey store; the keys themselves come from the virtual authenticator.
+ */
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const pkc = (window as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } }).PublicKeyCredential;
+    if (pkc) pkc.isUserVerifyingPlatformAuthenticatorAvailable = async () => true;
+  });
+});
 const MESSAGE = '-----BEGIN PGP MESSAGE-----\nhF4DkR7c2x9mPq0SAQdA4vJ8u2Lk0aQz\nWm3n…\n-----END PGP MESSAGE-----';
 const b64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
 
@@ -119,7 +131,11 @@ async function virtualKey(page: Page, transport: 'usb' | 'nfc'): Promise<{ cdp: 
   return { cdp, authenticatorId };
 }
 
-/** Terms and names, then only the security key ticked: the login step's Continue makes the account with it. */
+/**
+ * Terms and names, then the security key and a passkey ticked (owner Jess, 28 Nov 2026: at least two
+ * login methods): the security key comes first in setup order, so the login step's Continue makes
+ * the account with it.
+ */
 async function toLoginStep(page: Page): Promise<void> {
   await page.goto(`${ORIGIN}/setup?returnTo=%2Fpost`);
   await page.check('[data-part="terms-tick"]');
@@ -132,6 +148,7 @@ async function toLoginStep(page: Page): Promise<void> {
   await expect(page.locator('[data-screen="setup-login"]')).toBeVisible();
   await page.uncheck('[data-method="pgp"] input[type="checkbox"]');
   await page.check('[data-method="security-key"] input[type="checkbox"]');
+  await page.check('[data-method="passkey"] input[type="checkbox"]');
 }
 
 /** Terms, names, PGP and security key ticked, the PGP key made: lands on /setup/security-key. */
@@ -241,10 +258,11 @@ for (const transport of ['usb', 'nfc'] as const) {
     expect(s.starts).toEqual([{ displayName: 'lumen.kai', loginName: 'lumen-login-7', kind: 'security-key' }]);
     expect(s.labels).toEqual([{ credentialId: s.finishes[0]!.response.id, label: 'Gold YubiKey' }]);
     expect(s.finishes[0]!.response.response.transports).toEqual([transport]);
-    // The test is offered once named; Continue goes on to the backup step.
+    // The test is offered once named; Continue goes on to the passkey ticked beside it (owner Jess,
+    // 28 Nov 2026: a second login method before the recovery code).
     await expect(done.locator('[data-part="key-test-run"]')).toBeVisible();
     await done.locator('[data-part="key-continue"]').click();
-    await expect(page).toHaveURL(/\/setup\/backup\?/);
+    await expect(page).toHaveURL(/\/setup\/passkey\?/);
   });
 }
 
