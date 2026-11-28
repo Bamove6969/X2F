@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { inspectPublicKey } from '@x2f/auth-client';
 import { Button } from '../../ui/Button.js';
 import { Icon } from '../../ui/icons.js';
+import { PasteButton } from '../../ui/PasteButton.js';
 import { RegisterError, SetupFrame, SetupIntro, useSetup } from './kit.js';
 import { registerPgpStart, setupError, termsChanged, type SetupError } from './register.js';
 
@@ -169,6 +170,8 @@ export function PgpKey() {
       <SetupIntro title="Add your public PGP key">
         Paste the public key from your PGP app. X2F never asks for your private key, so don't paste it here.
       </SetupIntro>
+      {/* Owner note at /setup/pgp-key (28 Nov 2026): "Paste from clipboard" at the top of the box. */}
+      <PasteButton onPaste={setKey} value={key} disabled={busy} />
       <label className="x2f-field x2f-label" htmlFor="pub">
         Public key
         {/* Owner demo note (12 Nov 2026): a much bigger box, so the whole key shows. */}
