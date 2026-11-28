@@ -250,3 +250,30 @@ export function assigneeText(
   if (r.mine) return r.autoAssigned === true ? 'Assigned to you automatically' : 'You';
   return r.autoAssigned === true ? `${r.assignee} (assigned automatically)` : r.assignee;
 }
+
+/**
+ * Owner rule (28 Nov, demo note on the trader's dispute screen): "It will be a rule that mods require
+ * video evidence, not just photo evidence to help minimize scams". The case carries no "has video"
+ * field: the proof pipeline takes PNG and JPEG only (packages/proof `ProofMime`) and the API stores
+ * ciphertext it never describes, so X2F itself cannot tell. The moderator says what they saw, on the
+ * ruling form. Photos only is a clear warning with its own tick, never a hard block (a trader may
+ * have no evidence at all: `none` asks for no tick). Not sent to the API or bound by the tap.
+ */
+export type VideoEvidence = 'video' | 'photos-only' | 'none';
+
+/** COPY-UNSIGNED; DESIGNER-REVIEW (no board): the ruling form's evidence question. */
+export const VIDEO_EVIDENCE_CHOICES: readonly { value: VideoEvidence; label: string }[] = [
+  { value: 'video', label: 'Video, such as a screen recording of the payment' },
+  { value: 'photos-only', label: 'Photos or screenshots only' },
+  { value: 'none', label: 'No evidence from either trader' },
+];
+
+/** COPY-UNSIGNED: the line on the case's evidence card. */
+export const VIDEO_RULE_LINE =
+  "Video evidence is the rule, not only photos. X2F's uploads take photos and screenshots only so far, so no video is attached to this case.";
+
+/** Whether the ruling form's evidence question lets the ruling go: answered, and photos only ticked through. */
+export function videoEvidenceReady(seen: VideoEvidence | null, ruleOnPhotos: boolean): boolean {
+  if (seen === null) return false;
+  return seen !== 'photos-only' || ruleOnPhotos;
+}

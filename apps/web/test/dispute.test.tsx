@@ -23,6 +23,7 @@ import {
   paidOutAtomic,
   xmrInText,
   xmrInTextExact,
+  VIDEO_EVIDENCE,
 } from '../src/screens/dispute/rules.js';
 import { fire, render } from './render.js';
 
@@ -346,6 +347,40 @@ describe('DisputeRoom', () => {
     expect(line.textContent).toBe("They may ask either of you questions. Please answer them here: if someone doesn't help, the ruling can go against them.");
     expect(line.classList.contains('dispute-muted')).toBe(false);
     expect(line.previousElementSibling?.textContent).toContain('They can read this whole chat');
+  });
+});
+
+describe('owner rule 28 Nov: moderators require video evidence, not only photos', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const videoNote = (host: HTMLElement) => host.querySelector('section[aria-label="Evidence"] [data-part="video-evidence"]');
+
+  it('DisputeOpen says it next to the evidence, for both sides, and still offers no file input', () => {
+    for (const role of ['buyer', 'seller'] as const) {
+      const { host, unmount } = render(inRouter(<DisputeOpen trade={trade({ role })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      const note = videoNote(host);
+      expect(note, role).not.toBeNull();
+      expect(note!.textContent).toContain(VIDEO_EVIDENCE.title);
+      expect(note!.textContent).toContain(VIDEO_EVIDENCE.body);
+      expect(note!.textContent).toContain(VIDEO_EVIDENCE.keep);
+      // Part of the page, never an alert that interrupts.
+      expect(note!.getAttribute('role')).toBeNull();
+      expect(host.querySelector('input[type=file]')).toBeNull();
+      unmount();
+    }
+    expect(VIDEO_EVIDENCE.body).toMatch(/video, not only photos or screenshots/);
+    expect(VIDEO_EVIDENCE.body).toMatch(/Record your screen/);
+  });
+
+  it('DisputeRoom says it to the side that did not open the dispute too, until the ruling', () => {
+    const t = trade({ state: 'disputed', role: 'seller', dispute: { by: 'buyer', at: iso(130) } });
+    const open = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
+    expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.title);
+    open.unmount();
+    const after = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={ruled()} serverClock={at(500)} />));
+    expect(videoNote(after.host)).toBeNull();
   });
 });
 

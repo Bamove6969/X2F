@@ -33,6 +33,19 @@ export function reasonLabel(by: Party, r: DisputeReason): string {
 /** Owner Q38 via design (board DisputeRoom v119): the line under the hourglass, and on DisputeOpen before filing. COPY-UNSIGNED */
 export const HOURGLASS_LINE = "A moderator steps in within 24 h at the most. Usually it's much sooner.";
 
+/**
+ * Owner rule (28 Nov, demo note on /trade/:code/dispute): "It will be a rule that mods require video
+ * evidence, not just photo evidence to help minimize scams". Shown next to the evidence on
+ * DisputeOpen and DisputeRoom (and in the help library, `dispute-evidence`). The proof pipeline
+ * (packages/proof `ProofMime`) carries PNG and JPEG only, so no video can be uploaded yet: the last
+ * line says so plainly. COPY-UNSIGNED; DESIGNER-REVIEW (no board draws it).
+ */
+export const VIDEO_EVIDENCE = {
+  title: 'Video evidence is required',
+  body: "Moderators need a video, not only photos or screenshots. Record your screen while you open your bank or payment app and show the payment, or show that it didn't arrive. Photos and screenshots alone can be faked.",
+  keep: 'Uploading video is not in the app yet. Keep the recording on your device until the dispute closes.',
+} as const;
+
 export const NOTE_MAX = 1000;
 /** The board's appeal form enables "Send appeal" from 10 characters (not counting spaces at the ends). */
 export const APPEAL_MIN = 10;

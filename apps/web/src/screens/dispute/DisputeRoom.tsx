@@ -12,7 +12,7 @@ import { Icon } from '../../ui/icons.js';
 import { StatusChip } from '../../ui/StatusChip.js';
 import { TradeHeader } from '../../ui/TradeHeader.js';
 import type { DisputeTrade, DisputeView } from './api.js';
-import { TradeTitle } from './DisputeOpen.js';
+import { TradeTitle, VideoEvidenceNotice } from './DisputeOpen.js';
 import { DisputeIcon } from './icons.js';
 import { HOURGLASS_LINE, repliedIn } from './rules.js';
 import { DisputeSystemCards, systemCardsFor, tradeProofs, UnblurredRequest } from './seams.js';
@@ -182,6 +182,8 @@ export function DisputeRoom({
 
         <section aria-label="Evidence" className="dispute-stack-8">
           <h2 className="dispute-eyebrow">Evidence in this dispute</h2>
+          {/* Owner rule 28 Nov (rules.ts VIDEO_EVIDENCE): until the ruling. COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}
+          {dispute.ruling === null ? <VideoEvidenceNotice /> : null}
           <div className="dispute-evidence-chips">
             {proofs.map((p) => (
               <span key={p.label} className="dispute-evidence-chip">
