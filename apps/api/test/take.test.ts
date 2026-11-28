@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { GIFT_CARD_TERMS_VERSION, LAUNCH_TRADE_CAP_USD_CENTS, LIEN_BUYER_KEEPS_ATOMIC, LIEN_RECOVERY_MAX_BPS, WATCH_CLOSED_DAYS, atomicForFiat, escrowPlan, fiatCents, lienRecoveryCap, rateFor } from '@x2f/trade';
+import { GIFT_CARD_TERMS_VERSION, LAUNCH_TRADE_CAP_USD_CENTS, LIEN_BUYER_KEEPS_ATOMIC, LIEN_RECOVERY_MAX_BPS, WATCH_CLOSED_DAYS, atomicForFiat, escrowPlan, expectedRecovery, fiatCents, lienRecoveryCap, rateFor } from '@x2f/trade';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../src/app.js';
 import type { MarketPrices, MarketQuote } from '../src/price/market.js';
@@ -1716,6 +1716,34 @@ describe('lien recovery at take', () => {
     const rc = await take(debtor, offer3, body(debtor, XMR));
     expect(rc.statusCode, rc.body).toBe(200);
     expect((rc.json() as { lienRecoveryAtomic?: string }).lienRecoveryAtomic).toBeUndefined();
+  });
+
+  // fix-lien-reserve-order (audit, medium): the API side of the A/B story apps/moderation attest.test.ts
+  // signs in both orders. A trade taken while another is still unsigned reserves against that one's
+  // hold; the moderation service counts only what it signed, so it accepts any figure up to its own
+  // (never more). Here: the figures the takes reserve, what each work item will carry (its hold), and
+  // that cancelling A before it is signed frees A's share for the next trade while B keeps its own.
+  it('fix-lien-reserve-order: B, taken before A is signed, reserves the rest; A cancelled in setup frees its share and B keeps its figure', async () => {
+    const debtor = await person();
+    const creditor = await person();
+    const owed = XMR;
+    const amount = (8n * XMR) / 10n; // each buy: 0.8 XMR on a seller's ad, all of it the buyer's proceeds
+    const lien = await lienOn(debtor, creditor, owed, { rate: LIEN_RECOVERY_MAX_BPS });
+    const holdA = expectedRecovery({ proceedsAtomic: amount, rateBps: LIEN_RECOVERY_MAX_BPS, leftAtomic: owed });
+    const holdB = expectedRecovery({ proceedsAtomic: amount, rateBps: LIEN_RECOVERY_MAX_BPS, leftAtomic: owed - holdA });
+    expect(holdA).toBe(lienRecoveryCap(amount));
+    expect(holdB).toBe(owed - holdA);
+    const a = await taken(debtor, await postOffer(await person()), body(debtor, amount));
+    const b = await taken(debtor, await postOffer(await person()), body(debtor, amount));
+    expect(await holds(a)).toEqual([{ lien, amount: holdA.toString(), address: creditor.address, status: 'open' }]);
+    expect(await holds(b)).toEqual([{ lien, amount: holdB.toString(), address: creditor.address, status: 'open' }]);
+    // A is cancelled before its terms are signed: its hold is released, B's is untouched.
+    expect((await applyEvent(deps, a, { type: 'buyer-cancel' }, 'buyer')).state).toBe('cancelled');
+    expect(await holds(a)).toMatchObject([{ status: 'released' }]);
+    expect(await holds(b)).toEqual([{ lien, amount: holdB.toString(), address: creditor.address, status: 'open' }]);
+    // The next trade reserves what A had: owed less B's hold, as the moderation service counts it once B is signed.
+    const c = await taken(debtor, await postOffer(await person()), body(debtor, amount));
+    expect(await holds(c)).toEqual([{ lien, amount: holdA.toString(), address: creditor.address, status: 'open' }]);
   });
 
   it('nothing is reserved when the lien has no creditor address, the creditor is the seller, or liens are off', async () => {

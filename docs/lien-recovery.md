@@ -221,7 +221,14 @@ the extra.
   escrow; the extra keeps its row) and a refund ruling's "goes to you" figure.
 - *API and moderation disagreeing is a liveness edge, not a money one.* The API reserves the figure
   from its holds and ledger; the moderation service recomputes it from its own signed, not-freed
-  recoveries (`recordLienRecovery`). Whenever they differ (a hold the API released that the
+  recoveries (`recordLienRecovery`) and signs any figure up to its own, never more
+  (fix-lien-reserve-order, audit 28 Nov 2026). The API's holds include those of trades not signed
+  yet, so a trade B taken while trade A was still unsigned reserves only what A left; the moderation
+  service, which has not signed A, would expect more. It signs B's lower figure whether A is signed
+  first, later or never (A cancelled), and the total stays within the lien because every figure is at
+  most what it computes as left. A lower figure only under-collects on that trade (the rest carries
+  forward); a compromised API could already reserve nothing (grace is its word). Whenever the API's
+  figure is higher than the moderation service's (a hold the API released that the
   moderation service still counts, such as a seller hold freed by the API at close before the
   watcher's next pass, or a late recovery one side has recorded and the other not yet), the work
   item is refused (`lien-refused-*`) and the trade waits unsigned until they agree or the trade
@@ -480,8 +487,8 @@ honest staff keys not. What now holds:
   the first time (`mod_liens`); the rate is the one it last applied to the lien (the default until
   then), or one a senior's tap approved (gate-verified, at most 100%) that it has not applied before
   (applying spends every new tap for the lien, `mod_lien_rate_taps`; the rate just replaced stays
-  good for 24 hours); and the amount is exactly `expectedRecovery` on what is left after every recovery it
-  signed for the lien and has not seen end without paying, never more in total than the source
+  good for 24 hours); and the amount is at most `expectedRecovery` on what is left after every recovery it
+  signed for the lien and has not seen end without paying (and at least 0.01 XMR), never more in total than the source
   trade's XMR (`mod_lien_recoveries`, moderation migration 023, under an advisory lock). Otherwise it
   logs `lien-refused-<reason>` and skips the work (never a final refusal). It then signs a
   `LienStatement` ({ lienId, fromCode, creditorSide, debtor, creditor, amountAtomic, rateBps }), keeps
