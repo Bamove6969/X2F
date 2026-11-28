@@ -3,6 +3,9 @@
 // shown, ticked "I've written it down", typed back (or pasted) before going on; other backups stay
 // optional after that. Owner demo notes, 12 Nov 2026: one long code (hold model v3 already made
 // one), and the type-back on its own screen without the code in view. Against a stubbed API.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,8 +95,7 @@ describe('S-017: the recovery code is required at sign-up', () => {
 
   it('shows the one code, and going on waits for the tick and the typed-back code', async () => {
     const { host, api } = await shown();
-    expect(byPart(host, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODES[0]!.replaceAll('-', ''));
-    expect(host.querySelector('[data-part="recovery-code"]')!.tagName).toBe('OL');
+    expect((byPart(host, 'recovery-code') as HTMLTextAreaElement).value.replace(/\s/g, '')).toBe(CODES[0]!.replaceAll('-', ''));
     // Without the tick there is no way to the type-back.
     expect(byPart(host, 'recovery-next')!.hasAttribute('disabled')).toBe(true);
     expect(host.querySelector('#recovery-typeback')).toBeNull();
@@ -122,6 +124,41 @@ describe('S-017: the recovery code is required at sign-up', () => {
     expect(host.querySelector('[data-backup]')).toBeNull();
     expect(byPart(host, 'backup-skip')).toBeNull();
     expect(api.go).toHaveBeenCalledWith('wallet');
+  });
+
+  // Owner demo note (28 Nov 2026), on a phone: "when I hold my finger down on the recovery code and I got
+  // select all it only selected the recovery code, not all the text on the page". Inside a form field the
+  // long-press Select All (mobile Safari, Chrome) and Ctrl-A select only the field, so the code is one.
+  it('shows the code in a read-only field of its own, four groups of four to a line', async () => {
+    const { host } = await shown();
+    const box = byPart(host, 'recovery-code') as HTMLTextAreaElement;
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(box.readOnly).toBe(true);
+    expect(box.getAttribute('aria-label')).toBe('Your recovery code');
+    const groups = CODES[0]!.split('-');
+    expect(box.value.split('\n')).toEqual([0, 4, 8, 12].map((i) => groups.slice(i, i + 4).join(' ')));
+    expect(box.getAttribute('rows')).toBe('4');
+    // Nothing else on the screen shows the code: Select All in the field gets all of it, and only it.
+    expect(host.querySelectorAll('ol, ul').length).toBe(0);
+  });
+
+  it('what Select All copies out of the field is taken as typed on the next screen', async () => {
+    const { host } = await shown();
+    const copied = (byPart(host, 'recovery-code') as HTMLTextAreaElement).value;
+    type(toTypeBack(host), copied);
+    expect(byPart(host, 'recovery-match')).not.toBeNull();
+    expect(byPart(host, 'recovery-continue')!.hasAttribute('disabled')).toBe(false);
+  });
+
+  // Owner demo note (28 Nov 2026): "get rid of the triangle and center the warning text".
+  it('says EXTREMELY IMPORTANT with no caution sign, centred', () => {
+    const host = show(<Backup />, setup({ registered: true }));
+    const shout = byPart(host, 'backup-important')!;
+    expect(shout.textContent).toBe('EXTREMELY IMPORTANT');
+    expect(shout.querySelector('svg')).toBeNull();
+    const rule = /\.x2f-start__shout\s*\{([^}]*)\}/.exec(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/screens/setup/setup.css'), 'utf8'))![1]!;
+    expect(rule).toMatch(/text-align:\s*center/);
+    expect(rule).not.toMatch(/display:\s*flex/);
   });
 
   it('the wallet and welcome steps wait for the code once the account exists', () => {

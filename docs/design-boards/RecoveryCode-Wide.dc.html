@@ -193,6 +193,11 @@ button,a,label{transition:background-color 150ms ease-out,border-color 150ms eas
       <span style="font-weight: 600;">After a recovery code is used, tell the person it is burned and send them to make a new one in Security settings.</span>
       <span style="color: var(--ink-muted);">Link text: &quot;Make a new recovery code&quot; (opens Settings, Security, recovery code). COPY-UNSIGNED.</span>
     </aside>
+    <aside aria-label="Decided by the owner: Select All selects only the recovery code" style="display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px; line-height: 18px; color: var(--ink);">
+      <span style="font-family: 'Atkinson Hyperlegible Mono', monospace; font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-muted);">Decided · owner, 28 Nov (demo note)</span>
+      <span style="font-weight: 600;">On a phone, a long-press on the code and Select All selects only the code, never the rest of the page.</span>
+      <span style="color: var(--ink-muted);">Build: the code is a read-only text field (apps/web RecoveryCodeBox), because inside a form field the long-press Select All in mobile Safari and Chrome, and Ctrl-A or Cmd-A, stay in the field. It keeps the look: monospace, groups of four, four to a line on the sign-up screen (two in Settings, Security), on the raised surface. The group numbers drawn above are not in the field. The same field shows the code in Settings (new code, and the code shown after a recovery login).</span>
+    </aside>
   </section>
 </div>
 </x-dc>

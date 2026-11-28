@@ -200,13 +200,9 @@
   color: var(--x2f-good);
 }
 
-/* The 64-symbol recovery code: four groups to a row. */
-.x2f-start .x2f-codes--long {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+/* The 64-symbol recovery code: four groups to a row, centred (RecoveryCodeBox perRow 4). */
+.x2f-start textarea.x2f-codebox--long {
   padding: var(--x2f-space-3);
-}
-
-.x2f-start .x2f-codes--long .x2f-codes__item {
   font-size: 17px;
   text-align: center;
 }
@@ -1432,12 +1428,11 @@
   color: var(--x2f-good);
 }
 
-/* Owner demo note #149 (23 Nov): a big EXTREMELY IMPORTANT above the recovery-code heading. */
+/* Owner demo note #149 (23 Nov): a big EXTREMELY IMPORTANT above the recovery-code heading.
+   Owner demo note (28 Nov): no caution sign, and the words centred. */
 .x2f-start__shout {
-  display: flex;
-  align-items: center;
-  gap: var(--x2f-space-2);
   margin: 0;
+  text-align: center;
   font-family: var(--x2f-screen-title-family);
   font-size: var(--x2f-screen-title-size);
   line-height: var(--x2f-screen-title-line);

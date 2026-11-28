@@ -23,12 +23,12 @@
 import { useEffect, useState } from 'react';
 import { formatRecoveryInput, isStaged, normalizeRecoveryCode, withConfirm } from '@x2f/auth-client';
 import { Button } from '../../ui/Button.js';
-import { Icon } from '../../ui/icons.js';
 import { ConfirmOpenProvider, isConfirmAbort, useConfirm, usePrimaryVariant } from '../auth/ConfirmSheet.js';
 import { authApi } from '../auth/authApi.js';
 import { keyErrorText } from '../auth/keyErrors.js';
 import { refusalText } from '../auth/refusals.js';
-import { HOLD_COPY, codeGroups } from '../settings/holdCopy.js';
+import { HOLD_COPY } from '../settings/holdCopy.js';
+import { RecoveryCodeBox } from '../settings/RecoveryCodeBox.js';
 import { SetupFrame, SetupIntro, useSetup } from './kit.js';
 
 type Prove = ReturnType<typeof useConfirm>['prove'];
@@ -50,10 +50,9 @@ export function Backup() {
     <ConfirmOpenProvider value={open}>
       <SetupFrame screen="setup-backup" step={4} footer={null}>
         {/* Owner demo note #149 (23 Nov): "EXTREMELY IMPORTANT" in big words above the heading, to show how
-            much this screen matters and to fill the empty space. A caution sign stands in for his optional "!",
-            which copy-lint does not allow in copy. COPY-UNSIGNED */}
+            much this screen matters and to fill the empty space. Owner demo note (28 Nov): "get rid of the
+            triangle and center the warning text", so the caution sign is gone and the words are centred. COPY-UNSIGNED */}
         <p className="x2f-start__shout" data-part="backup-important">
-          <Icon name="alert" size={32} stroke={2.25} />
           EXTREMELY IMPORTANT
         </p>
         {/* COPY-UNSIGNED (singular: owner, 12 Nov 2026; signup round 3 wording, 13 Nov 2026) */}
@@ -151,13 +150,8 @@ export function RecoveryCodeStep({
             {held}
           </p>
         ) : null}
-        <ol className="x2f-codes x2f-codes--long" data-part="recovery-code" aria-label={`Your recovery code: ${codeGroups(code).join(' ')}`}>
-          {codeGroups(code).map((g, i) => (
-            <li className="x2f-codes__item" key={i}>
-              {g}
-            </li>
-          ))}
-        </ol>
+        {/* Owner demo note (28 Nov): a long-press and Select All selects only the code, so it is a read-only field. */}
+        <RecoveryCodeBox codes={[code]} perRow={4} className="x2f-codebox--long" label="Your recovery code" data-part="recovery-code" />
         <label className="x2f-check x2f-check--tap">
           <input type="checkbox" checked={written} onChange={(e) => setWritten(e.target.checked)} data-part="recovery-written" />
           {/* COPY-UNSIGNED (owner's words, S-017) */}

@@ -232,7 +232,7 @@ for (const v of VIEWPORTS) {
     await page.click('[data-part="recovery-make"]');
     const shown = page.locator('[data-part="recovery-code"]');
     await expect(shown).toBeVisible();
-    expect((await shown.innerText()).replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    expect((await shown.inputValue()).replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
     await expect(page.locator('#recovery-typeback')).toHaveCount(0);
     await expect(page.locator('[data-part="recovery-next"]')).toBeDisabled();
     await expectPhoneLayout(page);
@@ -252,7 +252,7 @@ for (const v of VIEWPORTS) {
 
     // Back shows the same code, and no new one is made.
     await page.click('[data-part="recovery-back"]');
-    expect((await shown.innerText()).replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    expect((await shown.inputValue()).replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
     await page.click('[data-part="recovery-next"]');
 
     // Pasted without dashes: the dashes go in, it turns green, and Next goes on.
