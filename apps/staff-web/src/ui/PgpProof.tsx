@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import type { PgpChallenge } from '../api.js';
 import { faultText, refusalOf, type StaffRefusal } from '../refusals.js';
-import { Button, CantDoThat, Notice } from './kit.js';
+import { Button, CantDoThat, Notice, PasteButton } from './kit.js';
 
 /**
  * Proving a PGP key, for staff login, invite acceptance and owner setup (Plan 4 Task 16): paste the
@@ -81,6 +81,7 @@ export function PgpProof({
     <div className="x2f-stack" data-part="pgp-proof">
       {challenge === null ? (
         <>
+          <PasteButton onPaste={setKey} disabled={busy} />
           <div className="x2f-field">
             <label className="x2f-label" htmlFor={keyId}>
               {keyLabel}

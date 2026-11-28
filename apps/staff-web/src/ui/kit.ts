@@ -22,6 +22,8 @@ export { Icon, type IconName } from '../../../web/src/ui/icons.js';
 // DESIGN: owner 17 Nov black+orange rule: the orange retry on a load-fault line (ui/FaultLine.tsx).
 export { RetryButton } from '../../../web/src/ui/RetryButton.js';
 export { Notice } from '../../../web/src/ui/Notice.js';
+// The PGP key box's "Paste from clipboard" (owner note at /setup/pgp-key, 28 Nov 2026), the same as the trader app's.
+export { PasteButton } from '../../../web/src/ui/PasteButton.js';
 export { Sheet } from '../../../web/src/ui/Sheet.js';
 export { Switch } from '../../../web/src/ui/Switch.js';
 // News (apps/web, Plan 4 Task 28): the message card NewsEditor lists the published messages with, and the
