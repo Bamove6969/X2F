@@ -134,11 +134,12 @@ const ENTRIES: readonly Entry[] = [
     topic: 'getting-started',
     q: 'Which ways can I log in?',
     // COPY-UNSIGNED (owner Jess, 28 Nov 2026: at least two login methods, no passwords)
-    a: 'With a PGP key, a passkey or a security key. When you sign up you set up at least 2 of them, and you can add more later in Settings. X2F does not offer passwords. An account made before that change keeps its password and can still change it, and its authenticator app works only with that password, so remove the app before you remove the password.',
+    a: 'With a PGP key, a passkey or a security key. The sign-up screens ask you to set up at least 2 of them, and a second key of the same kind counts; you can add more later in Settings. X2F does not offer passwords. An account made before that change keeps its password and can still change it, and its authenticator app works only with that password, so remove the app before you remove the password.',
     sources: [
       `${WEB}/setup/kit.tsx:26 ['pgp', 'security-key', 'passkey']`,
       `${WEB}/setup/kit.tsx:28 MIN_LOGIN_METHODS = 2`,
-      `${WEB}/setup/Login.tsx:180 can be added later`,
+      `${WEB}/setup/Login.tsx:190 can add more ways to log in later`,
+      `${WEB}/setup/kit.tsx:126 methodCount`,
       `${AUTH}/totp.ts:176 totp-needs-password`,
       `${AUTH}/methods.ts:426 password-has-totp`,
     ],

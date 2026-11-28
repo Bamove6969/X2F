@@ -29,7 +29,7 @@ import { Button } from '../../ui/Button.js';
 import { Icon } from '../../ui/icons.js';
 import { Logo } from '../../ui/Logo.js';
 import { authApi } from '../auth/authApi.js';
-import { SetupFrame, useSetup, type SetupState } from './kit.js';
+import { MIN_LOGIN_METHODS, SetupFrame, useSetup, type SetupState } from './kit.js';
 import { APP_LABELS } from '../wallets-model.js';
 
 /**
@@ -152,6 +152,19 @@ export function loginMethodsBestFirst(me: Pick<Me, 'methods'>, flow: Pick<SetupS
   // Owner #97: the username is always a line; with a password it is "Username and password".
   if (words.length > 0 && !have.has('password')) words.push(WELCOME_COPY.username);
   return words;
+}
+
+/**
+ * Reviewer, 28 Nov 2026: whether the login-rule line ("at least two ..., no passwords") is true of
+ * this account, so it is shown only then. An account this flow made met it on the way (kit.ts
+ * MIN_LOGIN_METHODS); any other must hold no password and at least two kinds of login method (the
+ * account's list names kinds, not keys, so two keys of one kind read as one).
+ */
+export function meetsLoginRule(me: Pick<Me, 'methods'>, flow: Pick<SetupState, 'registered' | 'method' | 'backup'>): boolean {
+  const have = methodsNow(me, flow);
+  if (have.has('password')) return false;
+  if (flow.registered) return true;
+  return ['pgp', 'security-key', 'passkey'].filter((m) => have.has(m)).length >= MIN_LOGIN_METHODS;
 }
 
 /** The account's methods as this setup leaves them: the account as read, plus what the flow just did. */
@@ -372,9 +385,11 @@ export function Welcome() {
           <h2 className="x2f-welcome__logins-title" id="welcome-logins-title">
             {WELCOME_COPY.loginsTitle}
           </h2>
-          <p className="x2f-welcome__next" data-part="login-rule">
-            {WELCOME_COPY.loginRule}
-          </p>
+          {meetsLoginRule(me, state) ? (
+            <p className="x2f-welcome__next" data-part="login-rule">
+              {WELCOME_COPY.loginRule}
+            </p>
+          ) : null}
           <ul className="x2f-welcome__rows" data-part="login-rows">
             {rows.map((m) => (
               <li key={m.id} className="x2f-welcome__row" data-part="method-row" data-method={m.id} data-set={m.set ? 'true' : 'false'}>

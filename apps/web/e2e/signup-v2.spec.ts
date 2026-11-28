@@ -43,6 +43,18 @@ async function passkeyDevice(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Reviewer, 28 Nov 2026: /setup/login asks the browser which kinds of key it can make
+ * (setup/deviceKeys.ts). These journeys run on a device with its own passkey store: the virtual
+ * authenticator where a key is made, and this answer where only the ticks are checked.
+ */
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const pkc = (window as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } }).PublicKeyCredential;
+    if (pkc) pkc.isUserVerifyingPlatformAuthenticatorAvailable = async () => true;
+  });
+});
+
 let realKey = '';
 test.beforeAll(async () => {
   const { publicKey } = await openpgp.generateKey({ type: 'ecc', curve: 'ed25519Legacy', userIDs: [{ name: 'Signup Test' }], format: 'armored' });
@@ -153,6 +165,8 @@ async function addPasskey(page: Page): Promise<void> {
   await expect(page.locator('[data-part="method-later"]')).toHaveCount(0);
   await page.click('[data-part="key-add"]');
   await expect(page.locator('[data-part="key-saved"]')).toHaveText('Passkey saved');
+  // Owner 25 Nov: the key is named first (KeySaved), then Continue.
+  await page.click('[data-part="key-name-save"]');
   await page.click('[data-part="key-continue"]');
 }
 
@@ -209,7 +223,7 @@ for (const v of VIEWPORTS) {
     // step), and PGP alone is one short of the two login methods.
     await expect(page.locator('[data-method]')).toHaveCount(3);
     await expect(page.locator('[data-method="password"], [data-method="totp"]')).toHaveCount(0);
-    await expect(page.locator('[data-part="method-rule"]')).toHaveText('Choose at least two ways to log in. X2F does not use passwords.');
+    await expect(page.locator('[data-part="method-rule"]')).toHaveText('Choose at least two ways to log in. X2F does not offer passwords.');
     await expect(page.locator('[data-part="method-continue"]')).toBeDisabled();
     await page.click('[data-part="pgp-explain"]');
     await expect(page.locator('[data-part="pgp-explainer"]')).toContainText('PGPony (com.pgpony.android on F-Droid, our top Android pick) and OpenKeychain on Android');
@@ -358,8 +372,9 @@ test('leaving sign-up before the recovery code is saved leads back to it (m-2)',
     await expect(page).toHaveURL(/\/setup\/backup/);
   }
   // A typed address outside sign-up (the front door, a trading page), even after a reload.
+  // On the same origin as the sign-up (localhost, for WebAuthn): the marker is in its sessionStorage.
   for (const to of ['/', '/sell', '/setup/welcome']) {
-    await page.goto(to);
+    await page.goto(`${LOCAL}${to}`);
     await expect(page).toHaveURL(/\/setup\/backup/);
     await expect(page.locator('[data-screen="setup-backup"]')).toBeVisible();
   }

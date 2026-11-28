@@ -30,7 +30,11 @@ export const MIN_LOGIN_METHODS = 2;
  * The methods a later step can add once the account exists (a PGP key is added only with the
  * account itself), in the order offered when one more is still owed.
  */
-export const LATER_METHODS: readonly ('security-key' | 'passkey')[] = ['security-key', 'passkey'];
+export const LATER_METHODS: readonly KeyKind[] = ['security-key', 'passkey'];
+/** The two kinds of WebAuthn key. */
+export type KeyKind = 'security-key' | 'passkey';
+/** Which kinds of key this device can make (deviceKeys.ts); PGP needs nothing from the device. */
+export type DeviceKeys = Readonly<Record<KeyKind, boolean>>;
 /** No authenticator app: it is no backup login (design build gaps Job 1). */
 export type BackupChoice = 'security-key' | 'pgp' | 'recovery-codes';
 export type Step =
@@ -58,8 +62,19 @@ export interface SetupState {
   method: LoginMethod;
   /** Every method ticked on the login step, in SIGNUP_ORDER. */
   methods: SignupMethod[];
-  /** The ticked methods set up so far. */
+  /** The ticked methods set up so far (each kind once). */
   done: SignupMethod[];
+  /**
+   * Reviewer, 28 Nov 2026: the login methods are counted as credentials, not kinds. A second
+   * security key, or a second passkey (another device), set up in this flow after one of its kind
+   * is `done`, counts here.
+   */
+  extra: number;
+  /**
+   * One more key of a kind already `done` is still to be added ("Add another security key"), or
+   * null: the way forward when the device cannot make the other kind.
+   */
+  again: KeyKind | null;
   publicKey: string;
   challenge: RegisterPgpStart | null;
   registered: boolean;
@@ -86,6 +101,8 @@ export const INITIAL: SetupState = {
   method: 'pgp',
   methods: ['pgp'],
   done: [],
+  extra: 0,
+  again: null,
   publicKey: '',
   challenge: null,
   registered: false,
@@ -101,43 +118,72 @@ export function stepOf(m: SignupMethod): Step {
   return m;
 }
 
+/** The flow's counts: the kinds set up, the extra keys of a kind already set up, and what is still owed. */
+type Counted = Pick<SetupState, 'done'> & Partial<Pick<SetupState, 'extra' | 'again'>>;
+type Planned = Pick<SetupState, 'methods'> & Counted;
+
+/** The login methods set up in this flow, counted as credentials (a second security key counts). */
+export function methodCount(state: Counted): number {
+  return new Set(state.done).size + (state.extra ?? 0);
+}
+
 /** True while fewer than MIN_LOGIN_METHODS login methods are set up (owner Jess, 28 Nov 2026). */
-export function needsMoreMethods(state: Pick<SetupState, 'done'>): boolean {
-  return new Set(state.done).size < MIN_LOGIN_METHODS;
+export function needsMoreMethods(state: Counted): boolean {
+  return methodCount(state) < MIN_LOGIN_METHODS;
 }
 
 /**
  * The step after the ones done: the next ticked method not set up yet; once every ticked one is
- * done but fewer than MIN_LOGIN_METHODS are (a flow saved before the rule, or a staged key), the
- * first later method not set up yet; else the recovery code.
+ * done but fewer than MIN_LOGIN_METHODS are (a flow saved before the rule, or a key left for later),
+ * the key asked for again ("Add another security key"), else the first later method not set up yet;
+ * else the recovery code.
  */
-export function nextStep(state: Pick<SetupState, 'methods' | 'done'>): Step {
+export function nextStep(state: Planned): Step {
   const next = SIGNUP_ORDER.find((m) => state.methods.includes(m) && !state.done.includes(m));
   if (next !== undefined) return stepOf(next);
   if (needsMoreMethods(state)) {
+    if (state.again != null) return stepOf(state.again);
     const owed = LATER_METHODS.find((m) => !state.done.includes(m));
     if (owed !== undefined) return stepOf(owed);
   }
   return 'backup';
 }
 
+/** Whether `m` is still to be set up: ticked and not done, or asked for again. */
+function pending(state: Planned, m: SignupMethod): boolean {
+  return state.again === m || (state.methods.includes(m) && !state.done.includes(m));
+}
+
 /**
- * Whether "Set up later" may leave `m` for Settings: only when the methods done and the others still
- * ticked make MIN_LOGIN_METHODS without it (owner Jess, 28 Nov 2026).
+ * The login methods this flow will have once everything still to come is set up: those set up, plus
+ * the ticked ones not done yet, plus a key asked for again.
  */
-export function canLeaveForLater(state: Pick<SetupState, 'methods' | 'done'>, m: SignupMethod): boolean {
-  const rest = new Set([...state.done, ...state.methods].filter((x) => x !== m));
-  return rest.size >= MIN_LOGIN_METHODS;
+function planned(state: Planned): number {
+  return methodCount(state) + state.methods.filter((m) => !state.done.includes(m)).length + (state.again != null ? 1 : 0);
+}
+
+/**
+ * Whether "Set up later" may leave `m` for Settings: only when the methods set up and the others
+ * still to come make MIN_LOGIN_METHODS without it (owner Jess, 28 Nov 2026).
+ */
+export function canLeaveForLater(state: Planned, m: SignupMethod): boolean {
+  return planned(state) - (pending(state, m) ? 1 : 0) >= MIN_LOGIN_METHODS;
 }
 
 /**
  * Marks `m` set up and goes on to the next ticked method or the recovery code, with `replace`
- * (Back never offers a step that is done).
+ * (Back never offers a step that is done). The key asked for again (`again`) counts as one more (`extra`).
  */
 export function finishMethod(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: SignupMethod, patch: Partial<SetupState> = {}): void {
-  const done = api.state.done.includes(m) ? api.state.done : [...api.state.done, m];
-  api.update({ ...patch, done });
-  api.go(nextStep({ methods: api.state.methods, done }), { replace: true });
+  const s = api.state;
+  const again = s.again === m ? null : (s.again ?? null);
+  // Only a key asked for again is one more: a step that marks its method done before Continue
+  // (the PGP code) must not count it twice.
+  const twice = s.again === m && s.done.includes(m);
+  const done = s.done.includes(m) ? s.done : [...s.done, m];
+  const extra = (s.extra ?? 0) + (twice ? 1 : 0);
+  api.update({ ...patch, done, extra, again });
+  api.go(nextStep({ methods: s.methods, done, extra, again }), { replace: true });
 }
 
 /**
@@ -145,19 +191,44 @@ export function finishMethod(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: 
  * The steps offer it only while `canLeaveForLater`.
  */
 export function leaveForLater(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: SignupMethod): void {
-  const methods = api.state.methods.filter((x) => x !== m);
-  api.update({ methods });
-  api.go(nextStep({ methods, done: api.state.done }), { replace: true });
+  const s = api.state;
+  const methods = s.methods.filter((x) => x !== m || s.done.includes(x));
+  const again = s.again === m ? null : (s.again ?? null);
+  api.update({ methods, again });
+  api.go(nextStep({ methods, done: s.done, extra: s.extra, again }), { replace: true });
+}
+
+/** Another way forward from a key step: the other kind of key, or one more of a kind already set up. */
+export interface Alternative {
+  kind: KeyKind;
+  /** True: one more key of a kind already set up ("Add another security key"). */
+  another: boolean;
 }
 
 /**
- * Swaps `m`, still to set up, for `instead` (a security key for a passkey, or back), so a person
- * whose device will not make one can still reach MIN_LOGIN_METHODS.
+ * Reviewer, 28 Nov 2026 (no dead end once the account exists): the other ways forward from the
+ * step for `m`, each a kind of key this device can make (`device`; null while unknown counts as
+ * able): the other kind not set up yet (unless it is still to come anyway), or one more of a kind
+ * already set up.
  */
-export function swapMethod(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: SignupMethod, instead: SignupMethod): void {
-  const methods = SIGNUP_ORDER.filter((x) => x === instead || (x !== m && api.state.methods.includes(x)));
-  api.update({ methods });
-  api.go(nextStep({ methods, done: api.state.done }), { replace: true });
+export function alternatives(state: Planned, m: KeyKind, device: DeviceKeys | null): Alternative[] {
+  return LATER_METHODS.filter((k) => k !== m && (device === null || device[k]) && !(pending(state, k) && !state.done.includes(k))).map((k) => ({
+    kind: k,
+    another: state.done.includes(k),
+  }));
+}
+
+/**
+ * Takes `alt` instead of `m`, still to set up, and goes on, with `replace`: the other kind is ticked
+ * in `m`'s place, or one more key of a kind already set up is asked for (`again`).
+ */
+export function takeAlternative(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: KeyKind, alt: Alternative): void {
+  const s = api.state;
+  const kept = s.methods.filter((x) => x !== m || s.done.includes(x));
+  const methods = alt.another ? kept : SIGNUP_ORDER.filter((x) => x === alt.kind || kept.includes(x));
+  const again = alt.another ? alt.kind : s.again === m ? null : (s.again ?? null);
+  api.update({ methods, again });
+  api.go(nextStep({ methods, done: s.done, extra: s.extra, again }), { replace: true });
 }
 
 export interface SetupApi {

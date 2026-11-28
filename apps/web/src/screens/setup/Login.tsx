@@ -14,12 +14,17 @@
  * an option"): no password, and with it no authenticator app (only ever a password's second step,
  * `@x2f/accounts` METHOD_PARTNERS). Continue needs at least two ticked (kit.ts MIN_LOGIN_METHODS),
  * and the later steps hold sign-up until two are set up.
+ *
+ * Reviewer, 28 Nov 2026 (no dead end): before anything is made, the screen asks the browser which
+ * kinds of key it can make (deviceKeys.ts). A kind it cannot make is not offered, and a device that
+ * cannot reach two ways to log in is told so, with Continue off, before any account exists.
  */
 import { useId, useState } from 'react';
 import { refreshSession } from '../../session/useSession.js';
 import { Button } from '../../ui/Button.js';
 import { keyErrorText } from '../auth/keyErrors.js';
 import { KEY_SAVED_COPY } from '../auth/KeySaved.js';
+import { DEVICE_CANT, DEVICE_CANT_TWO, useDeviceKeys } from './deviceKeys.js';
 import { MIN_LOGIN_METHODS, RegisterError, SIGNUP_ORDER, SetupFrame, SetupIntro, useSetup, type SignupMethod } from './kit.js';
 import { errorCode, registerWebAuthn, setupError, termsChanged, type SetupError } from './register.js';
 
@@ -118,7 +123,12 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SetupError | null>(null);
   const id = useId();
-  const chosen = ordered(picks);
+  // Which kinds of key this device can make; null while the browser is asked, when no key counts
+  // yet, so Continue waits for the answer.
+  const device = useDeviceKeys();
+  const able = (m: SignupMethod) => m === 'pgp' || (device !== null && device[m]);
+  const cantTwo = device !== null && METHODS.filter((m) => able(m.id)).length < MIN_LOGIN_METHODS;
+  const chosen = ordered(picks).filter(able);
   const first = chosen[0];
   const current = first !== undefined ? METHODS.find((m) => m.id === first)! : null;
   // Owner Jess, 28 Nov 2026: at least two login methods.
@@ -177,23 +187,26 @@ export function Login() {
       {/* COPY-UNSIGNED (signup round 3, the owner's words, 13 Nov 2026) */}
       <SetupIntro title="How do you want to log in?">
         {/* Owner demo note #128 (23 Nov): his sentence continued, in his words. */}
-        Anything you don't set up now can be added later. The more options you choose, the more secure your account becomes, such as not
+        {/* Owner Jess, 28 Nov 2026: two are set up now, so the opening words say more can be added later. COPY-UNSIGNED */}
+        You can add more ways to log in later in Settings. The more options you choose, the more secure your account becomes, such as not
         having to wait 24 hours for major changes to your account to take effect, which is explained in better detail in the FAQ.
       </SetupIntro>
       {/* COPY-UNSIGNED (owner Jess, 28 Nov 2026: at least two login methods, and no passwords) */}
       <p className="x2f-start__help" data-part="method-rule">
-        Choose at least two ways to log in. X2F does not use passwords.
+        Choose at least two ways to log in. X2F does not offer passwords.
       </p>
       <div className="x2f-start__choices" role="group" aria-label="Login methods">
         {METHODS.map((m) => {
-          const on = picks.has(m.id);
+          const can = able(m.id);
+          const on = can && picks.has(m.id);
           return (
-            <label key={m.id} className="x2f-start__choice x2f-start__choice--check" data-method={m.id} data-checked={on ? 'true' : 'false'}>
+            <label key={m.id} className="x2f-start__choice x2f-start__choice--check" data-method={m.id} data-checked={on ? 'true' : 'false'} data-able={can ? 'true' : 'false'}>
               <span className="x2f-start__choice-head">
                 <input
                   type="checkbox"
                   className="x2f-start__tick"
                   checked={on}
+                  disabled={!can}
                   onChange={(e) => toggle(m, e.target.checked)}
                   aria-describedby={`${id}-${m.id}`}
                   data-part="method-pick"
@@ -212,11 +225,21 @@ export function Login() {
                 {m.desc}
               </span>
               {on && m.later !== undefined ? <span className="x2f-start__choice-later">{m.later}</span> : null}
+              {device !== null && !can && m.id !== 'pgp' ? (
+                <span className="x2f-start__choice-later" data-part="method-cant">
+                  {DEVICE_CANT[m.id]}
+                </span>
+              ) : null}
             </label>
           );
         })}
       </div>
-      {short ? (
+      {cantTwo ? (
+        <p className="x2f-error" role="alert" data-part="method-cant-two">
+          {DEVICE_CANT_TWO}
+        </p>
+      ) : null}
+      {short && !cantTwo ? (
         // COPY-UNSIGNED (owner Jess, 28 Nov 2026)
         <p className="x2f-start__help" role="status" data-part="method-none">
           {chosen.length === 0 ? 'Tick two ways to log in.' : 'Tick one more way to log in.'}

@@ -58,7 +58,7 @@ export function needsBackup(state: Pick<SetupState, 'registered' | 'backup'>): b
  * Owner Jess, 28 Nov 2026: once this flow has made the account, the backup, wallet and Welcome steps
  * wait until at least two login methods are set up (kit.ts MIN_LOGIN_METHODS).
  */
-export function owesMethods(state: Pick<SetupState, 'registered' | 'done'>): boolean {
+export function owesMethods(state: Pick<SetupState, 'registered' | 'done'> & Partial<Pick<SetupState, 'extra'>>): boolean {
   return state.registered && needsMoreMethods(state);
 }
 
@@ -68,7 +68,9 @@ export function owesMethods(state: Pick<SetupState, 'registered' | 'done'>): boo
  */
 export function restoredState(): SetupState {
   const p = readPendingSignup();
-  return p === null ? INITIAL : { ...INITIAL, registered: true, displayName: p.displayName, method: p.method, methods: p.methods, done: p.done };
+  return p === null
+    ? INITIAL
+    : { ...INITIAL, registered: true, displayName: p.displayName, method: p.method, methods: p.methods, done: p.done, extra: p.extra ?? 0, again: p.again ?? null };
 }
 
 export function SetupFlow() {
@@ -77,11 +79,11 @@ export function SetupFlow() {
   const returnTo = returnToFrom(location.search);
   const [state, setState] = useState<SetupState>(restoredState);
   // The marker lives from the account's making until the recovery code is saved (m-2).
-  const { registered, backup, displayName, method, methods, done } = state;
+  const { registered, backup, displayName, method, methods, done, extra, again } = state;
   useEffect(() => {
-    if (registered && backup === null) writePendingSignup({ displayName, method, methods, done });
+    if (registered && backup === null) writePendingSignup({ displayName, method, methods, done, extra, again });
     else if (backup !== null) clearPendingSignup();
-  }, [registered, backup, displayName, method, methods, done]);
+  }, [registered, backup, displayName, method, methods, done, extra, again]);
   const update = useCallback((patch: Partial<SetupState>) => setState((s) => ({ ...s, ...patch })), []);
   const path = useCallback((step: Step) => stepPath(step, returnTo), [returnTo]);
   const go = useCallback((step: Step, o?: { replace?: boolean }) => void navigate(stepPath(step, returnTo), { replace: o?.replace === true }), [navigate, returnTo]);

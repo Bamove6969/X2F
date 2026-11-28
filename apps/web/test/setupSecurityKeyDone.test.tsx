@@ -50,6 +50,8 @@ beforeEach(() => {
   gate = Promise.resolve();
   result = async () => undefined;
   testResult = async () => undefined;
+  // A browser that can make both kinds of key (setup/deviceKeys.ts).
+  vi.stubGlobal('PublicKeyCredential', { isUserVerifyingPlatformAuthenticatorAvailable: async () => true });
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/v1/account/methods') {
       return json(200, [
@@ -156,7 +158,7 @@ describe('owner 25 Nov: a security key that was saved says so, is named, and wai
     expect(api.update).not.toHaveBeenCalled();
 
     click(byPart(done, 'key-continue'));
-    expect(api.update).toHaveBeenCalledWith({ done: ['pgp', 'security-key'] });
+    expect(api.update).toHaveBeenCalledWith({ done: ['pgp', 'security-key'], extra: 0, again: null });
     expect(api.go).toHaveBeenCalledTimes(1);
   });
 

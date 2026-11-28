@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Wallet as WalletEntry } from '@x2f/auth-client';
 import { INITIAL, SetupContext, type SetupApi, type SetupState } from '../src/screens/setup/kit.js';
 import { SUGGESTED_WALLETS, WALLET_COPY, Wallet } from '../src/screens/setup/Wallet.js';
-import { RATING_WORDS, WELCOME_COPY, WELCOME_LINKS, Welcome, leavePath, methodRows, securityRating, startTradingPath } from '../src/screens/setup/Welcome.js';
+import { RATING_WORDS, WELCOME_COPY, WELCOME_LINKS, Welcome, leavePath, meetsLoginRule, methodRows, securityRating, startTradingPath } from '../src/screens/setup/Welcome.js';
 import { render } from './render.js';
 
 const me = vi.hoisted(() => ({ current: { displayName: 'Lumen.K', methods: ['password'] } as Record<string, unknown> }));
@@ -282,6 +282,19 @@ describe('/setup/welcome (owner #97)', () => {
       ]);
       // The marks are pictures for the eye only: the words carry it for a screen reader.
       for (const m of host.querySelectorAll('[data-part^="mark-"]')) expect(m.getAttribute('aria-hidden')).toBe('true');
+      // Reviewer, 28 Nov 2026: the rule is not true of this account, so it is not said.
+      expect(host.querySelector('[data-part="login-rule"]')).toBeNull();
+    });
+
+    it('meetsLoginRule: said only of an account it is true of (no password, two kinds, or made by this flow)', () => {
+      const flow = { registered: false, method: 'pgp' as const, backup: null };
+      expect(meetsLoginRule({ methods: ['pgp', 'passkey'] }, flow)).toBe(true);
+      expect(meetsLoginRule({ methods: ['security-key', 'recovery-codes'] }, flow)).toBe(false);
+      expect(meetsLoginRule({ methods: ['pgp', 'security-key', 'password'] }, flow)).toBe(false);
+      expect(meetsLoginRule({ methods: ['password', 'totp'] }, flow)).toBe(false);
+      // This flow held sign-up until two were set up (a second key of one kind counts there).
+      expect(meetsLoginRule({ methods: ['security-key'] }, { ...flow, registered: true, method: 'security-key' })).toBe(true);
+      expect(meetsLoginRule({ methods: ['security-key', 'password'] }, { ...flow, registered: true, method: 'security-key' })).toBe(false);
     });
 
     // Owner Jess, 28 Nov 2026: "they will have to select at least 2 login methods and passwords will

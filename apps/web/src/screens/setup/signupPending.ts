@@ -6,7 +6,7 @@
  * recovery-code step. It holds only the public display name and the ticked methods: never the
  * code, the login name or anything secret. Storage that fails or is blocked simply holds nothing.
  */
-import { SIGNUP_ORDER, type LoginMethod, type SignupMethod } from './kit.js';
+import { LATER_METHODS, SIGNUP_ORDER, type KeyKind, type LoginMethod, type SignupMethod } from './kit.js';
 
 const KEY = 'x2f.signup.backup-pending';
 
@@ -15,6 +15,10 @@ export interface PendingSignup {
   method: LoginMethod;
   methods: SignupMethod[];
   done: SignupMethod[];
+  /** Keys set up beyond the first of their kind (kit.ts `extra`); left out when 0. */
+  extra?: number;
+  /** A key asked for again (kit.ts `again`); left out when none. */
+  again?: KeyKind | null;
 }
 
 const isMethod = (m: unknown): m is SignupMethod => typeof m === 'string' && (SIGNUP_ORDER as readonly string[]).includes(m);
@@ -36,7 +40,9 @@ export function readPendingSignup(): PendingSignup | null {
     const methods = methodsOf(v.methods);
     const done = methodsOf(v.done);
     if (methods === null || done === null) return null;
-    return { displayName: v.displayName, method: v.method, methods, done };
+    const extra = typeof v.extra === 'number' && Number.isInteger(v.extra) && v.extra > 0 ? v.extra : 0;
+    const again = (LATER_METHODS as readonly unknown[]).includes(v.again) ? (v.again as KeyKind) : null;
+    return { displayName: v.displayName, method: v.method, methods, done, ...(extra > 0 ? { extra } : {}), ...(again !== null ? { again } : {}) };
   } catch {
     return null;
   }
@@ -44,7 +50,8 @@ export function readPendingSignup(): PendingSignup | null {
 
 export function writePendingSignup(p: PendingSignup): void {
   try {
-    window.sessionStorage.setItem(KEY, JSON.stringify(p));
+    const { extra, again, ...rest } = p;
+    window.sessionStorage.setItem(KEY, JSON.stringify({ ...rest, ...(extra !== undefined && extra > 0 ? { extra } : {}), ...(again != null ? { again } : {}) }));
   } catch {
     // Blocked storage: the in-flow gate (`needsBackup`) still holds while the flow is open.
   }

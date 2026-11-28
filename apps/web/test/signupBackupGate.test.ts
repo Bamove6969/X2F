@@ -55,6 +55,20 @@ describe('signup backup gate (m-2)', () => {
     expect(readPendingSignup()).toBeNull();
   });
 
+  // Reviewer, 28 Nov 2026: a second key of one kind, and a key asked for again, survive a reload.
+  it('keeps the extra keys and the key asked for again, and leaves them out when there are none', () => {
+    writePendingSignup({ ...pending, methods: ['security-key'], done: ['security-key'], method: 'security-key', extra: 1, again: 'passkey' });
+    expect(readPendingSignup()).toEqual({ ...pending, methods: ['security-key'], done: ['security-key'], method: 'security-key', extra: 1, again: 'passkey' });
+    const s = restoredState();
+    expect([s.extra, s.again]).toEqual([1, 'passkey']);
+    expect(owesMethods(s)).toBe(false);
+    writePendingSignup({ ...pending, extra: 0, again: null });
+    expect(JSON.parse(window.sessionStorage.getItem('x2f.signup.backup-pending')!)).toEqual(pending);
+    expect([restoredState().extra, restoredState().again]).toEqual([0, null]);
+    window.sessionStorage.setItem('x2f.signup.backup-pending', JSON.stringify({ ...pending, extra: -2, again: 'password' }));
+    expect(readPendingSignup()).toEqual(pending);
+  });
+
   it('keeps no secret, and ignores a marker it cannot read', () => {
     writePendingSignup(pending);
     expect(JSON.parse(window.sessionStorage.getItem('x2f.signup.backup-pending')!)).toEqual(pending);
