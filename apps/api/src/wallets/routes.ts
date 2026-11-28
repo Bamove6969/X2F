@@ -8,6 +8,7 @@ import { gateChange, holdInTx, holdRefusal, settleOf, stagedReply, requireLiveSe
 import { dailyCapInTx } from '../auth/throttle.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
+import { lienAddressInUse } from '../disputes/recovery.js';
 import type { RetentionJob } from '../retention.js';
 
 /** The wallet apps a person can pick when adding a wallet (spec 6.4). */
@@ -198,6 +199,9 @@ function checkItemShape(raw: unknown): WalletItem & { oneTime: boolean } {
  * `app` from the list, `label` 1-40 characters once trimmed, `address` trimmed and checked by the
  * validator (`invalid` or wrong network → 400 `address-invalid`, `integrated` → 400
  * `address-integrated`), and not already listed (409 `wallet-exists`; the unique index decides races).
+ * Nor another account's lien recovery address (audit 28 Nov 2026, 409 `recovery-address-refused`,
+ * `lienAddressInUse`): a debtor, its trade partner or a second account that saw the creditor's
+ * address in a trade's signed terms must not hold it as a wallet.
  */
 const checkWalletInput: preHandlerAsyncHookHandler = async function (req) {
   const deps = req.server.deps;
@@ -228,6 +232,8 @@ const checkWalletInput: preHandlerAsyncHookHandler = async function (req) {
     [req.auth.accountId, addresses],
   );
   if (listed.rows.length > 0) throw new ApiError(409, 'wallet-exists');
+  // Audit 28 Nov 2026: never another account's lien recovery address (checked again in the insert's transaction).
+  if (await lienAddressInUse(deps.db, addresses, req.auth.accountId)) throw new ApiError(409, 'recovery-address-refused');
   const action: WalletInput['action'] = batch
     ? { kind: 'add-wallets', addressesHash: await addressesHash(addresses), addressEnds: addressEnds(addresses) }
     : { kind: 'add-wallet', addressHash: await addressHash(addresses[0]!), addressEnd: addressEnd(addresses[0]!) };
@@ -281,7 +287,9 @@ export type PendingWallet = WalletItem;
 /**
  * Inserts checked wallets with one `usable_from` and their `wallet-added` alerts, and sets
  * `had_wallet` (inside the caller's transaction, account row locked). 409 `wallet-exists` when an
- * address is already open on the account.
+ * address is already open on the account; 409 `recovery-address-refused` when one is another
+ * account's lien recovery address (audit 28 Nov 2026: decided here too, so a held add applied a day
+ * later and an add racing the creditor's signature are refused as well).
  */
 async function insertWallets(
   db: Queryable,
@@ -292,6 +300,7 @@ async function insertWallets(
   now: Date,
 ): Promise<Wallet[]> {
   const wallets: Wallet[] = [];
+  if (await lienAddressInUse(db, items.map((i) => i.address), accountId)) throw new ApiError(409, 'recovery-address-refused');
   for (const item of items) {
     let inserted: WalletRow;
     try {

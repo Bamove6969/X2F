@@ -331,8 +331,8 @@ export function accountLienRoutes(app: FastifyInstance): void {
       // Where the creditor's money goes: the session must still be live, under the account lock (LIVE_SESSION_ROUTES).
       await requireLiveSessionInTx(c, req.auth, now);
       const lien = (
-        await c.query<{ creditor: string; status: string; from_code: string; statement: { issuedAt?: string } | null }>(
-          `select creditor_account_id::text as creditor, status, from_code, creditor_address_statement as statement from liens where id = $1 for update`,
+        await c.query<{ creditor: string; status: string; from_code: string; address: string | null; statement: { issuedAt?: string } | null }>(
+          `select creditor_account_id::text as creditor, status, from_code, creditor_address as address, creditor_address_statement as statement from liens where id = $1 for update`,
           [id],
         )
       ).rows[0];
@@ -355,8 +355,17 @@ export function accountLienRoutes(app: FastifyInstance): void {
       if (issued > now.getTime() + ADDRESS_CLOCK_SKEW_MS) throw new ApiError(400, 'bad-request');
       if (lien.statement?.issuedAt !== undefined && !(issued > Date.parse(lien.statement.issuedAt))) throw new ApiError(409, 'wrong-state');
       // Review B2 with Q2: never an address another account holds as a wallet (the debtor's payout, say).
-      // Nor X2F's fee wallet (B2: the completed trade's payout could not be built).
-      const taken = await c.query('select 1 from wallets where address = $1 and account_id <> $2 limit 1', [s.address, me]);
+      // Nor X2F's fee wallet (B2: the completed trade's payout could not be built). Audit 28 Nov 2026:
+      // only a wallet still listed (a removed one pays nothing), and when the creditor signs again the
+      // address already in force, never a wallet saved after that address was signed: someone who saw
+      // it in a trade's signed terms and saved it (the wallet add refuses it now, `lienAddressInUse`)
+      // must not lock the creditor out of its own address.
+      const since = s.address === lien.address && lien.statement?.issuedAt !== undefined ? new Date(Date.parse(lien.statement.issuedAt)) : null;
+      const taken = await c.query(
+        `select 1 from wallets where address = $1 and account_id <> $2 and removed_at is null
+            and ($3::timestamptz is null or created_at <= $3::timestamptz) limit 1`,
+        [s.address, me, since !== null && !Number.isNaN(since.getTime()) ? since : null],
+      );
       if ((taken.rowCount ?? 0) > 0 || s.address === req.server.deps.config.feeWallet || s.address === req.server.deps.config.payrollWallet) throw new ApiError(409, 'recovery-address-refused');
       await c.query('update liens set creditor_address = $2, creditor_address_statement = $3, creditor_address_sig = $4 where id = $1', [id, s.address, s, b.sig]);
       await appendLog(c, { at: now, actor: { kind: 'trader', side: ident.side }, tradeCode: lien.from_code, action: 'lien.recovery-address-set', detail: { lienId: id } });

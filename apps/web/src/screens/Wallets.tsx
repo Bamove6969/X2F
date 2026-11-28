@@ -62,6 +62,11 @@ function addCantDo(e: unknown): CantDoCode | null {
 }
 
 const ADD_FAILED = 'That could not be saved. Check the addresses and try again.';
+/**
+ * Audit 28 Nov 2026: 409 `recovery-address-refused` on an add, an address that is another account's
+ * lien recovery address. It never says whose or why: the address is someone else's. COPY-UNSIGNED
+ */
+export const ADDRESS_NOT_YOURS = 'One of those addresses belongs to someone else on X2F. Use an address from your own wallet app.';
 
 /** The add's error line (shared with the quote's new-address sheet, owner note #6). */
 export function addError(e: unknown): string {
@@ -69,6 +74,7 @@ export function addError(e: unknown): string {
     if (e.code === 'address-invalid') return "One of those doesn't look like a Monero address on this network.";
     if (e.code === 'address-integrated') return 'Use a plain address, not an integrated address.';
     if (e.code === 'wallet-exists') return 'One of those wallets is already linked.';
+    if (e.code === 'recovery-address-refused') return ADDRESS_NOT_YOURS;
     if (e.code === 'confirm-invalid') return CONFIRM_INVALID_WALLETS;
   }
   // Task 30's wording for a held backup session, a wait after too many tries, and the rest.

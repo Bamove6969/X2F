@@ -4,7 +4,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { walletsAction, type WalletRule } from '@x2f/auth-client';
-import { CONFIRM_INVALID_WALLETS, RECOVERY_SESSION_WALLETS, Wallets } from '../src/screens/Wallets.js';
+import { ADDRESS_NOT_YOURS, CONFIRM_INVALID_WALLETS, RECOVERY_SESSION_WALLETS, Wallets } from '../src/screens/Wallets.js';
 import type { WalletView } from '../src/screens/wallets-model.js';
 import { KEEP_FOR, RENAME } from '../src/screens/walletsCopy.js';
 import { NEW_ADDRESS } from '../src/screens/quote/addressCopy.js';
@@ -287,6 +287,15 @@ describe('Your wallets', () => {
       type('#wallet-address', ADDR_C);
       await save(() => alertText() !== '');
       expect(alertText()).toBe(RECOVERY_SESSION_WALLETS);
+    });
+
+    it('audit 28 Nov 2026: an address that is another account\'s recovery address is refused without saying whose', async () => {
+      stub.onPost = () => ({ status: 409, json: { error: 'recovery-address-refused' } });
+      await mount();
+      await startAdding();
+      type('#wallet-address', ADDR_C);
+      await save(() => alertText() !== '');
+      expect(alertText()).toBe(ADDRESS_NOT_YOURS);
     });
 
     it('a confirm that ran out before the save asks to save and confirm again', async () => {

@@ -15,6 +15,8 @@ import { LIVE_SESSION_TRADING_ROUTES } from '../src/auth/hold.js';
 import { issueConfirmToken } from '../src/auth/confirm.js';
 import { addressEnd, addressHash } from '@x2f/accounts';
 import { insertBan } from './helpers/bans.js';
+import { pickRecovery, pickSellerRecovery } from '../src/disputes/recovery.js';
+import { applyWallets } from '../src/wallets/routes.js';
 import { flexBody, insertOffer, renameOfferMethod } from './helpers/offers.js';
 
 // Plan 3 Task 5: taking an offer, and the poster's wallet route. Real Postgres (one database per
@@ -2617,6 +2619,103 @@ describe('lien recovery at take', () => {
         if (before === undefined) delete deps.config.feeWallet;
         else deps.config.feeWallet = before;
       }
+    });
+
+    // Audit 28 Nov 2026: a debtor who saw the creditor's address in a trade's signed terms saved it as
+    // a wallet (and removed it again), and every later recovery skipped the lien for good.
+    /** The creditor signs `address` through the route; returns the statement in force. */
+    const signed = async (creditor: Who, src: { code: string; secret: Uint8Array; lien: string }, address: string, at = deps.clock()) => {
+      const s = statement(src.code, address, at.toISOString());
+      const res = await creditor.browser.post(`/v1/account/liens/${src.lien}/recovery-address`, { statement: s, sig: await signRecoveryAddress(s, src.secret) });
+      return res;
+    };
+    const plant = async (accountId: string, address: string, at: Date, removed: boolean) =>
+      deps.db.query(
+        `insert into wallets (account_id, app, label, address, created_at, usable_from, removed_at) values ($1, 'cake', 'x', $2, $3, $3, $4)`,
+        [accountId, address, at, removed ? at : null],
+      );
+
+    it('audit: a wallet someone saves with the signed address after it was signed (kept or removed) never stops the recovery, buyer or seller side', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const partner = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      // Rows the wallet add now refuses (written straight to the table, as before the fix): the
+      // debtor's removed one, a trade partner's live one, a second account's live one.
+      const later = new Date(deps.clock().getTime() + 1000);
+      await plant(debtor.id, address, later, true);
+      await plant(partner.id, address, later, false);
+      await plant((await person()).id, address, later, false);
+      const offer = await postOffer(await person());
+      expect(await preview(debtor, offer, body(debtor, XMR))).toBe((XMR / 2n).toString());
+      const code = await taken(debtor, offer, body(debtor, XMR));
+      expect(await holds(code)).toMatchObject([{ lien: src.lien, address, amount: (XMR / 2n).toString(), status: 'open' }]);
+      // The same lien when the debtor sells (one remainder: 2 XMR owed, 0.5 held).
+      const s = await pickSellerRecovery(deps.db, { buyerId: partner.id, sellerId: debtor.id, takeAmountAtomic: XMR, ownAddresses: [debtor.address], now: deps.clock() }, false);
+      expect(s).toMatchObject({ lienId: src.lien, address, amountAtomic: XMR / 2n });
+      // The trade's own addresses still never take it (review B2): the payout could not be built.
+      expect(await pickRecovery(deps.db, { buyerId: debtor.id, sellerId: partner.id, proceedsAtomic: XMR, ownAddresses: [address], now: deps.clock() }, false)).toBeNull();
+    });
+
+    it('audit: the wallet add refuses another account\'s recovery address (signed, or still in an open hold), checked again in the transaction; the creditor may save its own', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      const add = async (who: Who, a: string) => {
+        const sessionId = (await deps.db.query<{ id: string }>('select id from sessions where account_id = $1 and revoked_at is null', [who.id])).rows[0]!.id;
+        const confirmToken = await issueConfirmToken(deps, { sessionId, accountId: who.id, method: 'passkey', action: { kind: 'add-wallet', addressHash: await addressHash(a), addressEnd: addressEnd(a) } });
+        return who.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: a, confirmToken });
+      };
+      const stranger = await person();
+      for (const who of [debtor, stranger]) {
+        const res = await add(who, address);
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({ error: 'recovery-address-refused' });
+      }
+      expect((await deps.db.query('select 1 from wallets where address = $1', [address])).rows).toEqual([]);
+      // In the insert's transaction too (a held add applied a day later, an add racing the signature).
+      const client = await deps.db.connect();
+      try {
+        await client.query('begin');
+        await expect(applyWallets(client, debtor.id, [{ app: 'cake', label: 'x', address }], 'passkey', deps.clock())).rejects.toMatchObject({ status: 409, code: 'recovery-address-refused' });
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+      // A trade reserved to it keeps it out of reach after the creditor moves to a newer address.
+      const code = await taken(debtor, await postOffer(await person()), body(debtor, XMR));
+      expect(await holds(code)).toMatchObject([{ address, status: 'open' }]);
+      expect((await signed(creditor, src, fakeAddress(), new Date(deps.clock().getTime() + 1000))).statusCode).toBe(204);
+      expect((await add(stranger, address)).statusCode).toBe(409);
+      // The creditor itself may save its own recovery address as a wallet.
+      expect((await add(creditor, address)).statusCode).not.toBe(409);
+    });
+
+    it('audit: a wallet saved after the address was signed, or removed, never locks the creditor out of signing it again; a listed one of another account from before still does', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      const t0 = deps.clock();
+      expect((await signed(creditor, src, address, t0)).statusCode).toBe(204);
+      await plant(debtor.id, address, new Date(t0.getTime() + 1000), false);
+      // A newer statement for the same address: the debtor's later wallet is not the creditor's problem.
+      const again = await signed(creditor, src, address, new Date(t0.getTime() + 2000));
+      expect(again.statusCode, again.body).toBe(204);
+      // A removed wallet of another account refuses nothing.
+      const gone = fakeAddress();
+      await plant(debtor.id, gone, t0, true);
+      expect((await signed(creditor, src, gone, new Date(t0.getTime() + 3000))).statusCode).toBe(204);
+      // A listed wallet of another account, saved before the address was ever signed for this lien: refused (B2).
+      const theirs = fakeAddress();
+      await plant(debtor.id, theirs, t0, false);
+      const refused = await signed(creditor, src, theirs, new Date(t0.getTime() + 4000));
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ error: 'recovery-address-refused' });
     });
   });
 
