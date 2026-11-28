@@ -400,18 +400,29 @@ describe('owner 5:51 and 5:53 PM: the collecting share chosen with the ruling', 
     expect((await lienOf(r.code)).recovery_rate_bps).toBe(2500);
   });
 
-  it('an open dispute with no keyed chat lets a senior approve a pending lower share without requiring chat.read (fix-rate-chatread)', async () => {
-    const r = await ruled({ mode: 'collect', rateBps: 2500, rateReason: LIEN_RATE_REASON_PREFILL });
-    const senior = await staff('senior');
-    const l = await lienOf(r.code);
-    const req = (await deps.db.query<{ id: string }>(
-      `select id::text from lien_rate_requests where lien_id = $1 and status = 'pending'`,
-      [l.id],
-    )).rows[0]!;
-    const ok = await senior.b.post(`/staff/v1/liens/${l.id}/rate/${req.id}/approve`, {});
-    expect(ok.statusCode, ok.body).toBe(200);
-    expect((await lienOf(r.code)).recovery_rate_bps).toBe(2500);
-  });
+  // No keyed chat: no chat row at all, or a chat row with no key recorded (nothing to read yet).
+  for (const chatRow of [false, true]) {
+    it(`an open dispute with no keyed chat${chatRow ? ' (a chat row, no key)' : ''} lets a senior approve a pending lower share without requiring chat.read (fix-rate-chatread)`, async () => {
+      const r = await ruled({ mode: 'collect', rateBps: 2500, rateReason: LIEN_RATE_REASON_PREFILL });
+      const senior = await staff('senior');
+      const l = await lienOf(r.code);
+      const req = (await deps.db.query<{ id: string }>(
+        `select id::text from lien_rate_requests where lien_id = $1 and status = 'pending'`,
+        [l.id],
+      )).rows[0]!;
+      if (chatRow) {
+        await deps.db.query(
+          `insert into chats (code, offer_id, buyer_account_id, seller_account_id, trade_code, created_at)
+           select $1, offer_id, buyer_account_id, seller_account_id, code, $2 from trades where code = $3`,
+          [r.code, deps.clock(), r.code],
+        );
+      }
+      expect((await senior.b.get(`/staff/v1/liens/${l.id}`)).json()).toMatchObject({ chat: { code: r.code, disputeOpen: true } });
+      const ok = await senior.b.post(`/staff/v1/liens/${l.id}/rate/${req.id}/approve`, {});
+      expect(ok.statusCode, ok.body).toBe(200);
+      expect((await lienOf(r.code)).recovery_rate_bps).toBe(2500);
+    });
+  }
 });
 
 describe('review of feat/lien-grace: ending a lien as paid off the platform', () => {

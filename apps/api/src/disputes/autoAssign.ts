@@ -17,6 +17,8 @@ import { withDispute, type DisputeDeps } from './store.js';
  *
  * - **Pool time.** Since the case last became unassigned: `disputes.pooled_at` (a switch-off or
  *   removal sent it back, or round 2 opened on an appeal), else the appeal's time, else its opening.
+ *   A paused or held case does not run its pool time, and the queue shows no `autoAssignAt` for it;
+ *   on resume the timer moves `pooled_at` by the time paused (timers.ts, step 1).
  * - **On shift.** A staff member is on shift while one of their staff-app sessions is live with its
  *   shift running (migration 420: clock-in is the staff login, one `staff_shifts` row per staff
  *   session, `ended` set at a clock-out, a logout, a switch-off or an automatic logout; a session

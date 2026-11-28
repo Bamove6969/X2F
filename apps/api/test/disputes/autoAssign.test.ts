@@ -784,6 +784,49 @@ describe('auto-assign: round-2 escalation and settings bounds (#42)', () => {
     expect((await row(code)).assignee).toBe(mod2.id);
   });
 
+  // Round 2 (an appeal): the pool time runs from the appeal, so the resume shift starts there too:
+  // from `pooled_at` (set when round 2 opened), or, for a row older than that column (null
+  // `pooled_at`), from `dispute_appeals.at`, never from the round-1 opening.
+  for (const legacy of [false, true]) {
+    it(`shifts a round-2 appeal's pool time on resume from the appeal${legacy ? ' (null pooled_at: the appeal row)' : ''} (fix-pooled-at-pause)`, async () => {
+      const { code, buyer } = await openCase();
+      const r1Mod = await onShift('mod');
+      await publishRuling(deps, code, { outcome: 'release-to-buyer', staffId: r1Mod.id });
+      await deps.db.query('update sessions set revoked_at = $2 where id = $1', [r1Mod.sessionId, deps.clock()]);
+      setNow(at(H));
+      const bb = new Browser(app);
+      expect((await bb.post('/t/login', { accountId: buyer })).statusCode).toBe(200);
+      expect((await bb.post(`/v1/trades/${code}/appeal`, { why: 'Need senior review.' })).statusCode).toBe(200);
+      await deps.db.query("update disputes set status = 'closed', closed_at = $1 where status <> 'closed' and code <> $2", [deps.clock(), code]);
+      expect((await row(code)).pooled_at?.toISOString()).toBe(at(H).toISOString());
+      if (legacy) await deps.db.query('update disputes set pooled_at = null where code = $1', [code]);
+      const senior = await onShift('senior');
+
+      // Held by an account lock at 1h05 (5 of the 15 minutes used), released at 1h25 (20 minutes held).
+      setNow(at(H + 5 * MIN));
+      await deps.db.query('insert into account_locks (account_id, locked_at, set_disabled) values ($1, $2, false)', [buyer, at(H + 5 * MIN)]);
+      await tick();
+      const qHeld = (await senior.b.get('/staff/v1/disputes?filter=free')).json() as { rows: { code: string; status: string; autoAssignAt: string | null }[] };
+      expect(qHeld.rows.find((r) => r.code === code)).toMatchObject({ status: 'appealed', autoAssignAt: null });
+
+      setNow(at(H + 25 * MIN));
+      await deps.db.query('update account_locks set unlocked_at = $2 where account_id = $1 and unlocked_at is null', [buyer, at(H + 25 * MIN)]);
+      await tick();
+      expect((await row(code)).assignee).toBeNull();
+      // The appeal's 1h00 plus the 20 minutes held: 10 minutes left, due at 1h35.
+      expect((await row(code)).pooled_at?.toISOString()).toBe(at(H + 20 * MIN).toISOString());
+      const qResumed = (await senior.b.get('/staff/v1/disputes?filter=free')).json() as { rows: { code: string; autoAssignAt: string | null }[] };
+      expect(qResumed.rows.find((r) => r.code === code)?.autoAssignAt).toBe(at(H + 35 * MIN).toISOString());
+
+      setNow(at(H + 35 * MIN - 1000));
+      await tick();
+      expect((await row(code)).assignee).toBeNull();
+      setNow(at(H + 35 * MIN));
+      await tick();
+      expect((await row(code)).assignee).toBe(senior.id);
+    });
+  }
+
   it('skips clocked-in moderators outside their login hours or with invalid hours (fix-autoassign-hours)', async () => {
     const realH = new Date().getUTCHours();
     const offsetH = (realH + 6 - at(0).getUTCHours() + 24) % 24;
