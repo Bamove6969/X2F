@@ -16,7 +16,7 @@ import { issueConfirmToken } from '../src/auth/confirm.js';
 import { addressEnd, addressHash } from '@x2f/accounts';
 import { insertBan } from './helpers/bans.js';
 import { pickRecovery, pickSellerRecovery } from '../src/disputes/recovery.js';
-import { applyWallets } from '../src/wallets/routes.js';
+import { FIRST_WALLET_TRIES_PER_DAY, applyWallets } from '../src/wallets/routes.js';
 import { flexBody, insertOffer, renameOfferMethod } from './helpers/offers.js';
 
 // Plan 3 Task 5: taking an offer, and the poster's wallet route. Real Postgres (one database per
@@ -2760,6 +2760,98 @@ describe('lien recovery at take', () => {
       );
       expect(res!.statusCode, res!.body).toBe(409);
       expect(res!.json()).toMatchObject({ error: 'recovery-address-refused' });
+    });
+
+    it('follow-up (a): a brand-new account under the onboarding exemption is daily-capped from probing recovery addresses without a confirm token', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      // Brand-new account in its signup session (`onboarding_until` set, `had_wallet = false`).
+      const prober = await trader();
+      await deps.db.query('update sessions set onboarding_until = $2 where account_id = $1', [prober.id, new Date(deps.clock().getTime() + 10 * 60_000)]);
+      for (let i = 0; i < FIRST_WALLET_TRIES_PER_DAY; i++) {
+        const res = await prober.browser.post('/v1/wallets', { app: 'cake', label: 'New', address });
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({ error: 'recovery-address-refused' });
+      }
+      // Past the daily cap: 429 slow-down before checking `refuseLienAddresses`, for both a lien
+      // address and an unrelated address (leaking nothing).
+      for (const candidate of [address, fakeAddress()]) {
+        const capped = await prober.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: candidate });
+        expect(capped.statusCode, capped.body).toBe(429);
+        expect(capped.json()).toMatchObject({ error: 'slow-down', retryAfterSeconds: expect.any(Number) });
+      }
+      // A confirmed add (with a confirm token) is not blocked by the tokenless onboarding cap.
+      const fresh = fakeAddress();
+      const sessionId = (await deps.db.query<{ id: string }>('select id from sessions where account_id = $1 and revoked_at is null', [prober.id])).rows[0]!.id;
+      const confirmToken = await issueConfirmToken(deps, {
+        sessionId,
+        accountId: prober.id,
+        method: 'passkey',
+        action: { kind: 'add-wallet', addressHash: await addressHash(fresh), addressEnd: addressEnd(fresh) },
+      });
+      const confirmed = await prober.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: fresh, confirmToken });
+      expect(confirmed.statusCode, confirmed.body).toBe(201);
+    });
+
+    it('follow-up (c): restoreOneTimeWallets serialises on lockAddresses with a concurrent creditor recovery-address write', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const accomplice = await person();
+      const address = fakeAddress();
+      const once = await addWallet(accomplice.id);
+      await deps.db.query('update wallets set one_time = true, address = $2 where id = $1', [once.id, address]);
+      const code = await taken(accomplice, await postOffer(await person()), body(accomplice, tenth, undefined, { walletId: once.id }));
+
+      const waitUntilBlockedBy = async (holderPid: number, what: string, done: () => boolean, timeoutMs = 5000): Promise<void> => {
+        const holderQuery = async (): Promise<string> =>
+          (await deps.db.query<{ query: string }>('select query from pg_stat_activity where pid = $1', [holderPid])).rows[0]?.query ?? '(gone)';
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (done()) throw new Error(`${what} finished without blocking on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
+          const { rows } = await deps.db.query(
+            'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [holderPid],
+          );
+          if (rows.length > 0) return;
+          await new Promise((res) => setTimeout(res, 10));
+        }
+        throw new Error(`timed out after ${timeoutMs} ms waiting for ${what} to block on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
+      };
+
+      const holder = await deps.db.connect();
+      let cancelPromise: ReturnType<typeof accomplice.browser.post> | undefined;
+      let finished = false;
+      try {
+        await holder.query('begin');
+        const holderPid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+        // Hold the exact advisory lock taken by `lockAddresses` and write the creditor's recovery address uncommitted.
+        await holder.query("select pg_advisory_xact_lock(hashtextextended('x2f-wallet-address/' || $1, 0))", [address]);
+        await holder.query(
+          `update liens set creditor_address = $2, creditor_address_statement = '{}'::jsonb, creditor_address_sig = repeat('0', 128) where id = $1`,
+          [src.lien, address],
+        );
+        cancelPromise = accomplice.browser.post(`/v1/trades/${code}/events`, { type: 'buyer-cancel' }).finally(() => {
+          finished = true;
+        });
+        await waitUntilBlockedBy(holderPid, 'buyer-cancel restoreOneTimeWallets', () => finished);
+        await holder.query('commit');
+      } catch (err) {
+        await holder.query('rollback').catch(() => {});
+        await cancelPromise?.catch(() => {});
+        throw err;
+      } finally {
+        holder.release();
+      }
+
+      const res = await cancelPromise;
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await loadTradeRow(deps.db, code))!.state).toBe('cancelled');
+      expect((await deps.db.query('select removed_at is not null as removed, used_by_trade from wallets where id = $1', [once.id])).rows[0]).toEqual({ removed: true, used_by_trade: null });
+      expect((await deps.db.query(`select 1 from alerts where account_id = $1 and kind = 'wallet-restored'`, [accomplice.id])).rows).toEqual([]);
     });
 
     it('review item 5: the signed address must be a plain address on this network, as a wallet add takes it', async () => {
