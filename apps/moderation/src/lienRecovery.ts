@@ -141,7 +141,7 @@ export interface CheckedRecovery {
   /** The source trade's XMR, as the gate verified the rulings against it: the lien's most. */
   owedAtomic: bigint;
   /**
-   * The basis of the exact figure: the buyer's proceeds on this trade (`expectedRecovery`), or for a
+   * The basis of the upper bound on the figure: the buyer's proceeds on this trade (`expectedRecovery`), or for a
    * seller recovery the amount at take (`expectedSellerRecovery`).
    */
   proceedsAtomic: bigint;
