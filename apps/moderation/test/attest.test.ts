@@ -1269,6 +1269,30 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
       expect(expired.signed).toBe(false);
       expect(expired.reasons).toContain('lien-refused-rate-unverified');
     });
+
+    it('never more than its own figure: one atomic unit over expected at an approved rate below 100% is refused not-expected', async () => {
+      const src = await sourceTrade();
+      const lienRates = { approvals: async () => [{ rateBps: 5000, nonce: `req:${LIEN}:${randomUUID()}` }] };
+      const halfSrc = await sellerSourceOf(src, { rateBps: 5000 });
+      const expected = expectedSellerRecovery({ takeAmountAtomic: TAKE, rateBps: 5000, leftAtomic: TAKE });
+      expect(expected).toBe(HALF);
+      // At 50% the expected seller recovery (HALF) is under the 100% cap (TAKE), so expected + 1n passes
+      // checkSide and is refused in recordLienRecovery as not-expected (not over-rate).
+      const over = await sellerTrade(rec(expected + 1n), halfSrc, { lienRates });
+      expect(over.done).toEqual([]);
+      expect(over.signed).toBe(false);
+      expect(over.reasons).toContain('lien-refused-not-expected');
+      expect(over.net.reports).toEqual([]);
+      // Under expected is signed, and a subsequent sale 1 atomic unit above expected (still within owed) is also refused not-expected.
+      const under = await sellerTrade(rec(expected - 1n), halfSrc, { lienRates });
+      expect(under.signed).toBe(true);
+      const nextOver = await sellerTrade(rec(expected + 1n), halfSrc, { lienRates });
+      expect(nextOver.done).toEqual([]);
+      expect(nextOver.signed).toBe(false);
+      expect(nextOver.reasons).toContain('lien-refused-not-expected');
+      const { rows } = await db.query<{ s: string }>('select coalesce(sum(amount_atomic), 0)::text as s from mod_lien_recoveries where lien_id = $1 and freed_at is null', [LIEN]);
+      expect(BigInt(rows[0]!.s)).toBe(expected - 1n);
+    });
   });
 
   it('the co-signing devices refuse what an API could get past nothing else: the buyer accepts only its own figure (review B1)', async () => {
