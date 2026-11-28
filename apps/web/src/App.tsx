@@ -310,6 +310,10 @@ export function App() {
             {/* Plan 5 Task 12: my own profile (the Profile tab) and other traders' public profiles. */}
             <Route path="/profile" element={<MyProfile />} />
             <Route path="/u/:name" element={<TraderProfileRoute />} />
+            {/* My trades is a tab: the MyTrades board keeps the phone tab bar here ("Phone: /trades keeps
+                the bottom tab bar", design 12 Nov, D-005). It sat in the nav={false} group, so the screen
+                had no way out (owner note, Jess, 28 Nov). */}
+            <Route path="/trades" element={<Trades />} />
           </Route>
           <Route element={<Layout nav={false} banner={site.banner} planned={site.plannedMaintenance} />}>
             <Route path="/post" element={<PostOffer />} />
@@ -318,7 +322,6 @@ export function App() {
             <Route path="/buy/:methodId" element={<OffersRoute side="buy" copy={BUY_COPY} />} />
             <Route path="/sell/:methodId/:offerId" element={<OffersRoute side="sell" copy={SELL_COPY} />} />
             <Route path="/buy/:methodId/:offerId" element={<OffersRoute side="buy" copy={BUY_COPY} />} />
-            <Route path="/trades" element={<Trades />} />
             <Route path="/trade/:code" element={<TradeRoom />} />
             {/* Task 27: DisputeOpen and ?view=chat (a disputed trade's room shows the dispute through its slot). */}
             <Route path="/trade/:code/dispute" element={<DisputeScreen />} />
