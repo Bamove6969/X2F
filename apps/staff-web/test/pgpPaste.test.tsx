@@ -90,5 +90,10 @@ describe('staff PgpProof: Paste from clipboard', () => {
     typeInto(host.querySelector('textarea'), KEY + PRIVATE.toLowerCase());
     await click(button('Send message', host));
     expect(start).not.toHaveBeenCalled();
+    // The legacy PGP 2.x secret-key header is refused too.
+    typeInto(host.querySelector('textarea'), PRIVATE.replace('PRIVATE KEY BLOCK', 'SECRET KEY BLOCK'));
+    await click(button('Send message', host));
+    expect(start).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-part="pgp-fault"]')?.textContent).toBe(PRIVATE_KEY_REFUSED);
   });
 });

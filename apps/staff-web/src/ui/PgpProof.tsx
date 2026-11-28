@@ -4,7 +4,7 @@ import { faultText, refusalOf, type StaffRefusal } from '../refusals.js';
 import { Button, CantDoThat, Notice, PasteButton } from './kit.js';
 
 /** An armored private key block (OpenPGP armor header "PGP PRIVATE KEY BLOCK"), anywhere in the box. */
-const PRIVATE_BLOCK = /-----BEGIN PGP PRIVATE KEY BLOCK-----/i;
+const PRIVATE_BLOCK = /-----BEGIN PGP (PRIVATE|SECRET) KEY BLOCK-----/i;
 /** The trader app's sentence for a private key (@x2f/accounts inspectPublicKey, key-private). COPY-UNSIGNED */
 export const PRIVATE_KEY_REFUSED = 'This is a private key. Paste your public key; never share the private one.';
 
