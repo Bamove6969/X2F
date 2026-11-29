@@ -210,7 +210,7 @@ async function changePassword(d: Deps, b: Browser, accountId: string, password =
   return b.put('/v1/account/password', { password, confirmToken });
 }
 
-async function removeMethod(a: FastifyInstance, d: Deps, b: Browser, accountId: string, type: 'passkey' | 'pgp' | 'password', id: string) {
+async function removeMethod(a: FastifyInstance, d: Deps, b: Browser, accountId: string, type: 'passkey' | 'security-key' | 'pgp' | 'password', id: string) {
   const confirmToken = await tokenFor(d, b, accountId, { kind: 'remove-method', method: type, id });
   return b.keep(await a.inject({ method: 'DELETE', url: `/v1/account/methods/${type}/${id}`, headers: { origin: ORIGIN }, cookies: b.cookies, payload: { confirmToken } }));
 }
@@ -610,6 +610,68 @@ describe("C2: a weak session's changes touch nothing before their date", () => {
     const { rows } = await deps.db.query("select 1 from webauthn_credentials where account_id = $1 and kind = 'passkey'", [id]);
     expect(rows).toEqual([]);
     expect(await alertsOf(deps, id, 'hold-changes-applied')).toEqual([{ applied: ['remove-method'], dropped: [] }]);
+  });
+
+  /**
+   * A trader with three login methods (the password, the unused security key passwordTrader adds
+   * and a PGP key) whose weak session staged and submitted the removal of the password: it waits 24 h.
+   */
+  async function threeMethodsPasswordRemovalWaiting() {
+    const { b, name, id } = await passwordTrader();
+    const pgp = await genKey();
+    await insertPgpKey(deps.db, deps.config, { accountId: id, fingerprint: pgp.fingerprint, armored: pgp.publicKey, now });
+    const methods = await methodsOf(b);
+    expect(methods.map((m) => m.type).sort()).toEqual(['password', 'pgp', 'security-key']);
+    const pwId = methods.find((m) => m.type === 'password')!.id;
+    const keyId = methods.find((m) => m.type === 'security-key')!.id;
+    await weakAgain(b, name, id);
+    const staged = await removeMethod(app, deps, b, id, 'password', pwId);
+    expect(staged.statusCode, staged.body).toBe(202);
+    expect((await submit(b, [changeIdOf(staged)])).statusCode).toBe(200);
+    expect(await changesOf(id)).toEqual([{ kind: 'remove-method', submitted: true }]);
+    return { b, name, id, pgp, pwId, keyId };
+  }
+
+  it('control: the same waiting removal, with three methods still held at its date, applies', async () => {
+    const { id } = await threeMethodsPasswordRemovalWaiting();
+    setNow(new Date(now.getTime() + HOLD_MS));
+    await settleDueChanges(deps.config, app.events, app.log).run(deps.db, now);
+    expect(await changesOf(id)).toEqual([]);
+    expect(await alertsOf(deps, id, 'hold-changes-applied')).toEqual([{ applied: ['remove-method'], dropped: [] }]);
+    const { rows } = await deps.db.query('select 1 from passwords where account_id = $1', [id]);
+    expect(rows).toEqual([]);
+  });
+
+  it('a waiting removal that would leave fewer than two login methods by its date is dropped (409 methods-minimum when it applies)', async () => {
+    // A weak session's removal of the password (A) waits.
+    const { name, id, pgp, pwId, keyId } = await threeMethodsPasswordRemovalWaiting();
+
+    // Before its date, a strong (PGP key) session removes the security key (B) at once: two methods left.
+    const strong = new Browser(app);
+    expect((await pgpLogin(strong, pgp, name)).json()).toEqual({ status: 'ok' });
+    const direct = await removeMethod(app, deps, strong, id, 'security-key', keyId);
+    expect(direct.statusCode, direct.body).toBe(200);
+    expect((await methodsOf(strong)).map((m) => m.type).sort()).toEqual(['password', 'pgp']);
+    expect(await changesOf(id)).toEqual([{ kind: 'remove-method', submitted: true }]);
+
+    // At its date the removal of A runs the checks again and is refused: dropped, the password stays.
+    setNow(new Date(now.getTime() + HOLD_MS));
+    await settleDueChanges(deps.config, app.events, app.log).run(deps.db, now);
+    expect(await changesOf(id)).toEqual([]);
+    expect(await alertsOf(deps, id, 'hold-changes-applied')).toEqual([{ applied: [], dropped: ['remove-method'] }]);
+    // (At the due date the earlier PGP session no longer answers: the owner logs in again with the PGP key.)
+    const owner = new Browser(app);
+    expect((await pgpLogin(owner, pgp, name)).json()).toEqual({ status: 'ok' });
+    expect((await methodsOf(owner)).map((m) => m.type).sort()).toEqual(['password', 'pgp']);
+    const { rows } = await deps.db.query('select 1 from passwords where account_id = $1', [id]);
+    expect(rows).toHaveLength(1);
+    // Only B's removal was written; the refusal was a rule (ApiError), not a fault: nothing logged.
+    expect(await alertsOf(deps, id, 'login-method-removed')).toEqual([expect.objectContaining({ method: 'security-key' })]);
+    expect(logs.some((l) => l.includes('waiting change failed'))).toBe(false);
+    // The alert carries only the change's kind; the same removal asked for now names the rule that refused it.
+    const again = await removeMethod(app, deps, owner, id, 'password', pwId);
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({ error: 'methods-minimum' });
   });
 });
 
