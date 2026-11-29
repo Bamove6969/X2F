@@ -599,7 +599,7 @@ function TradersCard({ c }: { c: DisputeCase }) {
       {(['buyer', 'seller'] as const).map((side) => {
         const t = c.traders[side];
         return (
-          <div key={side} className="x2f-staff-key-row">
+          <div key={side} className="x2f-staff-key-row x2f-staff-key-row--trader">
             <span className="x2f-staff-eyebrow">{side === 'buyer' ? 'Buyer' : 'Seller'}</span>
             <span className="x2f-staff-key-row__name">{nameOf(t, side)}</span>
             {t !== null ? <span className="x2f-staff-key-row__note">{traderLine(t)}</span> : null}
