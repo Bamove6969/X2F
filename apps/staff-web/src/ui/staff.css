@@ -259,6 +259,54 @@
   color: var(--x2f-ink-muted);
 }
 
+/*
+ * ModCase's Traders card (board ModCase): role and name share a line that wraps, and the trades line
+ * sits under them, so a 20-character name (the maximum) never pushes the page past a 390px phone.
+ * Only this card: Invite and OwnerSetup keep the key row's name-and-button layout.
+ */
+.x2f-staff-key-row--trader {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  row-gap: var(--x2f-space-1);
+  min-width: 0;
+}
+
+.x2f-staff-key-row--trader .x2f-staff-key-row__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.x2f-staff-key-row--trader .x2f-staff-key-row__note {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * ModCase buttons that carry a trader's name ("Request unblurred proof from <name>", "Freeze <name>"):
+ * a 20-character name with no break point would run out of the shared button's fixed height and
+ * width at 390px. Here the label may break anywhere and the button grows from its usual height.
+ * Only these buttons: the shared Button keeps its one-size look everywhere else.
+ */
+.x2f-button.x2f-staff-button--names {
+  height: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding-top: var(--x2f-space-2);
+  padding-bottom: var(--x2f-space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.x2f-button--secondary.x2f-staff-button--names {
+  min-height: 48px;
+}
+
+.x2f-button--danger-outline.x2f-staff-button--names {
+  min-height: 56px;
+}
+
 .x2f-staff-hint {
   margin: 0;
   font-size: 13px;

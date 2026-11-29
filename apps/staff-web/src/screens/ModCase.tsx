@@ -579,7 +579,7 @@ function MessageCard({ code, keys, device, opened, onSent, buyer, seller, names 
         </label>
         <MentionTextarea id={id} names={names} className="x2f-textarea" rows={3} maxLength={2000} value={text} onChange={setText} />
       </div>
-      <Button variant="secondary" disabled={busy || !ready || !laneReady || !modTextOk(text)} onClick={() => void send()}>
+      <Button className="x2f-staff-button--names" variant="secondary" disabled={busy || !ready || !laneReady || !modTextOk(text)} onClick={() => void send()}>
         {lane === undefined ? 'Send' : `Send to ${name} only`}
       </Button>
       {/* Board ModCase's line, always shown (parity); until the chat is open, how to write (COPY-UNSIGNED). */}
@@ -599,7 +599,7 @@ function TradersCard({ c }: { c: DisputeCase }) {
       {(['buyer', 'seller'] as const).map((side) => {
         const t = c.traders[side];
         return (
-          <div key={side} className="x2f-staff-key-row">
+          <div key={side} className="x2f-staff-key-row x2f-staff-key-row--trader">
             <span className="x2f-staff-eyebrow">{side === 'buyer' ? 'Buyer' : 'Seller'}</span>
             <span className="x2f-staff-key-row__name">{nameOf(t, side)}</span>
             {t !== null ? <span className="x2f-staff-key-row__note">{traderLine(t)}</span> : null}
@@ -635,10 +635,10 @@ function ProofCard({ c, buyer, seller, work }: { c: DisputeCase; buyer: string; 
       </p>
       {work && asked === null ? (
         <div className="x2f-stack" data-part="proof-actions">
-          <Button variant="secondary" onClick={() => void ask('buyer')}>
+          <Button className="x2f-staff-button--names" variant="secondary" onClick={() => void ask('buyer')}>
             {`Request unblurred proof from ${buyer}`}
           </Button>
-          <Button variant="secondary" onClick={() => void ask('seller')}>
+          <Button className="x2f-staff-button--names" variant="secondary" onClick={() => void ask('seller')}>
             {`Request unblurred proof from ${seller}`}
           </Button>
           <p className="x2f-staff-hint">The request is written to the activity log. Only you will see the copy.</p>
@@ -698,7 +698,7 @@ function FreezeCard({ c, buyer, seller, onChange }: { c: DisputeCase; buyer: str
           return (
             <div key={side} className="x2f-stack">
               <p>{`${name} is frozen.`}</p>
-              <Button variant="secondary" disabled={busy} onClick={() => void act({ side, on: false })}>
+              <Button className="x2f-staff-button--names" variant="secondary" disabled={busy} onClick={() => void act({ side, on: false })}>
                 {`Lift the freeze on ${name}`}
               </Button>
             </div>
@@ -707,11 +707,11 @@ function FreezeCard({ c, buyer, seller, onChange }: { c: DisputeCase; buyer: str
         if (!live) return null;
         return (
           <div key={side} className="x2f-stack">
-            <Button variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'no-reply' })}>
+            <Button className="x2f-staff-button--names" variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'no-reply' })}>
               {`Freeze ${name}`}
             </Button>
             {side === 'seller' && c.status === 'complying' ? (
-              <Button variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'ignored-ruling' })}>
+              <Button className="x2f-staff-button--names" variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'ignored-ruling' })}>
                 {`Freeze ${name} for ignoring the ruling`}
               </Button>
             ) : null}
