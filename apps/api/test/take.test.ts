@@ -2067,7 +2067,7 @@ describe('lien recovery at take', () => {
     });
 
     it('review item 3: a lien voided or written off before a sale is signed releases the extra and the sale is closed as a no-fault system cancel; a signed sale is untouched', async () => {
-      const { applyLienVoid, applyLienUncollectible } = await import('../src/disputes/lien.js');
+      const { applyLienVoid, applyLienUncollectible, lockLienHoldTrades } = await import('../src/disputes/lien.js');
       const { startTimers, stalledSellerLienSales } = await import('../src/trades/timers.js');
       const inTx = async (f: (c: import('pg').PoolClient) => Promise<unknown>) => {
         const c = await deps.db.connect();
@@ -2087,8 +2087,8 @@ describe('lien recovery at take', () => {
         const unsigned = await sellerPosts(debtor, await person());
         const signedCode = await sellerPosts(debtor, await person());
         await deps.db.query(`insert into trade_attestations (code, attestation, sig, created_at) values ($1, '{}'::jsonb, 'x', now())`, [signedCode]);
-        if (end === 'void') await inTx((c) => applyLienVoid(c, lien, deps.clock(), unsigned));
-        else await inTx((c) => applyLienUncollectible(c, lien, creditor.id, '00000000-0000-4000-8000-000000000000', deps.clock()));
+        if (end === 'void') await inTx(async (c) => applyLienVoid(c, lien, await lockLienHoldTrades(c, lien), deps.clock(), unsigned));
+        else await inTx(async (c) => applyLienUncollectible(c, lien, await lockLienHoldTrades(c, lien), creditor.id, '00000000-0000-4000-8000-000000000000', deps.clock()));
         expect(await sideHolds(unsigned)).toMatchObject([{ side: 'seller', status: 'released' }]);
         expect(await stalledSellerLienSales(deps.db)).toContain(unsigned);
         const pass = await timers.tick();
@@ -2918,11 +2918,11 @@ describe('lien recovery at take', () => {
     const signedCode = await taken(debtor, await postOffer(await person()), body(debtor, XMR));
     await deps.db.query(`insert into trade_attestations (code, attestation, sig, created_at) values ($1, '{}'::jsonb, 'x', now())`, [signedCode]);
     // The void step as applyLienRules runs it (a round-2 overturn), through the same code.
-    const { applyLienVoid } = await import('../src/disputes/lien.js');
+    const { applyLienVoid, lockLienHoldTrades } = await import('../src/disputes/lien.js');
     const c = await deps.db.connect();
     try {
       await c.query('begin');
-      expect(await applyLienVoid(c, lien, deps.clock())).toBe(true);
+      expect(await applyLienVoid(c, lien, await lockLienHoldTrades(c, lien), deps.clock())).toBe(true);
       await c.query('commit');
     } finally {
       c.release();

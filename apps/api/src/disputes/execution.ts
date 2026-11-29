@@ -60,7 +60,9 @@ export async function recordRulingExecution(
     if (e instanceof DisputeRuleError) return d.status === 'closed' ? 'dispute-closed' : 'settle-kind-unknown';
     throw e;
   }
-  await applyLienRules(client, d, next, now);
+  // `executed` never voids a lien (lienSteps voids only when round 2 is decided, a withDispute
+  // change), so no hold trades are locked here: a void would find none held (LienHoldsGrew).
+  await applyLienRules(client, d, next, now, new Set());
   await saveDispute(client, next, now);
   await appendLog(client, { at: now, actor: { kind: 'system' }, tradeCode: code, action: 'ruling.executed', detail: { rulingId: paid.id, txHash } });
   return 'ok';

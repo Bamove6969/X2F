@@ -1166,48 +1166,64 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
     const code = typeof a.trade === 'string' ? normalizeTradeCode(a.trade) : null;
     if (code === null) throw new Refused(400, 'bad-attestation');
     if (!isAttestedTerms(a.terms)) throw new Refused(400, 'bad-attestation');
-    const { rows } = await o.db.query<RegisteredRow & { seller_lien_void: boolean }>(
-      `select t.code,
-              bi.sign_public as buyer_sign, bi.box_public as buyer_box, bi.proof as buyer_proof,
-              si.sign_public as seller_sign, si.box_public as seller_box, si.proof as seller_proof,
-              ${TERMS_COLUMNS},
-              (t.seller_lien_recovery_atomic > 0
-               and not exists (select 1 from lien_recovery_holds h where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open')) as seller_lien_void
-         from trades t
-         join trade_identities bi on bi.code = t.code and bi.role = 'buyer'
-         join trade_identities si on si.code = t.code and si.role = 'seller'
-        where t.code = $1`,
-      [code],
-    );
-    const reg = rows[0];
-    if (!reg) throw new Refused(409, 'not-ready');
-    const p = a.participants;
-    if (
-      typeof p !== 'object' || p === null ||
-      p.buyer?.signPublic !== reg.buyer_sign || p.buyer?.boxPublic !== reg.buyer_box ||
-      p.seller?.signPublic !== reg.seller_sign || p.seller?.boxPublic !== reg.seller_box
-    ) {
-      throw new Refused(409, 'participant-mismatch');
-    }
-    if (a.channels?.escrow !== (await channelFor(code, 'escrow')) || a.channels?.signals !== (await channelFor(code, 'signals'))) {
-      throw new Refused(400, 'bad-channel');
-    }
-    if (reg.buyer_payout === null || reg.seller_refund === null || !sameTerms(a.terms, termsOf(reg))) throw new Refused(409, 'terms-mismatch');
-    // Review of #83: a sale whose seller lien extra is fixed on the trade but whose seller hold is no
-    // longer open (voided or written off before signing) is never work (GET /internal/v1/work), and
-    // if one slips through it is never attested either: its terms would carry no extra while its
-    // funding plan keeps it. The timer loop cancels it (stalledSellerLienSales).
-    if (reg.seller_lien_void) throw new Refused(409, 'seller-lien-released');
+    const expectedEscrow = await channelFor(code, 'escrow');
+    const expectedSignals = await channelFor(code, 'signals');
+    const client = await o.db.connect();
+    try {
+      await client.query('begin');
+      // Lock the trade row FOR UPDATE in a separate statement first so attestation and lien
+      // void/uncollectible (applyLienVoid / applyLienUncollectible) serialise on the trade row
+      // and the subsequent SELECT sees any committed hold release in a fresh snapshot.
+      await client.query('select 1 from trades where code = $1 for update', [code]);
+      const { rows } = await client.query<RegisteredRow & { seller_lien_void: boolean }>(
+        `select t.code,
+                bi.sign_public as buyer_sign, bi.box_public as buyer_box, bi.proof as buyer_proof,
+                si.sign_public as seller_sign, si.box_public as seller_box, si.proof as seller_proof,
+                ${TERMS_COLUMNS},
+                (t.seller_lien_recovery_atomic > 0
+                 and not exists (select 1 from lien_recovery_holds h where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open')) as seller_lien_void
+           from trades t
+           join trade_identities bi on bi.code = t.code and bi.role = 'buyer'
+           join trade_identities si on si.code = t.code and si.role = 'seller'
+          where t.code = $1`,
+        [code],
+      );
+      const reg = rows[0];
+      if (!reg) throw new Refused(409, 'not-ready');
+      const p = a.participants;
+      if (
+        typeof p !== 'object' || p === null ||
+        p.buyer?.signPublic !== reg.buyer_sign || p.buyer?.boxPublic !== reg.buyer_box ||
+        p.seller?.signPublic !== reg.seller_sign || p.seller?.boxPublic !== reg.seller_box
+      ) {
+        throw new Refused(409, 'participant-mismatch');
+      }
+      if (a.channels?.escrow !== expectedEscrow || a.channels?.signals !== expectedSignals) {
+        throw new Refused(400, 'bad-channel');
+      }
+      if (reg.buyer_payout === null || reg.seller_refund === null || !sameTerms(a.terms, termsOf(reg))) throw new Refused(409, 'terms-mismatch');
+      // Review of #83: a sale whose seller lien extra is fixed on the trade but whose seller hold is no
+      // longer open (voided or written off before signing) is never work (GET /internal/v1/work), and
+      // if one slips through it is never attested either: its terms would carry no extra while its
+      // funding plan keeps it. The timer loop cancels it (stalledSellerLienSales).
+      if (reg.seller_lien_void) throw new Refused(409, 'seller-lien-released');
 
-    const refused = await o.db.query('select 1 from trade_refusals where code = $1', [code]);
-    if (refused.rows.length > 0) throw new Refused(409, 'refused');
+      const refused = await client.query('select 1 from trade_refusals where code = $1', [code]);
+      if (refused.rows.length > 0) throw new Refused(409, 'refused');
 
-    await o.db.query(
-      `insert into trade_attestations (code, attestation, sig, created_at)
-       values ($1, $2, $3, now()) on conflict (code) do nothing`,
-      [code, attestation, sig],
-    );
-    await o.db.query('delete from trade_work_served where code = $1', [code]);
+      await client.query(
+        `insert into trade_attestations (code, attestation, sig, created_at)
+         values ($1, $2, $3, now()) on conflict (code) do nothing`,
+        [code, attestation, sig],
+      );
+      await client.query('delete from trade_work_served where code = $1', [code]);
+      await client.query('commit');
+    } catch (e) {
+      await client.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
     log({ reason: 'internal-attested' });
     return reply.code(201).send({ ok: true });
   }));
