@@ -104,10 +104,19 @@ describe('password sign-up off (owner Jess, 28 Nov 2026; X2F_ALLOW_PASSWORD_SIGN
       if (value === undefined) delete config().passwordSignup;
       else config().passwordSignup = value;
       const hash = vi.spyOn(argon2, 'hash');
+      // Drain the sign-up budget: a take() before the flag check would answer 503 busy instead.
+      const budget = vi.spyOn(app.budgets.register, 'take');
+      for (let i = 0; i < 1000; i++) {
+        try { app.budgets.register.take(); } catch { break; }
+      }
+      expect(() => app.budgets.register.take()).toThrow();
+      budget.mockClear();
       const { rows: before } = await deps.db.query<{ n: string }>('select count(*) as n from accounts');
       const res = await register('closed.su1');
       expect(res.statusCode).toBe(403);
       expect(res.json()).toEqual({ error: 'password-signup-closed' });
+      expect(budget).not.toHaveBeenCalled();
+      expect(cookie(res, DEVICE_COOKIE)).toBeUndefined();
       expect(cookie(res, SESSION_COOKIE)).toBeUndefined();
       expect(hash).not.toHaveBeenCalled();
       expect(await accountIdByLoginName(deps, 'closed.su1')).toBeUndefined();
