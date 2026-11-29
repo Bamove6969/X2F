@@ -65,6 +65,8 @@ describe('RecoveryCodes screen component', () => {
     expect(list?.tagName).toBe('TEXTAREA');
     expect(list!.readOnly).toBe(true);
     expect(list!.getAttribute('aria-label')).toBe('Your recovery code');
+    expect(list!.getAttribute('data-gramm')).toBe('false');
+    expect(list!.hasAttribute('data-1p-ignore')).toBe(true);
     expect(list!.value).toBe('ABCD 1234\n\nEFGH 5678\n\nIJKL 9012');
 
     // Done button

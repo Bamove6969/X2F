@@ -21,12 +21,21 @@ export function recoveryCodeLines(codes: readonly string[], perRow: number): str
   return lines;
 }
 
-type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'defaultValue' | 'readOnly' | 'rows' | 'children'> & {
+type BaseProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'defaultValue' | 'readOnly' | 'rows' | 'children' | 'aria-label'> & {
   codes: readonly string[];
   perRow?: number;
-  /** Read by screen readers as the field's name; the code itself is the field's value. */
-  label: string;
 };
+
+type Props =
+  | (BaseProps & {
+      /** Read by screen readers as the field's name; the code itself is the field's value. */
+      label: string;
+      'aria-labelledby'?: never;
+    })
+  | (BaseProps & {
+      label?: never;
+      'aria-labelledby': string;
+    });
 
 export function RecoveryCodeBox({ codes, perRow = 2, label, className, ...rest }: Props) {
   const lines = recoveryCodeLines(codes, perRow);
@@ -43,6 +52,8 @@ export function RecoveryCodeBox({ codes, perRow = 2, label, className, ...rest }
       autoCapitalize="off"
       autoCorrect="off"
       spellCheck={false}
+      data-gramm="false"
+      data-1p-ignore=""
     />
   );
 }

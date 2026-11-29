@@ -127,3 +127,23 @@ test('a recovery code that does not match says so and keeps the form; without a 
   await expect(page.locator('[data-part="code-burned"]')).toHaveCount(0);
   expect(puts).toEqual([{ password: 'Correct-Horse-9!', recoveryCode: 'WRONG-CODE-0000' }, { password: 'Correct-Horse-9!' }]);
 });
+
+test('the revealed recovery-code box renders at least 16px font-size with extension opt-outs and aria-labelledby', async ({ page }) => {
+  await page.route('**/v1/account/me', json(me({ recoveryCodeToShow: true })));
+  await page.route('**/v1/account/methods', json([{ type: 'passkey', id: 'k1', label: 'Passkey', createdAt: null, lastUsedAt: null }]));
+  await page.route('**/v1/account/sessions', json([]));
+  await page.route('**/v1/account/alerts', json([]));
+  await page.route('**/v1/account/recovery-code/reveal', json({ code: 'K7QM4XD2VT9BHP3A' }));
+  await setPhone(page, PHONE_VIEWPORTS[0]!);
+  await page.goto('/settings/security');
+  await page.locator('[data-part="new-code-show"]').click();
+  const box = page.locator('[data-part="new-code"]');
+  await expect(box).toBeVisible();
+  await expect(box).toHaveAttribute('data-gramm', 'false');
+  await expect(box).toHaveAttribute('data-1p-ignore', '');
+  const labelledBy = await box.getAttribute('aria-labelledby');
+  expect(labelledBy).toBeTruthy();
+  await expect(page.locator(`[id="${labelledBy}"]`)).toHaveText('Recovery code');
+  const fontSize = await box.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(fontSize).toBeGreaterThanOrEqual(16);
+});
