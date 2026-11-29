@@ -3,8 +3,9 @@
  * addresses, traders signed up through the real API, browser contexts holding their sessions,
  * and the chain (mining, a funder wallet, what a wallet received).
  *
- * Traders are signed up with a password through `POST /v1/register/password` exactly as the
- * sign-up screen does; the browser then carries that session cookie. The one shortcut is the
+ * Traders are signed up with a password through `POST /v1/register/password`, which the stack's
+ * API allows for this kit alone (`X2F_ALLOW_PASSWORD_SIGNUP=on`, tools/regtest/e2e/stack.ts; off in
+ * production, where the sign-up screen offers no password); the browser then carries that session cookie. The one shortcut is the
  * vendor switch of an offer's poster, written straight into this run's throwaway database (the real
  * switch needs a passkey or PGP key and a strong confirm), as the demo seed does.
  */

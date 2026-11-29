@@ -186,6 +186,8 @@ async function main(): Promise<void> {
     X2F_TRAINING_ID_KEY: s.trainingIdKey,
     X2F_VAPID_PUBLIC: s.vapidPublic,
     X2F_VAPID_PRIVATE: s.vapidPrivate,
+    // The seed (seed.ts) signs its traders up with a password; production keeps this off (owner Jess, 28 Nov 2026).
+    X2F_ALLOW_PASSWORD_SIGNUP: 'on',
     X2F_HOST: HOST,
     X2F_PORT: String(PORTS.api),
     X2F_WEB_ROOT: WEB_DIST,

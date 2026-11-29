@@ -46,6 +46,9 @@ export function testConfig(over: Partial<Config> = {}): Config {
     loginNameKeys: testRing(),
     ticketKeys: testRing(),
     legacySecrets: true,
+    // The API tests sign traders up with a password (POST /v1/register/password); production's
+    // default is off (config.ts), and password.test.ts checks the route with it off.
+    passwordSignup: true,
     jabberKeys: testRing(),
     xmpp: null,
     trainingIdKey: new Uint8Array(randomBytes(32)),
