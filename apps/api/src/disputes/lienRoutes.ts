@@ -9,7 +9,7 @@ import { appendLog } from '../log/append.js';
 import { consumeKeyTap } from '../staff/keyTap.js';
 import { requireStaff } from '../staff/guard.js';
 import { LIEN_FIGURES_SQL, lienFigures, lockAddresses, pickRecovery, pickSellerRecovery, type LienFiguresRow } from './recovery.js';
-import { alertRateDeciders, applyLienUncollectible } from './lien.js';
+import { alertRateDeciders, applyLienUncollectible, checkLienHoldTrades, lockLienHoldTrades, retryLienHolds } from './lien.js';
 import { pushRateDeciders } from './lienGrace.js';
 import { graceOf, remainingWith } from './lienCase.js';
 import { ownerDeviceOnly } from '../team/perms.js';
@@ -114,16 +114,20 @@ export function lienRoutes(app: FastifyInstance): void {
     if (typeof b.tapId !== 'string') throw new ApiError(400, 'bad-request', { field: 'tapId' });
     const me = actorOf(req);
     const { db, clock } = req.server.deps;
-    return withTx(db, async (c) => {
+    // fix-attest-void-lock: the held trades first (trade -> liens), then the lien; a hold a take
+    // committed in between is a fresh try (retryLienHolds), never a trade lock after the lien's.
+    return retryLienHolds(() => withTx(db, async (c) => {
       const now = clock();
+      const held = await lockLienHoldTrades(c, id);
       const lien = (await c.query<{ status: string }>('select status from liens where id = $1 for update', [id])).rows[0];
       if (!lien) throw new ApiError(404, 'not-found');
+      await checkLienHoldTrades(c, [id], held);
       if (lien.status !== 'active' && lien.status !== 'suspended') throw new ApiError(409, 'wrong-state');
       const tap = await consumeKeyTap(c, b.tapId as string, req.staff.accountId, { kind: 'lien-uncollectible', lienId: id }, now, { sessionId: req.auth.sessionId });
-      const code = await applyLienUncollectible(c, id, req.staff.accountId, tap.id, now);
+      const code = await applyLienUncollectible(c, id, held, req.staff.accountId, tap.id, now);
       await appendLog(c, { at: now, actor: me, tradeCode: code, action: 'lien.uncollectible', detail: { lienId: id } });
       return { status: 'uncollectible' };
-    });
+    }));
   });
 
   app.post('/staff/v1/liens/:id/rate', handle, async (req, reply) => {

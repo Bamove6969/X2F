@@ -98,9 +98,10 @@ interface TradeRow {
  * Brings the dispute's liens and owed fees in line with `prev` → `next` (one accepted change of the
  * same dispute), at `now`, on `client` inside the caller's transaction. Each step is logged
  * (`lien.placed`, `lien.suspended`, `lien.reactivated`, `lien.voided`, `lien.repaid`, `fee.owed`)
- * by the system: a lien follows from the ruling, nobody chooses it.
+ * by the system: a lien follows from the ruling, nobody chooses it. `held`: the trades the caller
+ * locked upfront (`lockLienHoldTrades`), which a void's hold release needs (`applyLienVoid`).
  */
-export async function applyLienRules(client: pg.PoolClient, prev: Dispute, next: Dispute, now: Date): Promise<void> {
+export async function applyLienRules(client: pg.PoolClient, prev: Dispute, next: Dispute, now: Date, held: ReadonlySet<string>): Promise<void> {
   const t = (
     await client.query<TradeRow>(
       `select seller_account_id::text as seller, buyer_account_id::text as buyer, poster, amount_atomic::text, fee_atomic::text
@@ -197,7 +198,7 @@ export async function applyLienRules(client: pg.PoolClient, prev: Dispute, next:
           if ((open.rowCount ?? 0) > 0) throw new ApiError(409, 'lien-recovery-in-flight');
         }
         if (s.op === 'void') {
-          await applyLienVoid(client, s.id, now, next.code);
+          await applyLienVoid(client, s.id, held, now, next.code);
           break;
         }
         const over = c.status === 'void' || c.status === 'repaid';
@@ -292,14 +293,99 @@ export async function alertRateDeciders(c: Queryable, a: { lienId: string; reque
 }
 
 /**
+ * The trades with an open recovery hold on lien `lienId` grew between the transaction's upfront
+ * trade lock (`lockLienHoldTrades`, before the lien rows) and its lien lock: a take committed a new
+ * hold in between (its insert takes FOR KEY SHARE on the lien row, so the lien lock waited for it).
+ * The new trades are not locked, and locking them now would take a trade lock after a lien lock
+ * (the order is trade -> dispute -> totals -> accounts -> liens). The caller rolls back and tries
+ * again (`retryLienHolds`), when the upfront lock sees them.
+ */
+export class LienHoldsGrew extends Error {
+  constructor(readonly codes: readonly string[]) {
+    super(`lien-holds-grew: ${codes.join(', ')}`);
+    this.name = 'LienHoldsGrew';
+  }
+}
+
+/** How many times `retryLienHolds` runs a transaction before it lets `LienHoldsGrew` through. */
+export const LIEN_HOLD_LOCK_ATTEMPTS = 3;
+
+/**
+ * Runs `tx` (one whole transaction, committed or rolled back by itself) again when it throws
+ * `LienHoldsGrew`, at most `LIEN_HOLD_LOCK_ATTEMPTS` times in all. Each attempt starts from a
+ * rollback, so nothing of the earlier one is kept.
+ */
+export async function retryLienHolds<T>(tx: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await tx();
+    } catch (e) {
+      if (!(e instanceof LienHoldsGrew) || attempt >= LIEN_HOLD_LOCK_ATTEMPTS) throw e;
+    }
+  }
+}
+
+/**
+ * Upfront, before any dispute, totals, accounts or lien lock: locks every trade with an open
+ * recovery hold on lien `lienId`, in `code` order (`FOR UPDATE`), and returns their codes. Hold
+ * release (`applyLienVoid`, `applyLienUncollectible`) then serialises with `POST
+ * /internal/v1/reports` attestation, which locks the trade row too. Once the lien row is locked
+ * the caller checks the set did not grow (`checkLienHoldTrades`).
+ */
+export async function lockLienHoldTrades(client: pg.PoolClient, lienId: string): Promise<Set<string>> {
+  const { rows } = await client.query<{ code: string }>(
+    `select code from trades
+      where code in (select trade_code from lien_recovery_holds where lien_id = $1 and status = 'open')
+      order by code for update`,
+    [lienId],
+  );
+  return new Set(rows.map((r) => r.code));
+}
+
+/**
+ * After the lien rows `lienIds` are locked (FOR UPDATE: no new hold can be inserted on them until
+ * the commit, and a hold never reopens): re-reads the trades with an open hold on them and throws
+ * `LienHoldsGrew` when one is not in `held`, the trades this transaction locked upfront. It takes
+ * no lock. A hold whose trade row was purged is left out, as the upfront lock (which reads `trades`)
+ * leaves it out: there is no row to lock or attest, and `releaseStaleRecoveryHoldsJob` releases it
+ * later (counting it here would be LienHoldsGrew on every try).
+ */
+export async function checkLienHoldTrades(client: pg.PoolClient, lienIds: readonly string[], held: ReadonlySet<string>): Promise<string[]> {
+  if (lienIds.length === 0) return [];
+  const { rows } = await client.query<{ code: string }>(
+    `select distinct h.trade_code as code from lien_recovery_holds h
+      where h.lien_id = any($1::uuid[]) and h.status = 'open' and exists (select 1 from trades t where t.code = h.trade_code)
+      order by code`,
+    [lienIds],
+  );
+  const codes = rows.map((r) => r.code);
+  const grew = codes.filter((c) => !held.has(c));
+  if (grew.length > 0) throw new LienHoldsGrew(grew);
+  return codes;
+}
+
+/**
+ * Before a hold release, after the lien lock: re-locks the trades with an open hold on lien
+ * `lienId`, which must all be ones this transaction already locked upfront (`held`). It never
+ * takes a new trade lock after the lien lock: a trade outside `held` is `LienHoldsGrew`.
+ */
+async function relockLienHoldTrades(client: pg.PoolClient, lienId: string, held: ReadonlySet<string>): Promise<void> {
+  const codes = await checkLienHoldTrades(client, [lienId], held);
+  if (codes.length > 0) await client.query('select 1 from trades where code = any($1::text[]) order by code for update', [codes]);
+}
+
+/**
  * Voids lien `id` (a round-2 overturn, from `lienSteps`) on `client` inside the dispute's
  * transaction, logged on `logCode` (the dispute's trade). Q6 (provisional owner answer, 17 Nov
  * 2026; docs/lien-recovery.md): the holds of the debtor's trades whose terms are not signed yet are
  * released, so those trades pay nothing; a trade already attested pays what its signed terms carry
  * (nothing can change them), and `settleRecovery` records that payment and flags it for staff
- * (`lien.recovered-after-end`; no automatic clawback). True when the lien changed.
+ * (`lien.recovered-after-end`; no automatic clawback). True when the lien changed. `held`: the
+ * trades this transaction locked upfront, before the lien row (`lockLienHoldTrades`); an open hold
+ * on any other trade is `LienHoldsGrew`.
  */
-export async function applyLienVoid(client: pg.PoolClient, id: string, now: Date, logCode?: string): Promise<boolean> {
+export async function applyLienVoid(client: pg.PoolClient, id: string, held: ReadonlySet<string>, now: Date, logCode?: string): Promise<boolean> {
+  await relockLienHoldTrades(client, id, held);
   const released = await client.query<{ trade_code: string; amount_atomic: string }>(
     `update lien_recovery_holds h set status = 'released', closed_at = $2, address = null, address_statement = null, address_sig = null
       where h.lien_id = $1 and h.status = 'open' and not exists (select 1 from trade_attestations a where a.code = h.trade_code)
@@ -324,9 +410,17 @@ export async function applyLienVoid(client: pg.PoolClient, id: string, now: Date
  * consumed by the caller in this transaction). It ends like a void: the holds of the debtor's
  * trades whose terms are not signed yet are released, the lien is lifted (no more recovery, no more
  * blocking) and its trade gets its delete date back (@x2f/trade retention.ts: 90 days from now).
- * Any ban stays as it is. False when the lien is not active or suspended.
+ * Any ban stays as it is. False when the lien is not active or suspended. `held`: as `applyLienVoid`.
  */
-export async function applyLienUncollectible(client: pg.PoolClient, id: string, by: string, tapId: string, now: Date): Promise<string | null> {
+export async function applyLienUncollectible(
+  client: pg.PoolClient,
+  id: string,
+  held: ReadonlySet<string>,
+  by: string,
+  tapId: string,
+  now: Date,
+): Promise<string | null> {
+  await relockLienHoldTrades(client, id, held);
   const released = await client.query<{ trade_code: string; amount_atomic: string }>(
     `update lien_recovery_holds h set status = 'released', closed_at = $2, address = null, address_statement = null, address_sig = null
       where h.lien_id = $1 and h.status = 'open' and not exists (select 1 from trade_attestations a where a.code = h.trade_code)
