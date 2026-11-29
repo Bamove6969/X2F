@@ -115,6 +115,8 @@ function SecurityScreen() {
   // Review M2: a password alone, its sign-up over: this session may only add a second way to log in.
   const setupOnly = session.status === 'signed-in' && (session.me as { setupOnly?: unknown }).setupOnly === true;
   // Owner Jess, 28 Nov 2026: an account without a password owing its second login method is told so in its own words.
+  // A backup (recovery-code) login: Replace there adds only (the API refuses it every removal).
+  const backupLogin = session.status === 'signed-in' && (session.me as { level?: unknown }).level === 'recovery';
   const words = secondMethodWords(session.status === 'signed-in' ? (session.me as { methods?: string[] }).methods : undefined);
 
   return (
@@ -139,7 +141,7 @@ function SecurityScreen() {
                 {/* Hold model v3 (lead review item 3): a new recovery code to write down, and the account's changes. */}
                 <NewRecoveryCode />
                 <AccountChanges />
-                <Methods prove={prove} />
+                <Methods prove={prove} backupLogin={backupLogin} />
                 <PayoutWait />
               </>
             ) : null}

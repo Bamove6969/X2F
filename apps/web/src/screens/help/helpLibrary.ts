@@ -178,7 +178,7 @@ const ENTRIES: readonly Entry[] = [
     q: 'What does my password need?',
     // COPY-UNSIGNED (owner Jess, 28 Nov 2026: only an account made before passwords went still has one)
     a: 'X2F does not offer new passwords, but an account made before that change can still change its own. Use at least 10 characters, with upper and lower case letters, a number and a symbol. X2F also checks it against a list of leaked passwords.',
-    sources: ['packages/accounts/src/password.ts:7 PASSWORD_MIN', `${WEB}/settings/Methods.tsx:531 a number and a symbol`, `${SPEC}:213 leaked-password list`],
+    sources: ['packages/accounts/src/password.ts:7 PASSWORD_MIN', `${WEB}/settings/Methods.tsx:581 a number and a symbol`, `${SPEC}:213 leaked-password list`],
     facts: ['passwordMin'],
   },
   {

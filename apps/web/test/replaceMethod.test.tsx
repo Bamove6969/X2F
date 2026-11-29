@@ -8,7 +8,8 @@ import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthApi, ConfirmAction } from '@x2f/auth-client';
-import { addedEntry, Methods, methodName, REPLACE_COPY, replaceKinds } from '../src/screens/settings/Methods.js';
+import { addedEntry, Methods, methodName, REPLACE_COPY, replaceKinds, replaceable } from '../src/screens/settings/Methods.js';
+import { CHANGES_PATH } from '../src/screens/settings/holdCopy.js';
 import { fire, render } from './render.js';
 
 type Entry = { type: string; id: string; label: string; createdAt: null; lastUsedAt: null; usable?: boolean };
@@ -20,6 +21,8 @@ let deleteAnswer: () => Response = () => json(200, { ok: true });
 /** What the add finish answers: undefined (added now) or a staged draft. */
 let addStaged: unknown = undefined;
 let addFails = false;
+/** The list read fails once a key has been added (the result then names the kind). */
+let listFailsAfterAdd = false;
 const seen: string[] = [];
 const proved: ConfirmAction[] = [];
 
@@ -47,12 +50,16 @@ beforeEach(() => {
   proved.length = 0;
   addStaged = undefined;
   addFails = false;
+  listFailsAfterAdd = false;
   deleteAnswer = () => json(200, { ok: true });
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET';
     const body = init.body !== undefined ? (JSON.parse(String(init.body)) as { confirmToken?: string }) : {};
     seen.push(`${method} ${url}${body.confirmToken !== undefined ? ` ${body.confirmToken}` : ''}`);
-    if (url === '/v1/account/methods') return json(200, methods);
+    if (url === '/v1/account/methods') {
+      if (listFailsAfterAdd && methods.some((m) => m.id.endsWith('-new'))) return json(500, { error: 'internal' });
+      return json(200, methods);
+    }
     if (url === '/v1/account/webauthn/start') {
       if (body.confirmToken === undefined) return json(403, { error: 'confirm-required', action: 'add-method' });
       return json(200, { challengeId: 'c1', options: {} });
@@ -80,11 +87,12 @@ const flush = () =>
 const click = (el: Element | null) => fire(el!, new MouseEvent('click', { bubbles: true }));
 
 /** Every confirm is proved at once with a fresh token, recorded with its action. */
-async function shown(list: Entry[]) {
+async function shown(list: Entry[], backupLogin = false) {
   methods = list;
   const { host } = render(
     <MemoryRouter>
       <Methods
+        backupLogin={backupLogin}
         prove={async (a) => {
           proved.push(a);
           return `tok${proved.length}`;
@@ -104,9 +112,18 @@ describe('replaceKinds, methodName, addedEntry', () => {
     expect(replaceKinds(e('pgp', 'p1') as never, [])).toEqual(['pgp', 'passkey', 'security-key']);
     expect(replaceKinds(e('security-key', 's1') as never, [])).toEqual(['security-key', 'passkey', 'pgp']);
     const pw = [e('password', 'password'), e('passkey', 'k1')];
-    expect(replaceKinds(pw[0] as never, pw as never)).toEqual(['passkey', 'security-key', 'pgp', 'totp']);
+    // Review: never the app for the password itself (the password would then stay: 409 password-has-totp).
+    expect(replaceKinds(pw[0] as never, pw as never)).toEqual(['passkey', 'security-key', 'pgp']);
+    expect(replaceKinds(pw[1] as never, pw as never)).toEqual(['passkey', 'security-key', 'pgp', 'totp']);
     const withTotp = [e('password', 'password'), e('totp', 'totp')];
     expect(replaceKinds(withTotp[1] as never, withTotp as never)).toEqual(['passkey', 'security-key', 'pgp']);
+  });
+
+  it('a password beside the authenticator app is not replaceable; the app beside it is', () => {
+    const pt = [e('password', 'password'), e('totp', 'totp')];
+    expect(pt.map((m) => replaceable(m as never, pt as never))).toEqual([false, true]);
+    const pk = [e('password', 'password'), e('passkey', 'k1')];
+    expect(pk.map((m) => replaceable(m as never, pk as never))).toEqual([true, true]);
   });
 
   it('names a PGP key by its fingerprint end, the rest by label or kind', () => {
@@ -151,7 +168,7 @@ describe('Settings, Login methods: Replace (owner Jess, 28 Nov 2026)', () => {
       { kind: 'remove-method', method: 'passkey', id: 'k1' },
     ]);
     expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual(['DELETE /v1/account/methods/passkey/k1', 'DELETE /v1/account/methods/passkey/k1 tok2']);
-    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe('Replaced Passkey 1 with Passkey 2');
+    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe('Replaced Passkey 1 with Passkey 2.');
     expect(host.querySelectorAll('[data-part="replace-result"]')).toHaveLength(1);
     // No naming step: Replace shows one result.
     expect(host.querySelector('[data-part="key-just-added"]')).toBeNull();
@@ -167,7 +184,7 @@ describe('Settings, Login methods: Replace (owner Jess, 28 Nov 2026)', () => {
     click(host.querySelector('[data-replace-with="security-key"]'));
     await flush();
     await flush();
-    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe('Replaced Passkey 1 with Security key 1');
+    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe('Replaced Passkey 1 with Security key 1.');
   });
 
   it('add OK but the removal refused: both stay, and the result says so plainly', async () => {
@@ -223,7 +240,68 @@ describe('Settings, Login methods: Replace (owner Jess, 28 Nov 2026)', () => {
     await flush();
     await flush();
     expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual([]);
-    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe(REPLACE_COPY.staged('Passkey 1'));
+    // One message: the replace result (with the link to the changes), not StagedNote beside it.
+    const result = host.querySelector('[data-part="replace-result"]')!;
+    expect(result.textContent!.startsWith(REPLACE_COPY.staged('Passkey 1'))).toBe(true);
+    expect(result.querySelector('a')!.getAttribute('href')).toBe(CHANGES_PATH);
+    expect(host.querySelector('[data-part="staged-note"]')).toBeNull();
+    expect(REPLACE_COPY.staged('Passkey 1')).not.toMatch(/until it is added/);
+  });
+
+  it('a password row beside the authenticator app offers no Replace', async () => {
+    const host = await shown([e('password', 'password', 'Password'), e('totp', 'totp', 'Authenticator app')]);
+    expect(host.querySelector('[data-method="password"] [data-part="replace"]')).toBeNull();
+    expect(host.querySelector('[data-method="totp"] [data-part="replace"]')).not.toBeNull();
+  });
+
+  it('while one replace is under way, the other rows\' Replace waits; Change your password and recovery codes end it', async () => {
+    const host = await shown(two());
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    expect(host.querySelector<HTMLButtonElement>('[data-method="pgp"] [data-part="replace"]')!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-method="passkey"] [data-part="replace"]')!.disabled).toBe(false);
+    click(host.querySelector('[data-add="recovery-codes"]'));
+    await flush();
+    expect(host.querySelector('[data-part="replace-chooser"]')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('[data-method="pgp"] [data-part="replace"]')!.disabled).toBe(false);
+  });
+
+  it('the list unreadable after the add: the result names the new method by its kind', async () => {
+    const host = await shown(two());
+    listFailsAfterAdd = true;
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    click(host.querySelector('[data-replace-with="security-key"]'));
+    await flush();
+    await flush();
+    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe('Replaced Passkey 1 with Security key.');
+  });
+
+  it('a backup (recovery-code) login: honest chooser words, the add only, no removal tried, one honest result', async () => {
+    const host = await shown(two(), true);
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    const how = host.querySelector('[data-part="replace-how"]')!.textContent!;
+    expect(how).toBe(REPLACE_COPY.howBackup('Passkey 1'));
+    expect(how).not.toContain('once more');
+    click(host.querySelector('[data-replace-with="passkey"]'));
+    await flush();
+    await flush();
+    expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual([]);
+    expect(proved.map((a) => a.kind)).toEqual(['add-method']);
+    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe(REPLACE_COPY.addedBackup('Passkey 1', 'Passkey 2'));
+    expect(methods.map((m) => m.id)).toEqual(['k1', 'p1', 'passkey-new']);
+  });
+
+  it('a 403 recovery-session on the removal (a backup login not known here) says the same honest words', async () => {
+    const host = await shown(two());
+    deleteAnswer = () => json(403, { error: 'recovery-session' });
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    click(host.querySelector('[data-replace-with="passkey"]'));
+    await flush();
+    await flush();
+    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe(REPLACE_COPY.addedBackup('Passkey 1', 'Passkey 2'));
   });
 
   it('a failed add removes nothing and closes the chooser', async () => {

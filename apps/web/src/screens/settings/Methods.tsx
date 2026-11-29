@@ -26,6 +26,7 @@
  * worked and the removal did not, both stay and the result says so.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import {
   AuthApiError,
   addWebAuthnKeyWithId,
@@ -48,13 +49,14 @@ import { KeySaved } from '../auth/KeySaved.js';
 import { Notice, type NoticeTone } from '../../ui/Notice.js';
 import { CantDoThat } from '../../ui/CantDoThat.js';
 import {
-  CANT_DO_TITLE, LAST_METHOD_CODE, LAST_METHOD_MESSAGE, METHODS_MINIMUM_CODE, METHODS_MINIMUM_MESSAGE, METHODS_MINIMUM_NOTE, PASSWORD_ALONE_CODE, PASSWORD_ALONE_MESSAGE, PASSWORD_HAS_TOTP_CODE, PASSWORD_HAS_TOTP_MESSAGE,
+  CANT_DO_TITLE, LAST_METHOD_CODE, LAST_METHOD_MESSAGE, METHODS_MINIMUM_CODE, METHODS_MINIMUM_MESSAGE, METHODS_MINIMUM_NOTE, PASSWORD_ALONE_CODE, PASSWORD_ALONE_MESSAGE, PASSWORD_HAS_TOTP_CODE, PASSWORD_HAS_TOTP_MESSAGE, RECOVERY_SESSION_CODE,
 } from '../../ui/cantDoCodes.js';
 import { isConfirmAbort, usePrimaryVariant } from '../auth/ConfirmSheet.js';
 import { authApi } from '../auth/authApi.js';
 import { keyErrorText } from '../auth/keyErrors.js';
 import { refusalText } from '../auth/refusals.js';
-import { StagedNote, reportChangesCap } from './HoldChanges.js';
+import { StagedNote, notifyHoldChanged, reportChangesCap } from './HoldChanges.js';
+import { CHANGES_PATH, HOLD_COPY } from './holdCopy.js';
 import { BURNED_CODE_COPY as BURNED } from './holdCopy.js';
 import { RecoveryCodes } from './RecoveryCodes.js';
 import { Totp } from './Totp.js';
@@ -136,9 +138,16 @@ export const REPLACE_COPY = {
   how: (old: string) => `Add the new login method first. Then confirm it's you once more and ${old} is removed. Any of your login methods confirms, the new one too.`,
   with: { passkey: 'With a passkey', 'security-key': 'With a security key', pgp: 'With a PGP key', totp: 'With an authenticator app' } satisfies Record<ReplaceKind, string>,
   cancel: 'Cancel',
-  replaced: (old: string, now: string) => `Replaced ${old} with ${now}`,
+  /** In a backup (recovery-code) login, which adds without a confirm but removes nothing (403 `recovery-session`). */
+  howBackup: (old: string) => `You're logged in with a recovery code: add the new login method now. ${old} stays until you log in with the new one; then remove ${old} here.`,
+  replaced: (old: string, now: string) => `Replaced ${old} with ${now}.`,
   keptBoth: (old: string, now: string) => `${now} was added, but ${old} was not removed. Both are on your account now. Remove ${old} below when you are ready.`,
-  staged: (old: string) => `Your new login method waits with your other changes. ${old} stays until it is added.`,
+  /** The add worked in a backup (recovery-code) login: the old one stays until a full login. */
+  addedBackup: (old: string, now: string) => `${now} was added. ${old} stays for now: log in with ${now}, then remove ${old} here.`,
+  /** The add was staged (hold model v3): nothing removes the old one later by itself. */
+  staged: (old: string) => `Your new login method is saved as a draft with your other changes. ${old} stays: remove it here once the new one is active.`,
+  /** The add worked but the removal was staged (hold model v3). */
+  removeStaged: (old: string, now: string) => `${now} was added. Removing ${old} is saved as a draft with your other changes.`,
 } as const;
 
 /**
@@ -148,9 +157,18 @@ export const REPLACE_COPY = {
 export function replaceKinds(old: MethodEntry, all: readonly MethodEntry[]): ReplaceKind[] {
   const types = all.map((x) => x.type);
   const kinds: ReplaceKind[] = ['passkey', 'security-key', 'pgp'];
-  if (!types.includes('totp') && partnerMissing('totp', types) === null) kinds.push('totp');
+  // Never for the password: with the app on, the password stays (409 `password-has-totp`).
+  if (old.type !== 'password' && !types.includes('totp') && partnerMissing('totp', types) === null) kinds.push('totp');
   const same = kinds.indexOf(old.type as ReplaceKind);
   return same > 0 ? [kinds[same]!, ...kinds.filter((_, i) => i !== same)] : kinds;
+}
+
+/**
+ * Whether a row kept by the two-method rule can be replaced: every one but a password beside the
+ * authenticator app, which stays while the app is on (409 `password-has-totp`).
+ */
+export function replaceable(m: MethodEntry, all: readonly MethodEntry[]): boolean {
+  return belowMinimum(m, all) && partnerNeededBy(m.type, all.map((x) => x.type)) === null;
 }
 
 /** The entry of `kind` in `after` that was not in `before`: the method a replace just added. */
@@ -161,7 +179,15 @@ export function addedEntry(before: readonly MethodEntry[], after: readonly Metho
 /** A replace under way: the method being replaced and the list when it started. */
 type Replacing = { old: MethodEntry; before: MethodEntry[] };
 
-export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<string> }) {
+/** Replace's one result; `staged` adds the link to the account's changes. */
+type ReplaceResult = { tone: NoticeTone; text: string; staged?: boolean };
+
+/**
+ * `backupLogin`: this session is a backup (recovery-code) login, `me.level === 'recovery'`. It adds
+ * a method without a confirm, but the API refuses it every removal (403 `recovery-session`), so
+ * Replace there adds only and says the old one goes after a full login.
+ */
+export function Methods({ prove, backupLogin = false }: { prove: (action: ConfirmAction) => Promise<string>; backupLogin?: boolean }) {
   const [methods, setMethods] = useState<MethodEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // 409 `last-login-method` (or the same check here first): CantDoThat until closed (Plan 5 Task 21).
@@ -176,7 +202,7 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
   const [adding, setAdding] = useState<Adding>('none');
   // Replace: the method being replaced (its chooser shows until a kind is picked), and the one result.
   const [replacing, setReplacing] = useState<Replacing | null>(null);
-  const [replaceResult, setReplaceResult] = useState<{ tone: NoticeTone; text: string } | null>(null);
+  const [replaceResult, setReplaceResult] = useState<ReplaceResult | null>(null);
   // Hold model v3: a change made from a username-and-password login is staged as a draft (202).
   // The count makes each new draft announce itself again.
   const [staged, setStaged] = useState(0);
@@ -214,8 +240,9 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
     const oldName = methodName(r.old);
     try {
       if (h !== undefined && isStaged(h)) {
-        noteStaged(h);
-        setReplaceResult({ tone: 'info', text: REPLACE_COPY.staged(oldName) });
+        // One message, not StagedNote beside it: this one links to the changes too.
+        notifyHoldChanged();
+        setReplaceResult({ tone: 'info', text: REPLACE_COPY.staged(oldName), staged: true });
         return;
       }
       let after: MethodEntry[] | null = null;
@@ -227,20 +254,30 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
       }
       const added = after !== null ? addedEntry(r.before, after, kind) : undefined;
       const newName = added !== undefined ? methodName(added) : LABELS[kind];
+      if (backupLogin) {
+        // A backup login removes nothing (403 `recovery-session`): no removal is tried.
+        setReplaceResult({ tone: 'info', text: REPLACE_COPY.addedBackup(oldName, newName) });
+        return;
+      }
       try {
         const removed = await withConfirm(
           { kind: 'remove-method', method: r.old.type, id: r.old.id },
           (t) => authApi.removeMethod(r.old.type, r.old.id, t !== undefined ? { confirmToken: t } : {}),
           prove,
         );
-        if (removed !== undefined && isStaged(removed)) noteStaged(removed);
-        else setReplaceResult({ tone: 'plain', text: REPLACE_COPY.replaced(oldName, newName) });
+        if (removed !== undefined && isStaged(removed)) {
+          notifyHoldChanged();
+          setReplaceResult({ tone: 'info', text: REPLACE_COPY.removeStaged(oldName, newName), staged: true });
+        } else setReplaceResult({ tone: 'plain', text: REPLACE_COPY.replaced(oldName, newName) });
       } catch (e) {
-        reportChangesCap(e);
-        setReplaceResult({ tone: 'caution', text: REPLACE_COPY.keptBoth(oldName, newName) });
+        if (e instanceof AuthApiError && e.code === RECOVERY_SESSION_CODE) setReplaceResult({ tone: 'info', text: REPLACE_COPY.addedBackup(oldName, newName) });
+        else {
+          reportChangesCap(e);
+          setReplaceResult({ tone: 'caution', text: REPLACE_COPY.keptBoth(oldName, newName) });
+        }
       }
-      await refresh().catch(() => undefined);
     } finally {
+      await refresh().catch(() => undefined);
       setBusy(false);
     }
   };
@@ -368,6 +405,14 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
       {replaceResult !== null ? (
         <Notice tone={replaceResult.tone} data-part="replace-result">
           {replaceResult.text}
+          {replaceResult.staged === true ? (
+            <>
+              {' '}
+              <Link className="x2f-link" to={CHANGES_PATH}>
+                {HOLD_COPY.stagedLink}
+              </Link>
+            </>
+          ) : null}
         </Notice>
       ) : null}
       {justAdded !== null ? (
@@ -393,13 +438,15 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
       <ul className="x2f-list" data-part="method-list">
         {(methods ?? []).map((m) => {
           const kept = belowMinimum(m, methods ?? []);
+          const canReplace = replaceable(m, methods ?? []);
           return (
             <li className="x2f-list__row" key={`${m.type}:${m.id}`} data-method={m.type}>
               <span className="x2f-list__label">{m.label || LABELS[m.type]}</span>
               <span className="x2f-row x2f-methods__actions">
                 {/* Owner Jess, 28 Nov 2026: Remove is off here, so Replace is the way to change it. DESIGNER-REVIEW: not on the board yet. */}
-                {kept ? (
-                  <Button variant="secondary" disabled={busy} onClick={() => startReplace(m)} data-part="replace">
+                {canReplace ? (
+                  // While a replace is under way, the other rows' Replace waits (one at a time).
+                  <Button variant="secondary" disabled={busy || (replacing !== null && !(replacing.old.type === m.type && replacing.old.id === m.id))} onClick={() => startReplace(m)} data-part="replace">
                     {REPLACE_COPY.button}
                   </Button>
                 ) : null}
@@ -427,6 +474,7 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
         <ReplaceChooser
           old={replacing.old}
           kinds={replaceKinds(replacing.old, methods ?? [])}
+          backupLogin={backupLogin}
           busy={busy}
           onPick={replaceWith}
           onCancel={() => setReplacing(null)}
@@ -445,7 +493,7 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
         </Button>
         {methods !== null && methods.some((x) => x.type === 'password') ? (
           // COPY-UNSIGNED (owner Jess, 28 Nov 2026: no new passwords; an existing one can still be changed)
-          <Button variant="secondary" disabled={busy} onClick={() => setAdding('password')} data-add="password">
+          <Button variant="secondary" disabled={busy} onClick={() => { setReplacing(null); setAdding('password'); }} data-add="password">
             Change your password
           </Button>
         ) : null}
@@ -455,7 +503,7 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
           </Button>
         ) : null}
         {/* COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026) */}
-        <Button variant="secondary" disabled={busy} onClick={() => setAdding('recovery-codes')} data-add="recovery-codes">
+        <Button variant="secondary" disabled={busy} onClick={() => { setReplacing(null); setAdding('recovery-codes'); }} data-add="recovery-codes">
           Create recovery code
         </Button>
       </div>
@@ -476,7 +524,9 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
  * Replace's chooser: which kind of login method takes the old one's place, the old one's own kind
  * first (and the one primary). DESIGNER-REVIEW: not on the Settings board yet.
  */
-function ReplaceChooser({ old, kinds, busy, onPick, onCancel }: { old: MethodEntry; kinds: ReplaceKind[]; busy: boolean; onPick: (k: ReplaceKind) => void; onCancel: () => void }) {
+function ReplaceChooser({
+  old, kinds, busy, backupLogin, onPick, onCancel,
+}: { old: MethodEntry; kinds: ReplaceKind[]; busy: boolean; backupLogin: boolean; onPick: (k: ReplaceKind) => void; onCancel: () => void }) {
   const primary = usePrimaryVariant();
   const name = methodName(old);
   return (
@@ -484,7 +534,7 @@ function ReplaceChooser({ old, kinds, busy, onPick, onCancel }: { old: MethodEnt
       <h3 className="x2f-label" id="replace-h">
         {REPLACE_COPY.title(name)}
       </h3>
-      <p className="x2f-note">{REPLACE_COPY.how(name)}</p>
+      <p className="x2f-note" data-part="replace-how">{backupLogin ? REPLACE_COPY.howBackup(name) : REPLACE_COPY.how(name)}</p>
       <div className="x2f-stack">
         {kinds.map((k, i) => (
           <Button key={k} variant={i === 0 ? primary : 'secondary'} disabled={busy} onClick={() => onPick(k)} data-replace-with={k}>
