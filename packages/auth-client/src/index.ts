@@ -10,6 +10,7 @@ export {
   type AccountType,
   type AlertEntry,
   type ChatKeyEnvelope,
+  type CompromisedMethod,
   type JabberStatus,
   type JabberEventKind,
   type JabberEvents,
