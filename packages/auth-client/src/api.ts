@@ -211,6 +211,8 @@ export interface MethodEntry {
   label: string;
   createdAt: string | null;
   lastUsedAt: string | null;
+  /** PGP keys only: whether a login challenge can go to it now. Optional: older API builds do not send it. */
+  usable?: boolean;
 }
 
 export type Suggestion = 'add-authenticator' | 'add-backup';

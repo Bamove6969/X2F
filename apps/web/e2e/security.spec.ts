@@ -272,7 +272,7 @@ test('removing the only login method is refused at once, without a confirm or a 
   await base(page, {
     methods: [
       { type: 'passkey', id: 'k1', label: 'Passkey', createdAt: null, lastUsedAt: null },
-      { type: 'totp', id: 'totp', label: 'Authenticator app', createdAt: null, lastUsedAt: null },
+      { type: 'recovery-codes', id: 'recovery-codes', label: '1 left', createdAt: null, lastUsedAt: null },
     ],
   });
   let deletes = 0;
@@ -286,6 +286,42 @@ test('removing the only login method is refused at once, without a confirm or a 
   await expect(page.locator('[role="dialog"] [data-part="cant-do-that"]')).toContainText('only way to log in');
   await expect(page.locator('[role="dialog"]')).toHaveCount(1);
   expect(deletes).toBe(0);
+});
+
+// Owner Jess, 28 Nov 2026: an account holding two login methods keeps two. Remove is off on both,
+// with one line saying why.
+test('with two login methods Remove is off on both and one line says why', async ({ page }) => {
+  await base(page, {
+    methods: [
+      { type: 'passkey', id: 'k1', label: 'Passkey', createdAt: null, lastUsedAt: null },
+      { type: 'security-key', id: 'k2', label: 'Security key', createdAt: null, lastUsedAt: null },
+      { type: 'recovery-codes', id: 'recovery-codes', label: '1 left', createdAt: null, lastUsedAt: null },
+    ],
+  });
+  await page.goto('/settings/security');
+  await expect(page.locator('[data-method="passkey"] [data-part="remove"]')).toBeDisabled();
+  await expect(page.locator('[data-method="security-key"] [data-part="remove"]')).toBeDisabled();
+  await expect(page.locator('[data-method="recovery-codes"] [data-part="remove"]')).toBeEnabled();
+  await expect(page.locator('[data-part="keeps-two"]')).toHaveText('Every X2F account keeps at least two login methods. To remove one, add another first.');
+  await expect(page.locator('[data-method="passkey"] [data-part="remove"]')).toHaveAccessibleDescription(/at least two login methods/);
+});
+
+test('a 409 methods-minimum (the server counted fewer than the list shows) opens CantDoThat', async ({ page }) => {
+  await base(page, {
+    methods: [
+      { type: 'pgp', id: 'p1', label: 'ABCDEF0123456789', createdAt: null, lastUsedAt: null },
+      { type: 'passkey', id: 'k1', label: 'Passkey', createdAt: null, lastUsedAt: null },
+      { type: 'security-key', id: 'k2', label: 'Security key', createdAt: null, lastUsedAt: null },
+    ],
+  });
+  // Three in the list, but the server counts two (a PGP key it can no longer use, say).
+  await page.route('**/v1/account/methods/passkey/k1', json({ error: 'methods-minimum', min: 2 }, 409));
+  await page.goto('/settings/security');
+  await expect(page.locator('[data-part="keeps-two"]')).toHaveCount(0);
+  await page.click('[data-method="passkey"] [data-part="remove"]');
+  const popup = page.locator('[role="dialog"] [data-part="cant-do-that"]');
+  await expect(popup).toContainText('Every X2F account keeps at least two login methods. Add another one before removing this.');
+  await expect(popup.getByRole('link', { name: 'feedback' })).toHaveAttribute('href', '/feedback?from=methods-minimum');
 });
 
 // Plan 2 Task 16: the device limit, "One device at a time" (confirm-it's-you) and the approval

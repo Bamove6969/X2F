@@ -44,6 +44,8 @@ export const CANT_DO_CODES = [
   'totp-needs-password',
   'password-has-totp',
   'password-alone',
+  // Owner Jess, 28 Nov 2026: a trader account holding two or more login methods keeps two.
+  'methods-minimum',
   // Security review of wip/lead-notes-all, M2: a password-only account's session is setup-only.
   'second-method-required',
   'method-not-allowed',
@@ -602,6 +604,15 @@ export const PASSWORD_ALONE_CODE = 'password-alone' satisfies CantDoCode;
 
 /** 409 `password-alone` (and the client's own check before asking). COPY-UNSIGNED */
 export const PASSWORD_ALONE_MESSAGE = 'A password needs the authenticator app or another way to log in. Add one before removing this.';
+
+/** The code for a removal that would leave a trader account holding two or more login methods with fewer (owner Jess, 28 Nov 2026). */
+export const METHODS_MINIMUM_CODE = 'methods-minimum' satisfies CantDoCode;
+
+/** 409 `methods-minimum`: the server counted fewer than the list showed (a PGP key not usable now, a change elsewhere). COPY-UNSIGNED */
+export const METHODS_MINIMUM_MESSAGE = 'Every X2F account keeps at least two login methods. Add another one before removing this.';
+
+/** Under Login methods while Remove is off on the rows that would leave fewer than two (owner Jess, 28 Nov 2026). COPY-UNSIGNED */
+export const METHODS_MINIMUM_NOTE = 'Every X2F account keeps at least two login methods. To remove one, add another first.';
 
 /** The code a backup (recovery) session gets on a route it may not use. */
 export const RECOVERY_SESSION_CODE = 'recovery-session' satisfies CantDoCode;

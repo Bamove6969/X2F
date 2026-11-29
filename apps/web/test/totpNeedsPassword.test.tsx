@@ -7,14 +7,18 @@ import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Methods } from '../src/screens/settings/Methods.js';
-import { PASSWORD_ALONE_MESSAGE, PASSWORD_HAS_TOTP_MESSAGE } from '../src/ui/cantDoCodes.js';
+import { METHODS_MINIMUM_NOTE, PASSWORD_ALONE_MESSAGE, PASSWORD_HAS_TOTP_MESSAGE } from '../src/ui/cantDoCodes.js';
 import { fire, render } from './render.js';
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-const entry = (type: string) => ({ type, id: ['password', 'totp', 'recovery-codes'].includes(type) ? type : `${type}-1`, label: '', createdAt: null, lastUsedAt: null });
+/** `pgp:dead` is a PGP key not usable now (the API's `usable: false`). */
+const entry = (type: string) =>
+  type === 'pgp:dead'
+    ? { type: 'pgp', id: 'pgp-dead', label: '', createdAt: null, lastUsedAt: null, usable: false }
+    : { type, id: ['password', 'totp', 'recovery-codes'].includes(type) ? type : `${type}-1`, label: '', createdAt: null, lastUsedAt: null };
 let methods: ReturnType<typeof entry>[] = [];
 const seen: string[] = [];
 
@@ -77,16 +81,16 @@ describe('Settings: the authenticator app goes with a password (owner, 16 Nov 20
 // Owner decision, 16 Nov 2026 (comms to-lead.log 17:50:46): a password does not stand alone (409
 // `password-alone` from the API); the client refuses the obvious case before any confirm.
 describe('Settings: a password does not stand alone (owner, 16 Nov 2026)', () => {
-  it('removing the authenticator app when the password is the only way to log in is refused here', async () => {
+  it('a password and the authenticator app are two login methods: neither can be removed (owner Jess, 28 Nov 2026)', async () => {
     const host = await shown(['password', 'totp']);
-    click(host.querySelector('[data-method="totp"] [data-part="remove"]'));
-    await flush();
-    expect(document.body.textContent).toContain(PASSWORD_ALONE_MESSAGE);
-    expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual([]);
+    expect((host.querySelector('[data-method="totp"] [data-part="remove"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((host.querySelector('[data-method="password"] [data-part="remove"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(host.querySelector('[data-part="keeps-two"]')!.textContent).toBe(METHODS_MINIMUM_NOTE);
   });
 
   it('removing the last PGP key next to a password without the authenticator app is refused here', async () => {
-    const host = await shown(['pgp', 'password']);
+    // A key not usable now: the account holds one login method (made before the two-method rule).
+    const host = await shown(['pgp:dead', 'password']);
     click(host.querySelector('[data-method="pgp"] [data-part="remove"]'));
     await flush();
     expect(document.body.textContent).toContain(PASSWORD_ALONE_MESSAGE);
