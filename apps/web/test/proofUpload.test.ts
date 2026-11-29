@@ -451,7 +451,8 @@ describe('sendProof: PRIVACY, the unblurred picture never leaves the device', ()
     expect(payload.proofId).toBe(r.proofId);
     expect(payload.kind).toBe('proof');
     expect(payload.hidden.sort()).toEqual(['card', 'email']);
-    const wire = JSON.stringify(posted);
+    // The proof id (a random ULID) and the key (random base64) can spell 'GPS' or 'iPhone' by chance, so blank them before looking.
+    const wire = JSON.stringify(posted).replaceAll(payload.proofId, '<id>').replaceAll(payload.key, '<key>');
     for (const s of ['image/png;base64', 'GPS', 'iPhone', FILE_META, 'blob:', 'data:']) expect(wire).not.toContain(s);
 
     // The seller's view: decrypting gives the blurred, cleaned copy only.
@@ -555,7 +556,7 @@ describe('the unblurred copy for the moderator (Task 15 SendUnblurred, Review Fo
     expect(Object.keys(posted[0]!.payload).sort()).toEqual(['height', 'key', 'mime', 'proofId', 'sha256', 'width']);
     const payload = posted[0]!.payload as { proofId: string; key: string; sha256: string; mime: string };
     expect(payload.proofId).toBe(r.proofId);
-    const wire = JSON.stringify(posted);
+    const wire = JSON.stringify(posted).replaceAll(payload.proofId, '<id>').replaceAll(payload.key, '<key>');
     for (const s of ['GPS', 'iPhone', FILE_META, 'blob:', 'data:']) expect(wire).not.toContain(s);
 
     // The moderator's view: the whole picture, unblurred, with nothing but the image chunks.
