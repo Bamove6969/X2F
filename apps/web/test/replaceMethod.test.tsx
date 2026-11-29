@@ -23,6 +23,8 @@ let addStaged: unknown = undefined;
 let addFails = false;
 /** The list read fails once a key has been added (the result then names the kind). */
 let listFailsAfterAdd = false;
+/** A backup (recovery-code) login: the API adds without a confirm there (requireConfirm's `recovery: true`). */
+let backupSession = false;
 const seen: string[] = [];
 const proved: ConfirmAction[] = [];
 
@@ -51,6 +53,7 @@ beforeEach(() => {
   addStaged = undefined;
   addFails = false;
   listFailsAfterAdd = false;
+  backupSession = false;
   deleteAnswer = () => json(200, { ok: true });
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET';
@@ -61,9 +64,15 @@ beforeEach(() => {
       return json(200, methods);
     }
     if (url === '/v1/account/webauthn/start') {
-      if (body.confirmToken === undefined) return json(403, { error: 'confirm-required', action: 'add-method' });
+      if (body.confirmToken === undefined && !backupSession) return json(403, { error: 'confirm-required', action: 'add-method' });
       return json(200, { challengeId: 'c1', options: {} });
     }
+    // The authenticator app: start asks to confirm first; finish answers a staged draft (hold model v3).
+    if (url === '/v1/account/totp/start') {
+      if (body.confirmToken === undefined) return json(403, { error: 'confirm-required', action: 'add-method' });
+      return json(200, { challengeId: 't1', otpauthUri: 'otpauth://totp/X2F:nightowl?secret=JBSWY3DPEHPK3PXP', secret: 'JBSWY3DPEHPK3PXP' });
+    }
+    if (url === '/v1/account/totp/finish') return json(202, { status: 'staged', changeId: 'ch-totp' });
     if (method === 'DELETE') {
       if (body.confirmToken === undefined) return json(403, { error: 'confirm-required', action: 'remove-method' });
       const r = deleteAnswer();
@@ -89,6 +98,7 @@ const click = (el: Element | null) => fire(el!, new MouseEvent('click', { bubble
 /** Every confirm is proved at once with a fresh token, recorded with its action. */
 async function shown(list: Entry[], backupLogin = false) {
   methods = list;
+  backupSession = backupLogin;
   const { host } = render(
     <MemoryRouter>
       <Methods
@@ -117,6 +127,8 @@ describe('replaceKinds, methodName, addedEntry', () => {
     expect(replaceKinds(pw[1] as never, pw as never)).toEqual(['passkey', 'security-key', 'pgp', 'totp']);
     const withTotp = [e('password', 'password'), e('totp', 'totp')];
     expect(replaceKinds(withTotp[1] as never, withTotp as never)).toEqual(['passkey', 'security-key', 'pgp']);
+    // A backup (recovery-code) login never gets the app: its enrolment refuses that session.
+    expect(replaceKinds(pw[1] as never, pw as never, true)).toEqual(['passkey', 'security-key', 'pgp']);
   });
 
   it('a password beside the authenticator app is not replaceable; the app beside it is', () => {
@@ -266,6 +278,60 @@ describe('Settings, Login methods: Replace (owner Jess, 28 Nov 2026)', () => {
     expect(host.querySelector<HTMLButtonElement>('[data-method="pgp"] [data-part="replace"]')!.disabled).toBe(false);
   });
 
+  it('Change your password ends a replace under way', async () => {
+    const host = await shown([e('password', 'password', 'Password'), e('passkey', 'k1', 'Passkey 1')]);
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    expect(host.querySelector('[data-part="replace-chooser"]')).not.toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('[data-method="password"] [data-part="replace"]')!.disabled).toBe(true);
+    click(host.querySelector('[data-add="password"]'));
+    await flush();
+    expect(host.querySelector('[data-part="add-password"]')).not.toBeNull();
+    expect(host.querySelector('[data-part="replace-chooser"]')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('[data-method="password"] [data-part="replace"]')!.disabled).toBe(false);
+  });
+
+  it('a backup login: no authenticator app to replace with, and the plain add says why instead of a button', async () => {
+    const host = await shown([e('password', 'password', 'Password'), e('passkey', 'k1', 'Passkey 1')], true);
+    expect(host.querySelector('[data-add="totp"]')).toBeNull();
+    expect(host.querySelector('[data-part="totp-after-full-login"]')!.textContent).toBe(REPLACE_COPY.totpBackup);
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    expect([...host.querySelectorAll('[data-replace-with]')].map((b) => b.getAttribute('data-replace-with'))).toEqual(['passkey', 'security-key', 'pgp']);
+  });
+
+  it('a full login keeps the authenticator app, both as a replacement and as a plain add', async () => {
+    const host = await shown([e('password', 'password', 'Password'), e('passkey', 'k1', 'Passkey 1')]);
+    expect(host.querySelector('[data-add="totp"]')).not.toBeNull();
+    expect(host.querySelector('[data-part="totp-after-full-login"]')).toBeNull();
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    expect(host.querySelector('[data-replace-with="totp"]')).not.toBeNull();
+  });
+
+  it('a staged add through the authenticator app form: one honest message, nothing removed', async () => {
+    const host = await shown([e('password', 'password', 'Password'), e('passkey', 'k1', 'Passkey 1')]);
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    click(host.querySelector('[data-replace-with="totp"]'));
+    await flush();
+    click(host.querySelector('[data-part="totp-start"]'));
+    await flush();
+    const input = host.querySelector<HTMLInputElement>('#totp-code')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '123456');
+    fire(input, new Event('input', { bubbles: true }));
+    await flush();
+    click(host.querySelector('[data-part="totp-finish"]'));
+    await flush();
+    await flush();
+    expect(proved).toEqual([{ kind: 'add-method', method: 'totp' }]);
+    expect(seen.filter((x) => x.startsWith('DELETE'))).toEqual([]);
+    const result = host.querySelector('[data-part="replace-result"]')!;
+    expect(result.textContent!.startsWith(REPLACE_COPY.staged('Passkey 1'))).toBe(true);
+    expect(host.querySelector('[data-part="staged-note"]')).toBeNull();
+    expect(host.querySelector('[data-part="totp"]')).toBeNull();
+  });
+
   it('the list unreadable after the add: the result names the new method by its kind', async () => {
     const host = await shown(two());
     listFailsAfterAdd = true;
@@ -288,7 +354,9 @@ describe('Settings, Login methods: Replace (owner Jess, 28 Nov 2026)', () => {
     await flush();
     await flush();
     expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual([]);
-    expect(proved.map((a) => a.kind)).toEqual(['add-method']);
+    // No confirm at all: the API adds without one in a backup login, and no removal is tried.
+    expect(proved).toEqual([]);
+    expect(seen).toContain('POST /v1/account/webauthn/start');
     expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe(REPLACE_COPY.addedBackup('Passkey 1', 'Passkey 2'));
     expect(methods.map((m) => m.id)).toEqual(['k1', 'p1', 'passkey-new']);
   });

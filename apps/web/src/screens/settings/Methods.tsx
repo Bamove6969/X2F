@@ -142,6 +142,8 @@ export const REPLACE_COPY = {
   howBackup: (old: string) => `You're logged in with a recovery code: add the new login method now. ${old} stays until you log in with the new one; then remove ${old} here.`,
   replaced: (old: string, now: string) => `Replaced ${old} with ${now}.`,
   keptBoth: (old: string, now: string) => `${now} was added, but ${old} was not removed. Both are on your account now. Remove ${old} below when you are ready.`,
+  /** In place of "Add an authenticator app" in a backup (recovery-code) login. COPY-UNSIGNED */
+  totpBackup: 'An authenticator app is added after a login with your password, not with a recovery code.',
   /** The add worked in a backup (recovery-code) login: the old one stays until a full login. */
   addedBackup: (old: string, now: string) => `${now} was added. ${old} stays for now: log in with ${now}, then remove ${old} here.`,
   /** The add was staged (hold model v3): nothing removes the old one later by itself. */
@@ -153,12 +155,14 @@ export const REPLACE_COPY = {
 /**
  * The kinds offered to replace `old` with, the same kind first: a passkey, a security key and a PGP
  * key always; the authenticator app while the account has a password and no app yet.
+ * A backup (recovery-code) login never gets the app: its enrolment refuses that session (403
+ * `recovery-session`, apps/api/src/auth/totp.ts).
  */
-export function replaceKinds(old: MethodEntry, all: readonly MethodEntry[]): ReplaceKind[] {
+export function replaceKinds(old: MethodEntry, all: readonly MethodEntry[], backupLogin = false): ReplaceKind[] {
   const types = all.map((x) => x.type);
   const kinds: ReplaceKind[] = ['passkey', 'security-key', 'pgp'];
   // Never for the password: with the app on, the password stays (409 `password-has-totp`).
-  if (old.type !== 'password' && !types.includes('totp') && partnerMissing('totp', types) === null) kinds.push('totp');
+  if (!backupLogin && old.type !== 'password' && !types.includes('totp') && partnerMissing('totp', types) === null) kinds.push('totp');
   const same = kinds.indexOf(old.type as ReplaceKind);
   return same > 0 ? [kinds[same]!, ...kinds.filter((_, i) => i !== same)] : kinds;
 }
@@ -473,7 +477,7 @@ export function Methods({ prove, backupLogin = false }: { prove: (action: Confir
       {replacing !== null && adding === 'none' ? (
         <ReplaceChooser
           old={replacing.old}
-          kinds={replaceKinds(replacing.old, methods ?? [])}
+          kinds={replaceKinds(replacing.old, methods ?? [], backupLogin)}
           backupLogin={backupLogin}
           busy={busy}
           onPick={replaceWith}
@@ -497,7 +501,12 @@ export function Methods({ prove, backupLogin = false }: { prove: (action: Confir
             Change your password
           </Button>
         ) : null}
-        {methods !== null && partnerMissing('totp', methods.map((x) => x.type)) === null ? (
+        {methods !== null && partnerMissing('totp', methods.map((x) => x.type)) === null && backupLogin ? (
+          // A backup (recovery-code) login: the app's enrolment refuses this session (403 `recovery-session`).
+          <p className="x2f-note" data-part="totp-after-full-login">
+            {REPLACE_COPY.totpBackup}
+          </p>
+        ) : methods !== null && partnerMissing('totp', methods.map((x) => x.type)) === null ? (
           <Button variant="secondary" disabled={busy} onClick={() => { setReplacing(null); setAdding('totp'); }} data-add="totp">
             Add an authenticator app
           </Button>
