@@ -579,7 +579,7 @@ function MessageCard({ code, keys, device, opened, onSent, buyer, seller, names 
         </label>
         <MentionTextarea id={id} names={names} className="x2f-textarea" rows={3} maxLength={2000} value={text} onChange={setText} />
       </div>
-      <Button variant="secondary" disabled={busy || !ready || !laneReady || !modTextOk(text)} onClick={() => void send()}>
+      <Button className="x2f-staff-button--names" variant="secondary" disabled={busy || !ready || !laneReady || !modTextOk(text)} onClick={() => void send()}>
         {lane === undefined ? 'Send' : `Send to ${name} only`}
       </Button>
       {/* Board ModCase's line, always shown (parity); until the chat is open, how to write (COPY-UNSIGNED). */}
