@@ -1,0 +1,89 @@
+# Typecheck and vitest on every pull request and every push to main: the parts of
+# tools/check.sh (`npm run check`) that CI did not run before. Semgrep and the npm audit
+# already have their own workflows (semgrep.yml, deps-audit.yml).
+#
+# Not run here:
+# - the regtest projects (@x2f/escrow, @x2f/api-regtest, @x2f/moderation-regtest, regtest,
+#   @x2f/node-proxy):
+#   their global setup downloads and runs a real monerod (tools/regtest/fetch-monerod.sh).
+#   The offline regtest-verify project does run, in `unit`.
+# - the Playwright e2e specs (apps/web/e2e): not a vitest project, they need the regtest stack.
+#
+# The Postgres-backed projects (@x2f/api, @x2f/moderation, @x2f/auth-client) start their own
+# throwaway PostgreSQL container through the runner's Docker (apps/api/test/setup/postgres.ts,
+# apps/moderation/test/setup/postgres.ts, image pinned by digest there), so no service
+# container is needed: the harness takes no database URL from the environment.
+name: Tests
+
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# The vitest projects the hermetic `unit` job leaves out: the Postgres ones (job `db`) and the
+# regtest ones (not run in CI). Negated --project filters, so a new package is picked up by
+# `unit` without editing this file. A new project whose globalSetup starts Postgres or
+# regtest (tools/regtest/global-setup.ts) must be added here, or `unit` will try to run it.
+env:
+  UNIT_FILTER: >-
+    --project !@x2f/api --project !@x2f/moderation --project !@x2f/auth-client
+    --project !@x2f/escrow --project !@x2f/api-regtest --project !@x2f/moderation-regtest
+    --project !regtest --project !@x2f/node-proxy
+
+jobs:
+  typecheck:
+    name: typecheck, copy-lint, separation-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run copy-lint
+      - run: npm run separation-check
+
+  unit:
+    name: vitest (hermetic projects)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # UNIT_FILTER is unquoted on purpose: it splits into separate arguments.
+      - run: npx vitest run $UNIT_FILTER
+
+  db:
+    name: vitest (api, moderation, auth-client on Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: docker info --format 'Docker {{.ServerVersion}}'
+      - run: npx vitest run --project @x2f/api --project @x2f/moderation --project @x2f/auth-client
