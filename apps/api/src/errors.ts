@@ -17,6 +17,9 @@ export type ApiErrorCode =
   | 'login-name-set'
   | 'password-weak'
   | 'password-leaked'
+  // Owner Jess, 28 Nov 2026: new accounts are made without a password. POST /v1/register/password
+  // answers 403 unless X2F_ALLOW_PASSWORD_SIGNUP is on (the demo seed, the regtest kit, the tests).
+  | 'password-signup-closed'
   | KeyRefusal
   | 'key-in-use'
   | 'challenge-expired'

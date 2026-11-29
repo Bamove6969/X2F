@@ -444,6 +444,8 @@ export async function startStack(o: { logDir: string; staff?: boolean }): Promis
       X2F_TICKET_KEYS: s.ticketKeys,
       X2F_VAPID_PUBLIC: s.vapidPublic,
       X2F_VAPID_PRIVATE: s.vapidPrivate,
+      // The regtest kit (apps/web/e2e/regtestKit.ts) signs its traders up with a password; production keeps this off.
+      X2F_ALLOW_PASSWORD_SIGNUP: 'on',
       X2F_HOST: HOST,
       X2F_PORT: String(ports.api),
       X2F_WEB_ROOT: webDist,

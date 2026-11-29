@@ -2,7 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { normalizePassword } from '@x2f/accounts';
 import argon2 from 'argon2';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { loginNameLookup } from '../src/accounts.js';
 import { issueConfirmToken, requireConfirm } from '../src/auth/confirm.js';
@@ -93,6 +93,38 @@ async function alerts(accountId: string, kind: string) {
   const { rows } = await deps.db.query('select detail from alerts where account_id = $1 and kind = $2', [accountId, kind]);
   return rows;
 }
+
+describe('password sign-up off (owner Jess, 28 Nov 2026; X2F_ALLOW_PASSWORD_SIGNUP)', () => {
+  const config = () => deps.config as Deps['config'] & { passwordSignup?: boolean };
+  // The test app has it on (helpers/app.ts), as every other test here registers with a password.
+  afterEach(() => void (config().passwordSignup = true));
+
+  it.each([['unset (a config built without it)', undefined], ['off', false]] as const)(
+    'with the flag %s, register answers 403 password-signup-closed and makes nothing', async (_label, value) => {
+      if (value === undefined) delete config().passwordSignup;
+      else config().passwordSignup = value;
+      const hash = vi.spyOn(argon2, 'hash');
+      const { rows: before } = await deps.db.query<{ n: string }>('select count(*) as n from accounts');
+      const res = await register('closed.su1');
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({ error: 'password-signup-closed' });
+      expect(cookie(res, SESSION_COOKIE)).toBeUndefined();
+      expect(hash).not.toHaveBeenCalled();
+      expect(await accountIdByLoginName(deps, 'closed.su1')).toBeUndefined();
+      const { rows: after } = await deps.db.query<{ n: string }>('select count(*) as n from accounts');
+      expect(after[0]!.n).toBe(before[0]!.n);
+    },
+  );
+
+  it('still logs an existing account in with its password', async () => {
+    const reg = await register('closed.li1');
+    expect(reg.statusCode).toBe(201);
+    config().passwordSignup = false;
+    const ok = await login('closed.li1', GOOD, { [DEVICE_COOKIE]: cookie(reg, DEVICE_COOKIE)! });
+    expect(ok.statusCode).toBe(200);
+    expect(cookie(ok, SESSION_COOKIE)).toBeTruthy();
+  });
+});
 
 describe('terms on sign-up (R10)', () => {
   it('refuses a missing or older version before hashing or creating anything', async () => {

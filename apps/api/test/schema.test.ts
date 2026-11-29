@@ -527,6 +527,14 @@ describe('config', () => {
     expect(() => loadConfig(noTerms)).toThrow(/X2F_TERMS_VERSION/);
   });
 
+  it('keeps password sign-up off by default; X2F_ALLOW_PASSWORD_SIGNUP=on turns it on, anything else is refused', () => {
+    // Owner Jess, 28 Nov 2026: production makes no new password accounts.
+    expect(loadConfig(FULL_ENV).passwordSignup).toBe(false);
+    expect(loadConfig({ ...FULL_ENV, X2F_ALLOW_PASSWORD_SIGNUP: 'off' }).passwordSignup).toBe(false);
+    expect(loadConfig({ ...FULL_ENV, X2F_ALLOW_PASSWORD_SIGNUP: 'on' }).passwordSignup).toBe(true);
+    for (const v of ['1', 'true', 'yes', 'ON']) expect(() => loadConfig({ ...FULL_ENV, X2F_ALLOW_PASSWORD_SIGNUP: v }), v).toThrow('X2F_ALLOW_PASSWORD_SIGNUP');
+  });
+
   it('loads a full environment with defaults', () => {
     const c = loadConfig(FULL_ENV);
     expect(c.siteName).toBe('X2F');

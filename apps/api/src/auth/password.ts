@@ -197,6 +197,8 @@ async function loginMiss(deps: Deps, req: FastifyRequest): Promise<never> {
 
 async function registerHandler(req: FastifyRequest, reply: FastifyReply) {
   const deps = req.server.deps;
+  // Owner Jess, 28 Nov 2026: no new password accounts, before any budget, cookie or hash is spent.
+  if (deps.config.passwordSignup !== true) throw new ApiError(403, 'password-signup-closed');
   ensureDeviceCookie(req, reply);
   req.server.budgets.register.take();
   const body = req.body as Record<string, unknown> | null;
@@ -480,7 +482,8 @@ export async function applyPassword(
 
 /**
  * `POST /v1/register/password`, `POST /v1/login/password`, `POST /v1/confirm/password` and
- * `PUT /v1/account/password`. All refuse bodies over 4 KiB (register: 4 KiB plus the Terms
+ * `PUT /v1/account/password`. Register answers 403 `password-signup-closed` unless
+ * `X2F_ALLOW_PASSWORD_SIGNUP` is on (`config.passwordSignup`; off by default). All refuse bodies over 4 KiB (register: 4 KiB plus the Terms
  * signature's room, `REGISTER_PASSWORD_BODY_LIMIT`) with 413 before hashing; the public
  * routes set the device cookie; register draws on the register budget, login on the start budget.
  * Register takes `{ displayName, loginName, password, deviceLabel, acceptedTerms, termsSignature? }` and answers

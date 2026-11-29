@@ -58,6 +58,14 @@ export interface Config {
    */
   deviceBoundSessions?: boolean;
   /**
+   * Owner Jess, 28 Nov 2026 (no new passwords): `X2F_ALLOW_PASSWORD_SIGNUP` (`off` by default, or
+   * `on`): whether `POST /v1/register/password` makes new trader accounts. Off, it answers 403
+   * `password-signup-closed`; logging in with an existing account's password is untouched. Only
+   * the demo seed, the regtest kit and the API tests turn it on, never production. Optional so a
+   * config built without it reads as off.
+   */
+  passwordSignup?: boolean;
+  /**
    * Owner rule p5-7 (Jabber account-change notices): the key ring that seals each Jabber address at
    * rest (`X2F_JABBER_KEYS`, env or file, like the other rings). Optional: without it, or without
    * `xmpp`, the Jabber set-up answers 503 `jabber-unavailable`.
@@ -306,6 +314,9 @@ export function loadConfig(env: Env): Config {
   const bound = env.X2F_DEVICE_BOUND_SESSIONS || 'off';
   if (bound !== 'on' && bound !== 'off') throw malformed('X2F_DEVICE_BOUND_SESSIONS', 'on or off');
   const deviceBoundSessions = bound === 'on';
+  const signup = env.X2F_ALLOW_PASSWORD_SIGNUP || 'off';
+  if (signup !== 'on' && signup !== 'off') throw malformed('X2F_ALLOW_PASSWORD_SIGNUP', 'on or off');
+  const passwordSignup = signup === 'on';
   const hasRing = (name: string) => Boolean(env[name] || env[`${name}_FILE`]);
   const jabberKeys = hasRing('X2F_JABBER_KEYS') ? parseKeyring('X2F_JABBER_KEYS', ringSource(env, 'X2F_JABBER_KEYS')) : null;
   const xmpp = parseXmpp(env);
@@ -338,7 +349,7 @@ export function loadConfig(env: Env): Config {
   return {
     siteName, origins, rpId, databaseUrl, leakedListPath, serverKey, attestationDir,
     moneroNetwork, termsVersion, pgpSigningKeyPath, pgpSigningFingerprint, passwordPeppers, recoveryCodeKeys, totpKeys,
-    loginNameKeys, ticketKeys, legacySecrets, deviceBoundSessions, vapidPublic, vapidPrivate, priceSources, fxSources, priceRoutes, priceRouteMaxGapBps,
+    loginNameKeys, ticketKeys, legacySecrets, deviceBoundSessions, passwordSignup, vapidPublic, vapidPrivate, priceSources, fxSources, priceRoutes, priceRouteMaxGapBps,
     jabberKeys, xmpp, trainingIdKey, feeWallet, payrollWallet,
   };
 }

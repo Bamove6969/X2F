@@ -42,6 +42,9 @@ export const CANT_DO_CODES = [
   // password removal while TOTP is on), and a password never stands alone. totp-needs-password is
   // API only, no words here: the web offers the authenticator app only with a password.
   'totp-needs-password',
+  // Owner Jess, 28 Nov 2026: X2F makes no new password accounts (API only, no words here: the web's
+  // sign-up offers no password, so it never calls POST /v1/register/password).
+  'password-signup-closed',
   'password-has-totp',
   'password-alone',
   // Owner Jess, 28 Nov 2026: a trader account holding two or more login methods keeps two.
