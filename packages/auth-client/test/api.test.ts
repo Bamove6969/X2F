@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { COMPROMISED_METHODS, type CompromisedMethod as CoreCompromisedMethod } from '../../core/src/tickets.js';
+import { COMPROMISED_METHODS, type CompromisedMethod as CoreCompromisedMethod } from '@x2f/core';
 import { AuthApiError, MISSES_BEFORE_SENDING_AWAY, PASSWORD_LOGIN_MISMATCH, createAuthApi, shouldSendAway, type CompromisedMethod } from '../src/index.js';
 
 interface Sent {
