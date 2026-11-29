@@ -40,4 +40,13 @@ describe('staff.css', () => {
     // The ModCase stack below 900 px stays inside its @media.
     expect(nested).toContain('.x2f-staff-case');
   });
+
+  it('.x2f-outcome__body .x2f-check has top spacing inside a Notice warning at every width without duplicating setup.css .x2f-check', () => {
+    const { balanced, nested } = blocks(css);
+    expect(balanced).toBe(true);
+    expect(nested.some((s) => s.includes('.x2f-check'))).toBe(false);
+    expect(css).toMatch(/\.x2f-outcome__body\s+\.x2f-check\s*\{[^}]*margin-top:/s);
+    expect(css).not.toMatch(/(?:^|\n)\.x2f-check\s*\{/);
+    expect(css).not.toMatch(/(?:^|\n)\.x2f-check\s+input\s*\{/);
+  });
 });

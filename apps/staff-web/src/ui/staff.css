@@ -1279,3 +1279,10 @@
   color: var(--x2f-mod);
   font-weight: 600;
 }
+
+/* ModCase photos-only warning: separate the checkbox row from the warning text inside Notice (.x2f-check itself comes from setup.css via main.tsx). */
+.x2f-outcome__body .x2f-check {
+  margin-top: var(--x2f-space-3);
+  align-items: center;
+  min-height: 44px;
+}
