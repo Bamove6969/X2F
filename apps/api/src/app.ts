@@ -258,6 +258,7 @@ export function installErrorAnswers(app: FastifyInstance): void {
   app.setErrorHandler((thrown: FastifyError | ApiError | LienHoldsGrew, req, reply) => {
     // A dispute or lien change whose recovery holds kept growing under it (retryLienHolds gave up):
     // nothing was written, and the same request goes through once the takes settle. 503 to try again.
+    if (thrown instanceof LienHoldsGrew) req.log.warn({ tradeCodes: thrown.codes }, 'lien busy: recovery holds kept growing');
     const err = thrown instanceof LienHoldsGrew ? new ApiError(503, 'lien-busy', { retryAfterSeconds: LIEN_BUSY_RETRY_SECONDS }) : thrown;
     if (err instanceof ApiError) {
       req.apiErrorCode = err.code;
