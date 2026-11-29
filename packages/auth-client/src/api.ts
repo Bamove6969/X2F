@@ -656,6 +656,12 @@ export interface ChatKeyEnvelope {
   expiresAt: string;
 }
 
+/**
+ * D-059: a way into the account the person still has, as `POST /v1/tickets/compromised` takes it.
+ * Written out like the other wire shapes; the list is `COMPROMISED_METHODS` in `@x2f/core`.
+ */
+export type CompromisedMethod = 'password' | 'passkey' | 'security-key' | 'pgp' | 'authenticator' | 'recovery-code';
+
 // ---------------------------------------------------------------------------------------------
 // The client
 
@@ -702,6 +708,13 @@ export interface AuthApi {
     level: 'recovery';
     holdUntil: string | null;
   }>;
+  /**
+   * `POST /v1/tickets/compromised` (D-059, no login): "My account has been compromised". Locks the
+   * account the login name names, if any, and opens a ticket. 202 `{ number, moderatorUrl }`, the
+   * same for every name; 429 `slow-down` (the per-name daily cap) or 503 `busy` (the site-wide
+   * budget), both with `retryAfterSeconds`; 400 `bad-request` `{ field }`.
+   */
+  reportCompromised(b: { loginName: string; methodsLeft: CompromisedMethod[]; comment?: string }): Promise<{ number: number; moderatorUrl: string | null }>;
   registerPgpStart(b: { displayName: string; loginName: string; publicKey: string }): Promise<PgpChallenge & { fingerprint: string }>;
   registerPgpFinish(b: { challengeId: string; code: string; deviceLabel: string; acceptedTerms: string }): Promise<{ displayName: string }>;
   /**
@@ -775,6 +788,12 @@ export interface AuthApi {
   cancelHoldChange(id: string): Promise<void>;
   /** Lien recovery: `GET /v1/account/liens`, the account's own liens, both ways. */
   listLiens(): Promise<MyLiens>;
+  /**
+   * Lien grace (owner 26 Nov 2026): `POST /v1/account/liens/:id/paid`, the person owed confirms "I've
+   * been paid" the agreed way, which ends the lien. The owner's device only, never during a hold;
+   * 404 `not-found` for a lien not owed to this account, 409 `wrong-state` once it is not waiting.
+   */
+  confirmLienPaid(id: string): Promise<void>;
   /** `GET /v1/account/methods` (Task 10). */
   listMethods(): Promise<MethodEntry[]>;
   /** `DELETE /v1/account/methods/:type/:id` (Task 10), the token in a JSON body (R17). */
@@ -820,6 +839,14 @@ export interface AuthApi {
   postChatKey(b: { recipientPublic: string; sealed: string; epoch: number }): Promise<{ id: string; expiresAt: string }>;
   /** `DELETE /v1/account/chat-keys/:id`: collects (deletes) an envelope; 404 `not-found`; 429 `slow-down`. */
   collectChatKey(id: string): Promise<void>;
+
+  // Private moderator chat in disputes.
+  /**
+   * `GET /v1/chats/:chat/lane`: the caller's own private moderator lane record in one of their
+   * chats, opaque here (the chat engine checks it against the attested moderator identity); 404
+   * `no-lane` while there is none.
+   */
+  getChatLane(chat: string): Promise<{ record: unknown }>;
 
   // New-device approval (Task 16): full trader sessions only.
   /** `GET /v1/account/approvals`: the logins waiting for this account's approval. */
@@ -1041,6 +1068,7 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     pollLoginApproval: (id) => post(`/v1/login/approval/${seg(id)}/poll`),
     cancelLoginApproval: (id) => done(post(`/v1/login/approval/${seg(id)}/cancel`)),
     loginBackup: (b) => post('/v1/login/backup', b),
+    reportCompromised: (b) => post('/v1/tickets/compromised', b),
     registerPgpStart: (b) => post('/v1/register/pgp/start', b),
     registerPgpFinish: (b) => post('/v1/register/pgp/finish', b),
     loginPgpStart: (b) => post('/v1/login/pgp/start', b),
@@ -1076,6 +1104,7 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     cancelHoldChanges: () => done(call('DELETE', '/v1/account/hold/changes')),
     cancelHoldChange: (id) => done(call('DELETE', `/v1/account/hold/changes/${seg(id)}`)),
     listLiens: () => get('/v1/account/liens'),
+    confirmLienPaid: (id) => done(post(`/v1/account/liens/${seg(id)}/paid`)),
     listMethods: () => get('/v1/account/methods'),
     removeMethod: (type, id, b) => stagedOrDone(call('DELETE', `/v1/account/methods/${seg(type)}/${seg(id)}`, b)),
     renameWebAuthnKey: (b) => call('PUT', '/v1/account/webauthn/label', b),
@@ -1096,6 +1125,7 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     listChatKeys: () => get('/v1/account/chat-keys'),
     postChatKey: (b) => post('/v1/account/chat-keys', b),
     collectChatKey: (id) => done(call('DELETE', `/v1/account/chat-keys/${seg(id)}`)),
+    getChatLane: (chat) => get(`/v1/chats/${seg(chat)}/lane`),
     listApprovals: () => get('/v1/account/approvals'),
     getApproval: (id) => get(`/v1/account/approvals/${seg(id)}`),
     decideApproval: (id, b) => post(`/v1/account/approvals/${seg(id)}`, b),
