@@ -49,6 +49,7 @@ import { pastRepRoutes } from './pastrep/routes.js';
 import type { MarketPrices } from './price/market.js';
 import { priceRoutes } from './price/routes.js';
 import { ApiError } from './errors.js';
+import { LIEN_BUSY_RETRY_SECONDS, LienHoldsGrew } from './disputes/lien.js';
 import { accountRoutes } from './routes/account.js';
 import { traderBanRoutes } from './staff/bans.js';
 import { teamRoutes } from './routes/team.js';
@@ -254,7 +255,11 @@ export function installErrorAnswers(app: FastifyInstance): void {
     void reply.code(404).send({ error: 'not-found' });
   });
 
-  app.setErrorHandler((err: FastifyError | ApiError, req, reply) => {
+  app.setErrorHandler((thrown: FastifyError | ApiError | LienHoldsGrew, req, reply) => {
+    // A dispute or lien change whose recovery holds kept growing under it (retryLienHolds gave up):
+    // nothing was written, and the same request goes through once the takes settle. 503 to try again.
+    if (thrown instanceof LienHoldsGrew) req.log.warn({ tradeCodes: thrown.codes }, 'lien busy: recovery holds kept growing');
+    const err = thrown instanceof LienHoldsGrew ? new ApiError(503, 'lien-busy', { retryAfterSeconds: LIEN_BUSY_RETRY_SECONDS }) : thrown;
     if (err instanceof ApiError) {
       req.apiErrorCode = err.code;
       const retry = err.extra?.retryAfterSeconds;

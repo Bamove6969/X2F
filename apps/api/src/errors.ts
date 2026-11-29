@@ -95,6 +95,9 @@ export type ApiErrorCode =
   | 'lien-recovery-in-flight'
   // Review B1: the take would reserve a lien recovery other than the one the buyer's quote showed.
   | 'lien-recovery-changed'
+  // A dispute or lien change raced takes adding recovery holds on its liens LIEN_HOLD_LOCK_ATTEMPTS
+  // times (disputes/lien.ts LienHoldsGrew): 503 with retryAfterSeconds, nothing written.
+  | 'lien-busy'
   // Q2/B2: a creditor's recovery address another account holds as a wallet; and (audit 28 Nov 2026)
   // a wallet add of an address that is another account's lien recovery address.
   | 'recovery-address-refused'
