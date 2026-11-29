@@ -1286,3 +1286,10 @@
   align-items: center;
   min-height: 44px;
 }
+
+/* ModCase's Recommend limits card: its choices are the kit's card look; a trader name longer than
+   the card is wide (20 characters, wide letters, at 390 px) breaks inside its own card instead of
+   running out of it. Scoped to this card only. */
+.x2f-modcase-limits .x2f-choice__label {
+  overflow-wrap: anywhere;
+}

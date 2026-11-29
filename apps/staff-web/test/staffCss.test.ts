@@ -49,4 +49,13 @@ describe('staff.css', () => {
     expect(css).not.toMatch(/(?:^|\n)\.x2f-check\s*\{/);
     expect(css).not.toMatch(/(?:^|\n)\.x2f-check\s+input\s*\{/);
   });
+
+  it('the Recommend limits card breaks long trader names in its own scoped rule, at every width', () => {
+    const { balanced, nested } = blocks(css);
+    expect(balanced).toBe(true);
+    expect(css).toMatch(/\.x2f-modcase-limits\s+\.x2f-choice__label\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+    expect(nested.some((s) => s.includes('.x2f-modcase-limits'))).toBe(false);
+    // The kit's ChoiceGroup classes are never restyled bare from the staff stylesheet.
+    expect(css).not.toMatch(/(?:^|\n|,)\s*\.x2f-choices?(?:__[a-z]+)?(?:\[[^\]]*\])?\s*[{,]/);
+  });
 });
