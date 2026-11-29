@@ -165,6 +165,7 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'mode-changed': "the chat's state moved on: the private mode changed since the trader started typing",
   internal: 'a server fault',
   busy: 'the server is busy (try again)',
+  'lien-busy': 'the server is busy (try again): a dispute change raced new lien recovery holds, nothing was written',
   'display-name-invalid': 'an input check on a typed name',
   'display-name-reserved': 'an input check on a typed name',
   'display-name-taken': 'an input check on a typed name',

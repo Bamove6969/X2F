@@ -311,6 +311,13 @@ export class LienHoldsGrew extends Error {
 export const LIEN_HOLD_LOCK_ATTEMPTS = 3;
 
 /**
+ * `LienHoldsGrew` past its last attempt: an HTTP route answers 503 `lien-busy` with this
+ * `retryAfterSeconds` and Retry-After (app.ts `installErrorAnswers`, both APIs). The timers and jobs
+ * keep it as any other failure: rolled back, and the dispute is picked up again on the next pass.
+ */
+export const LIEN_BUSY_RETRY_SECONDS = 1;
+
+/**
  * Runs `tx` (one whole transaction, committed or rolled back by itself) again when it throws
  * `LienHoldsGrew`, at most `LIEN_HOLD_LOCK_ATTEMPTS` times in all. Each attempt starts from a
  * rollback, so nothing of the earlier one is kept.
