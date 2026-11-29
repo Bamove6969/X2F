@@ -12,6 +12,11 @@
  * Owner Jess, 28 Nov 2026: passwords are no longer an option, so this screen never offers to set a
  * first one. An account that already has a password keeps it and can still change it ("Change your
  * password", with S-110's recovery code); whether those accounts move off passwords is open.
+ *
+ * Owner Jess, 28 Nov 2026 (at least two login methods, counted as keys): an account holding two or
+ * more keeps two. Remove is off on a row whose removal would leave fewer, with one line saying why;
+ * the server decides (409 `methods-minimum`, shown in CantDoThat). An account holding fewer (made
+ * before the rule) keeps the checks above.
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -36,7 +41,7 @@ import { KeySaved } from '../auth/KeySaved.js';
 import { Notice } from '../../ui/Notice.js';
 import { CantDoThat } from '../../ui/CantDoThat.js';
 import {
-  CANT_DO_TITLE, LAST_METHOD_CODE, LAST_METHOD_MESSAGE, PASSWORD_ALONE_CODE, PASSWORD_ALONE_MESSAGE, PASSWORD_HAS_TOTP_CODE, PASSWORD_HAS_TOTP_MESSAGE,
+  CANT_DO_TITLE, LAST_METHOD_CODE, LAST_METHOD_MESSAGE, METHODS_MINIMUM_CODE, METHODS_MINIMUM_MESSAGE, METHODS_MINIMUM_NOTE, PASSWORD_ALONE_CODE, PASSWORD_ALONE_MESSAGE, PASSWORD_HAS_TOTP_CODE, PASSWORD_HAS_TOTP_MESSAGE,
 } from '../../ui/cantDoCodes.js';
 import { isConfirmAbort, usePrimaryVariant } from '../auth/ConfirmSheet.js';
 import { authApi } from '../auth/authApi.js';
@@ -51,6 +56,7 @@ import { MessageBox } from '../../ui/MessageBox.js';
 import { hasPasswordSpace, spaceProblem } from '../setup/names.js';
 import { KeyEmailNote, useKeyCheck } from '../setup/PgpKey.js';
 import { RetryLine } from '../../ui/RetryButton.js';
+import { MIN_LOGIN_METHODS } from '../setup/kit.js';
 
 const METHODS_LOAD_FAILED = 'Could not load your login methods.';
 
@@ -85,6 +91,26 @@ export function leavesPasswordAlone(m: MethodEntry, all: readonly MethodEntry[])
   return passwordAlone(all.filter((_, j) => j !== i).map((x) => x.type));
 }
 
+/**
+ * Whether `m` counts as a login method, as the API's `loginMethodCount` counts them: each passkey and
+ * security key, each PGP key usable now, the password and the authenticator app. Recovery codes are
+ * a backup. A PGP entry without `usable` (an older API build) counts.
+ */
+function countsAsMethod(m: MethodEntry): boolean {
+  if (m.type === 'recovery-codes') return false;
+  return m.type !== 'pgp' || m.usable !== false;
+}
+
+/**
+ * True when removing `m` would take an account holding MIN_LOGIN_METHODS or more login methods
+ * below that (owner Jess, 28 Nov 2026), so its Remove is off. An account already below keeps its
+ * other checks.
+ */
+export function belowMinimum(m: MethodEntry, all: readonly MethodEntry[]): boolean {
+  const n = all.filter(countsAsMethod).length;
+  return countsAsMethod(m) && n >= MIN_LOGIN_METHODS && n - 1 < MIN_LOGIN_METHODS;
+}
+
 type Adding = 'none' | 'password' | 'pgp' | 'totp' | 'recovery-codes';
 
 export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<string> }) {
@@ -96,6 +122,8 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
   const [keepsPassword, setKeepsPassword] = useState(false);
   // 409 `password-alone` (or the same check here first): a password does not stand alone.
   const [leavesAlone, setLeavesAlone] = useState(false);
+  // 409 `methods-minimum`: the server counted fewer than this list (Remove is off where it can tell).
+  const [keepsTwo, setKeepsTwo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState<Adding>('none');
   // Hold model v3: a change made from a username-and-password login is staged as a draft (202).
@@ -155,6 +183,10 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
 
   const remove = async (m: MethodEntry) => {
     setJustAdded(null);
+    if (methods !== null && belowMinimum(m, methods)) {
+      setKeepsTwo(true);
+      return;
+    }
     if (methods !== null && isOnlyLogin(m, methods)) {
       setLastMethod(true);
       return;
@@ -180,6 +212,7 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
       if (e instanceof AuthApiError && e.code === LAST_METHOD_CODE) setLastMethod(true);
       else if (e instanceof AuthApiError && e.code === PASSWORD_HAS_TOTP_CODE) setKeepsPassword(true);
       else if (e instanceof AuthApiError && e.code === PASSWORD_ALONE_CODE) setLeavesAlone(true);
+      else if (e instanceof AuthApiError && e.code === METHODS_MINIMUM_CODE) setKeepsTwo(true);
       else if (!isConfirmAbort(e) && !reportChangesCap(e)) setError(refusalText(e, 'Could not remove that method. Try again.'));
     } finally {
       setBusy(false);
@@ -213,20 +246,35 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
       ) : null}
       {lastMethod ? <CantDoThat title={CANT_DO_TITLE.methods} body={LAST_METHOD_MESSAGE} from={LAST_METHOD_CODE} onClose={() => setLastMethod(false)} /> : null}
       {leavesAlone ? <CantDoThat title={CANT_DO_TITLE.methods} body={PASSWORD_ALONE_MESSAGE} from={PASSWORD_ALONE_CODE} onClose={() => setLeavesAlone(false)} /> : null}
+      {keepsTwo ? <CantDoThat title={CANT_DO_TITLE.methods} body={METHODS_MINIMUM_MESSAGE} from={METHODS_MINIMUM_CODE} onClose={() => setKeepsTwo(false)} /> : null}
       {keepsPassword ? (
         <CantDoThat title={CANT_DO_TITLE.methods} body={PASSWORD_HAS_TOTP_MESSAGE} from={PASSWORD_HAS_TOTP_CODE} onClose={() => setKeepsPassword(false)} />
       ) : null}
 
       <ul className="x2f-list" data-part="method-list">
-        {(methods ?? []).map((m) => (
-          <li className="x2f-list__row" key={`${m.type}:${m.id}`} data-method={m.type}>
-            <span className="x2f-list__label">{m.label || LABELS[m.type]}</span>
-            <Button variant="danger" disabled={busy} onClick={() => void remove(m)} data-part="remove">
-              Remove
-            </Button>
-          </li>
-        ))}
+        {(methods ?? []).map((m) => {
+          const kept = belowMinimum(m, methods ?? []);
+          return (
+            <li className="x2f-list__row" key={`${m.type}:${m.id}`} data-method={m.type}>
+              <span className="x2f-list__label">{m.label || LABELS[m.type]}</span>
+              <Button
+                variant="danger"
+                disabled={busy || kept}
+                onClick={() => void remove(m)}
+                data-part="remove"
+                {...(kept ? { 'aria-describedby': 'keeps-two-note' } : {})}
+              >
+                Remove
+              </Button>
+            </li>
+          );
+        })}
       </ul>
+      {methods !== null && methods.some((m) => belowMinimum(m, methods)) ? (
+        <p className="x2f-note" id="keeps-two-note" data-part="keeps-two">
+          {METHODS_MINIMUM_NOTE}
+        </p>
+      ) : null}
 
       <div className="x2f-stack" data-part="add-method">
         <Button variant="secondary" disabled={busy} onClick={() => void addWebAuthn('passkey')} data-add="passkey">

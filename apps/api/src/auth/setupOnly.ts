@@ -21,6 +21,7 @@
  */
 import { passwordAlone, type MethodType } from '@x2f/accounts';
 import type { Deps } from '../app.js';
+import type { Queryable } from '../db/pool.js';
 import { usablePgpIds } from './methods.js';
 
 /** "METHOD /route" a setup-only session may reach. */
@@ -101,9 +102,10 @@ export const SECOND_METHOD_OWED_SQL = `(a.kind = 'trader' and s.member_id is nul
 /**
  * The account's login methods counted as keys, not kinds (reviewer, 28 Nov 2026): each passkey and
  * security key, each PGP key usable now (review L4), the password and the authenticator app.
- * Recovery codes are a backup, not a login method.
+ * Recovery codes are a backup, not a login method. `db` may be a transaction's client (a removal
+ * counts under its account lock, methods.ts `removable`).
  */
-export async function loginMethodCount(deps: Pick<Deps, 'db' | 'config'>, accountId: string, now: Date): Promise<number> {
+export async function loginMethodCount(deps: { db: Queryable; config: Deps['config'] }, accountId: string, now: Date): Promise<number> {
   const { rows } = await deps.db.query<{ n: number }>(
     `select (select count(*) from webauthn_credentials where account_id = $1)::int
           + (select count(*) from passwords where account_id = $1)::int

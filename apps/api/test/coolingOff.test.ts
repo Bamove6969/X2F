@@ -1477,6 +1477,8 @@ describe('review round 2', () => {
         },
         'DELETE /v1/account/methods/:type/:id': async () => {
           const o = await passkeyWithPassword();
+          // A third login method, so the password's removal passes the two-method rule and reaches the session check.
+          await addUnusedSecurityKey(deps, o.id);
           const pid = (await methodsOf(o.b)).find((m) => m.type === 'password')!.id;
           const confirmToken = await tokenFor(deps, o.b, o.id, { kind: 'remove-method', method: 'password', id: pid });
           return { b: o.b, accountId: o.id, fire: () => del(o.b, `/v1/account/methods/password/${pid}`, { confirmToken }) };

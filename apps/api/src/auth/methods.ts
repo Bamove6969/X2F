@@ -11,6 +11,7 @@
  * - Removing a method never leaves an account unable to log in: at least one primary method, and
  *   for the owner two attested security keys and a PGP key, for staff a valid pair (`removeMethod`);
  *   for staff and the owner only PGP keys usable now count (a revoked or expired key logs in no one).
+ *   A trader account holding two or more login methods keeps two (owner Jess, 28 Nov 2026).
  */
 import { inspectPublicKey, partnerNeededBy, passwordAlone, type AccountKind, type MethodType } from '@x2f/accounts';
 import type { FastifyInstance, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
@@ -23,6 +24,7 @@ import { redeemConfirm } from './confirm.js';
 import type { LoginFactor } from './login.js';
 import { openKey } from './pgp.js';
 import { requireSession } from './sessions.js';
+import { MIN_LOGIN_METHODS, loginMethodCount } from './setupOnly.js';
 import { gateChange, stagedReply, requireNotHeld } from './hold.js';
 
 /** Methods that log in on their own (TOTP and recovery codes never do). */
@@ -203,6 +205,11 @@ export interface MethodEntry {
    */
   createdAt: string | null;
   lastUsedAt: string | null;
+  /**
+   * PGP keys only, when the caller passed the usable set: whether a login challenge can go to it now
+   * (`usablePgpIds`). A key that is not counts toward no minimum (Settings disables Remove by it).
+   */
+  usable?: boolean;
 }
 
 const iso = (d: Date | null): string | null => (d === null ? null : d.toISOString());
@@ -215,9 +222,10 @@ const pgpLabel = (fingerprint: string): string => fingerprint.slice(-16);
 /**
  * Every login method of the account, in the order of `allowedMethods('trader')`, oldest first
  * within a type. Recovery codes are one entry, `'<n> left'`, last used when the newest was used.
+ * With `usablePgp` (`usablePgpIds`), each PGP entry says whether it is `usable`.
  * Nothing secret: no hashes, no keys, no credential IDs.
  */
-export async function listMethods(db: Queryable, accountId: string): Promise<MethodEntry[]> {
+export async function listMethods(db: Queryable, accountId: string, usablePgp?: ReadonlySet<string>): Promise<MethodEntry[]> {
   const pgp = await db.query<{ id: string; fingerprint: string; created_at: Date; last_used_at: Date | null }>(
     'select id, fingerprint, created_at, last_used_at from pgp_keys where account_id = $1 order by created_at, id',
     [accountId],
@@ -236,7 +244,10 @@ export async function listMethods(db: Queryable, accountId: string): Promise<Met
 
   const out: MethodEntry[] = [];
   for (const r of pgp.rows) {
-    out.push({ type: 'pgp', id: r.id, label: pgpLabel(r.fingerprint), createdAt: iso(r.created_at), lastUsedAt: iso(r.last_used_at) });
+    out.push({
+      type: 'pgp', id: r.id, label: pgpLabel(r.fingerprint), createdAt: iso(r.created_at), lastUsedAt: iso(r.last_used_at),
+      ...(usablePgp !== undefined ? { usable: usablePgp.has(r.id) } : {}),
+    });
   }
   for (const kind of ['passkey', 'security-key'] as const) {
     for (const r of creds.rows.filter((c) => c.kind === kind)) {
@@ -348,7 +359,8 @@ async function deleteMethod(db: Queryable, accountId: string, type: MethodType, 
  * the minimum. In order: 404 `not-found` (unknown type or id, another account's method); 409
  * `last-login-method` when what is left would not log in (`leavesLogin`); 409 `password-has-totp`
  * for the password while TOTP is enrolled, and 409 `password-alone` when a password would be left
- * alone (owner, 16 Nov 2026); then the body's
+ * alone (owner, 16 Nov 2026); 409 `methods-minimum` when a trader account holding two or more
+ * login methods would be left with fewer (owner Jess, 28 Nov 2026); then the body's
  * `confirmToken` is redeemed for exactly `{ kind: 'remove-method', method: type, id }` (403
  * `confirm-required` / `confirm-invalid`). A refusal before that point leaves the token unused.
  * Then the method is deleted, alert `login-method-removed` `{ method, label }`, every other session
@@ -396,7 +408,8 @@ export async function removeMethod(
  * With the account row locked: the method, or 404 `not-found` (unknown type or id, another
  * account's method); 409 `last-login-method` when what is left would not log in (`leavesLogin`);
  * 409 `password-has-totp` for the password while TOTP is enrolled, and 409 `password-alone` when
- * what is left is a password with neither TOTP nor a method that stands alone (owner, 16 Nov 2026).
+ * what is left is a password with neither TOTP nor a method that stands alone (owner, 16 Nov 2026);
+ * 409 `methods-minimum` when a trader account holding MIN_LOGIN_METHODS or more would hold fewer.
  */
 async function removable(db: Queryable, config: Config, accountId: string, type: string, id: string, now: Date) {
   const acct = await db.query<{ kind: AccountKind; account_type: string }>('select kind, account_type from accounts where id = $1 for update', [accountId]);
@@ -434,6 +447,18 @@ async function removable(db: Queryable, config: Config, accountId: string, type:
   if (after.password > 0) left.push('password');
   if (totp.length > 0 && found.type !== 'totp') left.push('totp');
   if (passwordAlone(left)) throw new ApiError(409, 'password-alone');
+  // Owner Jess, 28 Nov 2026 (at least two login methods, counted as keys: `loginMethodCount`): a
+  // trader account holding MIN_LOGIN_METHODS or more keeps that many (409 `methods-minimum`). An
+  // account that already holds fewer (made before the rule) keeps only the checks above. Counted
+  // under the account lock taken above, so two parallel removals cannot both pass. Recovery codes
+  // and a PGP key not usable now are no login method, so removing one never lowers the count.
+  if (kind === 'trader') {
+    const before = await loginMethodCount({ db, config }, accountId, now);
+    const counted = found.type === 'pgp' ? usableNow.has(id) : found.type !== 'recovery-codes';
+    if (before >= MIN_LOGIN_METHODS && before - (counted ? 1 : 0) < MIN_LOGIN_METHODS) {
+      throw new ApiError(409, 'methods-minimum', { min: MIN_LOGIN_METHODS });
+    }
+  }
   return found;
 }
 
@@ -477,7 +502,10 @@ export function methodRoutes(app: FastifyInstance): void {
   app.get(
     '/v1/account/methods',
     { preHandler: requireSession({ allowRecovery: true, allowHeld: true, allowStaleTerms: true }) },
-    async (req) => listMethods(req.server.deps.db, req.auth.accountId),
+    async (req) => {
+      const { db, config, clock } = req.server.deps;
+      return listMethods(db, req.auth.accountId, await usablePgpIds(db, config, req.auth.accountId, clock()));
+    },
   );
   app.delete('/v1/account/methods/:type/:id', { preHandler: [requireSession(), requireNotHeld] }, async (req, reply) => {
     const { type, id } = req.params as { type: string; id: string };

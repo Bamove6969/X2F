@@ -286,6 +286,10 @@ describe('TOTP goes with a password (owner, 16 Nov 2026)', () => {
     const { id, b } = await trader();
     const key = await genKey();
     await insertPgpKey(deps.db, deps.config, { accountId: id, fingerprint: key.fingerprint, armored: key.publicKey, now });
+    // A second key: without the authenticator app the account still holds two login methods after
+    // the password goes (owner Jess, 28 Nov 2026: 409 methods-minimum otherwise).
+    const key2 = await genKey();
+    await insertPgpKey(deps.db, deps.config, { accountId: id, fingerprint: key2.fingerprint, armored: key2.publicKey, now });
     await enrol(b);
     const token = await confirmTokenFor(deps, b.cookies, { kind: 'remove-method', method: 'password', id: 'password' });
     const res = await removePassword(b, token);
@@ -293,7 +297,7 @@ describe('TOTP goes with a password (owner, 16 Nov 2026)', () => {
     expect(await tokenUsed(token)).toBe(false);
     const { rows } = await deps.db.query('select 1 from passwords where account_id = $1', [id]);
     expect(rows).toHaveLength(1);
-    // Without the authenticator app, the password can go (the PGP key still logs in).
+    // Without the authenticator app, the password can go (the PGP keys still log in).
     await deps.db.query('delete from totp where account_id = $1', [id]);
     expect((await removePassword(b, token)).statusCode).toBe(200);
   });
