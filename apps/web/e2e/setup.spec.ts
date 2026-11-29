@@ -1200,6 +1200,65 @@ test.describe('review fix round', () => {
     expect(s.bodies['webauthn-add']).toHaveLength(1);
   });
 
+  test('a second security key in the sign-up window: the API asks to confirm (403 confirm-required), the sheet confirms with the first key, and the add goes through', async ({ page }) => {
+    const s = await stubApi(page);
+    // As the API answers (auth/confirm.ts onlyIfNew): the window's no-confirm add is for a first key
+    // of a kind only, so a second security key without a token is 403 confirm-required.
+    await page.route('**/v1/account/webauthn/start', (r) => {
+      const b = JSON.parse(r.request().postData() ?? '{}') as { kind: string; confirmToken?: string };
+      if (b.kind === 'passkey') return json({ error: 'webauthn-failed' }, 401)(r);
+      if (b.kind === 'security-key' && s.methods.includes('security-key') && b.confirmToken === undefined) {
+        record403.push(b);
+        return json({ error: 'confirm-required', action: 'add-method' }, 403)(r);
+      }
+      return r.fallback();
+    });
+    const record403: unknown[] = [];
+    const confirms: unknown[] = [];
+    await page.route('**/v1/confirm/webauthn/start', (r) => {
+      confirms.push(JSON.parse(r.request().postData() ?? 'null'));
+      const first = (s.bodies['webauthn-finish']?.[0] as { response: { id: string } }).response.id;
+      return json({
+        challengeId: 'cw1',
+        options: { challenge: 'CQgHBgUEAwIBAA8ODQwLCg', rpId: 'localhost', allowCredentials: [{ id: first, type: 'public-key' }], userVerification: 'required', timeout: 10000 },
+      })(r);
+    });
+    await page.route('**/v1/confirm/webauthn/finish', json({ confirmToken: 'ct-first-key' }));
+    await page.goto(`${LOCAL}/setup?returnTo=%2Fpost`);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: false, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    await acceptTerms(page);
+    await pickNames(page, 'lumen.kai', 'lumen-login-7');
+    await choose(page, ['security-key', 'passkey']);
+    await page.click('[data-part="method-continue"]');
+    await page.click('[data-part="key-name-save"]');
+    await page.click('[data-part="key-continue"]');
+    await expect(page).toHaveURL(/\/setup\/passkey\?/);
+    await page.click('[data-part="key-add"]');
+    await expect(page.locator('[data-part="key-error"]')).toBeVisible();
+    await page.click('[data-part="method-instead"]');
+    await expect(page).toHaveURL(/\/setup\/security-key\?/);
+    await page.click('[data-part="key-add"]');
+    // The refusal opens the confirm sheet (no error line), offering the key the account has.
+    const sheet = page.locator('[data-method="security-key"]');
+    await expect(sheet).toBeVisible();
+    await expect(page.locator('[data-part="key-error"]')).toHaveCount(0);
+    await sheet.click();
+    await expect(page.locator('[data-part="key-saved"]')).toHaveText('Security key saved');
+    await expect(page.locator('[data-part="key-name-input"]')).toHaveValue('Security key 2');
+    expect(record403).toEqual([{ kind: 'security-key' }]);
+    expect(confirms).toEqual([{ action: { kind: 'add-method', method: 'security-key' } }]);
+    // The add is asked again with the token from the first key.
+    expect(s.bodies['webauthn-add-start']).toEqual([{ kind: 'security-key', confirmToken: 'ct-first-key' }]);
+    expect(s.bodies['webauthn-add']).toHaveLength(1);
+    await page.click('[data-part="key-name-save"]');
+    await page.click('[data-part="key-continue"]');
+    await expect(page).toHaveURL(/\/setup\/backup\?/);
+  });
+
   test('no dead end: with nothing left to try, "Finish on another device" logs out and keeps the account', async ({ page }) => {
     const s = await stubApi(page);
     await page.route('**/v1/account/webauthn/start', json({ error: 'webauthn-failed' }, 401));

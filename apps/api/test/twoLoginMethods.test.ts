@@ -7,6 +7,8 @@
 //   setup-only session (`me.setupOnly`, which the web routes by) until the second method is added,
 //   confirmed with the key the account has;
 // - accounts made before the rule (no flag) and password sign-ups are not changed.
+// Also the 403 `confirm-required` path for a second key of the same kind inside the sign-up window
+// (`onlyIfNew` on the WebAuthn add), which was untested.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -213,3 +215,28 @@ describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with 
   });
 });
 
+describe('the 403 confirm-required path: a second key of the same kind in the sign-up window', () => {
+  for (const kind of ['passkey', 'security-key'] as const) {
+    it(`${kind}: without a confirm token the add is 403 confirm-required (action add-method), and nothing is added`, async () => {
+      const { b, id } = await signUp(kind);
+      const { start } = await addKey(b, kind);
+      expect(start.statusCode, start.body).toBe(403);
+      expect(start.json()).toEqual({ error: 'confirm-required', action: 'add-method' });
+      expect(await methodRows(id)).toBe(1);
+    });
+
+    it(`${kind}: with a token from the first key it is added (the web's confirm sheet, then the add again)`, async () => {
+      const { b, auth, id } = await signUp(kind);
+      expect((await addKey(b, kind)).start.statusCode).toBe(403);
+      const token = await confirmWith(b, auth, { kind: 'add-method', method: kind });
+      const added = await addKey(b, kind, token);
+      expect(added.finish?.statusCode, added.finish?.body).toBe(201);
+      expect(await methodRows(id)).toBe(2);
+    });
+  }
+
+  it('the first key of the other kind still needs no token in the window', async () => {
+    const { b } = await signUp('passkey');
+    expect((await addKey(b, 'security-key')).finish?.statusCode).toBe(201);
+  });
+});
