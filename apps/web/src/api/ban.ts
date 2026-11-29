@@ -12,7 +12,9 @@
  * sends the person home, where the API's 403 `banned` sends them back (client.ts), a redirect loop.
  * An unknown `kind` (a newer API) is read as a site ban, the safe reading because a notice is then
  * shown; an `until` that is not null but cannot be read is an end not known here (`until` null,
- * `permanent` false): the notice shows no end date and never says permanent.
+ * `permanent` false): the notice shows no end date and never says permanent. A `bans` entry that is
+ * not an object at all (null, a string) is a generic site ban whose end is not known here (no
+ * reason code, `until` null, `permanent` false), for the same reason.
  */
 import { BAN_REASON_TEXT, type BanReasonCode } from '../ui/cantDoCodes.js';
 import { api } from './client.js';
@@ -47,10 +49,13 @@ const rec = (v: unknown): Record<string, unknown> | null => (v !== null && typeo
 const isoTime = (v: unknown): string | null => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 const link = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
-function parseBan(raw: unknown): BanInForce | null {
+/** A `bans` entry with nothing readable: a generic site ban, no reason, its end not known here. */
+const UNREADABLE_BAN: BanInForce = { kind: 'site', reasonCode: null, until: null, permanent: false };
+
+function parseBan(raw: unknown): BanInForce {
   const b = rec(raw);
-  if (b === null) return null;
   // Nothing unreadable drops the ban (see the top): dropping it could leave an empty notice.
+  if (b === null) return { ...UNREADABLE_BAN };
   // An unknown kind is a site ban; an unknown reason is null (a generic line).
   const kind = b.kind === 'trade' ? 'trade' : 'site';
   const reasonCode = typeof b.reasonCode === 'string' && Object.hasOwn(BAN_REASON_TEXT, b.reasonCode) ? (b.reasonCode as BanReasonCode) : null;
@@ -67,10 +72,10 @@ function parseBan(raw: unknown): BanInForce | null {
   };
 }
 
-/** The notice as the API sent it: every ban object kept, read as above (an unreadable `implementedAt` is dropped). */
+/** The notice as the API sent it: every `bans` entry kept, read as above (an unreadable `implementedAt` is dropped). */
 export function parseBanNotice(raw: unknown): BanNotice {
   const r = rec(raw) ?? {};
-  const bans = (Array.isArray(r.bans) ? r.bans : []).map(parseBan).filter((b): b is BanInForce => b !== null);
+  const bans = (Array.isArray(r.bans) ? r.bans : []).map(parseBan);
   const c = rec(r.contacts);
   const unfinished = Array.isArray(r.unfinished)
     ? r.unfinished.flatMap((u) => {

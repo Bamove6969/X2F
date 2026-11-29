@@ -184,6 +184,22 @@ describe('AccountBanned (Task 27, D-020)', () => {
     expect(mount(unknownKind).host.querySelector('h1')?.textContent).toBe('Your account has been suspended');
   });
 
+  it('follow-up: a bans entry that is not an object is a generic site ban with no end shown, never dropped and never "Permanent"', () => {
+    const generic = { kind: 'site', reasonCode: null, until: null, permanent: false };
+    const n = parseBanNotice({ bans: [null, 'site', 42, ['trade'], true], contacts: CONTACTS });
+    expect(n.bans).toEqual([generic, generic, generic, generic, generic]);
+    // Kept beside a readable ban, in place.
+    const mixed = parseBanNotice({ bans: [{ kind: 'trade', reasonCode: 'terms', until: null }, null], contacts: CONTACTS });
+    expect(mixed.bans).toEqual([{ kind: 'trade', reasonCode: 'terms', until: null, permanent: true }, generic]);
+    // Alone: a notice (never empty, so the 403 redirect cannot loop), a suspension with no end date.
+    const alone = parseBanNotice({ bans: [null], contacts: CONTACTS });
+    expect(banTier(alone.bans[0]!)).toBe('suspension');
+    const host = mount(alone).host;
+    expect(host.querySelector('h1')?.textContent).toBe('Your account has been suspended');
+    expect(host.querySelector('[data-part="ban-end"]')?.textContent).toBe(BAN_END_UNKNOWN);
+    expect(host.textContent).not.toMatch(/permanent/i);
+  });
+
   it('review follow-up: an end the app cannot read shows no date and a generic line, never "Permanent"', () => {
     expect(BAN_END_UNKNOWN).toBe('Ask a moderator for the end date');
     const susp = parseBanNotice({ bans: [{ kind: 'site', reasonCode: 'abuse', until: 'soon' }], contacts: CONTACTS });
