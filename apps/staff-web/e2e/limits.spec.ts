@@ -141,3 +141,61 @@ test('a senior moderator approves with a security-key tap bound to exactly this 
   expect(s.calls.find((c) => c.path.endsWith('/decide'))!.body).toEqual({ approve: true, tapId: 'tap-1' });
   expect(errors).toEqual([]);
 });
+
+// The Recommend limits card at phone width (390x844): the three-up number tiles drew each trader's
+// name and each choice in 28 px mono, so two 20-character names (NAME_MAX, packages/accounts
+// username.ts) ran out of their tiles and over each other, and the card scrolled sideways.
+test('the Recommend limits card fits a 390 px phone: no sideways overflow, names never overlap, choices at body size', async ({ page }) => {
+  const errors = noErrors(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stub(page, MOD, null);
+  const buyer = 'harbor_lin_overseas1';
+  const seller = 'WMWMWMWMWMWMWMWMWMWM'; // 20 of the widest letters: wider than the card at 390 px
+  // Registered after stub(), so this answer wins for the case itself.
+  await page.route(`**/staff/v1/disputes/${CODE}`, (route) =>
+    json({ ...kase(), traders: { buyer: trader(buyer), seller: trader(seller) } })(route),
+  );
+  await page.goto(`/disputes/${CODE}`);
+  const card = page.locator('[data-part="limits"]');
+  await expect(card).toContainText(buyer);
+  await expect(card).toContainText(seller);
+  await card.locator('input[value="stage"]').check();
+  await expect(card.locator('[data-part="limits-stage"]')).toHaveCount(2);
+  await card.scrollIntoViewIfNeeded();
+
+  const box = (await card.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  const scroll = await card.evaluate((el) => ({ wide: el.scrollWidth, view: el.clientWidth }));
+  expect(scroll.wide).toBeLessThanOrEqual(scroll.view);
+  // Nothing inside the card reaches past its right edge.
+  const past = await card.evaluate((el) => {
+    const right = el.getBoundingClientRect().right + 0.5;
+    return [...el.querySelectorAll('*')].filter((d) => d.getBoundingClientRect().right > right).map((d) => d.textContent);
+  });
+  expect(past).toEqual([]);
+
+  // Each option's text stays inside its own option, and inside the card.
+  const options = card.locator('[data-part^="limits-"]');
+  for (let i = 0; i < (await options.count()); i += 1) {
+    const option = (await options.nth(i).boundingBox())!;
+    const text = (await options.nth(i).locator('.x2f-choice__label').boundingBox())!;
+    const label = await options.nth(i).innerText();
+    expect(option.x + option.width, label).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(text.x, label).toBeGreaterThanOrEqual(option.x - 0.5);
+    expect(text.x + text.width, label).toBeLessThanOrEqual(option.x + option.width + 0.5);
+    expect(text.y + text.height, label).toBeLessThanOrEqual(option.y + option.height + 0.5);
+    const size = await options.nth(i).locator('.x2f-choice__label').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(size, label).toBeGreaterThanOrEqual(15);
+    expect(size, label).toBeLessThanOrEqual(18);
+  }
+
+  // The two trader names never overlap.
+  const names = card.locator('[data-part="limits-side"] .x2f-choice__label');
+  await expect(names).toHaveText([buyer, seller]);
+  const a = (await names.nth(0).boundingBox())!;
+  const b = (await names.nth(1).boundingBox())!;
+  const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+  expect(apart, `${JSON.stringify(a)} vs ${JSON.stringify(b)}`).toBe(true);
+  expect(errors).toEqual([]);
+});

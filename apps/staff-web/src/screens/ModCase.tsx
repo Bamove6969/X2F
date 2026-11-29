@@ -773,6 +773,11 @@ const LIMIT_CAP_USD_MAX = 1_000_000;
  * case, a cap on one trade or a stage the account is held to, with a reason for the decider. A
  * senior moderator or the owner decides; a lost dispute alone never limits anyone. Whoever may work
  * the case, open or closed. COPY-UNSIGNED, DESIGNER-REVIEW
+ *
+ * Its choices are the kit's `card` look, as the board ModCase draws the ruling's outcome (16 px
+ * names in full-width raised cards), not the `tile` look's three-up 28 px number tiles: at 390 px a
+ * 20-character trader name ran out of its tile and over the other name. `.x2f-modcase-limits`
+ * (staff.css) breaks a name that is longer than the card is wide.
  */
 function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; seller: string }) {
   const headId = useId();
@@ -811,7 +816,7 @@ function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; selle
   };
 
   return (
-    <section className="x2f-card" data-part="limits">
+    <section className="x2f-card x2f-modcase-limits" data-part="limits">
       <h2 className="x2f-h2" id={headId}>
         Recommend limits
       </h2>
@@ -821,11 +826,11 @@ function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; selle
         <Notice tone="info">Sent to a senior moderator or the owner to decide.</Notice>
       ) : (
         <>
-          <ChoiceGroup look="tile" labelledBy={headId} options={[{ value: 'buyer', label: buyer }, { value: 'seller', label: seller }]} value={side} onChange={setSide} part="limits-side" />
+          <ChoiceGroup look="card" labelledBy={headId} options={[{ value: 'buyer', label: buyer }, { value: 'seller', label: seller }]} value={side} onChange={setSide} part="limits-side" />
           <p className="x2f-staff-eyebrow" id={kindId}>
             Limit
           </p>
-          <ChoiceGroup look="tile" labelledBy={kindId} options={[{ value: 'cap', label: 'A cap per trade' }, { value: 'stage', label: 'A stage' }]} value={kind} onChange={setKind} part="limits-kind" />
+          <ChoiceGroup look="card" labelledBy={kindId} options={[{ value: 'cap', label: 'A cap per trade' }, { value: 'stage', label: 'A stage' }]} value={kind} onChange={setKind} part="limits-kind" />
           {kind === 'cap' ? (
             <div className="x2f-field">
               <label className="x2f-label" htmlFor={capId}>
@@ -839,7 +844,7 @@ function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; selle
               <p className="x2f-staff-eyebrow" id={stageId}>
                 Hold to
               </p>
-              <ChoiceGroup look="tile" labelledBy={stageId} options={[{ value: 'starter', label: 'Starter limits' }, { value: 'building', label: 'Building limits' }]} value={stage} onChange={setStage} part="limits-stage" />
+              <ChoiceGroup look="card" labelledBy={stageId} options={[{ value: 'starter', label: 'Starter limits' }, { value: 'building', label: 'Building limits' }]} value={stage} onChange={setStage} part="limits-stage" />
             </>
           ) : null}
           <div className="x2f-field">
