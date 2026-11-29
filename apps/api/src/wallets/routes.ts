@@ -5,7 +5,7 @@ import { addAlert } from '../alerts.js';
 import { STRONG_CONFIRM_METHODS, redeemConfirm, type ConfirmMethod } from '../auth/confirm.js';
 import { requireSession } from '../auth/sessions.js';
 import { gateChange, holdInTx, holdRefusal, settleOf, stagedReply, requireLiveSessionInTx, requireNotHeld, weakOf, weakRefusal, withTx } from '../auth/hold.js';
-import { dailyCapInTx } from '../auth/throttle.js';
+import { dailyCap, dailyCapInTx } from '../auth/throttle.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
 import { LIEN_ADDRESS_IN_USE_SQL, lienAddressInUse, lockAddresses } from '../disputes/recovery.js';
@@ -25,6 +25,14 @@ export const REMOVED_ADDRESS_RETENTION_MS = 90 * 24 * 3_600_000;
  */
 export const WALLET_RENAMES_PER_DAY = 20;
 export const walletRenameKey = (accountId: string) => `wallet-rename:${accountId}`;
+/**
+ * Tokenless first-wallet adds an account may try in a UTC day (`POST /v1/wallets` under the
+ * onboarding exemption, without a confirm token; past it 429 `slow-down`), counted outside the
+ * transaction so a refused address (`recovery-address-refused`) still spends a try. Bounds
+ * probing whether an address is another account's lien recovery address from a brand-new account.
+ */
+export const FIRST_WALLET_TRIES_PER_DAY = 5;
+export const firstWalletTryKey = (accountId: string) => `wallet-first-add:${accountId}`;
 
 /** A wallet name's longest (owner demo note #226: the one rule, `cleanWalletLabel` in @x2f/accounts). */
 export const LABEL_MAX = WALLET_LABEL_MAX;
@@ -350,6 +358,9 @@ async function addHandler(req: FastifyRequest, reply: FastifyReply) {
   const raw = bodyOf(req).confirmToken;
   // `walletConfirm` let a request without a token through only under the onboarding exemption.
   const exempted = raw === undefined;
+  // Counted outside the transaction so a rolled-back 409 (`recovery-address-refused`) still spends
+  // a try, bounding tokenless probing from a brand-new account.
+  if (exempted) await dailyCap(deps, firstWalletTryKey(req.auth.accountId), FIRST_WALLET_TRIES_PER_DAY);
   const now = deps.clock();
   const client = await deps.db.connect();
   let wallets: Wallet[] = [];
@@ -375,9 +386,9 @@ async function addHandler(req: FastifyRequest, reply: FastifyReply) {
       }
       req.confirmedAction = input.action;
       // Audit 28 Nov 2026: never another account's lien recovery address, decided after the confirm
-      // (review item 3: no free oracle; probing now costs a confirm for each address list) and before
-      // the hold stages anything. The refusal rolls the transaction back, so the token redeemed
-      // above is left unused (M1), never burned.
+      // (review item 3: no free oracle; probing costs a confirm for each address list, and tokenless
+      // onboarding adds are daily-capped above) and before the hold stages anything. The refusal
+      // rolls the transaction back, so the token redeemed above is left unused (M1), never burned.
       await refuseLienAddresses(client, input.items.map((i) => i.address), req.auth.accountId);
       // Plan 2 Task 17 review round 2 N-I4 (lead decision 2026-10-30, the owner's 14:12 ruling over
       // the wallet rule of 10-24): a session whose login waits (a username and password; a PGP key login is strong since Q81) adds no wallet

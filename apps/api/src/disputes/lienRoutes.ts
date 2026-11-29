@@ -356,8 +356,9 @@ export function accountLienRoutes(app: FastifyInstance): void {
       if (lien.statement?.issuedAt !== undefined && !(issued > Date.parse(lien.statement.issuedAt))) throw new ApiError(409, 'wrong-state');
       // Review B2 with Q2: never an address another account holds as a wallet (the debtor's payout, say).
       // Nor X2F's fee wallet (B2: the completed trade's payout could not be built). Audit 28 Nov 2026:
-      // only a wallet still listed, or a one-time one a trade in setup has used up and may give back
-      // (a removed one pays nothing), and when the creditor signs again the
+      // only a wallet still listed, or a one-time one a trade has used up (`used_by_trade is not null`,
+      // which covers any trade still in setup that may give it back; a plain removed one pays nothing),
+      // and when the creditor signs again the
       // address already in force, never a wallet saved after that address was signed: someone who saw
       // it in a trade's signed terms and saved it (the wallet add refuses it now, `lienAddressInUse`)
       // must not lock the creditor out of its own address.
