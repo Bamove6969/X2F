@@ -47,6 +47,8 @@ export const CHANGE_TABLES: readonly ChangeTable[] = [
       login_key: 'nulled by the one-time tag-login-names tool',
       // J-23 groundwork (migration 500; lead default, owner p11-119 pattern): nothing moves it yet.
       chat_key_epoch: 'the account chat-key epoch; a rotation comes with the removal or recovery that causes it, which notifies there',
+      // Migration 930 (owner Jess, 28 Nov 2026: two login methods): set at a passwordless sign-up, cleared once two are seen; the method added notifies.
+      second_method_owed: 'set in the sign-up transaction and cleared when the account is seen with two login methods (the added method notifies)',
     },
   },
   {

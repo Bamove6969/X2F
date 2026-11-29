@@ -6,6 +6,7 @@ import type { Deps } from '../app.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
 import { personAccountId } from './sessions.js';
+import { secondMethodOwedNow } from './setupOnly.js';
 
 /** A confirm token lives 5 minutes; at exactly 5:00 it is refused. */
 export const CONFIRM_TTL_MS = 5 * 60_000;
@@ -191,7 +192,9 @@ async function methodKindsOf(deps: Pick<Deps, 'db' | 'config'>, accountId: strin
  * web app sends it on reaching Welcome). Idempotent; any full session may call it for itself.
  * Re-verify R1: it also uses up this session's open add ceremonies that were started on the
  * window (`payload.window`), so none of them can finish after the window is closed. 409
- * `password-alone` for an account whose only login is a password without TOTP (owner, 16 Nov 2026).
+ * `password-alone` for an account whose only login is a password without TOTP (owner, 16 Nov 2026);
+ * 409 `second-method-required` for a passwordless account with fewer than two login methods
+ * (owner Jess, 28 Nov 2026; auth/setupOnly.ts).
  */
 export async function endOnboarding(req: FastifyRequest): Promise<{ ok: true }> {
   const deps = req.server.deps;
@@ -199,6 +202,9 @@ export async function endOnboarding(req: FastifyRequest): Promise<{ ok: true }> 
   // password (409 `password-alone`, the window stays open for the authenticator app or another way
   // to log in).
   if (passwordAlone(await methodKindsOf(deps, req.auth.accountId, deps.clock()))) throw new ApiError(409, 'password-alone');
+  // Owner Jess, 28 Nov 2026: an account made without a password finishes sign-up with at least two
+  // login methods (counted as keys); with fewer, 409 `second-method-required` and the window stays.
+  if (await owesSecondMethod(deps, req.auth.accountId, req.auth.memberId, deps.clock())) throw new ApiError(409, 'second-method-required');
   await deps.db.query('update sessions set onboarding_until = null where id = $1 and onboarding_until is not null', [req.auth.sessionId]);
   await deps.db.query(
     `update challenges set used_at = $2
@@ -206,6 +212,13 @@ export async function endOnboarding(req: FastifyRequest): Promise<{ ok: true }> 
     [req.auth.sessionId, deps.clock()],
   );
   return { ok: true };
+}
+
+/** A trader account owner's account flagged `second_method_owed` (migration 930) that still owes its second login method. */
+async function owesSecondMethod(deps: Pick<Deps, 'db' | 'config'>, accountId: string, memberId: string | null, now: Date): Promise<boolean> {
+  if (memberId !== null) return false;
+  const { rows } = await deps.db.query<{ owed: boolean }>("select second_method_owed as owed from accounts where id = $1 and kind = 'trader'", [accountId]);
+  return rows[0]?.owed === true && (await secondMethodOwedNow(deps, accountId, now));
 }
 
 type ActionOf = ConfirmAction | ((req: FastifyRequest) => ConfirmAction | Promise<ConfirmAction>);
