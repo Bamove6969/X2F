@@ -175,6 +175,20 @@ describe('the trade status audit and uncollectible liens', () => {
     expect((await logEntries(deps, 'lien.uncollectible')).filter((r) => (JSON.parse(r.detail) as { lienId: string }).lienId === lienId)).toHaveLength(1);
   });
 
+  it('writes a lien off when one of its open holds is on a purged trade row (fix-attest-void-lock)', async () => {
+    const owing = await trade('released', true);
+    const lienId = await lien(owing);
+    const gone = await trade('released', true);
+    await holdOn(deps.db, lienId, gone.code);
+    await deps.db.query('delete from trades where code = $1', [gone.code]);
+    const tapId = await seedTap(deps, ownerId, { kind: 'lien-uncollectible', lienId });
+    const out = await owner.post(`/staff/v1/liens/${lienId}/uncollectible`, { tapId });
+    expect(out.statusCode, out.body).toBe(200);
+    expect((await deps.db.query('select status from liens where id = $1', [lienId])).rows[0]).toEqual({ status: 'uncollectible' });
+    // No trade to attest, so the write-off releases it with the rest.
+    expect(await holdStatus(gone.code)).toBe('released');
+  });
+
   it('pages newest first with a cursor', async () => {
     const first = await page();
     if (first.next !== null) {

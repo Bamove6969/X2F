@@ -346,12 +346,16 @@ export async function lockLienHoldTrades(client: pg.PoolClient, lienId: string):
  * After the lien rows `lienIds` are locked (FOR UPDATE: no new hold can be inserted on them until
  * the commit, and a hold never reopens): re-reads the trades with an open hold on them and throws
  * `LienHoldsGrew` when one is not in `held`, the trades this transaction locked upfront. It takes
- * no lock.
+ * no lock. A hold whose trade row was purged is left out, as the upfront lock (which reads `trades`)
+ * leaves it out: there is no row to lock or attest, and `releaseStaleRecoveryHoldsJob` releases it
+ * later (counting it here would be LienHoldsGrew on every try).
  */
 export async function checkLienHoldTrades(client: pg.PoolClient, lienIds: readonly string[], held: ReadonlySet<string>): Promise<string[]> {
   if (lienIds.length === 0) return [];
   const { rows } = await client.query<{ code: string }>(
-    `select distinct trade_code as code from lien_recovery_holds where lien_id = any($1::uuid[]) and status = 'open' order by code`,
+    `select distinct h.trade_code as code from lien_recovery_holds h
+      where h.lien_id = any($1::uuid[]) and h.status = 'open' and exists (select 1 from trades t where t.code = h.trade_code)
+      order by code`,
     [lienIds],
   );
   const codes = rows.map((r) => r.code);

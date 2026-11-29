@@ -578,6 +578,16 @@ describe('withDispute locks the trades holding a recovery for its liens first (f
     expect(calls).toBe(1);
   });
 
+  it('a hold whose trade row was purged (releaseStaleRecoveryHoldsJob releases it later) is not a grown set: withDispute goes through at once', async () => {
+    const { code, lien, next } = await liened();
+    await holdOn(deps.db, lien, next);
+    await deps.db.query('delete from trades where code = $1', [next]);
+    let calls = 0;
+    await withDispute(deps, { code }, async (d) => (calls++, d));
+    expect(calls).toBe(1);
+    expect((await deps.db.query('select status from lien_recovery_holds where trade_code = $1', [next])).rows).toEqual([{ status: 'open' }]);
+  });
+
   it('a hold release never takes a trade lock after the lien lock: an open hold on a trade not locked upfront is LienHoldsGrew', async () => {
     const { lien, next } = await liened();
     await holdOn(deps.db, lien, next);
