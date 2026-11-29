@@ -118,6 +118,8 @@ export function openChallenge(config: Config, sessionId: string, challenge: stri
   if (!CHALLENGE.test(challenge)) return null;
   const raw = Buffer.from(challenge, 'base64url');
   if (raw.length !== NONCE_BYTES + 8 + 32) return null;
+  // Only the one canonical spelling: 56 bytes leave 2 spare bits in the last character, so 'A' to 'D' there decode alike.
+  if (raw.toString('base64url') !== challenge) return null;
   const body = raw.subarray(0, NONCE_BYTES + 8);
   const mac = raw.subarray(NONCE_BYTES + 8);
   if (!timingSafeEqual(mac, challengeMac(config, sessionId, body))) return null;
