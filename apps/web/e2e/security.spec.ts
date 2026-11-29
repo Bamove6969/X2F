@@ -1,7 +1,9 @@
 // Settings → Security (Task 30): the login methods with the last-method guard, the new
 // payout-wallet wait explanation (no opt-in toggle), no logout-timer card (retired for the session length, 2 Nov), remote device
 // log-out, and the one confirm sheet for an action-bound confirm (here: making recovery codes).
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
+import { PORT } from './playwright.config.js';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
 import { screenStatus } from './session.js';
 
@@ -322,6 +324,164 @@ test('a 409 methods-minimum (the server counted fewer than the list shows) opens
   const popup = page.locator('[role="dialog"] [data-part="cant-do-that"]');
   await expect(popup).toContainText('Every X2F account keeps at least two login methods. Add another one before removing this.');
   await expect(popup.getByRole('link', { name: 'feedback' })).toHaveAttribute('href', '/feedback?from=methods-minimum');
+});
+
+// Owner Jess, 28 Nov 2026 ("there has to be a way to replace them"): Replace on a row kept for the
+// two-method rule adds the new method through the confirm sheet, then removes the old one at once,
+// confirming again (a token is good for one action only), and shows one result. A stub API holds
+// the list; a CDP virtual authenticator makes the new passkey (on localhost, a valid RP ID).
+type Row = { type: string; id: string; label: string; createdAt: null; lastUsedAt: null };
+const row = (type: string, id: string, label: string): Row => ({ type, id, label, createdAt: null, lastUsedAt: null });
+
+async function replaceApi(page: Page, start: Row[], o: { removeFails?: boolean; confirmKeyId?: string } = {}) {
+  const s = { methods: [...start], deletes: [] as (string | undefined)[], confirms: [] as { kind: string; id?: string }[] };
+  await page.route('**/v1/account/methods', (r) => json(s.methods)(r));
+  await page.route('**/v1/account/webauthn/start', (r) => {
+    const b = r.request().postDataJSON() as { kind: string; confirmToken?: string };
+    if (b.confirmToken === undefined) return json({ error: 'confirm-required', action: 'add-method' }, 403)(r);
+    return json({
+      challengeId: 'w1',
+      options: {
+        challenge: 'cmVwbGFjZWNoYWxsZW5nZQ',
+        rp: { name: 'X2F', id: 'localhost' },
+        user: { id: 'bmlnaHRvd2w', name: 'nightowl', displayName: 'nightowl' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        timeout: 60_000,
+        attestation: 'none',
+        excludeCredentials: [],
+        authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'preferred' },
+      },
+    })(r);
+  });
+  await page.route('**/v1/account/webauthn/finish', (r) => {
+    const n = s.methods.filter((m) => m.type === 'passkey').length + 1;
+    s.methods.push(row('passkey', 'k-new', `Passkey ${n}`));
+    return json({ ok: true }, 201)(r);
+  });
+  // Confirm with a PGP key: a message, then its code.
+  await page.route('**/v1/confirm/pgp/start', (r) => {
+    s.confirms.push((r.request().postDataJSON() as { action: { kind: string; id?: string } }).action);
+    return json({ challengeId: `c${s.confirms.length}`, encryptedMessage: '-----BEGIN PGP MESSAGE-----\nhF4D\n-----END PGP MESSAGE-----', expiresAt: '2099-01-01T00:00:00.000Z' })(r);
+  });
+  await page.route('**/v1/confirm/pgp/finish', (r) => json({ confirmToken: `t${s.confirms.length}` })(r));
+  // Confirm with a security key held by the virtual authenticator (`confirmKeyId`, base64url).
+  await page.route('**/v1/confirm/webauthn/start', (r) => {
+    s.confirms.push((r.request().postDataJSON() as { action: { kind: string; id?: string } }).action);
+    return json({
+      challengeId: `cw${s.confirms.length}`,
+      options: { challenge: 'Y29uZmlybWNoYWxsZW5nZQ', rpId: 'localhost', timeout: 60_000, userVerification: 'preferred', allowCredentials: [{ id: o.confirmKeyId ?? '', type: 'public-key' }] },
+    })(r);
+  });
+  await page.route('**/v1/confirm/webauthn/finish', (r) => json({ confirmToken: `t${s.confirms.length}` })(r));
+  await page.route('**/v1/account/methods/*/*', (r) => {
+    const token = (r.request().postDataJSON() as { confirmToken?: string } | null)?.confirmToken;
+    s.deletes.push(token);
+    if (token === undefined) return json({ error: 'confirm-required', action: 'remove-method' }, 403)(r);
+    if (o.removeFails) return json({ error: 'internal' }, 500)(r);
+    const [type, id] = new URL(r.request().url()).pathname.split('/').slice(-2);
+    s.methods = s.methods.filter((m) => !(m.type === type && m.id === id));
+    return json({ ok: true })(r);
+  });
+  return s;
+}
+
+async function passkeyMaker(page: Page): Promise<CDPSession> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  return cdp;
+}
+
+async function confirmWithPgp(page: Page): Promise<void> {
+  const sheet = page.locator('[role="dialog"]');
+  await sheet.locator('[data-method="pgp"]').click();
+  await sheet.getByLabel('Login code').fill('ABCD-EFGH');
+  await sheet.getByRole('button', { name: 'Confirm' }).click();
+}
+
+test('Replace: a passkey replaced with a passkey, each step confirmed in the sheet, one result (390 px)', async ({ page }) => {
+  const ORIGIN = `http://localhost:${PORT}`;
+  await base(page, { me: { methods: ['passkey', 'pgp'] } });
+  const s = await replaceApi(page, [row('passkey', 'k1', 'Passkey 1'), row('pgp', 'p1', 'ABCDEF0123456789')]);
+  await passkeyMaker(page);
+  await page.goto(`${ORIGIN}/settings/security`);
+  await expect(page.locator('[data-method="passkey"] [data-part="replace"]')).toBeVisible();
+  await expect(page.locator('[data-method="pgp"] [data-part="replace"]')).toBeVisible();
+  await setPhone(page, '390x844');
+  await expectPhoneLayout(page);
+
+  await page.click('[data-method="passkey"] [data-part="replace"]');
+  const chooser = page.locator('[data-part="replace-chooser"]');
+  await expect(chooser).toContainText('Replace Passkey 1');
+  await expect(chooser.locator('[data-replace-with]').first()).toHaveAttribute('data-replace-with', 'passkey');
+  await expectPhoneLayout(page);
+  await chooser.locator('[data-replace-with="passkey"]').click();
+  await confirmWithPgp(page); // the add
+  await expect.poll(() => s.deletes.length).toBe(1);
+  await confirmWithPgp(page); // the removal: a new token
+  await expect(page.locator('[data-part="replace-result"]')).toHaveText('Replaced Passkey 1 with Passkey 2');
+  expect(s.confirms).toEqual([{ kind: 'add-method', method: 'passkey' }, { kind: 'remove-method', method: 'passkey', id: 'k1' }]);
+  expect(s.deletes).toEqual([undefined, 't2']);
+  await expect(page.locator('[data-part="method-list"] .x2f-list__label')).toHaveText(['ABCDEF0123456789', 'Passkey 2']);
+  await expect(page.locator('[data-part="key-just-added"]')).toHaveCount(0);
+  await expectPhoneLayout(page);
+});
+
+test('Replace: the old passkey is lost; another method (a security key) confirms both steps, never the old one', async ({ page }) => {
+  const ORIGIN = `http://localhost:${PORT}`;
+  await base(page, { me: { methods: ['passkey', 'security-key'] } });
+  const cdp = await passkeyMaker(page);
+  // The security key the trader still has, on its own roaming authenticator; the lost passkey is on none.
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: false, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const keyId = randomBytes(16);
+  const privateKey = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'der', type: 'pkcs8' });
+  await cdp.send('WebAuthn.addCredential', {
+    authenticatorId,
+    credential: { credentialId: keyId.toString('base64'), isResidentCredential: false, rpId: 'localhost', privateKey: privateKey.toString('base64'), signCount: 0 },
+  });
+  const s = await replaceApi(page, [row('passkey', 'k1', 'Lost phone'), row('security-key', 's1', 'Security key 1')], { confirmKeyId: keyId.toString('base64url') });
+  const finishes: unknown[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/v1/confirm/webauthn/finish')) finishes.push((r.postDataJSON() as { response: { id: string } }).response.id);
+  });
+  await page.goto(`${ORIGIN}/settings/security`);
+  await page.click('[data-method="passkey"] [data-part="replace"]');
+  await page.locator('[data-replace-with="passkey"]').click();
+  const sheet = page.locator('[role="dialog"]');
+  await sheet.locator('[data-method="security-key"]').click();
+  // The add is done once the removal's first try (no token yet) has asked to confirm.
+  await expect.poll(() => s.deletes.length).toBe(1);
+  await sheet.locator('[data-method="security-key"]').click();
+  await expect(page.locator('[data-part="replace-result"]')).toHaveText('Replaced Lost phone with Passkey 2');
+  expect(s.confirms).toEqual([{ kind: 'add-method', method: 'passkey' }, { kind: 'remove-method', method: 'passkey', id: 'k1' }]);
+  // Both proofs came from the security key.
+  expect(finishes).toEqual([keyId.toString('base64url'), keyId.toString('base64url')]);
+  await expect(page.locator('[data-part="method-list"] .x2f-list__label')).toHaveText(['Security key 1', 'Passkey 2']);
+});
+
+test('Replace: the add works but the removal fails; both stay and the result says so', async ({ page }) => {
+  const ORIGIN = `http://localhost:${PORT}`;
+  await base(page, { me: { methods: ['passkey', 'pgp'] } });
+  const s = await replaceApi(page, [row('passkey', 'k1', 'Passkey 1'), row('pgp', 'p1', 'ABCDEF0123456789')], { removeFails: true });
+  await passkeyMaker(page);
+  await page.goto(`${ORIGIN}/settings/security`);
+  await page.click('[data-method="passkey"] [data-part="replace"]');
+  await page.locator('[data-replace-with="passkey"]').click();
+  await confirmWithPgp(page);
+  await expect.poll(() => s.deletes.length).toBe(1);
+  await confirmWithPgp(page);
+  const result = page.locator('[data-part="replace-result"]');
+  await expect(result).toHaveText('Passkey 2 was added, but Passkey 1 was not removed. Both are on your account now. Remove Passkey 1 below when you are ready.');
+  await expect(result).toHaveAttribute('data-tone', 'caution');
+  expect(s.deletes).toEqual([undefined, 't2']);
+  await expect(page.locator('[data-part="method-list"] .x2f-list__label')).toHaveText(['Passkey 1', 'ABCDEF0123456789', 'Passkey 2']);
+  // Three now: the old one can be removed by hand, and Replace is gone (nothing is kept).
+  await expect(page.locator('[data-method="passkey"]').first().locator('[data-part="remove"]')).toBeEnabled();
+  await expect(page.locator('[data-part="replace"]')).toHaveCount(0);
 });
 
 // Plan 2 Task 16: the device limit, "One device at a time" (confirm-it's-you) and the approval

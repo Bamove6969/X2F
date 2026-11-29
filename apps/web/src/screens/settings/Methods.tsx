@@ -17,6 +17,13 @@
  * more keeps two. Remove is off on a row whose removal would leave fewer, with one line saying why;
  * the server decides (409 `methods-minimum`, shown in CantDoThat). An account holding fewer (made
  * before the rule) keeps the checks above.
+ *
+ * Owner Jess, 28 Nov 2026 ("there has to be a way to replace them"): a row whose Remove is off for
+ * that rule offers Replace. It runs the usual add (any kind; the same kind as the old one first),
+ * through the confirm sheet, then removes the old one at once. A confirm token is single-use and
+ * bound to one action, so the removal asks to confirm again; any login method left does, the new
+ * one included, never only the one being replaced. One result says what happened; when the add
+ * worked and the removal did not, both stay and the result says so.
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -38,7 +45,7 @@ import {
 } from '@x2f/auth-client';
 import { Button } from '../../ui/Button.js';
 import { KeySaved } from '../auth/KeySaved.js';
-import { Notice } from '../../ui/Notice.js';
+import { Notice, type NoticeTone } from '../../ui/Notice.js';
 import { CantDoThat } from '../../ui/CantDoThat.js';
 import {
   CANT_DO_TITLE, LAST_METHOD_CODE, LAST_METHOD_MESSAGE, METHODS_MINIMUM_CODE, METHODS_MINIMUM_MESSAGE, METHODS_MINIMUM_NOTE, PASSWORD_ALONE_CODE, PASSWORD_ALONE_MESSAGE, PASSWORD_HAS_TOTP_CODE, PASSWORD_HAS_TOTP_MESSAGE,
@@ -113,6 +120,47 @@ export function belowMinimum(m: MethodEntry, all: readonly MethodEntry[]): boole
 
 type Adding = 'none' | 'password' | 'pgp' | 'totp' | 'recovery-codes';
 
+/** The kinds a method can be replaced with: those whose add makes a new login method here. */
+export type ReplaceKind = 'passkey' | 'security-key' | 'pgp' | 'totp';
+
+/** How a method is named in Replace's words: its row label, a PGP key's fingerprint end after "PGP key". */
+export function methodName(m: MethodEntry): string {
+  if (m.type === 'pgp' && m.label !== '') return `${LABELS.pgp} ${m.label}`;
+  return m.label || LABELS[m.type];
+}
+
+// COPY-UNSIGNED (owner Jess, 28 Nov 2026, "there has to be a way to replace them"): every string below.
+export const REPLACE_COPY = {
+  button: 'Replace',
+  title: (old: string) => `Replace ${old}`,
+  how: (old: string) => `Add the new login method first. Then confirm it's you once more and ${old} is removed. Any of your login methods confirms, the new one too.`,
+  with: { passkey: 'With a passkey', 'security-key': 'With a security key', pgp: 'With a PGP key', totp: 'With an authenticator app' } satisfies Record<ReplaceKind, string>,
+  cancel: 'Cancel',
+  replaced: (old: string, now: string) => `Replaced ${old} with ${now}`,
+  keptBoth: (old: string, now: string) => `${now} was added, but ${old} was not removed. Both are on your account now. Remove ${old} below when you are ready.`,
+  staged: (old: string) => `Your new login method waits with your other changes. ${old} stays until it is added.`,
+} as const;
+
+/**
+ * The kinds offered to replace `old` with, the same kind first: a passkey, a security key and a PGP
+ * key always; the authenticator app while the account has a password and no app yet.
+ */
+export function replaceKinds(old: MethodEntry, all: readonly MethodEntry[]): ReplaceKind[] {
+  const types = all.map((x) => x.type);
+  const kinds: ReplaceKind[] = ['passkey', 'security-key', 'pgp'];
+  if (!types.includes('totp') && partnerMissing('totp', types) === null) kinds.push('totp');
+  const same = kinds.indexOf(old.type as ReplaceKind);
+  return same > 0 ? [kinds[same]!, ...kinds.filter((_, i) => i !== same)] : kinds;
+}
+
+/** The entry of `kind` in `after` that was not in `before`: the method a replace just added. */
+export function addedEntry(before: readonly MethodEntry[], after: readonly MethodEntry[], kind: MethodType): MethodEntry | undefined {
+  return after.find((m) => m.type === kind && !before.some((b) => b.type === m.type && b.id === m.id));
+}
+
+/** A replace under way: the method being replaced and the list when it started. */
+type Replacing = { old: MethodEntry; before: MethodEntry[] };
+
 export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<string> }) {
   const [methods, setMethods] = useState<MethodEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,6 +174,9 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
   const [keepsTwo, setKeepsTwo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState<Adding>('none');
+  // Replace: the method being replaced (its chooser shows until a kind is picked), and the one result.
+  const [replacing, setReplacing] = useState<Replacing | null>(null);
+  const [replaceResult, setReplaceResult] = useState<{ tone: NoticeTone; text: string } | null>(null);
   // Hold model v3: a change made from a username-and-password login is staged as a draft (202).
   // The count makes each new draft announce itself again.
   const [staged, setStaged] = useState(0);
@@ -151,16 +202,95 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
    */
   const [justAdded, setJustAdded] = useState<{ kind: WebAuthnKind; credentialId: string; defaultName: string } | null>(null);
 
-  const addWebAuthn = async (kind: WebAuthnKind) => {
+  /**
+   * The second half of Replace, once the new method is added: removes `r.old` at once (confirming
+   * again: a token is good for one action only) and shows one result. When the add was staged
+   * (hold model v3) the new method is not there yet, so the old one stays. When the removal fails
+   * or the confirm is closed, both stay and the result says so; the new method is never undone.
+   */
+  const finishReplace = async (r: Replacing, kind: ReplaceKind, h: Staged | undefined) => {
+    setBusy(true);
+    setReplacing(null);
+    const oldName = methodName(r.old);
+    try {
+      if (h !== undefined && isStaged(h)) {
+        noteStaged(h);
+        setReplaceResult({ tone: 'info', text: REPLACE_COPY.staged(oldName) });
+        return;
+      }
+      let after: MethodEntry[] | null = null;
+      try {
+        after = await authApi.listMethods();
+        setMethods(after);
+      } catch {
+        // The list stays as it was; the result then names the new method by its kind.
+      }
+      const added = after !== null ? addedEntry(r.before, after, kind) : undefined;
+      const newName = added !== undefined ? methodName(added) : LABELS[kind];
+      try {
+        const removed = await withConfirm(
+          { kind: 'remove-method', method: r.old.type, id: r.old.id },
+          (t) => authApi.removeMethod(r.old.type, r.old.id, t !== undefined ? { confirmToken: t } : {}),
+          prove,
+        );
+        if (removed !== undefined && isStaged(removed)) noteStaged(removed);
+        else setReplaceResult({ tone: 'plain', text: REPLACE_COPY.replaced(oldName, newName) });
+      } catch (e) {
+        reportChangesCap(e);
+        setReplaceResult({ tone: 'caution', text: REPLACE_COPY.keptBoth(oldName, newName) });
+      }
+      await refresh().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startReplace = (m: MethodEntry) => {
+    setJustAdded(null);
+    setError(null);
+    setReplaceResult(null);
+    setAdding('none');
+    setReplacing({ old: m, before: methods ?? [] });
+  };
+
+  const replaceWith = (kind: ReplaceKind) => {
+    if (replacing === null) return;
+    if (kind === 'passkey' || kind === 'security-key') void addWebAuthn(kind, replacing);
+    else setAdding(kind);
+  };
+
+  /** What an add form's `onDone` does: finishes the replace under way, if any, else the usual. */
+  const doneAdding = (kind: ReplaceKind) => (h?: Staged) => {
+    const r = replacing;
+    if (r === null) return done(h);
+    setAdding('none');
+    void finishReplace(r, kind, h);
+  };
+
+  const cancelAdding = () => {
+    setAdding('none');
+    setReplacing(null);
+  };
+
+  const addWebAuthn = async (kind: WebAuthnKind, replace: Replacing | null = null) => {
     setBusy(true);
     setError(null);
     setJustAdded(null);
+    if (replace === null) {
+      setReplacing(null);
+      setReplaceResult(null);
+    }
     try {
       const { staged: h, credentialId } = await withConfirm(
         { kind: 'add-method', method: kind },
         (t) => addWebAuthnKeyWithId(authApi, kind, t !== undefined ? { confirmToken: t } : {}),
         prove,
       );
+      if (replace !== null) {
+        // Replace shows one result, so the new key keeps the name the API gave it ("Passkey 2").
+        await finishReplace(replace, kind, h);
+        return;
+      }
       noteStaged(h);
       // A staged key (hold model v3) is not a login method yet (no key row), so only a key added now is named and tested.
       // Security review of wip/lead-seckey-fix: the key is saved even when the list cannot be read
@@ -175,6 +305,8 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
       }
       if (!(h !== undefined && isStaged(h))) setJustAdded({ kind, credentialId, defaultName: defaultKeyName(kind, count) });
     } catch (e) {
+      // A failed add of a replace changes nothing: the old method stays and the chooser closes.
+      setReplacing(null);
       if (!isConfirmAbort(e) && !reportChangesCap(e)) setError(keyErrorText(e, kind));
     } finally {
       setBusy(false);
@@ -183,6 +315,8 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
 
   const remove = async (m: MethodEntry) => {
     setJustAdded(null);
+    setReplacing(null);
+    setReplaceResult(null);
     if (methods !== null && belowMinimum(m, methods)) {
       setKeepsTwo(true);
       return;
@@ -231,6 +365,11 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
         </p>
       ) : null}
       {staged > 0 ? <StagedNote key={staged} /> : null}
+      {replaceResult !== null ? (
+        <Notice tone={replaceResult.tone} data-part="replace-result">
+          {replaceResult.text}
+        </Notice>
+      ) : null}
       {justAdded !== null ? (
         <div data-part="key-just-added">
           <KeySaved
@@ -257,15 +396,23 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
           return (
             <li className="x2f-list__row" key={`${m.type}:${m.id}`} data-method={m.type}>
               <span className="x2f-list__label">{m.label || LABELS[m.type]}</span>
-              <Button
-                variant="danger"
-                disabled={busy || kept}
-                onClick={() => void remove(m)}
-                data-part="remove"
-                {...(kept ? { 'aria-describedby': 'keeps-two-note' } : {})}
-              >
-                Remove
-              </Button>
+              <span className="x2f-row x2f-methods__actions">
+                {/* Owner Jess, 28 Nov 2026: Remove is off here, so Replace is the way to change it. DESIGNER-REVIEW: not on the board yet. */}
+                {kept ? (
+                  <Button variant="secondary" disabled={busy} onClick={() => startReplace(m)} data-part="replace">
+                    {REPLACE_COPY.button}
+                  </Button>
+                ) : null}
+                <Button
+                  variant="danger"
+                  disabled={busy || kept}
+                  onClick={() => void remove(m)}
+                  data-part="remove"
+                  {...(kept ? { 'aria-describedby': 'keeps-two-note' } : {})}
+                >
+                  Remove
+                </Button>
+              </span>
             </li>
           );
         })}
@@ -276,6 +423,16 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
         </p>
       ) : null}
 
+      {replacing !== null && adding === 'none' ? (
+        <ReplaceChooser
+          old={replacing.old}
+          kinds={replaceKinds(replacing.old, methods ?? [])}
+          busy={busy}
+          onPick={replaceWith}
+          onCancel={() => setReplacing(null)}
+        />
+      ) : null}
+
       <div className="x2f-stack" data-part="add-method">
         <Button variant="secondary" disabled={busy} onClick={() => void addWebAuthn('passkey')} data-add="passkey">
           Add a passkey
@@ -283,7 +440,7 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
         <Button variant="secondary" disabled={busy} onClick={() => void addWebAuthn('security-key')} data-add="security-key">
           Add a security key
         </Button>
-        <Button variant="secondary" disabled={busy} onClick={() => setAdding('pgp')} data-add="pgp">
+        <Button variant="secondary" disabled={busy} onClick={() => { setReplacing(null); setAdding('pgp'); }} data-add="pgp">
           Add a PGP key
         </Button>
         {methods !== null && methods.some((x) => x.type === 'password') ? (
@@ -293,7 +450,7 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
           </Button>
         ) : null}
         {methods !== null && partnerMissing('totp', methods.map((x) => x.type)) === null ? (
-          <Button variant="secondary" disabled={busy} onClick={() => setAdding('totp')} data-add="totp">
+          <Button variant="secondary" disabled={busy} onClick={() => { setReplacing(null); setAdding('totp'); }} data-add="totp">
             Add an authenticator app
           </Button>
         ) : null}
@@ -307,11 +464,38 @@ export function Methods({ prove }: { prove: (action: ConfirmAction) => Promise<s
         <AddPassword prove={prove} onDone={done} onCancel={() => setAdding('none')} />
       ) : null}
       {adding === 'pgp' ? (
-        <AddPgpKey prove={prove} onDone={done} onCancel={() => setAdding('none')} />
+        <AddPgpKey prove={prove} onDone={doneAdding('pgp')} onCancel={cancelAdding} />
       ) : null}
-      {adding === 'totp' ? <Totp prove={prove} onDone={done} onCancel={() => setAdding('none')} /> : null}
+      {adding === 'totp' ? <Totp prove={prove} onDone={doneAdding('totp')} onCancel={cancelAdding} /> : null}
       {adding === 'recovery-codes' ? <RecoveryCodes prove={prove} onDone={() => setAdding('none')} /> : null}
     </section>
+  );
+}
+
+/**
+ * Replace's chooser: which kind of login method takes the old one's place, the old one's own kind
+ * first (and the one primary). DESIGNER-REVIEW: not on the Settings board yet.
+ */
+function ReplaceChooser({ old, kinds, busy, onPick, onCancel }: { old: MethodEntry; kinds: ReplaceKind[]; busy: boolean; onPick: (k: ReplaceKind) => void; onCancel: () => void }) {
+  const primary = usePrimaryVariant();
+  const name = methodName(old);
+  return (
+    <div className="x2f-field" data-part="replace-chooser" role="group" aria-labelledby="replace-h">
+      <h3 className="x2f-label" id="replace-h">
+        {REPLACE_COPY.title(name)}
+      </h3>
+      <p className="x2f-note">{REPLACE_COPY.how(name)}</p>
+      <div className="x2f-stack">
+        {kinds.map((k, i) => (
+          <Button key={k} variant={i === 0 ? primary : 'secondary'} disabled={busy} onClick={() => onPick(k)} data-replace-with={k}>
+            {REPLACE_COPY.with[k]}
+          </Button>
+        ))}
+        <Button variant="quiet" disabled={busy} onClick={onCancel} data-part="replace-cancel">
+          {REPLACE_COPY.cancel}
+        </Button>
+      </div>
+    </div>
   );
 }
 
