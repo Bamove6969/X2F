@@ -620,6 +620,24 @@ export const SECOND_METHOD_MESSAGE =
 /** Review M2: sign-up reached its end with a password alone (409 `password-alone` from onboarding/end). COPY-UNSIGNED */
 export const SECOND_METHOD_SIGNUP = "A password alone can't finish your sign-up. Choose a second way to log in: the authenticator app, a security key, a passkey or a PGP key.";
 
+/**
+ * Owner Jess, 28 Nov 2026 (at least two login methods): what a setup-only session of an account made
+ * without a password, with one login method, is told above Login methods (the API's
+ * `second_method_owed`, e.g. after "Finish on another device"). COPY-UNSIGNED
+ */
+export const SECOND_METHOD_KEYS_MESSAGE =
+  'Every X2F account sets up at least two login methods. Add a security key, a passkey or a PGP key below, and write down your recovery code. Until then you can only add one, write down your recovery code, or log out.';
+
+/** Owner Jess, 28 Nov 2026: sign-up reached its end with one login method (409 `second-method-required` from onboarding/end). COPY-UNSIGNED */
+export const SECOND_METHOD_KEYS_SIGNUP = 'Every X2F account sets up at least two login methods. Add your second one in Settings, Security: a security key, a passkey or a PGP key.';
+
+/** Which setup-only words fit: a password alone (review M2), or an account without a password owing its second method. */
+export function secondMethodWords(methods: readonly string[] | undefined): { message: string; signup: string } {
+  return methods !== undefined && methods.includes('password')
+    ? { message: SECOND_METHOD_MESSAGE, signup: SECOND_METHOD_SIGNUP }
+    : { message: SECOND_METHOD_KEYS_MESSAGE, signup: SECOND_METHOD_KEYS_SIGNUP };
+}
+
 /** 409 `no-extensions-left` (Plan 3 Task 6): the payment time was already extended as often as allowed. */
 export const NO_EXTENSIONS_LEFT = 'This trade has had all the extra time it can get. Cancel and get your refund, or keep waiting for the payment.';
 

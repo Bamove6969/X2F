@@ -178,6 +178,8 @@ async function passkeyTrader(b = new Browser(app)): Promise<{ b: Browser; id: st
   expect((await b.post('/v1/register/webauthn/finish', { challengeId: start.challengeId, response: auth.register(start.options, ORIGIN), deviceLabel: 'Phone', acceptedTerms: TERMS, termsSignature: SIG })).statusCode).toBe(201);
   const rows = [{ id: (await accountIdByLoginName(deps, name))! }];
   await onboarding(deps, rows[0]!.id, null);
+  // An account under the rules before migration 930 (one login method is enough): these tests are about holds, not the two-method rule (twoLoginMethods.test.ts).
+  await deps.db.query('update accounts set second_method_owed = false where id = $1', [rows[0]!.id]);
   return { b, id: rows[0]!.id, name, auth };
 }
 
@@ -227,6 +229,8 @@ async function pgpTrader(): Promise<{ b: Browser; id: string; name: string; key:
   expect((await b.post('/v1/register/pgp/finish', { challengeId: start.json().challengeId, code, deviceLabel: 'Laptop', acceptedTerms: TERMS, termsSignature: SIG })).statusCode).toBe(201);
   const rows = [{ id: (await accountIdByLoginName(deps, name))! }];
   await onboarding(deps, rows[0]!.id, null);
+  // An account under the rules before migration 930 (one login method is enough): these tests are about holds, not the two-method rule (twoLoginMethods.test.ts).
+  await deps.db.query('update accounts set second_method_owed = false where id = $1', [rows[0]!.id]);
   return { b, id: rows[0]!.id, name, key };
 }
 

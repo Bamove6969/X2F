@@ -386,11 +386,13 @@ const NAME_CONSTRAINTS: ReadonlySet<string> = new Set(['accounts_display_key_key
  * account has the version and time, and the signature when one was given (always for a member or
  * staff; for a trader only if an older page sent one, owner demo note #187), sealed to the account
  * (so its id is chosen here, not by the database); nothing else about the signing is stored.
+ * `secondMethodOwed` (migration 930): a trader account made without a password, held to two login
+ * methods (auth/setupOnly.ts).
  */
 export async function createAccount(
   db: Queryable,
   config: Config,
-  a: NewNames & NewAccountTerms & { now: Date },
+  a: NewNames & NewAccountTerms & { now: Date; secondMethodOwed?: boolean },
 ): Promise<string> {
   if (a.loginKey === a.displayKey) throw new ApiError(400, 'names-same');
   const login = loginTags(config, a.loginKey);
@@ -399,12 +401,13 @@ export async function createAccount(
   const id = randomUUID();
   try {
     await db.query(
-      `insert into accounts (id, display_name, display_key, login_tag, login_tag_key_id, kind, webauthn_user_id, terms_version, terms_accepted_at, terms_signature, created_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      `insert into accounts (id, display_name, display_key, login_tag, login_tag_key_id, kind, webauthn_user_id, terms_version, terms_accepted_at, terms_signature, created_at, second_method_owed)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         id, a.displayName, a.displayKey, login.current, config.loginNameKeys.current, a.kind, randomBytes(32),
         a.termsVersion, a.termsVersion === null ? null : a.now,
         a.kind === 'owner' || a.termsSignature === null ? null : sealTermsSignature(config, a.termsSignature, id), a.now,
+        a.secondMethodOwed === true,
       ],
     );
     return id;

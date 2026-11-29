@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { PASSWORD_ONLY_SQL, passwordOnlyNow, setupOnlyAllows } from './setupOnly.js';
+import { PASSWORD_ONLY_SQL, SECOND_METHOD_OWED_SQL, passwordOnlyNow, secondMethodOwedNow, setupOnlyAllows } from './setupOnly.js';
 import { siteBanAllows } from '../banState.js';
 import { UNCHOSEN_SESSION_HOURS, type AccountKind } from '@x2f/accounts';
 import type { BanReasonCode } from '@x2f/staff';
@@ -393,6 +393,8 @@ interface SessionRow {
   site_ban_until: Date | null;
   /** Review M2: a password and no other login on the account (setupOnly.ts PASSWORD_ONLY_SQL). */
   password_only: boolean;
+  /** Owner Jess, 28 Nov 2026: a passwordless account still owing its second login method (setupOnly.ts SECOND_METHOD_OWED_SQL). */
+  second_method_owed: boolean;
   /** S-085: the session is bound to a browser key; its bound cookie's hash and end. */
   bound: boolean;
   bound_token_hash: Buffer | null;
@@ -463,7 +465,7 @@ export function requireSession(
               ma.terms_version as member_terms_version, tm.hours as member_hours, s.app,
               case when s.token_hash = $1 then null else s.prev_token_until end as prev_until,
               sb.reason_code as site_ban_reason, sb.until as site_ban_until,
-              ${PASSWORD_ONLY_SQL} as password_only,
+              ${PASSWORD_ONLY_SQL} as password_only, ${SECOND_METHOD_OWED_SQL} as second_method_owed,
               s.bound_key is not null as bound, s.bound_token_hash, s.bound_until, s.bound_prev_hash, s.bound_prev_until
          from sessions s join accounts a on a.id = s.account_id
          left join team_members tm on tm.id = s.member_id
@@ -539,7 +541,12 @@ export function requireSession(
     // password-only account's session reaches only the routes that set up a second method
     // (setupOnly.ts); every other route is 403 `second-method-required`.
     const windowOpen = row.onboarding_until !== null && row.onboarding_until.getTime() > now.getTime();
-    const setupOnly = row.password_only && !windowOpen && (await passwordOnlyNow(deps, row.account_id, now));
+    // Owner Jess, 28 Nov 2026: so does a passwordless account made with one login method while it
+    // owes the second (setupOnly.ts SECOND_METHOD_OWED_SQL), whichever device the login is on.
+    const setupOnly =
+      !windowOpen &&
+      ((row.password_only && (await passwordOnlyNow(deps, row.account_id, now))) ||
+        (row.second_method_owed && (await secondMethodOwedNow(deps, row.account_id, now))));
     if (setupOnly && !setupOnlyAllows(req.method, req.routeOptions.url ?? '')) throw new ApiError(403, 'second-method-required');
     // Review 2026-11-08 F1 (the front door: nobody gets in without signing the agreement): a team
     // member must have accepted the current Terms on their own login account too; the team

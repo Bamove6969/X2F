@@ -558,3 +558,24 @@ for (const viewport of PHONE_VIEWPORTS) {
     await expectPhoneLayout(page);
   });
 }
+
+test('owner Jess, 28 Nov 2026: after "Finish on another device", a login with one passkey lands on Security to add the second login method', async ({ page }) => {
+  // The API answers this login's session as setup-only (an account made without a password, one
+  // login method; apps/api auth/setupOnly.ts), and every other route 403 second-method-required.
+  await page.route('**/v1/**', json({ error: 'second-method-required' }, 403));
+  await base(page, {
+    me: { methods: ['passkey'], setupOnly: true },
+    methods: [{ type: 'passkey', id: 'k1', label: 'Passkey 1', createdAt: null, lastUsedAt: null }],
+  });
+  await page.route('**/v1/account/hold', json({ level: 'none', count: 0, changes: [] }));
+  await page.route('**/v1/wallets/rule', json({ firstWallet: true, strongMethods: [], password: 'immediate', waitHours: 24 }));
+  await page.goto('/post');
+  await expect(page).toHaveURL(/\/settings\/security$/);
+  const note = page.locator('[data-part="setup-only"]');
+  await expect(note).toContainText('Add a second way to log in');
+  await expect(note).toContainText('Every X2F account sets up at least two login methods.');
+  await expect(note).not.toContainText('password');
+  await expect(page.locator('[data-add="passkey"]')).toBeVisible();
+  await expect(page.locator('[data-add="security-key"]')).toBeVisible();
+  await expect(page.locator('[data-part="devices-link"]')).toHaveCount(0);
+});

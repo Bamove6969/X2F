@@ -10,6 +10,14 @@
  * ban's gate is (banState.ts): one more column of its query, and the PGP keys only when the
  * account holds nothing else. A team member's session is never setup-only (members log in with two
  * factors). The moment a second method is on the account, its sessions are normal ones.
+ *
+ * Owner Jess, 28 Nov 2026 (PR #120: at least two login methods, counted as keys): a trader account
+ * made without a password (`accounts.second_method_owed`, migration 930) is held the same way while
+ * it holds fewer than MIN_LOGIN_METHODS login methods: its sign-up does not end (409
+ * `second-method-required` from onboarding/end) and, outside the creating session's window, its
+ * sessions are setup-only. "Finish on another device" on the web logs out with one key; the next
+ * login, on any device, is setup-only until the second one is added. Accounts made before the flag
+ * (and password sign-ups) are not changed.
  */
 import { passwordAlone, type MethodType } from '@x2f/accounts';
 import type { Deps } from '../app.js';
@@ -25,6 +33,11 @@ export const SETUP_ONLY: ReadonlySet<string> = new Set([
   'GET /v1/wallets/rule',
   // A second method: the authenticator app, a passkey or security key, a PGP key, each behind the password's confirm.
   'POST /v1/confirm/password',
+  // A passwordless account owing its second method confirms with the key it has (migration 930).
+  'POST /v1/confirm/webauthn/start',
+  'POST /v1/confirm/webauthn/finish',
+  'POST /v1/confirm/pgp/start',
+  'POST /v1/confirm/pgp/finish',
   'POST /v1/account/totp/start',
   'POST /v1/account/totp/finish',
   'POST /v1/account/webauthn/start',
@@ -73,4 +86,40 @@ export async function passwordOnlyNow(deps: Pick<Deps, 'db' | 'config'>, account
   const has: MethodType[] = ['password'];
   if ((await usablePgpIds(deps.db, deps.config, accountId, now)).size > 0) has.push('pgp');
   return passwordAlone(has);
+}
+
+/** Owner Jess, 28 Nov 2026: a new account is set up with at least this many login methods (apps/web setup kit's MIN_LOGIN_METHODS). */
+export const MIN_LOGIN_METHODS = 2;
+
+/**
+ * The SQL column `requireSession` reads (aliases `s` sessions, `a` accounts): true for a trader
+ * account owner's session whose account was made without a password and has not yet been seen with
+ * two login methods (migration 930); `secondMethodOwedNow` then counts them.
+ */
+export const SECOND_METHOD_OWED_SQL = `(a.kind = 'trader' and s.member_id is null and a.second_method_owed)`;
+
+/**
+ * The account's login methods counted as keys, not kinds (reviewer, 28 Nov 2026): each passkey and
+ * security key, each PGP key usable now (review L4), the password and the authenticator app.
+ * Recovery codes are a backup, not a login method.
+ */
+export async function loginMethodCount(deps: Pick<Deps, 'db' | 'config'>, accountId: string, now: Date): Promise<number> {
+  const { rows } = await deps.db.query<{ n: number }>(
+    `select (select count(*) from webauthn_credentials where account_id = $1)::int
+          + (select count(*) from passwords where account_id = $1)::int
+          + (select count(*) from totp where account_id = $1)::int as n`,
+    [accountId],
+  );
+  return (rows[0]?.n ?? 0) + (await usablePgpIds(deps.db, deps.config, accountId, now)).size;
+}
+
+/**
+ * For an account SECOND_METHOD_OWED_SQL picked out: true while it holds fewer than
+ * MIN_LOGIN_METHODS login methods. Once it holds enough, the flag is cleared for good, so a method
+ * removed later (Settings' own rules apply) never holds the account back again.
+ */
+export async function secondMethodOwedNow(deps: Pick<Deps, 'db' | 'config'>, accountId: string, now: Date): Promise<boolean> {
+  if ((await loginMethodCount(deps, accountId, now)) < MIN_LOGIN_METHODS) return true;
+  await deps.db.query('update accounts set second_method_owed = false where id = $1 and second_method_owed', [accountId]);
+  return false;
 }

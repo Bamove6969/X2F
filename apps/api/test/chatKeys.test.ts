@@ -124,6 +124,8 @@ async function strongTrader() {
   const fin = await b.post('/v1/register/webauthn/finish', { challengeId, response: auth.register(options, ORIGIN), deviceLabel: 'Laptop', acceptedTerms: TERMS, termsSignature: SIG });
   expect(fin.statusCode, fin.body).toBe(201);
   const accountId = (await accountIdByLoginName(deps, name))!;
+  // An account under the rules before migration 930 (one login method is enough): these tests are about chat keys, not the two-method rule (twoLoginMethods.test.ts).
+  await deps.db.query('update accounts set second_method_owed = false where id = $1', [accountId]);
   return { b, name, accountId, auth };
 }
 
