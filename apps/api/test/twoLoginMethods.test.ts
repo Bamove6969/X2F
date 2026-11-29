@@ -16,9 +16,11 @@ import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { fileAttestationPolicy } from '../src/auth/attestation.js';
+import { insertPgpKey } from '../src/auth/pgp.js';
 import { accountIdByLoginName, seedAccount } from './helpers/accounts.js';
 import { testApp } from './helpers/app.js';
 import { fixtureLeakedList } from './helpers/leaked.js';
+import { codeOf, decrypt, genKey, type Pair } from './helpers/pgpKeys.js';
 import { SIG } from './helpers/signature.js';
 import { createSoftAuthenticator, createTestCa, writeTestMds, type SoftAuthenticator } from './helpers/softAuthenticator.js';
 import { Browser, ORIGIN, addTestLogin } from './helpers/totp.js';
@@ -104,6 +106,31 @@ async function loginElsewhere(auth: SoftAuthenticator) {
   return { b, res };
 }
 
+/** A PGP-only sign-up, as the web makes it when PGP is ticked first. */
+async function pgpSignUp() {
+  const name = loginName();
+  const b = new Browser(app);
+  const k = await genKey();
+  const start = await b.post('/v1/register/pgp/start', { displayName: `D${name}`, loginName: name, publicKey: k.publicKey });
+  expect(start.statusCode, start.body).toBe(200);
+  const code = codeOf(await decrypt(start.json().encryptedMessage, k.privateKey));
+  const fin = await b.post('/v1/register/pgp/finish', { challengeId: start.json().challengeId, code, deviceLabel: 'L', acceptedTerms: deps.config.termsVersion, termsSignature: SIG });
+  expect(fin.statusCode, fin.body).toBe(201);
+  return { b, k, name, id: (await accountIdByLoginName(deps, name))! };
+}
+
+/** A confirm-it's-you token from the PGP key `k` for `action` (confirm/pgp/start, then the decrypted code). */
+async function confirmWithPgp(b: Browser, k: Pair, action: Record<string, unknown>): Promise<string> {
+  const start = await b.post('/v1/confirm/pgp/start', { action });
+  expect(start.statusCode, start.body).toBe(200);
+  const code = codeOf(await decrypt(start.json().encryptedMessage, k.privateKey));
+  const res = await b.post('/v1/confirm/pgp/finish', { challengeId: start.json().challengeId, code });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json().confirmToken as string;
+}
+
+const owed = async (id: string) => (await deps.db.query<{ owed: boolean }>('select second_method_owed as owed from accounts where id = $1', [id])).rows[0]!.owed;
+
 const methodRows = async (id: string) => (await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [id])).rows.length;
 
 describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with two login methods', () => {
@@ -173,15 +200,7 @@ describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with 
   });
 
   it('a PGP sign-up is held the same way: 409 at the end with only its key, a passkey then ends it', async () => {
-    const { genKey, decrypt, codeOf } = await import('./helpers/pgpKeys.js');
-    const name = loginName();
-    const b = new Browser(app);
-    const k = await genKey();
-    const start = await b.post('/v1/register/pgp/start', { displayName: `D${name}`, loginName: name, publicKey: k.publicKey });
-    expect(start.statusCode, start.body).toBe(200);
-    const code = codeOf(await decrypt(start.json().encryptedMessage, k.privateKey));
-    const fin = await b.post('/v1/register/pgp/finish', { challengeId: start.json().challengeId, code, deviceLabel: 'L', acceptedTerms: deps.config.termsVersion, termsSignature: SIG });
-    expect(fin.statusCode, fin.body).toBe(201);
+    const { b } = await pgpSignUp();
     const end = await b.post('/v1/account/onboarding/end', {});
     expect(end.statusCode).toBe(409);
     expect(errorOf(end)).toBe('second-method-required');
@@ -189,10 +208,52 @@ describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with 
     expect((await b.post('/v1/account/onboarding/end', {})).statusCode).toBe(200);
   });
 
+  it('"Finish on another device" after a PGP-only sign-up: the setup-only login confirms with its PGP key and adds a passkey', async () => {
+    const { b, k, name, id } = await pgpSignUp();
+    expect((await b.post('/v1/logout')).statusCode).toBe(200);
+    const other = new Browser(app);
+    const start = await other.post('/v1/login/pgp/start', { key: k.publicKey, loginName: name });
+    expect(start.statusCode, start.body).toBe(200);
+    const code = codeOf(await decrypt(start.json().encryptedMessage, k.privateKey));
+    const login = await other.post('/v1/login/pgp/finish', { challengeId: start.json().challengeId, code, deviceLabel: 'Desk' });
+    expect(login.statusCode, login.body).toBe(200);
+    expect((await other.get('/v1/account/me')).json()).toMatchObject({ setupOnly: true, methods: ['pgp'] });
+    expect(errorOf(await other.get('/v1/wallets'))).toBe('second-method-required');
+    // The setup-only allowlist lets it confirm with the PGP key it has (confirm/pgp/start and finish).
+    const token = await confirmWithPgp(other, k, { kind: 'add-method', method: 'passkey' });
+    const added = await addKey(other, 'passkey', token);
+    expect(added.finish?.statusCode, added.finish?.body).toBe(201);
+    expect((await other.get('/v1/account/me')).json()).toMatchObject({ setupOnly: false });
+    expect(await owed(id)).toBe(false);
+  });
+
+  it('a PGP key that is no longer usable (expired) does not count: 409 at the end, then setup-only', async () => {
+    const { b, id } = await signUp('passkey');
+    // Valid when added (made 10 minutes ago, good for 50), expired 40 minutes later: past the
+    // 30-minute window, inside the session's length.
+    const k = await genKey({ date: new Date(now.getTime() - 10 * MIN), keyExpirationTime: 50 * 60 });
+    await insertPgpKey(deps.db, deps.config, { accountId: id, fingerprint: k.fingerprint, armored: k.publicKey, now });
+    expect((await deps.db.query('select 1 from pgp_keys where account_id = $1', [id])).rows).toHaveLength(1);
+    setNow(new Date(now.getTime() + 45 * MIN));
+    const end = await b.post('/v1/account/onboarding/end', {});
+    expect(end.statusCode, end.body).toBe(409);
+    expect(errorOf(end)).toBe('second-method-required');
+    // Past the window too: the session is setup-only, and the flag stays.
+    expect((await b.get('/v1/account/me')).json()).toMatchObject({ setupOnly: true });
+    expect(errorOf(await b.get('/v1/wallets'))).toBe('second-method-required');
+    expect(await owed(id)).toBe(true);
+  });
+
+  it('a password sign-up is not flagged (its own rule, review M2, is unchanged)', async () => {
+    const name = loginName();
+    const b = new Browser(app);
+    const reg = await b.post('/v1/register/password', { displayName: `P${name}`, loginName: name, password: 'Correct-Horse-9', deviceLabel: 'P', acceptedTerms: deps.config.termsVersion, termsSignature: SIG });
+    expect(reg.statusCode, reg.body).toBe(201);
+    expect(await owed((await accountIdByLoginName(deps, name))!)).toBe(false);
+  });
+
   it('a PGP key usable now counts as a login method', async () => {
     const { b, id } = await signUp('passkey');
-    const { genKey } = await import('./helpers/pgpKeys.js');
-    const { insertPgpKey } = await import('../src/auth/pgp.js');
     const k = await genKey();
     await insertPgpKey(deps.db, deps.config, { accountId: id, fingerprint: k.fingerprint, armored: k.publicKey, now });
     expect((await b.post('/v1/account/onboarding/end', {})).statusCode).toBe(200);
