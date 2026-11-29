@@ -55,5 +55,22 @@ test('ModCase at 390px with 20-character trader names has no page-level horizont
     const note = (await row.locator('.x2f-staff-key-row__note').boundingBox())!;
     expect(note.y).toBeGreaterThanOrEqual(name.y + name.height);
   }
+  // The buttons that carry a name keep their label inside the button box (sideways and downwards).
+  const named = page.locator('[data-part="proof"] button, [data-part="freeze"] button').filter({ hasText: new RegExp(`${BUYER}|${SELLER}`) });
+  await expect(named).toHaveCount(4);
+  for (const b of await named.all()) {
+    const fit = await b.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return {
+        label: el.textContent,
+        inside: text.left >= box.left - 0.5 && text.right <= box.right + 0.5 && text.top >= box.top - 0.5 && text.bottom <= box.bottom + 0.5,
+        noScroll: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+      };
+    });
+    expect(fit, fit.label ?? '').toEqual({ label: fit.label, inside: true, noScroll: true });
+  }
   if (process.env.X2F_SHOT) await page.screenshot({ path: process.env.X2F_SHOT, fullPage: true });
 });

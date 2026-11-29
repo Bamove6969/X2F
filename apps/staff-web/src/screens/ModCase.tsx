@@ -635,10 +635,10 @@ function ProofCard({ c, buyer, seller, work }: { c: DisputeCase; buyer: string; 
       </p>
       {work && asked === null ? (
         <div className="x2f-stack" data-part="proof-actions">
-          <Button variant="secondary" onClick={() => void ask('buyer')}>
+          <Button className="x2f-staff-button--names" variant="secondary" onClick={() => void ask('buyer')}>
             {`Request unblurred proof from ${buyer}`}
           </Button>
-          <Button variant="secondary" onClick={() => void ask('seller')}>
+          <Button className="x2f-staff-button--names" variant="secondary" onClick={() => void ask('seller')}>
             {`Request unblurred proof from ${seller}`}
           </Button>
           <p className="x2f-staff-hint">The request is written to the activity log. Only you will see the copy.</p>
@@ -698,7 +698,7 @@ function FreezeCard({ c, buyer, seller, onChange }: { c: DisputeCase; buyer: str
           return (
             <div key={side} className="x2f-stack">
               <p>{`${name} is frozen.`}</p>
-              <Button variant="secondary" disabled={busy} onClick={() => void act({ side, on: false })}>
+              <Button className="x2f-staff-button--names" variant="secondary" disabled={busy} onClick={() => void act({ side, on: false })}>
                 {`Lift the freeze on ${name}`}
               </Button>
             </div>
@@ -707,11 +707,11 @@ function FreezeCard({ c, buyer, seller, onChange }: { c: DisputeCase; buyer: str
         if (!live) return null;
         return (
           <div key={side} className="x2f-stack">
-            <Button variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'no-reply' })}>
+            <Button className="x2f-staff-button--names" variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'no-reply' })}>
               {`Freeze ${name}`}
             </Button>
             {side === 'seller' && c.status === 'complying' ? (
-              <Button variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'ignored-ruling' })}>
+              <Button className="x2f-staff-button--names" variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'ignored-ruling' })}>
                 {`Freeze ${name} for ignoring the ruling`}
               </Button>
             ) : null}
