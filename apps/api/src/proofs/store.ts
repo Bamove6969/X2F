@@ -93,9 +93,13 @@ export async function readableProof(q: Queryable, code: string, id: string): Pro
  * Owner 30 Nov 2026: a piece of dispute evidence (picture or video) of this trade, for the case's
  * moderator (proofs/staffRoutes.ts); null for a payment proof, an unblurred copy or none.
  */
-export async function readableEvidence(q: Queryable, code: string, id: string): Promise<Buffer | null> {
-  const { rows } = await q.query<{ ciphertext: Buffer }>(`select ciphertext from trade_proofs where id = $1 and trade_code = $2 and kind = 'evidence'`, [id, code]);
-  return rows[0]?.ciphertext ?? null;
+export async function readableEvidence(q: Queryable, code: string, id: string): Promise<{ ciphertext: Buffer; uploader: 'buyer' | 'seller' } | null> {
+  const { rows } = await q.query<{ ciphertext: Buffer; uploader_role: 'buyer' | 'seller' }>(
+    `select ciphertext, uploader_role from trade_proofs where id = $1 and trade_code = $2 and kind = 'evidence'`,
+    [id, code],
+  );
+  const r = rows[0];
+  return r === undefined ? null : { ciphertext: r.ciphertext, uploader: r.uploader_role };
 }
 
 interface FactRow {

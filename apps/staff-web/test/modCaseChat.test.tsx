@@ -167,7 +167,7 @@ describe('ModCase: a trader\'s video evidence plays in the full chat (owner 30 N
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
       if (path.includes('/proofs/')) {
         reads.push(path);
-        return new Response(ciphertext.slice(), { status: 200, headers: { 'content-type': 'application/octet-stream' } });
+        return new Response(ciphertext.slice(), { status: 200, headers: { 'content-type': 'application/octet-stream', 'x-x2f-uploader': 'seller' } });
       }
       return api(path, init);
     });

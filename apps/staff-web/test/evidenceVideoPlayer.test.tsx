@@ -30,7 +30,7 @@ afterEach(() => {
 describe('EvidenceVideo (owner 30 Nov 2026)', () => {
   it('reads nothing until asked; then plays the checked video in <video controls> from a Blob URL, revoked when it goes; the opened bytes are wiped', async () => {
     const u = urls();
-    const read = vi.fn(async () => new Uint8Array(40));
+    const read = vi.fn(async () => ({ ciphertext: new Uint8Array(40), uploader: 'seller' as const }));
     const opened = { bytes: bytes(), mime: 'video/mp4' as const };
     const openVideo = vi.fn(async () => opened);
     render(<EvidenceVideo code="7RWD3MXEKQ84HN2T" handle="h" proofId="p" keys={{ openVideo }} label="Video evidence from the seller" read={read} />);
@@ -40,7 +40,7 @@ describe('EvidenceVideo (owner 30 Nov 2026)', () => {
     await click(part('evidence-video-load'));
     await settle();
     expect(read).toHaveBeenCalledWith('7RWD3MXEKQ84HN2T', 'p', EVIDENCE_VIDEO_MAX_CIPHERTEXT_BYTES);
-    expect(openVideo).toHaveBeenCalledWith('h', '7RWD3MXEKQ84HN2T', 'p', new Uint8Array(40));
+    expect(openVideo).toHaveBeenCalledWith('h', '7RWD3MXEKQ84HN2T', 'p', new Uint8Array(40), 'seller');
     const video = part('evidence-video') as HTMLVideoElement;
     expect(video.tagName).toBe('VIDEO');
     expect(video.hasAttribute('controls')).toBe(true);
@@ -63,7 +63,7 @@ describe('EvidenceVideo (owner 30 Nov 2026)', () => {
       }),
       vi.fn(async () => ({ bytes: bytes(), mime: 'text/html' as never })),
     ]) {
-      render(<EvidenceVideo code="7RWD3MXEKQ84HN2T" handle="h" proofId="p" keys={{ openVideo }} label="v" read={async () => new Uint8Array(1)} />);
+      render(<EvidenceVideo code="7RWD3MXEKQ84HN2T" handle="h" proofId="p" keys={{ openVideo }} label="v" read={async () => ({ ciphertext: new Uint8Array(1), uploader: 'buyer' as const })} />);
       await click(part('evidence-video-load'));
       await settle();
       expect(part('evidence-video-refused')?.textContent).toBe(VIDEO_UNOPENED);

@@ -86,6 +86,15 @@ export interface CaseChatProofLine {
  */
 export const EVIDENCE_VIDEO_MAX_CIPHERTEXT_BYTES = 50 * 1024 * 1024;
 
+/** Review N5 (30 Nov 2026): the side the API says uploaded a piece of evidence (`x-x2f-uploader`). */
+export type EvidenceUploader = 'buyer' | 'seller';
+
+/** A piece of evidence's ciphertext as the staff API answers it, and who it says uploaded it. */
+export interface CaseEvidence {
+  ciphertext: Uint8Array;
+  uploader: EvidenceUploader;
+}
+
 /** A decrypted video from the worker: its bytes and the type its bytes were checked to be. */
 export interface OpenedVideo {
   bytes: Uint8Array;

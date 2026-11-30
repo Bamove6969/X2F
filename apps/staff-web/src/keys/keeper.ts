@@ -1,6 +1,6 @@
 import { cryptoReady } from '@x2f/protocol';
 import type { AttestationKey } from '@x2f/trade';
-import { CHAT_KEY_ERROR_CODES, type CaseChatAnswer, type ChatKeyErrorCode, type Lane, type ChatView, type DevicePublic, type OpenedVideo, type SealedModMessage } from '../chat/types.js';
+import { CHAT_KEY_ERROR_CODES, type CaseChatAnswer, type ChatKeyErrorCode, type Lane, type ChatView, type DevicePublic, type EvidenceUploader, type OpenedVideo, type SealedModMessage } from '../chat/types.js';
 import { DeviceKeyError, staffDeviceKey, type DeviceKeyBackend, type StaffDeviceKey } from './deviceKey.js';
 import { CaseChatError, forget, nextSeqByLane, openCaseChat, openVideo, sealModeMessage, sealModMessage, type OpenedChat } from './reader.js';
 
@@ -113,8 +113,8 @@ export class ChatKeeper {
    * Owner 30 Nov 2026: a video piece of evidence of the opened chat, decrypted with its sealed key and
    * type-checked here (reader.ts `openVideo`); the page gets the checked bytes and type to play.
    */
-  async openVideo(handle: string, code: string, proofId: string, ciphertext: Uint8Array): Promise<OpenedVideo> {
-    return openVideo(this.#opened(handle), code, proofId, ciphertext);
+  async openVideo(handle: string, code: string, proofId: string, ciphertext: Uint8Array, uploader: EvidenceUploader): Promise<OpenedVideo> {
+    return openVideo(this.#opened(handle), code, proofId, ciphertext, uploader);
   }
 
   #opened(handle: string): OpenedChat {
@@ -186,7 +186,7 @@ export function serveChatKeeper(keeper: ChatKeeper, ep: Endpoint): void {
         case 'seal-mode':
           return keeper.sealMode(a[0] as string, a[1] as Lane, a[2] as boolean, a[3] as string, a[4] as number);
         case 'open-video':
-          return keeper.openVideo(a[0] as string, a[1] as string, a[2] as string, a[3] as Uint8Array);
+          return keeper.openVideo(a[0] as string, a[1] as string, a[2] as string, a[3] as Uint8Array, a[4] as EvidenceUploader);
         case 'forget':
           keeper.forget(a[0] as string);
           return null;
@@ -198,7 +198,12 @@ export function serveChatKeeper(keeper: ChatKeeper, ep: Endpoint): void {
       }
     };
     run().then(
-      (value) => ep.postMessage({ id, ok: true, value } satisfies KeeperReply),
+      (value) => {
+        ep.postMessage({ id, ok: true, value } satisfies KeeperReply);
+        // Review N6 (30 Nov 2026): the page has its own copy now (postMessage clones at once): the
+        // worker's decrypted video is zeroed, not left for the collector.
+        if (m.op === 'open-video') (value as OpenedVideo).bytes.fill(0);
+      },
       (err: unknown) => ep.postMessage({ id, ok: false, code: codeOf(err) } satisfies KeeperReply),
     );
   });

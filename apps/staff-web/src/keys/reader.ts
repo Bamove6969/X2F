@@ -16,7 +16,7 @@ import {
 } from '@x2f/protocol';
 import { CHAT_MSG_TYPE, channelFor, verifyAttestationSignature, type Attestation, type AttestationKey } from '@x2f/trade';
 import { type ProofAttachedPayload, decryptProof, isVideoPayload, parseProofPayload, proofKeyFromBase64, receiveVideo } from '@x2f/proof';
-import { CASE_CHAT_READ_MAX, CHAT_MODE_TYPE, modTextOk, type CaseChatAnswer, type CaseChatLine, type Lane, type OpenedVideo, type SealedModMessage } from '../chat/types.js';
+import { CASE_CHAT_READ_MAX, CHAT_MODE_TYPE, modTextOk, type CaseChatAnswer, type CaseChatLine, type EvidenceUploader, type Lane, type OpenedVideo, type SealedModMessage } from '../chat/types.js';
 import type { StaffDeviceKey } from './deviceKey.js';
 
 export { CASE_CHAT_READ_MAX, modTextOk, type CaseChatAnswer, type CaseChatLine };
@@ -68,8 +68,8 @@ export interface OpenedChat {
   /** Each private lane's key PK, its pinned pkh (checked again before every seal) and the moderator's next seq there. */
   lanes: Partial<Record<Lane, { pk: Uint8Array; pkh: string; nextSeq: number }>>;
   lines: CaseChatLine[];
-  /** Owner 30 Nov 2026: each proof line's payload (its key included), by proof id. Never sent to the page. */
-  proofs: Map<string, ProofAttachedPayload>;
+  /** Owner 30 Nov 2026: each proof line's payload (its key included) and its verified sender, by proof id. Never sent to the page. */
+  proofs: Map<string, { payload: ProofAttachedPayload; from: 'buyer' | 'seller' }>;
   /** Envelopes that did not verify or open (shown as a count, never as text). */
   unreadable: number;
   /** Review N2: messages missing in all (the sum of the lines' `missingBefore`, and any after the last line). */
@@ -140,7 +140,7 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
   // One replay guard per lane: seq runs per (from, lane).
   const guards = { shared: new ReplayGuard(channel), buyer: new ReplayGuard(channel), seller: new ReplayGuard(channel) };
   const lines: CaseChatLine[] = [];
-  const proofs = new Map<string, ProofAttachedPayload>();
+  const proofs = new Map<string, { payload: ProofAttachedPayload; from: 'buyer' | 'seller' }>();
   let unreadable = 0;
   let missing = 0;
   // Review N2: the last verified seq per lane and sender; a gap found on an envelope that is not a
@@ -199,7 +199,7 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
         unreadable += 1;
         continue;
       }
-      proofs.set(proof.proofId, proof);
+      proofs.set(proof.proofId, { payload: proof, from });
       lines.push({ kind: 'proof', id: e.id, from, at: e.at, missingBefore: carried, proofId: proof.proofId, proofKind: proof.kind, video: isVideoPayload(proof) });
       carried = 0;
       continue;
@@ -224,10 +224,13 @@ const PROOF_ATTACHED_TYPE = 'proof.attached';
  * against its SHA-256 (`decryptProof`, under the video cap), then checks the bytes are the declared
  * video type (`receiveVideo`). Throws CaseChatError('unreadable') for anything else: no such line, a
  * picture, a ciphertext that does not open, bytes of another type. The key is zeroed after use.
+ * Review N5 (30 Nov 2026): and a ciphertext the API says another side uploaded (`uploader`) than the
+ * trader whose signed envelope carries its key.
  */
-export async function openVideo(c: OpenedChat, code: string, proofId: string, ciphertext: Uint8Array): Promise<OpenedVideo> {
-  const p = typeof proofId === 'string' ? c.proofs.get(proofId) : undefined;
-  if (p === undefined || !isVideoPayload(p) || !(ciphertext instanceof Uint8Array) || typeof code !== 'string') throw new CaseChatError('unreadable');
+export async function openVideo(c: OpenedChat, code: string, proofId: string, ciphertext: Uint8Array, uploader: EvidenceUploader): Promise<OpenedVideo> {
+  const line = typeof proofId === 'string' ? c.proofs.get(proofId) : undefined;
+  const p = line?.payload;
+  if (line === undefined || p === undefined || line.from !== uploader || !isVideoPayload(p) || !(ciphertext instanceof Uint8Array) || typeof code !== 'string') throw new CaseChatError('unreadable');
   let plain: Uint8Array;
   const key = await proofKeyFromBase64(p.key);
   try {

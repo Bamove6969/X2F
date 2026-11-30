@@ -55,8 +55,8 @@ export function EvidenceVideo({
   const load = async () => {
     setState({ kind: 'loading' });
     try {
-      const ciphertext = await read(code, proofId, EVIDENCE_VIDEO_MAX_CIPHERTEXT_BYTES);
-      const v = await keys.openVideo(handle, code, proofId, ciphertext);
+      const { ciphertext, uploader } = await read(code, proofId, EVIDENCE_VIDEO_MAX_CIPHERTEXT_BYTES);
+      const v = await keys.openVideo(handle, code, proofId, ciphertext, uploader);
       let checked: Blob;
       try {
         checked = videoBlob(v);

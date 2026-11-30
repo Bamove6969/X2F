@@ -14,6 +14,9 @@
  * re-wrapped to can open; staff-web decrypts in its chat key worker (keys/reader.ts). The unblurred
  * copy stays unreadable here (its v1 envelope is sealed to the moderation key, NEEDS_P5_PROOF_ENVELOPE).
  * Nothing about the request is logged beyond Fastify's route pattern (R5).
+ * Review N5 (30 Nov 2026): the side that uploaded it is sent too (`x-x2f-uploader: buyer|seller`), so
+ * the staff device can refuse a ciphertext whose uploader is not the trader whose signed envelope
+ * carries its key.
  */
 import type { FastifyInstance } from 'fastify';
 import { isProofId } from '@x2f/proof';
@@ -33,9 +36,10 @@ export function staffProofRoutes(app: FastifyInstance): void {
     const ciphertext = await readableEvidence(db, code, id);
     if (ciphertext === null) throw new ApiError(404, 'not-found');
     return reply
+      .header('x-x2f-uploader', ciphertext.uploader)
       .header('content-type', 'application/octet-stream')
       .header('cache-control', 'no-store')
       .header('x-content-type-options', 'nosniff')
-      .send(ciphertext);
+      .send(ciphertext.ciphertext);
   });
 }

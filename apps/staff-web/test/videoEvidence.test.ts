@@ -58,14 +58,14 @@ describe('the moderator opens a trader\'s video evidence (owner 30 Nov 2026)', (
     const line = o.lines.find((l) => l.kind === 'proof');
     expect(line).toMatchObject({ kind: 'proof', from: 'seller', proofId: ev.proofId, proofKind: 'evidence', video: true });
     expect(JSON.stringify(o.lines)).not.toContain(ev.payload.key);
-    const v = await openVideo(o, w.chat, ev.proofId, ev.ciphertext);
+    const v = await openVideo(o, w.chat, ev.proofId, ev.ciphertext, 'seller');
     expect(v.mime).toBe('video/mp4');
     expect(Buffer.from(v.bytes).equals(Buffer.from(bytes))).toBe(true);
     const blob = videoBlob(v);
     expect(blob.type).toBe('video/mp4');
     expect(blob.size).toBe(bytes.length);
     forget(o);
-    await expect(openVideo(o, w.chat, ev.proofId, ev.ciphertext)).rejects.toEqual(new CaseChatError('unreadable'));
+    await expect(openVideo(o, w.chat, ev.proofId, ev.ciphertext, 'seller')).rejects.toEqual(new CaseChatError('unreadable'));
   });
 
   it('openVideo refuses: another trade code (AAD), another proof id, a picture, a tampered ciphertext, bytes not of the declared type', async () => {
@@ -89,16 +89,18 @@ describe('the moderator opens a trader\'s video evidence (owner 30 Nov 2026)', (
     const tampered = video.ciphertext.slice();
     tampered[tampered.length - 1]! ^= 1;
     const cases: Array<[string, Promise<unknown>]> = [
-      ['another trade code', openVideo(o, other.chat, video.proofId, video.ciphertext)],
-      ['another proof\'s ciphertext', openVideo(o, w.chat, webmDeclared.proofId, video.ciphertext)],
-      ['an unknown proof id', openVideo(o, w.chat, newProofId(), video.ciphertext)],
-      ['a picture', openVideo(o, w.chat, picture.proofId, picture.ciphertext)],
-      ['a tampered ciphertext', openVideo(o, w.chat, video.proofId, tampered)],
-      ['an MP4 declared WebM', openVideo(o, w.chat, webmDeclared.proofId, webmDeclared.ciphertext)],
-      ['a PNG declared MP4', openVideo(o, w.chat, notVideo.proofId, notVideo.ciphertext)],
+      ['another trade code', openVideo(o, other.chat, video.proofId, video.ciphertext, 'buyer')],
+      ['another proof\'s ciphertext', openVideo(o, w.chat, webmDeclared.proofId, video.ciphertext, 'buyer')],
+      ['an unknown proof id', openVideo(o, w.chat, newProofId(), video.ciphertext, 'buyer')],
+      ['a picture', openVideo(o, w.chat, picture.proofId, picture.ciphertext, 'buyer')],
+      ['a tampered ciphertext', openVideo(o, w.chat, video.proofId, tampered, 'buyer')],
+      ['an MP4 declared WebM', openVideo(o, w.chat, webmDeclared.proofId, webmDeclared.ciphertext, 'buyer')],
+      ['a PNG declared MP4', openVideo(o, w.chat, notVideo.proofId, notVideo.ciphertext, 'buyer')],
+      // Review N5: the API says the other side uploaded it.
+      ['another uploader than the envelope\'s sender', openVideo(o, w.chat, video.proofId, video.ciphertext, 'seller')],
     ];
     for (const [why, p] of cases) await expect(p, why).rejects.toEqual(new CaseChatError('unreadable'));
-    await expect(openVideo(o, w.chat, video.proofId, video.ciphertext)).resolves.toMatchObject({ mime: 'video/mp4' });
+    await expect(openVideo(o, w.chat, video.proofId, video.ciphertext, 'buyer')).resolves.toMatchObject({ mime: 'video/mp4' });
   });
 
   it('a proof envelope is unreadable when its sender is not the trader the API names, it is the moderator\'s, a payment proof from the seller, a repeat, or not a proof payload', async () => {
@@ -130,17 +132,31 @@ describe('the moderator opens a trader\'s video evidence (owner 30 Nov 2026)', (
   it('through the chat key worker: the page gets the checked bytes and type, never the key; an unknown handle is gone', async () => {
     const backend = memory();
     const w = await world({ backend });
-    const { keys } = await workerPair({ backend });
+    const { keys, keeper } = await workerPair({ backend });
+    // Review N6: what the worker answered is kept here, to see it zeroed once posted.
+    const answered: Uint8Array[] = [];
+    const real = keeper.openVideo.bind(keeper);
+    keeper.openVideo = async (...a: Parameters<typeof real>) => {
+      const r = await real(...a);
+      answered.push(r.bytes);
+      return r;
+    };
     const bytes = mp4(200);
     const ev = await evidence(w, bytes);
     const v = await keys.open(await withProofs(w, [{ from: 'buyer', seq: 1, payload: ev.payload }]));
     expect(JSON.stringify(v)).not.toContain(ev.payload.key);
     expect(v.lines.find((l) => l.kind === 'proof')).toMatchObject({ proofId: ev.proofId, video: true });
-    const got = await keys.openVideo(v.handle, w.chat, ev.proofId, ev.ciphertext);
+    const got = await keys.openVideo(v.handle, w.chat, ev.proofId, ev.ciphertext, 'buyer');
     expect(got.mime).toBe('video/mp4');
     expect(Buffer.from(got.bytes).equals(Buffer.from(bytes))).toBe(true);
-    await expect(keys.openVideo('0'.repeat(32), w.chat, ev.proofId, ev.ciphertext)).rejects.toEqual(new ChatKeyError('gone'));
-    await expect(keys.openVideo(v.handle, w.chat, ev.proofId, new Uint8Array(64))).rejects.toEqual(new ChatKeyError('unreadable'));
+    // The page got a copy; the worker's own plaintext is zeroed.
+    expect(answered).toHaveLength(1);
+    expect(answered[0]!.length).toBe(bytes.length);
+    expect(answered[0]!.every((b) => b === 0)).toBe(true);
+    // Review N5: a ciphertext the API says the other side uploaded is refused.
+    await expect(keys.openVideo(v.handle, w.chat, ev.proofId, ev.ciphertext, 'seller')).rejects.toEqual(new ChatKeyError('unreadable'));
+    await expect(keys.openVideo('0'.repeat(32), w.chat, ev.proofId, ev.ciphertext, 'buyer')).rejects.toEqual(new ChatKeyError('gone'));
+    await expect(keys.openVideo(v.handle, w.chat, ev.proofId, new Uint8Array(64), 'buyer')).rejects.toEqual(new ChatKeyError('unreadable'));
   });
 
   it('the page reads at most the video cap, the same number as @x2f/proof (the page never imports it)', () => {
@@ -159,7 +175,7 @@ describe('readCaseEvidence: the ciphertext, at most the cap (owner 30 Nov 2026)'
   afterEach(() => {
     vi.unstubAllGlobals();
   });
-  const serve = (body: Uint8Array, headers: Record<string, string> = {}, status = 200) => {
+  const serve = (body: Uint8Array, headers: Record<string, string> = { 'x-x2f-uploader': 'buyer' }, status = 200) => {
     const paths: string[] = [];
     vi.stubGlobal('fetch', async (path: string) => {
       paths.push(path);
@@ -170,16 +186,21 @@ describe('readCaseEvidence: the ciphertext, at most the cap (owner 30 Nov 2026)'
 
   it('reads the exact bytes from the staff route', async () => {
     const paths = serve(Uint8Array.of(1, 2, 3));
-    await expect(readCaseEvidence('7RWD3MXEKQ84HN2T', 'abc', 3)).resolves.toEqual(Uint8Array.of(1, 2, 3));
+    await expect(readCaseEvidence('7RWD3MXEKQ84HN2T', 'abc', 3)).resolves.toEqual({ ciphertext: Uint8Array.of(1, 2, 3), uploader: 'buyer' });
     expect(paths).toEqual(['/staff/v1/disputes/7RWD3MXEKQ84HN2T/proofs/abc']);
   });
 
   it('refuses a body over the cap (stated or not) and an error status, with codes only', async () => {
     serve(new Uint8Array(4));
     await expect(readCaseEvidence('7RWD3MXEKQ84HN2T', 'abc', 3)).rejects.toEqual(new StaffApiError(413, 'too-large'));
-    serve(new Uint8Array(2), { 'content-length': '99' });
+    serve(new Uint8Array(2), { 'content-length': '99', 'x-x2f-uploader': 'buyer' });
     await expect(readCaseEvidence('7RWD3MXEKQ84HN2T', 'abc', 3)).rejects.toEqual(new StaffApiError(413, 'too-large'));
     serve(new Uint8Array(0), {}, 404);
     await expect(readCaseEvidence('7RWD3MXEKQ84HN2T', 'abc', 3)).rejects.toEqual(new StaffApiError(404, 'not-found'));
+    // Review N5: an answer that does not say who uploaded it is not used.
+    for (const h of [{}, { 'x-x2f-uploader': 'mod' }]) {
+      serve(Uint8Array.of(1), h);
+      await expect(readCaseEvidence('7RWD3MXEKQ84HN2T', 'abc', 3), JSON.stringify(h)).rejects.toBeInstanceOf(StaffApiError);
+    }
   });
 });

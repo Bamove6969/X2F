@@ -1001,7 +1001,7 @@ export const readCaseChat = (code: string, deviceKeyId: string) =>
  * length over it is refused unread, and a body is cut as soon as it passes it. The chat key worker
  * decrypts it (ChatKeys.openVideo).
  */
-export async function readCaseEvidence(code: string, proofId: string, cap: number): Promise<Uint8Array> {
+export async function readCaseEvidence(code: string, proofId: string, cap: number): Promise<import('./chat/types.js').CaseEvidence> {
   const res = await fetch(casePath(code, `/proofs/${encodeURIComponent(proofId)}`), { method: 'GET', credentials: 'same-origin', headers: { accept: 'application/octet-stream' } });
   noteServerDate(res.headers.get('date'));
   if (!res.ok) {
@@ -1014,12 +1014,18 @@ export async function readCaseEvidence(code: string, proofId: string, cap: numbe
     }
     throw new StaffApiError(res.status, error);
   }
+  // Review N5: who uploaded it, checked in the chat key worker against the envelope's sender.
+  const uploader = res.headers.get('x-x2f-uploader');
+  if (uploader !== 'buyer' && uploader !== 'seller') {
+    void res.body?.cancel().catch(() => undefined);
+    throw new StaffApiError(502, 'internal');
+  }
   const stated = res.headers.get('content-length');
   if (stated !== null && !(Number(stated) <= cap)) {
     void res.body?.cancel().catch(() => undefined);
     throw new StaffApiError(413, 'too-large');
   }
-  if (res.body === null) return new Uint8Array(0);
+  if (res.body === null) return { ciphertext: new Uint8Array(0), uploader };
   const reader = res.body.getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
@@ -1039,7 +1045,7 @@ export async function readCaseEvidence(code: string, proofId: string, cap: numbe
     out.set(part, at);
     at += part.length;
   }
-  return out;
+  return { ciphertext: out, uploader };
 }
 export const requestProof = (code: string, side: Side) => staffApi<unknown>(casePath(code, '/proof-request'), { method: 'POST', body: { side } });
 // Plan 4 Task 26: recommended account limits. A cap in whole US dollars or a stage, exactly one.

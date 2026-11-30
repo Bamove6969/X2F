@@ -272,7 +272,7 @@ describe('Task 15 wiring: a proof image is shown only through ProofThumb', () =>
     const c = code(STAFF_VIDEO_OPEN);
     expect(c.match(/\bdecryptProof\(/g)).toHaveLength(1);
     expect(c).toMatch(/plain = await decryptProof\(ciphertext, key, \{[^}]*\bvideo: true \}\)/);
-    expect(c).toMatch(/if \(p === undefined \|\| !isVideoPayload\(p\)/);
+    expect(c).toMatch(/if \(line === undefined \|\| p === undefined \|\| line\.from !== uploader \|\| !isVideoPayload\(p\)/);
     expect(c).toMatch(/return \{ bytes: plain, mime: receiveVideo\(plain, p\.mime\) \}/);
     expect(c).not.toMatch(/new Blob\(|URL\.|<img|<video|data:|\bfetch\(|XMLHttpRequest|localStorage|indexedDB/);
   });

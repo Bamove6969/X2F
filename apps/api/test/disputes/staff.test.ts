@@ -1247,12 +1247,14 @@ describe('owner 30 Nov 2026: the case moderator reads evidence ciphertext (a vid
     const pic = newProofId();
     const pb = bytes(2048);
     expect((await put(d.buyer, d.code, pic, 'kind=evidence', pb)).statusCode).toBe(204);
-    for (const [id, b] of [[video, vb], [pic, pb]] as const) {
+    for (const [id, b, who] of [[video, vb, 'seller'], [pic, pb, 'buyer']] as const) {
       const res = await mod.b.get(url(d.code, `/proofs/${id}`));
       expect(res.statusCode, res.body).toBe(200);
       expect(res.headers['content-type']).toBe('application/octet-stream');
       expect(res.headers['cache-control']).toBe('no-store');
       expect(Buffer.compare(res.rawPayload, b)).toBe(0);
+      // Review N5: the side that uploaded it, for the staff device to compare with the envelope's sender.
+      expect(res.headers['x-x2f-uploader'], who).toBe(who);
     }
   });
 
