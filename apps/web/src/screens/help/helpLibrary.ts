@@ -548,17 +548,32 @@ const ENTRIES: readonly Entry[] = [
     sources: [`${WEB}/dispute/DoNotPay.tsx:15-17 before tapping "I've paid"`, `${WEB}/dispute/DoNotPay.tsx:27 Don't send any payment`, 'apps/api/src/team/abilities.ts:132 Answer the moderator', `${T}/payouts.ts:26-32 A moderator-built set for a published ruling`],
   },
   {
-    // Owner rule 28 Nov: moderators require video evidence, not only photos.
+    // Owner rule 28 Nov: moderators require video evidence, not only photos. Owner 30 Nov: a video is a
+    // standard evidence upload, and the automatic privacy tools work on pictures only.
     id: 'dispute-evidence',
     topic: 'disputes',
     q: 'What evidence does a moderator need?',
-    a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Uploading video is not in the app yet, so keep the recording on your device until the dispute closes.',
-    sources: [
-      `${WEB}/dispute/rules.ts:44 Video evidence is required`,
-      `${WEB}/dispute/rules.ts:45 Record your screen while you open your bank or payment app`,
-      `${WEB}/dispute/rules.ts:46 Uploading video is not in the app yet`,
-      "packages/proof/src/payloads.ts:28 ProofMime = 'image/png' | 'image/jpeg'",
-    ],
+    proofUpload: {
+      off: {
+        a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Keep the recording on your device until the dispute closes.',
+        sources: [
+          `${WEB}/dispute/rules.ts:47 Video evidence is required`,
+          `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
+          `${WEB}/dispute/rules.ts:50 Keep the recording on your device until the dispute closes.`,
+        ],
+      },
+      on: {
+        a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Once the dispute is open, add the recording under Evidence on the dispute screen. The automatic privacy tools work on pictures only, so crop or cover anything private in the video with your own video editor first.',
+        sources: [
+          `${WEB}/dispute/rules.ts:47 Video evidence is required`,
+          `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
+          `${WEB}/dispute/rules.ts:49 add the recording under Evidence on the dispute screen`,
+          `${WEB}/dispute/DisputeRoom.tsx:201 proofUploadOn() && videoEvidenceShows(dispute, now)`,
+          `${WEB}/proof/AddVideo.tsx:21 The automatic privacy tools work on pictures only.`,
+          "packages/proof/src/video.ts:20 VideoMime = 'video/mp4' | 'video/quicktime' | 'video/webm'",
+        ],
+      },
+    },
   },
   {
     id: 'moderator-time',

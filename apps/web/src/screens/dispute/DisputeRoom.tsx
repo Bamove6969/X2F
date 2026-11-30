@@ -17,6 +17,8 @@ import { DisputeIcon } from './icons.js';
 import { HOURGLASS_LINE, repliedIn, rulingFinal } from './rules.js';
 import { DisputeSystemCards, systemCardsFor, tradeProofs, UnblurredRequest } from './seams.js';
 import { useUnblurredStatus } from '../proof/SendUnblurred.js';
+import { AddVideo } from '../proof/AddVideo.js';
+import { proofUploadOn } from '../../proof/flag.js';
 import './dispute.css';
 
 /**
@@ -195,6 +197,8 @@ export function DisputeRoom({
           <h2 className="dispute-eyebrow">Evidence in this dispute</h2>
           {/* Owner rule 28 Nov (rules.ts VIDEO_EVIDENCE): until the appeal window closes or the dispute is final. COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}
           {videoEvidenceShows(dispute, now) ? <VideoEvidenceNotice /> : null}
+          {/* Owner 30 Nov 2026: a video as evidence while the dispute is open (the API takes evidence only then), behind the proof-upload flag. */}
+          {proofUploadOn() && videoEvidenceShows(dispute, now) ? <AddVideo code={trade.code} /> : null}
           <div className="dispute-evidence-chips">
             {proofs.map((p) => (
               <span key={p.label} className="dispute-evidence-chip">
