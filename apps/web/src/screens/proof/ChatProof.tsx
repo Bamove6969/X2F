@@ -161,7 +161,7 @@ export function ChatProof({
       ) : (
         <ProofThumb
           bytes={state.bytes}
-          declared={{ mime: proof.mime, width: proof.width, height: proof.height }}
+          declared={{ mime: proof.mime, width: proof.width ?? 0, height: proof.height ?? 0 }}
           alt={title}
           onChecked={(ok) => {
             noteProofChecked(proofId, ok);

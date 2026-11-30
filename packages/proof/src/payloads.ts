@@ -21,6 +21,7 @@ import sodium from 'libsodium-wrappers';
 import { hasExactKeys, isPlainObject, seal, type Envelope, type SealArgs } from '@x2f/protocol';
 import type { HiddenKind } from './detect.js';
 import { ProofError, SHA256_HEX, isProofId } from './seal.js';
+import { type VideoMime, isVideoMime } from './video.js';
 
 /** P5-A25: the output image's longest side, in pixels. */
 export const PROOF_MAX_SIDE = 2600;
@@ -34,7 +35,8 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const _hiddenKindsExact: Same<(typeof HIDDEN_KINDS)[number], HiddenKind> = true;
 void _hiddenKindsExact;
 
-export interface ProofAttachedPayload {
+/** A picture: a payment proof or a piece of dispute evidence, blurred and cleaned on the poster's device. */
+export interface PictureAttachedPayload {
   proofId: string;
   kind: 'proof' | 'evidence';
   /** base64 (standard alphabet, padded) of the 32-byte key. */
@@ -52,6 +54,30 @@ export interface ProofAttachedPayload {
    */
   photoTakenAt: string | null;
 }
+
+/**
+ * A video (owner 30 Nov 2026, video.ts): dispute evidence only, never a payment proof. The same keys
+ * as a picture, so one envelope type carries both, but nothing about the file is read on the poster's
+ * device beyond its type: `width` and `height` are null, `hidden` is empty (the privacy tools do not
+ * run on video) and `photoTakenAt` is null (its metadata is not read).
+ */
+export interface VideoAttachedPayload {
+  proofId: string;
+  kind: 'evidence';
+  key: string;
+  /** Lower-case hex SHA-256 of the plaintext video. */
+  sha256: string;
+  width: null;
+  height: null;
+  mime: VideoMime;
+  hidden: [];
+  photoTakenAt: null;
+}
+
+export type ProofAttachedPayload = PictureAttachedPayload | VideoAttachedPayload;
+
+/** Whether a `proof.attached` payload is a video (its mime decides; a video is always evidence). */
+export const isVideoPayload = (p: ProofAttachedPayload): p is VideoAttachedPayload => isVideoMime(p.mime);
 
 export interface ProofUnblurredPayload {
   proofId: string;
@@ -125,17 +151,37 @@ function hiddenList(h: unknown): HiddenKind[] {
 }
 
 /**
+ * A `proof.attached` video (video.ts): kind `evidence`, `width` and `height` null, `hidden` empty,
+ * `photoTakenAt` null or missing, and a mime of VIDEO_MIMES. Anything else is bad-payload.
+ */
+function videoAttached(p: Record<string, unknown>): VideoAttachedPayload {
+  const { proofId, kind, key, sha256, width, height, mime, hidden, photoTakenAt } = p;
+  if (kind !== 'evidence') throw fail();
+  if (!isProofId(proofId)) throw fail();
+  if (typeof key !== 'string' || !KEY_B64.test(key)) throw fail();
+  if (typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) throw fail();
+  if (width !== null || height !== null) throw fail();
+  if (!isVideoMime(mime)) throw fail();
+  if (!Array.isArray(hidden) || Object.getPrototypeOf(hidden) !== Array.prototype || hidden.length !== 0) throw fail();
+  if (photoTakenAt !== null && photoTakenAt !== undefined) throw fail();
+  return { proofId, kind, key, sha256, width: null, height: null, mime, hidden: [], photoTakenAt: null };
+}
+
+/**
  * Validate an opened envelope's type and payload. Returns a fresh copy; throws
  * ProofError('bad-payload') for an unknown type, a missing or extra field, a key that is not
  * exactly 32 bytes of canonical base64, a malformed proof id or sha256, a side outside
  * 1..PROOF_MAX_SIDE, a mime other than PNG or JPEG, `hidden` that is not a set of HiddenKind, or a
  * `photoTakenAt` that is neither null nor `isUtcMinute`. A missing `photoTakenAt` is null.
+ * A `proof.attached` with a video mime is checked by `videoAttached` instead (evidence only); a
+ * `proof.unblurred` is always a picture.
  */
 export function parseProofPayload(type: string, payload: unknown): ProofEnvelope {
   if (!isPlainObject(payload)) throw fail();
   if (type === 'proof.attached') {
     const missing = ATTACHED_OPTIONAL.filter((k) => !Object.prototype.hasOwnProperty.call(payload, k));
     if (!hasExactKeys(payload, ATTACHED_KEYS.filter((k) => !missing.includes(k)))) throw fail();
+    if (isVideoMime(payload['mime'])) return { type, payload: videoAttached(payload) };
     const kind = payload['kind'];
     if (kind !== 'proof' && kind !== 'evidence') throw fail();
     const c = common(payload);
