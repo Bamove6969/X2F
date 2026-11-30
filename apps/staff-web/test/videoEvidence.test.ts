@@ -88,18 +88,18 @@ describe('the moderator opens a trader\'s video evidence (owner 30 Nov 2026)', (
     const other = await world();
     const tampered = video.ciphertext.slice();
     tampered[tampered.length - 1]! ^= 1;
-    const cases: Array<[string, Promise<unknown>]> = [
-      ['another trade code', openVideo(o, other.chat, video.proofId, video.ciphertext, 'buyer')],
-      ['another proof\'s ciphertext', openVideo(o, w.chat, webmDeclared.proofId, video.ciphertext, 'buyer')],
-      ['an unknown proof id', openVideo(o, w.chat, newProofId(), video.ciphertext, 'buyer')],
-      ['a picture', openVideo(o, w.chat, picture.proofId, picture.ciphertext, 'buyer')],
-      ['a tampered ciphertext', openVideo(o, w.chat, video.proofId, tampered, 'buyer')],
-      ['an MP4 declared WebM', openVideo(o, w.chat, webmDeclared.proofId, webmDeclared.ciphertext, 'buyer')],
-      ['a PNG declared MP4', openVideo(o, w.chat, notVideo.proofId, notVideo.ciphertext, 'buyer')],
+    const cases: Array<[string, () => Promise<unknown>]> = [
+      ['another trade code', () => openVideo(o, other.chat, video.proofId, video.ciphertext, 'buyer')],
+      ['another proof\'s ciphertext', () => openVideo(o, w.chat, webmDeclared.proofId, video.ciphertext, 'buyer')],
+      ['an unknown proof id', () => openVideo(o, w.chat, newProofId(), video.ciphertext, 'buyer')],
+      ['a picture', () => openVideo(o, w.chat, picture.proofId, picture.ciphertext, 'buyer')],
+      ['a tampered ciphertext', () => openVideo(o, w.chat, video.proofId, tampered, 'buyer')],
+      ['an MP4 declared WebM', () => openVideo(o, w.chat, webmDeclared.proofId, webmDeclared.ciphertext, 'buyer')],
+      ['a PNG declared MP4', () => openVideo(o, w.chat, notVideo.proofId, notVideo.ciphertext, 'buyer')],
       // Review N5: the API says the other side uploaded it.
-      ['another uploader than the envelope\'s sender', openVideo(o, w.chat, video.proofId, video.ciphertext, 'seller')],
+      ['another uploader than the envelope\'s sender', () => openVideo(o, w.chat, video.proofId, video.ciphertext, 'seller')],
     ];
-    for (const [why, p] of cases) await expect(p, why).rejects.toEqual(new CaseChatError('unreadable'));
+    for (const [why, p] of cases) await expect(p(), why).rejects.toEqual(new CaseChatError('unreadable'));
     await expect(openVideo(o, w.chat, video.proofId, video.ciphertext, 'buyer')).resolves.toMatchObject({ mime: 'video/mp4' });
   });
 
