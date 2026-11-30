@@ -3,8 +3,13 @@
  * stored as is, never parsed, and nothing about it is logged (no id, trade code or size; the app's
  * logger keeps only the method and route pattern and redacts bodies, app.ts R5).
  *
- * - `PUT /v1/trades/:code/proofs/:id?kind=proof|evidence|unblurred`, `application/octet-stream`
- *   only (415 otherwise), 40 bytes to PROOF_MAX_CIPHERTEXT (400 / 413). A party to the trade:
+ * - `PUT /v1/trades/:code/proofs/:id?kind=proof|evidence|unblurred[&media=video]`,
+ *   `application/octet-stream` only (415 otherwise), 40 bytes to PROOF_MAX_CIPHERTEXT (400 / 413).
+ *   Owner 30 Nov 2026: `media=video` (with `kind=evidence` only, else 400) is a video, up to
+ *   EVIDENCE_VIDEO_MAX_CIPHERTEXT (50 MiB); a stated content-length over the declared media's cap is
+ *   413 before the body is read. At most EVIDENCE_VIDEO_MAX_PER_SIDE of a side's evidence may be
+ *   videos (409 too-many-proofs). The API cannot see inside the ciphertext: `media` only sizes and
+ *   counts it, and the receiving device checks the decrypted bytes' type. A party to the trade:
  *   - `proof`: the buyer only (403 wrong-party), in secured | paid | refund_requested | disputed
  *     (409 wrong-state). Not while securing (lead 2026-11-12): no proof before the escrow is
  *     secured. The server decides this on its own; the upload's web half has the same gate
@@ -32,11 +37,22 @@
  * hold no chat key that could open a proof).
  */
 import { normalizeTradeCode } from '@x2f/core';
-import { PROOF_MAX_CIPHERTEXT, isProofId } from '@x2f/proof';
+import { EVIDENCE_VIDEO_MAX_CIPHERTEXT, PROOF_MAX_CIPHERTEXT, isProofId } from '@x2f/proof';
 import type { FastifyInstance, onRequestAsyncHookHandler } from 'fastify';
 import { requireSession } from '../auth/sessions.js';
 import { ApiError } from '../errors.js';
-import { EVIDENCE_MAX_PER_SIDE, PROOF_MAX_PER_SIDE, PROOF_MIN_CIPHERTEXT, type StoredProofKind, claimProofId, countProofs, insertProof, readableProof } from './store.js';
+import {
+  EVIDENCE_MAX_PER_SIDE,
+  EVIDENCE_VIDEO_MAX_PER_SIDE,
+  PROOF_MAX_PER_SIDE,
+  PROOF_MIN_CIPHERTEXT,
+  type StoredProofKind,
+  type StoredProofMedia,
+  claimProofId,
+  countProofs,
+  insertProof,
+  readableProof,
+} from './store.js';
 
 const KINDS: readonly StoredProofKind[] = ['proof', 'evidence', 'unblurred'];
 /** Where the buyer's payment proof belongs: from the escrow arriving to a dispute. */
@@ -55,6 +71,38 @@ const proofBudget: onRequestAsyncHookHandler = async (req) => req.server.budgets
 const CAP: Readonly<Record<StoredProofKind, number | null>> = { proof: PROOF_MAX_PER_SIDE, evidence: EVIDENCE_MAX_PER_SIDE, unblurred: null };
 const notFound = () => new ApiError(404, 'not-found');
 const bad = () => new ApiError(400, 'bad-request');
+/** Over the declared media's cap (Fastify's own body limit answers the same). */
+const tooLarge = () => new ApiError(413, 'bad-request');
+/** The largest ciphertext of each media: a picture keeps 4 MiB (P5-A25), a video 50 MiB (owner 30 Nov 2026). */
+const MEDIA_CAP: Readonly<Record<StoredProofMedia, number>> = { picture: PROOF_MAX_CIPHERTEXT, video: EVIDENCE_VIDEO_MAX_CIPHERTEXT };
+
+/**
+ * The PUT's query: exactly `kind`, or `kind` and `media=video` (evidence only). Anything else is 400.
+ */
+function putQuery(q: Record<string, unknown>): { kind: StoredProofKind; media: StoredProofMedia } {
+  const keys = Object.keys(q);
+  const kind = q.kind;
+  if (typeof kind !== 'string' || !(KINDS as readonly string[]).includes(kind)) throw bad();
+  if (keys.length === 1) return { kind: kind as StoredProofKind, media: 'picture' };
+  if (keys.length !== 2 || q.media !== 'video' || kind !== 'evidence') throw bad();
+  return { kind, media: 'video' };
+}
+
+/**
+ * Before the body is read: a stated content-length over the declared media's cap is 413, so a
+ * picture upload cannot make the server buffer a video's 50 MiB. A body with no stated length is
+ * read up to the route's limit (the video cap) and checked again in the handler.
+ */
+const mediaCapFirst: onRequestAsyncHookHandler = async (req) => {
+  let media: StoredProofMedia;
+  try {
+    media = putQuery(req.query as Record<string, unknown>).media;
+  } catch {
+    return; // the handler refuses the query
+  }
+  const stated = req.headers['content-length'];
+  if (stated !== undefined && Number(stated) > MEDIA_CAP[media]) throw tooLarge();
+};
 
 function target(req: { params: unknown }): { code: string; id: string } {
   const p = req.params as { code: string; id: string };
@@ -68,15 +116,15 @@ export function proofRoutes(app: FastifyInstance): void {
   void app.register(async (scope) => {
     // This scope reads raw octets only: JSON, forms and text are 415 here (and only here).
     scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: PROOF_MAX_CIPHERTEXT }, (_req, b, done) => done(null, b));
+    // The largest body any proof may have (a video's); each media's own cap is checked in mediaCapFirst and the handler.
+    scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: EVIDENCE_VIDEO_MAX_CIPHERTEXT }, (_req, b, done) => done(null, b));
 
-    scope.put('/v1/trades/:code/proofs/:id', { onRequest: [requireTraderFirst, proofBudget], preHandler: requireTrader, bodyLimit: PROOF_MAX_CIPHERTEXT }, async (req, reply) => {
+    scope.put('/v1/trades/:code/proofs/:id', { onRequest: [requireTraderFirst, proofBudget, mediaCapFirst], preHandler: requireTrader, bodyLimit: EVIDENCE_VIDEO_MAX_CIPHERTEXT }, async (req, reply) => {
       const { code, id } = target(req);
-      const q = req.query as Record<string, unknown>;
-      const kind = q.kind;
-      if (Object.keys(q).length !== 1 || typeof kind !== 'string' || !(KINDS as readonly string[]).includes(kind)) throw bad();
+      const { kind, media } = putQuery(req.query as Record<string, unknown>);
       const ciphertext = req.body;
-      if (!Buffer.isBuffer(ciphertext) || ciphertext.length < PROOF_MIN_CIPHERTEXT || ciphertext.length > PROOF_MAX_CIPHERTEXT) throw bad();
+      if (!Buffer.isBuffer(ciphertext) || ciphertext.length < PROOF_MIN_CIPHERTEXT) throw bad();
+      if (ciphertext.length > MEDIA_CAP[media]) throw tooLarge();
       const deps = req.server.deps;
       const me = req.auth.accountId;
       const now = deps.clock();
@@ -113,10 +161,12 @@ export function proofRoutes(app: FastifyInstance): void {
             if (r.rows.length === 0) throw new ApiError(409, 'not-requested');
             unblurredFor = r.rows[0]!.seq;
           }
-          const cap = CAP[kind as StoredProofKind];
-          if (cap !== null && (await countProofs(client, code, role, kind as StoredProofKind)) >= cap) throw new ApiError(409, 'too-many-proofs');
+          const cap = CAP[kind];
+          if (cap !== null && (await countProofs(client, code, role, kind)) >= cap) throw new ApiError(409, 'too-many-proofs');
+          // Owner 30 Nov 2026: videos share the evidence allowance, and have their own cap inside it.
+          if (media === 'video' && (await countProofs(client, code, role, kind, 'video')) >= EVIDENCE_VIDEO_MAX_PER_SIDE) throw new ApiError(409, 'too-many-proofs');
           if (!(await claimProofId(client, id, now))) throw new ApiError(409, 'proof-exists');
-          await insertProof(client, { id, code, role, kind: kind as StoredProofKind, ciphertext, now });
+          await insertProof(client, { id, code, role, kind, media, ciphertext, now });
           // Plan 5 Task 15: the asked side's "Sent to <mod> at …" (the dispute view's proofRequest.sentAt),
           // in this transaction, so the time exists exactly when the copy does. A time only.
           if (unblurredFor !== null) await client.query('update disputes set proof_request_sent_at = $3 where code = $1 and seq = $2', [code, unblurredFor, now]);
