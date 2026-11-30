@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -11,7 +12,8 @@ import { ESCROW_WORKER_FILE_NAMES } from '../vite.config.js';
 
 const run = promisify(execFile);
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-const VITE = join(WEB, 'node_modules', 'vite', 'bin', 'vite.js');
+// The vite that apps/web itself resolves (npm may hoist it to the root node_modules or nest it here).
+const VITE = join(dirname(createRequire(join(WEB, 'package.json')).resolve('vite/package.json')), 'bin', 'vite.js');
 const FORBIDDEN = ['satoshi_ghost', 'mira.k', 'fixture'];
 
 /**

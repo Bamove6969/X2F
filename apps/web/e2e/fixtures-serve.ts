@@ -3,17 +3,20 @@
 // that needs it builds into its own folder (spec files run in parallel workers, and a build empties
 // its folder first).
 import { execFile } from 'node:child_process';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { clientErrorHandler, frameworkErrors, serveWeb } from '../../api/src/static/serve.js';
 
 const WEB = fileURLToPath(new URL('..', import.meta.url));
+// The vite that apps/web itself resolves (npm may hoist it to the root node_modules or nest it here).
+const VITE = join(dirname(createRequire(join(WEB, 'package.json')).resolve('vite/package.json')), 'bin', 'vite.js');
 
 /** `outDir` is relative to apps/web and must be gitignored (dist-fixtures/, dist-fixtures-*). */
 export async function startFixtures(port: number, outDir = 'dist-fixtures'): Promise<FastifyInstance> {
-  await promisify(execFile)(process.execPath, [join(WEB, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--mode', 'fixtures', '--outDir', outDir, '--logLevel', 'error'], {
+  await promisify(execFile)(process.execPath, [VITE, 'build', '--mode', 'fixtures', '--outDir', outDir, '--logLevel', 'error'], {
     cwd: WEB,
     env: { ...process.env, VITE_FIXTURES: '1' },
     timeout: 200_000,
