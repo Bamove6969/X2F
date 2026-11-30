@@ -995,6 +995,52 @@ export const messageTraders = (code: string, sealed: import('./chat/types.js').S
 /** Design build task 9: the moderator's read: the chat key re-wrapped to this device, and the chat's ciphertext. Logged (`chat.read`). */
 export const readCaseChat = (code: string, deviceKeyId: string) =>
   staffApi<import('./chat/types.js').CaseChatAnswer>(casePath(code, '/chat'), { method: 'POST', body: { deviceKeyId } });
+/**
+ * Owner 30 Nov 2026: a piece of the case's evidence as the API stores it, ciphertext only
+ * (`GET /staff/v1/disputes/:code/proofs/:id`, proofs/staffRoutes.ts), at most `cap` bytes: a stated
+ * length over it is refused unread, and a body is cut as soon as it passes it. The chat key worker
+ * decrypts it (ChatKeys.openVideo).
+ */
+export async function readCaseEvidence(code: string, proofId: string, cap: number): Promise<Uint8Array> {
+  const res = await fetch(casePath(code, `/proofs/${encodeURIComponent(proofId)}`), { method: 'GET', credentials: 'same-origin', headers: { accept: 'application/octet-stream' } });
+  noteServerDate(res.headers.get('date'));
+  if (!res.ok) {
+    let error = 'internal';
+    try {
+      const b = (await res.json()) as { error?: unknown };
+      if (typeof b?.error === 'string') error = b.error;
+    } catch {
+      // no body
+    }
+    throw new StaffApiError(res.status, error);
+  }
+  const stated = res.headers.get('content-length');
+  if (stated !== null && !(Number(stated) <= cap)) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new StaffApiError(413, 'too-large');
+  }
+  if (res.body === null) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > cap) {
+      void reader.cancel().catch(() => undefined);
+      throw new StaffApiError(413, 'too-large');
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
 export const requestProof = (code: string, side: Side) => staffApi<unknown>(casePath(code, '/proof-request'), { method: 'POST', body: { side } });
 // Plan 4 Task 26: recommended account limits. A cap in whole US dollars or a stage, exactly one.
 export type LimitWhat = { capUsd: number } | { stage: import('@x2f/staff').LimitStage };

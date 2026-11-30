@@ -254,9 +254,9 @@ export function assigneeText(
 /**
  * Owner rule (28 Nov, demo note on the trader's dispute screen): "It will be a rule that mods require
  * video evidence, not just photo evidence to help minimize scams". The case carries no "has video"
- * field: the proof pipeline takes PNG and JPEG only (packages/proof `ProofMime`) and the API stores
- * ciphertext it never describes, so X2F itself cannot tell. The moderator says what they saw, on the
- * ruling form. Photos only is a clear warning with its own tick, never a hard block (a trader may
+ * field: the API stores ciphertext it never describes. Owner 30 Nov 2026: a trader can add a video as
+ * evidence (MP4, MOV or WebM; never blurred by X2F), and the moderator plays it in the full chat
+ * (ui/EvidenceVideo.tsx); the moderator still says what they saw, on the ruling form. Photos only is a clear warning with its own tick, never a hard block (a trader may
  * have no evidence at all: `none` asks for no tick). Not sent to the API or bound by the tap.
  */
 export type VideoEvidence = 'video' | 'photos-only' | 'none';
@@ -270,7 +270,7 @@ export const VIDEO_EVIDENCE_CHOICES: readonly { value: VideoEvidence; label: str
 
 /** COPY-UNSIGNED: the line on the case's evidence card. */
 export const VIDEO_RULE_LINE =
-  "Video evidence is the rule, not only photos. X2F's uploads take photos and screenshots only so far, so no video is attached to this case.";
+  'Video evidence is the rule, not only photos. Traders can add a video to the dispute; open the full chat to play it. X2F does not blur videos, so the trader was asked to crop or cover anything private first.';
 
 /** Whether the ruling form's evidence question lets the ruling go: answered, and photos only ticked through. */
 export function videoEvidenceReady(seen: VideoEvidence | null, ruleOnPhotos: boolean): boolean {

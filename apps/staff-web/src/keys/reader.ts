@@ -15,7 +15,8 @@ import {
   type Participants,
 } from '@x2f/protocol';
 import { CHAT_MSG_TYPE, channelFor, verifyAttestationSignature, type Attestation, type AttestationKey } from '@x2f/trade';
-import { CASE_CHAT_READ_MAX, CHAT_MODE_TYPE, modTextOk, type CaseChatAnswer, type CaseChatLine, type Lane, type SealedModMessage } from '../chat/types.js';
+import { type ProofAttachedPayload, decryptProof, isVideoPayload, parseProofPayload, proofKeyFromBase64, receiveVideo } from '@x2f/proof';
+import { CASE_CHAT_READ_MAX, CHAT_MODE_TYPE, modTextOk, type CaseChatAnswer, type CaseChatLine, type Lane, type OpenedVideo, type SealedModMessage } from '../chat/types.js';
 import type { StaffDeviceKey } from './deviceKey.js';
 
 export { CASE_CHAT_READ_MAX, modTextOk, type CaseChatAnswer, type CaseChatLine };
@@ -43,6 +44,13 @@ export { CASE_CHAT_READ_MAX, modTextOk, type CaseChatAnswer, type CaseChatLine }
  * with no PK here (or not opening) is unreadable, never shown. Owner 27 Nov (follow-up): a lane's
  * `chat.mode` envelope from the moderator (payload exactly `{on}`) is a line of kind 'mode'; a
  * mode anywhere else (the shared chat, from a trader) is unreadable.
+ * Owner 30 Nov 2026 (video evidence): a trader's `proof.attached` in the shared chat (decision 16
+ * item 1: v2 under TK) is a line of kind 'proof' when its payload passes @x2f/proof's
+ * `parseProofPayload`, its sender is the trader the API names, and a payment proof comes from the
+ * buyer; anything else is unreadable. The line carries the proof's facts only; its key stays here
+ * (`OpenedChat.proofs`) and `openVideo` decrypts a video with it (the AAD binds the trade code, proof
+ * id and kind; the SHA-256 is checked) and checks the bytes' type (`receiveVideo`) before the page
+ * gets them to play.
  * The chat key and lane keys are held in memory only (`OpenedChat.tk`, `.lanes`); `forget` wipes
  * them. Nothing is stored.
  * Design build task 10: this module runs only inside the chat key worker (keys/chatWorker.ts,
@@ -60,6 +68,8 @@ export interface OpenedChat {
   /** Each private lane's key PK, its pinned pkh (checked again before every seal) and the moderator's next seq there. */
   lanes: Partial<Record<Lane, { pk: Uint8Array; pkh: string; nextSeq: number }>>;
   lines: CaseChatLine[];
+  /** Owner 30 Nov 2026: each proof line's payload (its key included), by proof id. Never sent to the page. */
+  proofs: Map<string, ProofAttachedPayload>;
   /** Envelopes that did not verify or open (shown as a count, never as text). */
   unreadable: number;
   /** Review N2: messages missing in all (the sum of the lines' `missingBefore`, and any after the last line). */
@@ -130,6 +140,7 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
   // One replay guard per lane: seq runs per (from, lane).
   const guards = { shared: new ReplayGuard(channel), buyer: new ReplayGuard(channel), seller: new ReplayGuard(channel) };
   const lines: CaseChatLine[] = [];
+  const proofs = new Map<string, ProofAttachedPayload>();
   let unreadable = 0;
   let missing = 0;
   // Review N2: the last verified seq per lane and sender; a gap found on an envelope that is not a
@@ -174,6 +185,25 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
       carried = 0;
       continue;
     }
+    // Owner 30 Nov 2026: a trader's proof or evidence in the shared chat, its facts only.
+    if (o.type === PROOF_ATTACHED_TYPE) {
+      let proof: ProofAttachedPayload | null = null;
+      try {
+        const parsed = parseProofPayload(o.type, o.payload);
+        if (parsed.type === 'proof.attached') proof = parsed.payload;
+      } catch {
+        proof = null;
+      }
+      const from = o.from;
+      if (proof === null || lane !== null || from !== e.senderRole || (from !== 'buyer' && from !== 'seller') || (proof.kind === 'proof' && from !== 'buyer') || proofs.has(proof.proofId)) {
+        unreadable += 1;
+        continue;
+      }
+      proofs.set(proof.proofId, proof);
+      lines.push({ kind: 'proof', id: e.id, from, at: e.at, missingBefore: carried, proofId: proof.proofId, proofKind: proof.kind, video: isVideoPayload(proof) });
+      carried = 0;
+      continue;
+    }
     const p = o.payload as { text?: unknown } | null;
     if (o.type !== CHAT_MSG_TYPE || typeof p?.text !== 'string' || o.from !== e.senderRole) {
       unreadable += 1;
@@ -182,7 +212,37 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
     lines.push({ id: e.id, from: o.from as CaseChatLine['from'], text: p.text, at: e.at, missingBefore: carried, ...(lane !== null ? { to: lane } : {}) });
     carried = 0;
   }
-  return { chat: a.chat, channel, participants, tk, tkh: a.tkh, nextSeq: a.nextSeq, lanes, lines, unreadable, missing, olderNotShown };
+  return { chat: a.chat, channel, participants, tk, tkh: a.tkh, nextSeq: a.nextSeq, lanes, lines, proofs, unreadable, missing, olderNotShown };
+}
+
+/** The proof envelope's type (@x2f/proof, decision 16 item 1). */
+const PROOF_ATTACHED_TYPE = 'proof.attached';
+
+/**
+ * Owner 30 Nov 2026: decrypts a video piece of evidence this opened chat names, with the key its
+ * `proof.attached` sealed, bound to the trade code (`code`), proof id and kind (AAD) and checked
+ * against its SHA-256 (`decryptProof`, under the video cap), then checks the bytes are the declared
+ * video type (`receiveVideo`). Throws CaseChatError('unreadable') for anything else: no such line, a
+ * picture, a ciphertext that does not open, bytes of another type. The key is zeroed after use.
+ */
+export async function openVideo(c: OpenedChat, code: string, proofId: string, ciphertext: Uint8Array): Promise<OpenedVideo> {
+  const p = typeof proofId === 'string' ? c.proofs.get(proofId) : undefined;
+  if (p === undefined || !isVideoPayload(p) || !(ciphertext instanceof Uint8Array) || typeof code !== 'string') throw new CaseChatError('unreadable');
+  let plain: Uint8Array;
+  const key = await proofKeyFromBase64(p.key);
+  try {
+    plain = await decryptProof(ciphertext, key, { code, proofId: p.proofId, kind: p.kind, sha256: p.sha256, video: true });
+  } catch {
+    throw new CaseChatError('unreadable');
+  } finally {
+    key.fill(0);
+  }
+  try {
+    return { bytes: plain, mime: receiveVideo(plain, p.mime) };
+  } catch {
+    plain.fill(0);
+    throw new CaseChatError('unreadable');
+  }
 }
 
 const isLane = (v: unknown): v is Lane => v === 'buyer' || v === 'seller';
@@ -205,10 +265,11 @@ export function nextSeqByLane(c: OpenedChat): { buyer?: number; seller?: number 
   return out;
 }
 
-/** Wipes the chat key held for an opened chat. */
+/** Wipes the chat key held for an opened chat (and drops its proof keys, strings that cannot be zeroed). */
 export function forget(c: OpenedChat): void {
   c.tk.fill(0);
   for (const l of Object.values(c.lanes)) l?.pk.fill(0);
+  c.proofs.clear();
 }
 
 /**

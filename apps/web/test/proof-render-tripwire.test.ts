@@ -28,6 +28,9 @@
 // (`playableVideo`, which types it from the bytes' magic, not the file), revoked when the player goes.
 // Those files are the only ones that may name createObjectURL / revokeObjectURL or render <video>; no
 // poster, no <source>, no new Blob of their own. Every other rule here still holds for both apps.
+// The staff app's player (ui/EvidenceVideo.tsx) is the second: its Blob is chat/video.ts `videoBlob` of
+// what the chat key worker answered, and the worker (keys/reader.ts `openVideo`, STAFF_VIDEO_OPEN) is the
+// only staff file that decrypts a proof: a video only, its plaintext straight into `receiveVideo`.
 // Review of proof-tripwire-5 (17 Nov 2026): code or a key built at run time (JSON.parse, structuredClone,
 // Proxy, Function, eval, atob, `.constructor`, `.__proto__`, `.__defineGetter__`) and a computed member
 // with a key that is not a static literal are caught too, as tree rules (PTW5-M1, M2).
@@ -43,13 +46,16 @@ const PROOF_THUMB = 'apps/web/src/screens/proof/ProofThumb.tsx';
 const IMG_ALLOWED = [PROOF_THUMB];
 /** Owner 30 Nov 2026: the only files that play a decrypted video (see the top of this file). */
 const VIDEO_THUMB = 'apps/web/src/screens/proof/VideoThumb.tsx';
-const VIDEO_PLAYERS = [VIDEO_THUMB];
+const STAFF_VIDEO_PLAYER = 'apps/staff-web/src/ui/EvidenceVideo.tsx';
+const VIDEO_PLAYERS = [VIDEO_THUMB, STAFF_VIDEO_PLAYER];
+/** The staff chat key worker's reader: the one staff file that decrypts a proof (a video, for EvidenceVideo). */
+const STAFF_VIDEO_OPEN = 'apps/staff-web/src/keys/reader.ts';
 /** The receive path: the only files that may name the check or build a data: image URL. */
 const RECEIVE_PATH = ['apps/web/src/proof/receive.ts', PROOF_THUMB];
 /** A <video> element in a file that is not one of VIDEO_PLAYERS. */
 const videoOutsidePlayers = (rel: string, c: string): boolean => !VIDEO_PLAYERS.includes(rel) && /<video[\s/>]/.test(c);
-/** The video check's name may appear in receive.ts (its home) and the web player only. */
-const VIDEO_CHECK_PATH = ['apps/web/src/proof/receive.ts', VIDEO_THUMB];
+/** The video check's name may appear in receive.ts (its home), the web player and the staff worker's reader only. */
+const VIDEO_CHECK_PATH = ['apps/web/src/proof/receive.ts', VIDEO_THUMB, STAFF_VIDEO_OPEN];
 /**
  * Lead call (train-1 merge, 18 Nov 2026): the profile's "save record" link. Record.tsx saves the user's
  * own signed text record (Plan 5 Task 12) and never a proof image, so it alone may hold one
@@ -223,7 +229,7 @@ describe('Task 15 wiring: a proof image is shown only through ProofThumb', () =>
       const c = code(f);
       const videos = c.match(/<video[^>]*>/g) ?? [];
       expect(videos, f).toHaveLength(1);
-      expect(videos[0], f).toMatch(/src=\{state\.url\}/);
+      expect(videos[0], f).toMatch(/src=\{(state\.)?url\}/);
       expect(videos[0], f).toMatch(/\bcontrols\b/);
       expect(c, `${f}: no poster, <source> or <track>`).not.toMatch(/\bposter\b|<source[\s/>]|<track[\s/>]/);
       // The URL is made from the checked Blob only, once, and revoked in the same effect's cleanup.
@@ -238,6 +244,14 @@ describe('Task 15 wiring: a proof image is shown only through ProofThumb', () =>
     expect(web).toMatch(/import \{ playableVideo \} from '\.\.\/\.\.\/proof\/receive\.js'/);
     expect(web).toMatch(/blob = playableVideo\(bytes, mime\)/);
     // receive.ts types the Blob from receiveVideo's answer, never from the declared type or the file.
+    // The staff player's Blob is videoBlob's, of what the worker checked (no Blob of its own: above).
+    const staff = code(STAFF_VIDEO_PLAYER);
+    expect(staff).toMatch(/import \{ videoBlob \} from '\.\.\/chat\/video\.js'/);
+    expect(staff).toMatch(/checked = videoBlob\(v\)/);
+    expect(staff).toMatch(/const v = await keys\.openVideo\(/);
+    const vb = code('apps/staff-web/src/chat/video.ts');
+    expect(vb).toMatch(/return new Blob\(\[v\.bytes[^\]]*\], \{ type: v\.mime \}\);/);
+    expect(vb).toMatch(/!MIMES\.includes\(v\.mime\)\) throw/);
     const recv = code('apps/web/src/proof/receive.ts');
     expect(recv).toMatch(/const mime = receiveVideo\(bytes, declaredMime\);\s*return new Blob\(\[bytes\.slice\(\)[^\]]*\], \{ type: mime \}\);/);
   });
@@ -249,6 +263,18 @@ describe('Task 15 wiring: a proof image is shown only through ProofThumb', () =>
     expect(byteWays(VIDEO_THUMB, "const u = 'data:video/mp4;base64,AAAA';")).toEqual(['a data: URL outside the receive path']);
     expect(videoOutsidePlayers(other, '<video src={u} controls />')).toBe(true);
     expect(videoOutsidePlayers(VIDEO_THUMB, '<video src={u} controls />')).toBe(false);
+    expect(videoOutsidePlayers(STAFF_VIDEO_PLAYER, '<video src={u} controls />')).toBe(false);
+    expect(videoOutsidePlayers('apps/staff-web/src/screens/ModCase.tsx', '<video src={u} controls />')).toBe(true);
+    expect(byteWays('apps/staff-web/src/screens/ModCase.tsx', 'URL.createObjectURL(b)')).toEqual(['a Blob URL']);
+  });
+
+  it("owner 30 Nov 2026: the staff worker decrypts a video only, and its plaintext goes straight to receiveVideo; nothing of it is shown or sent from there", () => {
+    const c = code(STAFF_VIDEO_OPEN);
+    expect(c.match(/\bdecryptProof\(/g)).toHaveLength(1);
+    expect(c).toMatch(/plain = await decryptProof\(ciphertext, key, \{[^}]*\bvideo: true \}\)/);
+    expect(c).toMatch(/if \(p === undefined \|\| !isVideoPayload\(p\)/);
+    expect(c).toMatch(/return \{ bytes: plain, mime: receiveVideo\(plain, p\.mime\) \}/);
+    expect(c).not.toMatch(/new Blob\(|URL\.|<img|<video|data:|\bfetch\(|XMLHttpRequest|localStorage|indexedDB/);
   });
 
   it('the video check is named only by receive.ts and the web player', () => {
@@ -282,6 +308,8 @@ describe('Task 15 wiring: a proof image is shown only through ProofThumb', () =>
       const c = code(f);
       if (!decryptsAProof(c)) continue;
       gated++;
+      // Owner 30 Nov 2026: the staff worker's video open has its own rule (above).
+      if (f === STAFF_VIDEO_OPEN) continue;
       // Re-verify V-M1: naming decryptProof at all (an alias, .call, a re-export) is for ChatProof only.
       expect(DECRYPT_ALLOWED, `${f} names decryptProof: only ChatProof decrypts a proof`).toContain(f);
       expect(c, `${f} decrypts a proof: show it with <ProofThumb>`).toMatch(/\bProofThumb\b/);
@@ -291,7 +319,7 @@ describe('Task 15 wiring: a proof image is shown only through ProofThumb', () =>
       // P-I1: and pulls in no module the import pin cannot see (import.meta.glob, import(), a re-export).
       expect(otherModuleReach(moduleOf(f), c), `${f} decrypts a proof: no import.meta.glob, import() or re-export`).toEqual([]);
     }
-    expect(gated, 'the gate still finds ChatProof').toBe(DECRYPT_ALLOWED.length);
+    expect(gated, 'the gate still finds ChatProof (and the staff worker\'s video open)').toBe(DECRYPT_ALLOWED.length + 1);
   });
 });
 

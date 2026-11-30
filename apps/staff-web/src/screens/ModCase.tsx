@@ -28,6 +28,7 @@ import { browserChatKeys, type ChatKeys } from '../chat/client.js';
 import { ChatKeyError, modTextOk, type CaseChatLine, type ChatView, type DevicePublic, type Lane, type SealedModMessage } from '../chat/types.js';
 import { MentionTextarea, mentionNodes } from '../ui/mentions.js';
 import { DeviceCard } from '../ui/DeviceCard.js';
+import { EvidenceVideo } from '../ui/EvidenceVideo.js';
 import { faultText } from '../refusals.js';
 import { KeyTapDialog } from '../ui/KeyTapDialog.js';
 import { Button, ChoiceGroup, Notice } from '../ui/kit.js';
@@ -378,7 +379,23 @@ function ChatCard({ code, work, keys, device, onDevice, opened, onOpened, buyer,
             <Fragment key={l.id}>
               {/* COPY-UNSIGNED. Review N2: where the server dropped or held back messages, shown where it happened. */}
               {l.missingBefore > 0 ? <li data-part="chat-missing">{`${l.missingBefore} message(s) missing here`}</li> : null}
-              {l.kind === 'mode' ? (
+              {l.kind === 'proof' ? (
+                // Owner 30 Nov 2026: a trader's proof or evidence. A video plays here (decrypted in the
+                // chat key worker); a picture is not shown in the staff app yet. COPY-UNSIGNED.
+                <li data-from={l.from} data-part="chat-proof" data-proof-kind={l.proofKind} data-video={String(l.video)}>
+                  <span className="x2f-staff-chat__who">{`${who(l.from)}: `}</span>
+                  {l.video ? (
+                    <>
+                      {'Video evidence'}
+                      <EvidenceVideo code={code} handle={opened.handle} proofId={l.proofId} keys={keys} label={`Video evidence from ${who(l.from)}`} />
+                    </>
+                  ) : l.proofKind === 'evidence' ? (
+                    'Picture evidence (pictures are not shown in the staff app yet)'
+                  ) : (
+                    'Payment proof (pictures are not shown in the staff app yet)'
+                  )}
+                </li>
+              ) : l.kind === 'mode' ? (
                 // Owner 27 Nov (follow-up): the moderator switched private mode, a system line (the owner's words).
                 <li data-part="chat-mode" data-private={l.to} data-on={String(l.on)} className="x2f-staff-chat__system">
                   <LockIcon />
