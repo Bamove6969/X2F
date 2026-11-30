@@ -548,17 +548,32 @@ const ENTRIES: readonly Entry[] = [
     sources: [`${WEB}/dispute/DoNotPay.tsx:15-17 before tapping "I've paid"`, `${WEB}/dispute/DoNotPay.tsx:27 Don't send any payment`, 'apps/api/src/team/abilities.ts:132 Answer the moderator', `${T}/payouts.ts:26-32 A moderator-built set for a published ruling`],
   },
   {
-    // Owner rule 28 Nov: moderators require video evidence, not only photos.
+    // Owner rule 28 Nov: moderators require video evidence, not only photos. Owner 30 Nov: a video is a
+    // standard evidence upload, and the automatic privacy tools work on pictures only.
     id: 'dispute-evidence',
     topic: 'disputes',
     q: 'What evidence does a moderator need?',
-    a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Uploading video is not in the app yet, so keep the recording on your device until the dispute closes.',
-    sources: [
-      `${WEB}/dispute/rules.ts:44 Video evidence is required`,
-      `${WEB}/dispute/rules.ts:45 Record your screen while you open your bank or payment app`,
-      `${WEB}/dispute/rules.ts:46 Uploading video is not in the app yet`,
-      "packages/proof/src/payloads.ts:28 ProofMime = 'image/png' | 'image/jpeg'",
-    ],
+    proofUpload: {
+      off: {
+        a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Keep the recording on your device until the dispute closes.',
+        sources: [
+          `${WEB}/dispute/rules.ts:47 Video evidence is required`,
+          `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
+          `${WEB}/dispute/rules.ts:50 Keep the recording on your device until the dispute closes.`,
+        ],
+      },
+      on: {
+        a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Once the dispute is open, add the recording under Evidence on the dispute screen. The automatic privacy tools work on pictures only, so crop or cover anything private in the video with your own video editor first.',
+        sources: [
+          `${WEB}/dispute/rules.ts:47 Video evidence is required`,
+          `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
+          `${WEB}/dispute/rules.ts:49 add the recording under Evidence on the dispute screen`,
+          `${WEB}/dispute/DisputeRoom.tsx:201 proofUploadOn() && videoEvidenceShows(dispute, now)`,
+          `${WEB}/proof/AddVideo.tsx:21 The automatic privacy tools work on pictures only.`,
+          "packages/proof/src/video.ts:20 VideoMime = 'video/mp4' | 'video/quicktime' | 'video/webm'",
+        ],
+      },
+    },
   },
   {
     id: 'moderator-time',
@@ -575,17 +590,19 @@ const ENTRIES: readonly Entry[] = [
     proofUpload: {
       off: {
         a: 'The trade, the escrow and both traders, and the messages written in the dispute. The moderator can write to both of you there. The moderator can also open the trade\'s full chat, on a confirmed staff device.',
-        sources: ['apps/staff-web/src/screens/ModCase.tsx:87-89 the traders, the payment proof, the escrow', 'apps/staff-web/src/screens/ModCase.tsx:96-97 "Open the full chat" asks the API for the chat key re-wrapped to this'],
+        sources: ['apps/staff-web/src/screens/ModCase.tsx:112 the traders, the payment proof, the escrow', 'apps/staff-web/src/screens/ModCase.tsx:121 "Open the full chat" asks the API for the chat key re-wrapped to this'],
       },
       on: {
-        a: 'The trade, the escrow and both traders, and the messages written in the dispute. The moderator can write to both of you there, and can request unblurred proof: a copy of your payment proof with nothing blurred, sealed for the moderator only, though the moderator\'s screens do not open it yet. The moderator can also open the trade\'s full chat, on a confirmed staff device.',
+        a: 'The trade, the escrow and both traders, and the messages written in the dispute. The moderator can write to both of you there, and can request unblurred proof: a copy of your payment proof with nothing blurred, sealed for the moderator only, though the moderator\'s screens do not open it yet. The moderator can also open the trade\'s full chat, on a confirmed staff device, and play any video you added as evidence there.',
         sources: [
-          'apps/staff-web/src/screens/ModCase.tsx:87-89 the traders, the payment proof, the escrow',
-          'apps/staff-web/src/screens/ModCase.tsx:622 Request unblurred proof from',
+          'apps/staff-web/src/screens/ModCase.tsx:112 the traders, the payment proof, the escrow',
+          'apps/staff-web/src/screens/ModCase.tsx:656 Request unblurred proof from',
           `${WEB}/dispute/seams.tsx:99 proofUploadOn() || request === null`,
           'apps/web/src/proof/upload.ts:359 Seal `proof.unblurred` to the moderator only',
-          'apps/staff-web/src/screens/ModCase.tsx:615 NEEDS_P5_PROOF_ENVELOPE: the proof itself is not readable here yet',
-          'apps/staff-web/src/screens/ModCase.tsx:96-97 "Open the full chat" asks the API for the chat key re-wrapped to this',
+          'apps/staff-web/src/screens/ModCase.tsx:645 NEEDS_P5_PROOF_ENVELOPE: the proof itself is not readable here yet',
+          'apps/staff-web/src/screens/ModCase.tsx:390 <EvidenceVideo code={code}',
+          'apps/staff-web/src/ui/EvidenceVideo.tsx:91 data-part="evidence-video" src={url} controls',
+          'apps/staff-web/src/screens/ModCase.tsx:121 "Open the full chat" asks the API for the chat key re-wrapped to this',
         ],
       },
     },
@@ -843,7 +860,7 @@ const ENTRIES: readonly Entry[] = [
       `${SPEC}:166 can decrypt a chat only after a trader's app has granted it TK`,
       'apps/web/src/chat/engine.ts:51 One key per chat, envelope v2',
       "apps/web/src/chat/engine.ts:241 this trader's signed grant of the chat key to the chat's",
-      'apps/staff-web/src/screens/ModCase.tsx:96-97 "Open the full chat" asks the API for the chat key re-wrapped to this',
+      'apps/staff-web/src/screens/ModCase.tsx:121 "Open the full chat" asks the API for the chat key re-wrapped to this',
     ],
   },
   {

@@ -9,6 +9,7 @@ import { Button } from '../../ui/Button.js';
 import { Icon } from '../../ui/icons.js';
 import { Notice } from '../../ui/Notice.js';
 import { TradeHeader } from '../../ui/TradeHeader.js';
+import { proofUploadOn } from '../../proof/flag.js';
 import type { DisputeTrade, Reason } from './api.js';
 import { DisputeIcon } from './icons.js';
 import { disputeEntry, HOURGLASS_LINE, NOTE_MAX, reasonsFor, VIDEO_EVIDENCE, xmrInText } from './rules.js';
@@ -34,7 +35,7 @@ export function VideoEvidenceNotice() {
     <Notice tone="info" title={VIDEO_EVIDENCE.title} data-part="video-evidence">
       <span className="dispute-stack-4">
         <span>{VIDEO_EVIDENCE.body}</span>
-        <span>{VIDEO_EVIDENCE.keep}</span>
+        <span>{proofUploadOn() ? VIDEO_EVIDENCE.keep : VIDEO_EVIDENCE.keepOnDevice}</span>
       </span>
     </Notice>
   );

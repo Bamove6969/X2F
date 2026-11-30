@@ -598,3 +598,10 @@
 .dispute-pay-address {
   overflow-wrap: anywhere;
 }
+
+/* Owner 30 Nov 2026: AddVideo's Send and Choose another. Wraps at phone width. DESIGNER-REVIEW: no board. */
+.dispute-video-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -364,7 +364,7 @@ describe('owner rule 28 Nov: moderators require video evidence, not only photos'
       expect(note, role).not.toBeNull();
       expect(note!.textContent).toContain(VIDEO_EVIDENCE.title);
       expect(note!.textContent).toContain(VIDEO_EVIDENCE.body);
-      expect(note!.textContent).toContain(VIDEO_EVIDENCE.keep);
+      expect(note!.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
       // Part of the page, never an alert that interrupts.
       expect(note!.getAttribute('role')).toBeNull();
       expect(host.querySelector('input[type=file]')).toBeNull();
@@ -380,18 +380,18 @@ describe('owner rule 28 Nov: moderators require video evidence, not only photos'
     // Open dispute (before any ruling): shown to the side that did not open it too.
     const open = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
     expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.title);
-    expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
     open.unmount();
 
     // Round-1 ruling with appeal window still open (ruledAt 400, appealUntil 400 + 48h): still shown.
     const r1Open = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={ruled()} serverClock={at(500)} />));
-    expect(videoNote(r1Open.host)?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    expect(videoNote(r1Open.host)?.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
     r1Open.unmount();
 
     // Appeal in progress (even after round-1 appealUntil has passed): still shown.
     const appealed = ruled({}, { status: 'appealed', appeal: { by: 'seller', at: iso(450) } });
     const inAppeal = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={appealed} serverClock={at(400 + 49 * 60)} />));
-    expect(videoNote(inAppeal.host)?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    expect(videoNote(inAppeal.host)?.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
     inAppeal.unmount();
 
     // Appeal window closed (at exact appealUntil deadline): hidden.
@@ -410,6 +410,50 @@ describe('owner rule 28 Nov: moderators require video evidence, not only photos'
       expect(videoNote(done.host), label).toBeNull();
       done.unmount();
     }
+  });
+});
+
+describe('owner 30 Nov 2026: video is a standard evidence upload (behind the proof-upload flag)', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } })));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+  const evidence = (host: HTMLElement) => host.querySelector('section[aria-label="Evidence"]')!;
+
+  it('the notice no longer says upload is missing: it says where to add the video and to edit it first', () => {
+    for (const line of [VIDEO_EVIDENCE.keep, VIDEO_EVIDENCE.keepOnDevice]) expect(line).not.toMatch(/not in the app|not available|isn['’]t available/i);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/privacy tools work on pictures only/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/your own video editor/);
+    const t = trade({ state: 'disputed', role: 'seller', dispute: { by: 'buyer', at: iso(130) } });
+    const r = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
+    expect(evidence(r.host).querySelector('[data-part="video-evidence"]')?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    r.unmount();
+  });
+
+  it('DisputeRoom offers "Add a video" with the pictures-only warning, a video-only picker, while the dispute is open', () => {
+    const t = trade({ state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
+    const r = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
+    const add = evidence(r.host).querySelector('[data-part="add-video"]');
+    expect(add).not.toBeNull();
+    expect(add!.querySelector('[data-part="video-privacy"]')?.textContent).toMatch(/privacy tools work on pictures only/);
+    const input = add!.querySelector('input[type=file]') as HTMLInputElement;
+    expect(input.accept).toBe('video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm');
+    r.unmount();
+    // Closed: no upload (the API takes evidence only while the dispute is open).
+    const closed = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute({ status: 'closed' })} serverClock={at(200)} />));
+    expect(closed.host.querySelector('[data-part="add-video"]')).toBeNull();
+    closed.unmount();
+  });
+
+  it('DisputeOpen still has no file input: evidence goes up once the dispute exists', () => {
+    const r = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+    expect(r.host.querySelector('input[type=file]')).toBeNull();
+    expect(r.host.querySelector('[data-part="video-evidence"]')?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    r.unmount();
   });
 });
 

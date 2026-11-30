@@ -142,6 +142,54 @@ describe('ModCase: the full chat and messages (design build task 9)', () => {
   });
 });
 
+describe('ModCase: a trader\'s video evidence plays in the full chat (owner 30 Nov 2026)', () => {
+  it('a video line offers "Play video"; on it the ciphertext is read from the staff route and played from a Blob URL', async () => {
+    const { encryptProof, newProofId, proofKeyToBase64 } = await import('@x2f/proof');
+    const { sealChat } = await import('@x2f/protocol');
+    const backend = memory();
+    const w = await world({ backend, chat: CODE });
+    const pair = await workerPair({ backend });
+    const enc = (s: string) => [...s].map((c) => c.charCodeAt(0));
+    const video = new Uint8Array([0, 0, 0, 24, ...enc('ftyp'), ...enc('isom'), 0, 0, 2, 0, ...enc('isom'), ...enc('mp41'), 0, 0, 0, 16, ...enc('mdat'), 1, 2, 3, 4, 5, 6, 7, 8]);
+    const proofId = newProofId();
+    const { ciphertext, key, sha256 } = await encryptProof(video.slice(), { code: CODE, proofId, kind: 'evidence' });
+    const payload = { proofId, kind: 'evidence', key: await proofKeyToBase64(key), sha256, width: null, height: null, mime: 'video/mp4', hidden: [], photoTakenAt: null };
+    w.answer.envelopes = [
+      ...w.answer.envelopes,
+      { id: '9', senderRole: 'seller', envelope: await sealChat({ trade: w.channel, from: 'seller', seq: 2, type: 'proof.attached', payload, tk: w.tk, me: w.ids.seller }), at: 'd' },
+    ];
+    const made: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => (made.push(b as Blob), 'blob:case/1'));
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    await screen(w, pair.keys);
+    const api = globalThis.fetch;
+    const reads: string[] = [];
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (path.includes('/proofs/')) {
+        reads.push(path);
+        return new Response(ciphertext.slice(), { status: 200, headers: { 'content-type': 'application/octet-stream', 'x-x2f-uploader': 'seller' } });
+      }
+      return api(path, init);
+    });
+    await until(() => part('device-certified') !== null);
+    await click(button('Open the full chat'));
+    await until(() => part('chat-proof') !== null);
+    expect(part('chat-proof')?.getAttribute('data-video')).toBe('true');
+    expect(reads).toEqual([]);
+    await click(part('evidence-video-load'));
+    await until(() => part('evidence-video') !== null);
+    expect(reads).toEqual([`/staff/v1/disputes/${CODE}/proofs/${proofId}`]);
+    const el = part('evidence-video') as HTMLVideoElement;
+    expect(el.hasAttribute('controls')).toBe(true);
+    expect(el.getAttribute('src')).toBe('blob:case/1');
+    expect(made[0]!.type).toBe('video/mp4');
+    expect(new Uint8Array(await made[0]!.arrayBuffer())).toEqual(video);
+    cleanup();
+    expect(revoke).toHaveBeenCalledWith('blob:case/1');
+    vi.restoreAllMocks();
+  });
+});
+
 describe('ModCase: private lanes (owner 27 Nov)', () => {
   const traders = { buyer: { displayName: 'mira.k', completedTrades: 3, positivePct: 100 }, seller: { displayName: 'nightowl_44', completedTrades: 9, positivePct: 98 } };
   const select = () => part('talking-to') as HTMLSelectElement;

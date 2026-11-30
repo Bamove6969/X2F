@@ -12,11 +12,12 @@
 // PROOF_MAX_PER_SIDE proofs per side per trade, owner-only like the chat (members have no chat keys
 // yet: proof-upload and proof-see-partner are waits-member-chat-key), and the proofs go with the
 // trade and on the chat's retention.
-import { PROOF_MAX_CIPHERTEXT, newProofId } from '@x2f/proof';
+import { EVIDENCE_VIDEO_MAX_CIPHERTEXT, PROOF_MAX_CIPHERTEXT, newProofId } from '@x2f/proof';
+import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
-import { EVIDENCE_MAX_PER_SIDE, PROOF_MAX_PER_SIDE, purgeProofs } from '../src/proofs/store.js';
+import { EVIDENCE_MAX_PER_SIDE, EVIDENCE_VIDEO_MAX_PER_SIDE, PROOF_MAX_PER_SIDE, purgeProofs } from '../src/proofs/store.js';
 import { RETENTION_JOBS } from '../src/retentionJobs.js';
 import { startDispute } from '../src/disputes/store.js';
 import { loadTrade } from '../src/trades/store.js';
@@ -374,6 +375,162 @@ describe('dispute evidence and the unblurred copy', () => {
     await requestUnblurred(code, 'buyer');
     await deps.db.query(`update disputes set status = 'closed', closed_at = $2 where code = $1`, [code, deps.clock()]);
     expect(errorOf(await put(buyer, code, newProofId(), 'unblurred'))).toBe('not-requested');
+  });
+});
+
+describe('video evidence (owner 30 Nov 2026: a video or a picture; migration 940)', () => {
+  const putVideo = (who: { browser: Browser }, code: string, id: string, payload: Buffer = body(), query = 'kind=evidence&media=video') =>
+    app.inject({ method: 'PUT', url: `/v1/trades/${code}/proofs/${id}?${query}`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream' }, cookies: who.browser.cookies, payload });
+  const mediaOf = async (id: string) => (await deps.db.query<{ media: string }>('select media from trade_proofs where id = $1', [id])).rows[0]?.media;
+
+  it('either side stores a video as evidence while a dispute is open, over the picture cap and up to 50 MiB; both read it back', async () => {
+    const { buyer, seller, code } = await tradeIn('paid');
+    expect(errorOf(await putVideo(seller, code, newProofId()))).toBe('wrong-state');
+    await openDispute(code);
+    const id = newProofId();
+    const b = body(PROOF_MAX_CIPHERTEXT + 1);
+    expect((await putVideo(seller, code, id, b)).statusCode).toBe(204);
+    expect(await mediaOf(id)).toBe('video');
+    const back = await get(buyer, code, id);
+    expect(back.statusCode).toBe(200);
+    expect(Buffer.compare(back.rawPayload, b)).toBe(0);
+    // Exactly at the video cap goes.
+    expect((await putVideo(buyer, code, newProofId(), body(EVIDENCE_VIDEO_MAX_CIPHERTEXT))).statusCode).toBe(204);
+  });
+
+  it('one byte over 50 MiB is 413; a picture keeps 4 MiB, even as evidence, refused before its body is read', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    await openDispute(code);
+    const over = await putVideo(buyer, code, newProofId(), body(EVIDENCE_VIDEO_MAX_CIPHERTEXT + 1));
+    expect(over.statusCode).toBe(413);
+    const pic = await put(buyer, code, newProofId(), 'evidence', body(PROOF_MAX_CIPHERTEXT + 1));
+    expect(pic.statusCode).toBe(413);
+    // The stated length decides before the body is read: an over-cap picture never reaches the handler.
+    const early = await app.inject({
+      method: 'PUT',
+      url: `/v1/trades/${code}/proofs/${newProofId()}?kind=evidence`,
+      headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', 'content-length': String(PROOF_MAX_CIPHERTEXT + 1) },
+      cookies: buyer.browser.cookies,
+      payload: body(PROOF_MAX_CIPHERTEXT + 1),
+    });
+    expect(early.statusCode).toBe(413);
+    const n = (await deps.db.query<{ n: number }>('select count(*)::int as n from trade_proofs where trade_code = $1', [code])).rows[0]!.n;
+    expect(n).toBe(0);
+  });
+
+  it('a video is evidence only: as a payment proof, an unblurred copy, or with any other media value it is 400', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    await openDispute(code);
+    await requestUnblurred(code, 'buyer');
+    for (const q of ['kind=proof&media=video', 'kind=unblurred&media=video', 'kind=evidence&media=picture', 'kind=evidence&media=audio', 'kind=evidence&media=video&x=1', 'media=video']) {
+      expect((await putVideo(buyer, code, newProofId(), body(64), q)).statusCode, q).toBe(400);
+    }
+    // The table holds the rule too.
+    await expect(
+      deps.db.query(`insert into trade_proofs (id, trade_code, uploader_role, kind, media, ciphertext, created_at) values ($1, $2, 'buyer', 'proof', 'video', $3, now())`, [newProofId(), code, body(64)]),
+    ).rejects.toThrow(/trade_proofs_video_is_evidence/);
+  });
+
+  it(`videos share the evidence allowance, at most EVIDENCE_VIDEO_MAX_PER_SIDE (${2}) of them per side`, async () => {
+    expect(EVIDENCE_VIDEO_MAX_PER_SIDE).toBe(2);
+    const { buyer, seller, code } = await tradeIn('paid');
+    await openDispute(code);
+    for (let i = 0; i < EVIDENCE_VIDEO_MAX_PER_SIDE; i++) expect((await putVideo(buyer, code, newProofId(), body(64))).statusCode, `video ${i}`).toBe(204);
+    const third = await putVideo(buyer, code, newProofId(), body(64));
+    expect(third.statusCode).toBe(409);
+    expect(errorOf(third)).toBe('too-many-proofs');
+    // The other side has its own two.
+    expect((await putVideo(seller, code, newProofId(), body(64))).statusCode).toBe(204);
+    // Pictures fill the rest of the evidence allowance, and then nothing more goes.
+    for (let i = EVIDENCE_VIDEO_MAX_PER_SIDE; i < EVIDENCE_MAX_PER_SIDE; i++) expect((await put(buyer, code, newProofId(), 'evidence', body(64))).statusCode, `picture ${i}`).toBe(204);
+    expect(errorOf(await put(buyer, code, newProofId(), 'evidence', body(64)))).toBe('too-many-proofs');
+  });
+
+  it('review N3: the trader app\'s refusal words name these same numbers', async () => {
+    const { readFileSync } = await import('node:fs');
+    const text = readFileSync(new URL('../../web/src/ui/cantDoCodes.ts', import.meta.url), 'utf8');
+    expect(text).toContain(`Each side can add up to ${EVIDENCE_MAX_PER_SIDE} pieces of evidence to a dispute, and at most ${EVIDENCE_VIDEO_MAX_PER_SIDE} of them can be videos.`);
+  });
+
+  it('a video after five pictures is too-many-proofs (the allowance is shared)', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    await openDispute(code);
+    for (let i = 0; i < EVIDENCE_MAX_PER_SIDE; i++) expect((await put(buyer, code, newProofId(), 'evidence', body(64))).statusCode).toBe(204);
+    expect(errorOf(await putVideo(buyer, code, newProofId(), body(64)))).toBe('too-many-proofs');
+  });
+
+  it('with no session a video PUT is 401 before its body is read; an outsider gets 404', async () => {
+    const { code } = await tradeIn('paid');
+    await openDispute(code);
+    const res = await app.inject({ method: 'PUT', url: `/v1/trades/${code}/proofs/${newProofId()}?kind=evidence&media=video`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream' }, payload: body(64) });
+    expect(res.statusCode).toBe(401);
+    const other = await trader();
+    expect((await putVideo(other, code, newProofId(), body(64))).statusCode).toBe(404);
+  });
+});
+
+describe('review B1 (30 Nov 2026): nothing is buffered for an upload that cannot be stored', () => {
+  /** A body of `total` bytes in 64 KiB chunks that counts how much of it the server pulled. */
+  const source = (total: number) => {
+    const s = { pulled: 0 };
+    const stream = new Readable({
+      read() {
+        if (s.pulled >= total) return void this.push(null);
+        const n = Math.min(65_536, total - s.pulled);
+        s.pulled += n;
+        this.push(Buffer.alloc(n, 7));
+      },
+    });
+    return { s, stream };
+  };
+  const putStream = (who: { browser: Browser } | null, code: string, query: string, payload: Readable, length?: number) =>
+    app.inject({
+      method: 'PUT',
+      url: `/v1/trades/${code}/proofs/${newProofId()}?${query}`,
+      headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', ...(length === undefined ? {} : { 'content-length': String(length) }) },
+      ...(who ? { cookies: who.browser.cookies } : {}),
+      payload,
+    });
+  const proofsIn = async (code: string) => (await deps.db.query<{ n: number }>('select count(*)::int as n from trade_proofs where trade_code = $1', [code])).rows[0]!.n;
+
+  it('an outsider\'s 50 MiB video PUT is 404, and a party\'s with no dispute open 409, before any of the body is read', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    const other = await trader();
+    const outsider = source(EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    const res = await putStream(other, code, 'kind=evidence&media=video', outsider.stream, EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    expect(res.statusCode).toBe(404);
+    expect(outsider.s.pulled).toBeLessThanOrEqual(65_536 * 2);
+    const early = source(EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    const notOpen = await putStream(buyer, code, 'kind=evidence&media=video', early.stream, EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    expect(notOpen.statusCode).toBe(409);
+    expect(errorOf(notOpen)).toBe('wrong-state');
+    expect(early.s.pulled).toBeLessThanOrEqual(65_536 * 2);
+    expect(await proofsIn(code)).toBe(0);
+  });
+
+  it('a video PUT must state its length: chunked (no content-length) is 411 before its body is read', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    await openDispute(code);
+    const chunked = source(1_000_000);
+    const res = await putStream(buyer, code, 'kind=evidence&media=video', chunked.stream);
+    expect(res.statusCode).toBe(411);
+    expect(chunked.s.pulled).toBeLessThanOrEqual(65_536 * 2);
+    expect(await proofsIn(code)).toBe(0);
+  });
+
+  it('a picture with no stated length is cut at 4 MiB, not read on to the video cap', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    await openDispute(code);
+    const big = source(EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    const res = await putStream(buyer, code, 'kind=evidence', big.stream);
+    expect(res.statusCode).toBe(413);
+    expect(big.s.pulled).toBeLessThan(PROOF_MAX_CIPHERTEXT + 65_536 * 8);
+    // A chunked picture within the cap still goes, and a stated length the body does not reach is 400.
+    const ok = source(PROOF_MAX_CIPHERTEXT);
+    expect((await putStream(buyer, code, 'kind=evidence', ok.stream)).statusCode).toBe(204);
+    const short = source(1000);
+    expect((await putStream(buyer, code, 'kind=evidence', short.stream, 2000)).statusCode).toBe(400);
+    expect(await proofsIn(code)).toBe(1);
   });
 });
 

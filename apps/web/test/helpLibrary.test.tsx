@@ -408,7 +408,7 @@ describe('the help library content', () => {
   });
 
   it('the proof-upload questions follow the flag: two answers, each with its own sources', () => {
-    expect(FLAGGED_QUESTIONS.map((q) => q.id).sort()).toEqual(['moderator-sees', 'payment-proof']);
+    expect(FLAGGED_QUESTIONS.map((q) => q.id).sort()).toEqual(['dispute-evidence', 'moderator-sees', 'payment-proof']);
     for (const f of FLAGGED_QUESTIONS) {
       expect(f.proofUpload.off.a, f.id).not.toBe(f.proofUpload.on.a);
       expect(libraryQuestions(false).find((q) => q.id === f.id)!.a).toBe(f.proofUpload.off.a);
@@ -422,7 +422,14 @@ describe('the help library content', () => {
     expect(on.find((q) => q.id === 'moderator-sees')!.a).toMatch(/request unblurred proof/i);
     // Re-review m2: the staff case cannot open that copy yet (ModCase.tsx), and the answer says so.
     expect(on.find((q) => q.id === 'moderator-sees')!.a).toMatch(/screens do not open it yet/);
-    // Both sets hold the same questions in the same order; only those two answers differ.
+    // Owner 30 Nov 2026: video evidence is added on the dispute screen, and the privacy tools are pictures only.
+    expect(off.find((q) => q.id === 'dispute-evidence')!.a).not.toMatch(/not in the app/);
+    expect(on.find((q) => q.id === 'dispute-evidence')!.a).toMatch(/add the recording under Evidence/);
+    expect(on.find((q) => q.id === 'dispute-evidence')!.a).toMatch(/privacy tools work on pictures only/);
+    // And the moderator plays that video in the full chat (staff-web EvidenceVideo); not before uploads are on.
+    expect(on.find((q) => q.id === 'moderator-sees')!.a).toMatch(/play any video you added as evidence/);
+    expect(off.find((q) => q.id === 'moderator-sees')!.a).not.toMatch(/video/);
+    // Both sets hold the same questions in the same order; only the flagged answers differ.
     expect(on.map((q) => q.id)).toEqual(off.map((q) => q.id));
     // This test run's build has no VITE_X2F_PROOF_UPLOAD, so QUESTIONS is the off set.
     expect(QUESTIONS).toEqual(off);

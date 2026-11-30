@@ -44,6 +44,9 @@ describe('the staff web app on the staff origin', () => {
     // Re-review m6: workers only from this origin, whatever script-src becomes.
     expect(STAFF_CSP).toContain("worker-src 'self';");
     expect(STAFF_CSP).toContain("connect-src 'self';");
+    // Owner 30 Nov 2026: video evidence plays from a Blob URL only.
+    expect(STAFF_CSP).toContain('; media-src blob:;');
+    expect(STAFF_CSP.split(';').map((d) => d.trim()).filter((d) => d.startsWith('media-src'))).toEqual(['media-src blob:']);
   });
 
   it('script-src never allows JS eval or inline script: no unsafe-eval, no unsafe-inline, nothing but self and wasm', () => {

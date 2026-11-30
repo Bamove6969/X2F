@@ -130,3 +130,14 @@
   line-height: 18px;
   color: var(--x2f-ink-muted);
 }
+
+/* Owner 30 Nov 2026: a video piece of dispute evidence in the chat (VideoThumb). DESIGNER-REVIEW: no board.
+   Never wider than its card, so a 390px phone does not scroll sideways. */
+.x2f-chat-video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 60vh;
+  border-radius: var(--x2f-radius-md);
+}

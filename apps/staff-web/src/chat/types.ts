@@ -59,7 +59,47 @@ export interface CaseChatModeLine {
   text?: undefined;
 }
 
-export type CaseChatLine = CaseChatTextLine | CaseChatModeLine;
+export type CaseChatLine = CaseChatTextLine | CaseChatModeLine | CaseChatProofLine;
+
+/**
+ * Owner 30 Nov 2026: a trader's `proof.attached` in the shared chat (a payment proof or a piece of
+ * dispute evidence, a picture or a video). Only its facts reach the page; its key stays in the
+ * worker (`OpenedChat.proofs`), which decrypts it on `openProof`.
+ */
+export interface CaseChatProofLine {
+  kind: 'proof';
+  id: string;
+  from: 'buyer' | 'seller';
+  at: string;
+  missingBefore: number;
+  proofId: string;
+  proofKind: 'proof' | 'evidence';
+  /** A video (evidence only): the staff app plays it (ui/EvidenceVideo.tsx). */
+  video: boolean;
+  text?: undefined;
+  to?: undefined;
+}
+
+/**
+ * @x2f/proof's EVIDENCE_VIDEO_MAX_CIPHERTEXT (50 MiB), written here so the page imports no crypto
+ * package (test/workerBoundary.test.ts checks the two agree): the most the page reads for a video.
+ */
+export const EVIDENCE_VIDEO_MAX_CIPHERTEXT_BYTES = 50 * 1024 * 1024;
+
+/** Review N5 (30 Nov 2026): the side the API says uploaded a piece of evidence (`x-x2f-uploader`). */
+export type EvidenceUploader = 'buyer' | 'seller';
+
+/** A piece of evidence's ciphertext as the staff API answers it, and who it says uploaded it. */
+export interface CaseEvidence {
+  ciphertext: Uint8Array;
+  uploader: EvidenceUploader;
+}
+
+/** A decrypted video from the worker: its bytes and the type its bytes were checked to be. */
+export interface OpenedVideo {
+  bytes: Uint8Array;
+  mime: 'video/mp4' | 'video/quicktime' | 'video/webm';
+}
 
 /** A message line. */
 export interface CaseChatTextLine {

@@ -26,9 +26,10 @@ import { getMethod } from '../../src/methods/profiles.js';
 import { loadDispute } from '../../src/disputes/store.js';
 import { buildStaffApi, type ModerationClient } from '../../src/staff/app.js';
 import { CHAT_READ_MAX } from '../../src/disputes/staffRoutes.js';
+import { newProofId } from '@x2f/proof';
 import { appealDirect, publishRuling } from '../helpers/disputes.js';
 import { seedAccount } from '../helpers/accounts.js';
-import { Browser } from '../helpers/totp.js';
+import { Browser, ORIGIN } from '../helpers/totp.js';
 import { rolesToAbilities } from '../../src/team/abilities.js';
 import { insertOffer } from '../helpers/offers.js';
 import { STAFF_ORIGIN, StaffBrowser, insertSession, seedStaff, seedTap } from '../helpers/staffApp.js';
@@ -1226,10 +1227,76 @@ describe('D-059, review of feat/lockout item 1: a trade held only by a lock can 
   });
 });
 
+describe('owner 30 Nov 2026: the case moderator reads evidence ciphertext (a video to play in staff-web)', () => {
+  type Trader = Awaited<ReturnType<typeof newTrader>>;
+  const bytes = (n: number) => {
+    const b = Buffer.alloc(n);
+    for (let i = 0; i < n; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(n, i + 65536)));
+    return b;
+  };
+  const put = (who: Trader, code: string, id: string, query: string, payload: Buffer) =>
+    trader.inject({ method: 'PUT', url: `/v1/trades/${code}/proofs/${id}?${query}`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream' }, cookies: who.browser.cookies, payload });
+
+  it('the assigned moderator gets exactly the stored ciphertext of a video or picture piece of evidence, never cached', async () => {
+    const mod = await staff('mod');
+    const d = await disputed();
+    await mod.b.post(url(d.code, '/take'), {});
+    const video = newProofId();
+    const vb = bytes(5 * 1024 * 1024);
+    expect((await put(d.seller, d.code, video, 'kind=evidence&media=video', vb)).statusCode).toBe(204);
+    const pic = newProofId();
+    const pb = bytes(2048);
+    expect((await put(d.buyer, d.code, pic, 'kind=evidence', pb)).statusCode).toBe(204);
+    for (const [id, b, who] of [[video, vb, 'seller'], [pic, pb, 'buyer']] as const) {
+      const res = await mod.b.get(url(d.code, `/proofs/${id}`));
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers['content-type']).toBe('application/octet-stream');
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(Buffer.compare(res.rawPayload, b)).toBe(0);
+      // Review N5: the side that uploaded it, for the staff device to compare with the envelope's sender.
+      expect(res.headers['x-x2f-uploader'], who).toBe(who);
+    }
+  });
+
+  it('the same rule as the chat read: another moderator is forbidden-case, a closed case wrong-state, a helper refused', async () => {
+    const mod = await staff('mod');
+    const other = await staff('mod');
+    const helper = await staff('helper');
+    const d = await disputed();
+    await mod.b.post(url(d.code, '/take'), {});
+    const id = newProofId();
+    expect((await put(d.buyer, d.code, id, 'kind=evidence&media=video', bytes(64))).statusCode).toBe(204);
+    const o = await other.b.get(url(d.code, `/proofs/${id}`));
+    expect(o.statusCode).toBe(403);
+    expect(errorOf(o)).toBe('forbidden-case');
+    expect((await helper.b.get(url(d.code, `/proofs/${id}`))).statusCode).toBe(403);
+    await deps.db.query(`update disputes set status = 'closed', closed_at = now() where code = $1`, [d.code]);
+    const closed = await mod.b.get(url(d.code, `/proofs/${id}`));
+    expect(closed.statusCode).toBe(409);
+    expect(errorOf(closed)).toBe('wrong-state');
+  });
+
+  it('a payment proof, an unblurred copy, another trade\'s evidence or an unknown id is 404; a bad id 400', async () => {
+    const mod = await staff('mod');
+    const d = await disputed();
+    const e = await disputed();
+    await mod.b.post(url(d.code, '/take'), {});
+    const proof = newProofId();
+    expect((await put(d.buyer, d.code, proof, 'kind=proof', bytes(64))).statusCode).toBe(204);
+    const elsewhere = newProofId();
+    expect((await put(e.buyer, e.code, elsewhere, 'kind=evidence', bytes(64))).statusCode).toBe(204);
+    await mod.b.post(url(d.code, '/proof-request'), { side: 'seller' });
+    const unblurred = newProofId();
+    expect((await put(d.seller, d.code, unblurred, 'kind=unblurred', bytes(64))).statusCode).toBe(204);
+    for (const id of [proof, elsewhere, unblurred, newProofId()]) expect((await mod.b.get(url(d.code, `/proofs/${id}`))).statusCode, id).toBe(404);
+    expect((await mod.b.get(url(d.code, '/proofs/not-an-id'))).statusCode).toBe(400);
+  });
+});
+
 describe('Task 11 tripwires (local tree only)', () => {
   const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 
-  it('NEEDS_P4_CHAT_MEMBERSHIP (was NEEDS_P5_PROOF_ENVELOPE): proof storage has landed, and still no route relays a proof to staff', async () => {
+  it('NEEDS_P4_CHAT_MEMBERSHIP (was NEEDS_P5_PROOF_ENVELOPE): proof storage has landed; staff read evidence ciphertext only, from proofs/, never plaintext or an unblurred copy', async () => {
     // Plan 5 Task 14 (wip/lead-proof-store, 12 Nov) stores proof ciphertexts (migration 580,
     // apps/api/src/proofs). The moderator's unblurred view still follows the key-membership design
     // (the proof key re-wrapped to the staff device key, decrypted in staff-web; NEVER bytes relayed
@@ -1273,6 +1340,15 @@ describe('Task 11 tripwires (local tree only)', () => {
     const store = readFileSync(`${SRC}proofs/store.ts`, 'utf8');
     const readable = /export async function readableProof\b[\s\S]*?\n}/.exec(store)?.[0] ?? '';
     expect(readable).toMatch(/\bkind in \('proof', 'evidence'\)/);
+    // Owner 30 Nov 2026: the one staff proof read (proofs/staffRoutes.ts) serves evidence ciphertext
+    // only (never a payment proof's or the unblurred copy's), behind the chat read's own case rule.
+    const evidence = /export async function readableEvidence\b[\s\S]*?\n}/.exec(store)?.[0] ?? '';
+    expect(evidence).toMatch(/\bkind = 'evidence'/);
+    expect(evidence).not.toMatch(/unblurred|'proof'/);
+    const staffProofs = readFileSync(`${SRC}proofs/staffRoutes.ts`, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    expect(staffProofs.match(/app\.(get|post|put|delete|patch)\(/g)).toEqual(['app.get(']);
+    expect(staffProofs).toMatch(/await staffMayReadEvidence\(req, code\);\s*const ciphertext = await readableEvidence\(db, code, id\);/);
+    expect(staffProofs).not.toMatch(/readableProof|decrypt/);
     expect(existsSync(`${ROOT}packages/proof`)).toBe(true);
   });
 

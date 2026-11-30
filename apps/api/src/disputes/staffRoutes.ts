@@ -21,7 +21,7 @@ import { GRACE_WAITING_SQL, caseLiens } from './lienCase.js';
 import { appealWaiting, eligibleReviewers, reviewerCandidates } from './appeals.js';
 import { disputeSettings } from './settings.js';
 import { POOL_SINCE_SQL } from './autoAssign.js';
-import { gateValueOf, loadDisputeRecord, withDispute, type DisputeRecord } from './store.js';
+import { gateValueOf, loadDispute, loadDisputeRecord, withDispute, type DisputeRecord } from './store.js';
 import { LIEN_NOT_COLLECTING_SQL } from './lien.js';
 
 /**
@@ -140,6 +140,20 @@ export function mayWork(d: Dispute, req: FastifyRequest): boolean {
   const id = req.staff.accountId;
   if (d.round === 2 && d.round1 !== null && d.round1.involved.includes(id)) return false;
   return d.assignee === id || isSeniorOrOwner(req.staff.role);
+}
+
+/**
+ * Owner 30 Nov 2026 (video evidence): whether this staff member may read the case's evidence
+ * ciphertexts (apps/api/src/proofs/staffRoutes.ts), by the same rule as the logged chat read: the
+ * case exists, this person may work it (`mayWork`), and it is not closed. Throws ApiError 404
+ * not-found, 403 forbidden-case or 409 wrong-state. A read only: no lock, nothing written. The key
+ * that opens the ciphertext is in the chat, which the person read through `chat.read` (logged).
+ */
+export async function staffMayReadEvidence(req: FastifyRequest, code: string): Promise<void> {
+  const d = await loadDispute(req.server.deps.db, code);
+  if (d === null) throw new ApiError(404, 'not-found');
+  if (!mayWork(d, req)) throw new ApiError(403, 'forbidden-case');
+  if (d.status === 'closed') throw new ApiError(409, 'wrong-state');
 }
 
 /** A method's display name from the one catalog (`getMethod`), or its id when the catalog has none. */

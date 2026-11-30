@@ -13,6 +13,7 @@ import { addSecurityHeaders } from '../static/serve.js';
 import type { ModerationClient } from '../disputes/moderationClient.js';
 import { staffRulingRoutes } from '../disputes/rulings.js';
 import { staffDisputeRoutes } from '../disputes/staffRoutes.js';
+import { staffProofRoutes } from '../proofs/staffRoutes.js';
 import type { appendLog } from '../log/append.js';
 import { assertRoutePerm, requireStaff, type StaffRoutePerm } from './guard.js';
 import { staffInviteRoutes } from './invites.js';
@@ -94,6 +95,9 @@ declare module 'fastify' {
  * fallback) and staff-web's chat key worker needs it. It permits compiling WebAssembly only; it is
  * NOT 'unsafe-eval' (no JS eval, no new Function) and NOT 'unsafe-inline'. Re-review m6: an explicit
  * worker-src 'self' (as the trader app's), so a later script-src change can never widen workers.
+ * Owner 30 Nov 2026 (video evidence): media-src blob: only, so the moderator's player
+ * (staff-web ui/EvidenceVideo.tsx) can play the decrypted video from its Blob URL and no media loads
+ * from anywhere else.
  */
 export const STAFF_CSP = [
   "default-src 'none'",
@@ -101,6 +105,7 @@ export const STAFF_CSP = [
   "worker-src 'self'",
   "connect-src 'self'",
   "img-src 'self' data:",
+  'media-src blob:',
   "style-src 'self'",
   "font-src 'self'",
   "base-uri 'none'",
@@ -216,6 +221,8 @@ export async function buildStaffApi(
     ...(deps.traderEvents ? { traderEvents: deps.traderEvents } : {}),
     ...(deps.appendLog ? { appendLog: deps.appendLog } : {}),
   });
+  // Owner 30 Nov 2026: the case's evidence ciphertexts (a video the moderator plays in staff-web).
+  staffProofRoutes(app);
   // Plan 4 Task 12: rulings (propose, approve, send back) and the appeal's eligible reviewers.
   staffRulingRoutes(app, deps.traderEvents ? { traderEvents: deps.traderEvents } : {});
   // Plan 4 Task 32: the owner's revenue totals from the internal revenue ledger (earnings.read).

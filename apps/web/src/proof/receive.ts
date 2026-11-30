@@ -4,12 +4,17 @@
 // PNG into the `data:` URL the page shows (Plan 3's CSP allows `img-src 'self' data:`).
 // The received bytes themselves never reach an <img>.
 //
+// Owner 30 Nov 2026: a video (dispute evidence only) cannot be redrawn, so `playableVideo` is its
+// check: the envelope's type must be MP4, QuickTime or WebM and the decrypted bytes' magic that same
+// type (@x2f/proof `receiveVideo`), within the video cap. The Blob it returns is typed by that check,
+// never by the file, and only screens/proof/VideoThumb.tsx turns it into a Blob URL for <video>.
+//
 // Plan 5 Task 16: the seller's smart proof card reads the words on the picture with this device's
 // own OCR (never a value from the buyer). The OCR reads the redrawn copy only, the one this check
 // made and shows, after it is shown, and only the words go back to the caller (`onWords`): the
 // pixels stay on this path and in the self-hosted OCR worker (proof/ocr.ts, same origin, the worker
 // CSP on /ocr/*).
-import { type OcrWord, type ReceiveDeclared, type ReceiveDeps, receiveProof } from '@x2f/proof';
+import { type OcrWord, type ReceiveDeclared, type ReceiveDeps, receiveProof, receiveVideo } from '@x2f/proof';
 
 /** The receive check's browser parts, and the OCR of the redrawn copy (Task 16). */
 export interface ShowDeps extends ReceiveDeps {
@@ -98,4 +103,13 @@ export async function showableProof(
       );
   }
   return shown;
+}
+
+/**
+ * A decrypted video checked for playing (see the top of this file): a Blob of a copy of the bytes,
+ * typed with the checked type. Throws ProofReceiveError when the check fails.
+ */
+export function playableVideo(bytes: Uint8Array, declaredMime: string): Blob {
+  const mime = receiveVideo(bytes, declaredMime);
+  return new Blob([bytes.slice() as Uint8Array<ArrayBuffer>], { type: mime });
 }

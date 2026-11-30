@@ -6,7 +6,7 @@
 // "Mark paid without proof?" reads the chat: 'attached', 'none' or 'unavailable'.
 import { act } from 'react';
 import { crc32, deflateSync } from 'node:zlib';
-import { encryptProof, newProofId, proofKeyToBase64, readImageHeader, type ProofAttachedPayload, type ReceiveDeps } from '@x2f/proof';
+import { encryptProof, newProofId, proofKeyToBase64, readImageHeader, type PictureAttachedPayload, type ReceiveDeps } from '@x2f/proof';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSnapshot } from '../src/chat/engine.js';
 import { PROOF_REFUSED_TITLE } from '../src/screens/proof/ProofThumb.js';
@@ -55,7 +55,7 @@ function png(w: number, h: number): Uint8Array {
 const PLAIN = png(4, 3);
 
 /** A sealed proof as the uploader's device made it, and the ciphertext the API would serve. */
-async function made(kind: 'proof' | 'evidence' = 'proof', plain = PLAIN): Promise<{ payload: ProofAttachedPayload; ciphertext: Uint8Array }> {
+async function made(kind: 'proof' | 'evidence' = 'proof', plain = PLAIN): Promise<{ payload: PictureAttachedPayload; ciphertext: Uint8Array }> {
   const proofId = newProofId();
   const { ciphertext, key, sha256 } = await encryptProof(plain, { code: CODE, proofId, kind });
   return { ciphertext, payload: { proofId, kind, key: await proofKeyToBase64(key), sha256, width: 4, height: 3, mime: 'image/png', hidden: ['card'], photoTakenAt: null } };

@@ -63,7 +63,8 @@ describe('the chat key worker boundary (design build task 10)', () => {
     expect(files.filter((f) => f.startsWith('keys/'))).toEqual([]);
     // No chat crypto package either. (@x2f/trade is reached for a constant, the launch trade cap, by
     // apps/web's cantDoCodes; the chat's own code from it runs in the worker only.)
-    for (const p of ['@x2f/protocol', 'libsodium-wrappers']) expect(page.packages, p).not.toContain(p);
+    // Owner 30 Nov 2026: nor the proof package (video evidence is decrypted in the worker).
+    for (const p of ['@x2f/protocol', '@x2f/proof', 'libsodium-wrappers']) expect(page.packages, p).not.toContain(p);
   });
 
   it('the worker is the only way in: started from its own URL, and its graph holds the key code', () => {
@@ -96,7 +97,8 @@ describe('the chat key worker boundary (design build task 10)', () => {
       expect(worker).toHaveLength(1);
       const text = (f: string) => readFileSync(join(out, 'assets', f), 'utf8');
       // libsodium's own symbols, the countersign domain and the device database.
-      const markers = ['crypto_box_seal', 'crypto_sign_detached', 'x2f/mod-countersign/v1', 'x2f-staff-device'];
+      // Owner 30 Nov 2026: and the proof AAD's domain (video evidence opens in the worker only).
+      const markers = ['crypto_box_seal', 'crypto_sign_detached', 'x2f/mod-countersign/v1', 'x2f-staff-device', 'x2f/proof/v1'];
       for (const m of markers) {
         expect(text(page[0]!), `page: ${m}`).not.toContain(m);
         expect(text(worker[0]!), `worker: ${m}`).toContain(m);
