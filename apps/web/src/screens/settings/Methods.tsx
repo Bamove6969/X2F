@@ -24,6 +24,11 @@
  * bound to one action, so the removal asks to confirm again; any login method left does, the new
  * one included, never only the one being replaced. One result says what happened; when the add
  * worked and the removal did not, both stay and the result says so.
+ *
+ * Owner Jess, 30 Nov 2026 ("when there is only two ... replace appears. If they have 3 or more then
+ * they can choose to remove or replace"): with exactly two login methods a row shows Replace and no
+ * Remove; with three or more every login-method row shows both, and the trader chooses. A row that
+ * cannot be replaced (a password beside the authenticator app) keeps its Remove as before.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -112,7 +117,7 @@ function countsAsMethod(m: MethodEntry): boolean {
 
 /**
  * True when removing `m` would take an account holding MIN_LOGIN_METHODS or more login methods
- * below that (owner Jess, 28 Nov 2026), so its Remove is off. An account already below keeps its
+ * below that (owner Jess, 28 Nov 2026), so it shows Replace in place of Remove (Remove off where it cannot be replaced). An account below keeps its
  * other checks.
  */
 export function belowMinimum(m: MethodEntry, all: readonly MethodEntry[]): boolean {
@@ -168,11 +173,14 @@ export function replaceKinds(old: MethodEntry, all: readonly MethodEntry[], back
 }
 
 /**
- * Whether a row kept by the two-method rule can be replaced: every one but a password beside the
- * authenticator app, which stays while the app is on (409 `password-has-totp`).
+ * Whether a row offers Replace (owner Jess, 30 Nov 2026): every login method of an account holding
+ * MIN_LOGIN_METHODS or more (two: Replace instead of Remove; three or more: beside Remove), but a
+ * password beside the authenticator app, which stays while the app is on (409 `password-has-totp`).
+ * Recovery codes and a PGP key not usable now are no login method, so they get Remove only; an
+ * account below the rule (made before it) keeps its old checks.
  */
 export function replaceable(m: MethodEntry, all: readonly MethodEntry[]): boolean {
-  return belowMinimum(m, all) && partnerNeededBy(m.type, all.map((x) => x.type)) === null;
+  return countsAsMethod(m) && all.filter(countsAsMethod).length >= MIN_LOGIN_METHODS && partnerNeededBy(m.type, all.map((x) => x.type)) === null;
 }
 
 /** The entry of `kind` in `after` that was not in `before`: the method a replace just added. */
@@ -447,22 +455,32 @@ export function Methods({ prove, backupLogin = false }: { prove: (action: Confir
             <li className="x2f-list__row" key={`${m.type}:${m.id}`} data-method={m.type}>
               <span className="x2f-list__label">{m.label || LABELS[m.type]}</span>
               <span className="x2f-row x2f-methods__actions">
-                {/* Owner Jess, 28 Nov 2026: Remove is off here, so Replace is the way to change it. DESIGNER-REVIEW: not on the board yet. */}
+                {/* Owner Jess, 30 Nov 2026: two login methods, Replace only; three or more, Replace and Remove. DESIGNER-REVIEW: not on the board yet. */}
                 {canReplace ? (
                   // While a replace is under way, the other rows' Replace waits (one at a time).
-                  <Button variant="secondary" disabled={busy || (replacing !== null && !(replacing.old.type === m.type && replacing.old.id === m.id))} onClick={() => startReplace(m)} data-part="replace">
+                  <Button
+                    variant="secondary"
+                    disabled={busy || (replacing !== null && !(replacing.old.type === m.type && replacing.old.id === m.id))}
+                    onClick={() => startReplace(m)}
+                    data-part="replace"
+                    {...(kept ? { 'aria-describedby': 'keeps-two-note' } : {})}
+                  >
                     {REPLACE_COPY.button}
                   </Button>
                 ) : null}
-                <Button
-                  variant="danger"
-                  disabled={busy || kept}
-                  onClick={() => void remove(m)}
-                  data-part="remove"
-                  {...(kept ? { 'aria-describedby': 'keeps-two-note' } : {})}
-                >
-                  Remove
-                </Button>
+                {kept && canReplace ? null : (
+                  // A row kept for the two-method rule that cannot be replaced keeps its Remove, off.
+                  // While a replace is under way, Remove waits too: Cancel in the chooser ends it.
+                  <Button
+                    variant="danger"
+                    disabled={busy || kept || replacing !== null}
+                    onClick={() => void remove(m)}
+                    data-part="remove"
+                    {...(kept ? { 'aria-describedby': 'keeps-two-note' } : {})}
+                  >
+                    Remove
+                  </Button>
+                )}
               </span>
             </li>
           );

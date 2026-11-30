@@ -138,6 +138,17 @@ describe('replaceKinds, methodName, addedEntry', () => {
     expect(pk.map((m) => replaceable(m as never, pk as never))).toEqual([true, true]);
   });
 
+  it('owner Jess, 30 Nov 2026: every login method of an account holding two or more; not recovery codes, a dead PGP key, nor an account below two', () => {
+    const three = [e('passkey', 'k1'), e('pgp', 'p1'), e('security-key', 's1'), e('recovery-codes', 'recovery-codes')];
+    expect(three.map((m) => replaceable(m as never, three as never))).toEqual([true, true, true, false]);
+    const dead = [e('passkey', 'k1'), { ...e('pgp', 'p1'), usable: false }, e('security-key', 's1')];
+    expect(dead.map((m) => replaceable(m as never, dead as never))).toEqual([true, false, true]);
+    const one = [e('passkey', 'k1'), e('recovery-codes', 'recovery-codes')];
+    expect(one.map((m) => replaceable(m as never, one as never))).toEqual([false, false]);
+    const pt3 = [e('password', 'password'), e('totp', 'totp'), e('passkey', 'k1')];
+    expect(pt3.map((m) => replaceable(m as never, pt3 as never))).toEqual([false, true, true]);
+  });
+
   it('names a PGP key by its fingerprint end, the rest by label or kind', () => {
     expect(methodName(e('pgp', 'p1', 'ABCDEF0123456789') as never)).toBe('PGP key ABCDEF0123456789');
     expect(methodName(e('passkey', 'k1', 'Passkey 1') as never)).toBe('Passkey 1');
@@ -153,13 +164,58 @@ describe('replaceKinds, methodName, addedEntry', () => {
 });
 
 describe('Settings, Login methods: Replace (owner Jess, 28 Nov 2026)', () => {
-  it('shows Replace only on the rows whose Remove is off for the two-method rule', async () => {
-    let host = await shown([...two(), e('recovery-codes', 'recovery-codes', '3 left')]);
-    const replaceOn = () => [...host.querySelectorAll('[data-method]')].filter((r) => r.closest('[data-part="method-list"]')).map((r) => r.querySelector('[data-part="replace"]') !== null);
-    expect(replaceOn()).toEqual([true, true, false]);
+  // Owner Jess, 30 Nov 2026: "when there is only two ... replace appears. If they have 3 or more
+  // then they can choose to remove or replace."
+  const rows = (host: HTMLElement) => [...host.querySelectorAll('[data-part="method-list"] [data-method]')];
+  const buttons = (host: HTMLElement) => rows(host).map((r) => [...r.querySelectorAll('[data-part="replace"], [data-part="remove"]')].map((b) => b.getAttribute('data-part')).join('+'));
+
+  it('two login methods: each shows Replace only, no Remove; recovery codes keep Remove', async () => {
+    const host = await shown([...two(), e('recovery-codes', 'recovery-codes', '3 left')]);
+    expect(buttons(host)).toEqual(['replace', 'replace', 'remove']);
+    const note = host.querySelector('[data-part="keeps-two"]')!;
+    expect(host.querySelector('[data-method="passkey"] [data-part="replace"]')!.getAttribute('aria-describedby')).toBe(note.id);
+  });
+
+  it('three or more login methods: every login-method row offers Replace and Remove, both on; no line', async () => {
+    const host = await shown([...two(), e('security-key', 's1', 'Security key 1'), e('recovery-codes', 'recovery-codes', '3 left')]);
+    expect(buttons(host)).toEqual(['replace+remove', 'replace+remove', 'replace+remove', 'remove']);
+    expect([...host.querySelectorAll<HTMLButtonElement>('[data-part="method-list"] button')].every((b) => !b.disabled)).toBe(true);
+    expect(host.querySelector('[data-part="keeps-two"]')).toBeNull();
+  });
+
+  it('three: Remove removes after a confirm; Replace adds, then removes the old one, one result', async () => {
+    let host = await shown([...two(), e('security-key', 's1', 'Security key 1')]);
+    click(host.querySelector('[data-method="pgp"] [data-part="remove"]'));
+    await flush();
+    expect(proved).toEqual([{ kind: 'remove-method', method: 'pgp', id: 'p1' }]);
+    expect(methods.map((m) => m.id)).toEqual(['k1', 's1']);
     document.body.innerHTML = '';
+    proved.length = 0;
     host = await shown([...two(), e('security-key', 's1', 'Security key 1')]);
-    expect(replaceOn()).toEqual([false, false, false]);
+    click(host.querySelector('[data-method="security-key"] [data-part="replace"]'));
+    await flush();
+    click(host.querySelector('[data-replace-with="security-key"]'));
+    await flush();
+    expect(proved).toEqual([{ kind: 'add-method', method: 'security-key' }, { kind: 'remove-method', method: 'security-key', id: 's1' }]);
+    expect(host.querySelector('[data-part="replace-result"]')!.textContent).toBe(REPLACE_COPY.replaced('Security key 1', 'Security key 2'));
+    expect(methods.map((m) => m.id)).toEqual(['k1', 'p1', 'security-key-new']);
+  });
+
+  it('three: while a replace is under way, every Remove waits; Cancel ends it', async () => {
+    const host = await shown([...two(), e('security-key', 's1', 'Security key 1')]);
+    click(host.querySelector('[data-method="passkey"] [data-part="replace"]'));
+    await flush();
+    const removes = () => [...host.querySelectorAll<HTMLButtonElement>('[data-part="remove"]')].map((b) => b.disabled);
+    expect(removes()).toEqual([true, true, true]);
+    click([...host.querySelectorAll('[data-part="replace-chooser"] button')].find((b) => b.textContent === REPLACE_COPY.cancel)!);
+    await flush();
+    expect(removes()).toEqual([false, false, false]);
+  });
+
+  it('a password beside the authenticator app with two: no Replace, and its Remove stays (off)', async () => {
+    const host = await shown([e('password', 'password', 'Password'), e('totp', 'totp', 'Authenticator app')]);
+    expect(buttons(host)).toEqual(['remove', 'replace']);
+    expect(host.querySelector<HTMLButtonElement>('[data-method="password"] [data-part="remove"]')!.disabled).toBe(true);
   });
 
   it('replaces a passkey with a passkey: add confirmed, then the old one removed with a second confirm, one result', async () => {
