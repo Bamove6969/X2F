@@ -88,6 +88,15 @@ export async function readableProof(q: Queryable, code: string, id: string): Pro
   return rows[0]?.ciphertext ?? null;
 }
 
+/**
+ * Owner 30 Nov 2026: a piece of dispute evidence (picture or video) of this trade, for the case's
+ * moderator (proofs/staffRoutes.ts); null for a payment proof, an unblurred copy or none.
+ */
+export async function readableEvidence(q: Queryable, code: string, id: string): Promise<Buffer | null> {
+  const { rows } = await q.query<{ ciphertext: Buffer }>(`select ciphertext from trade_proofs where id = $1 and trade_code = $2 and kind = 'evidence'`, [id, code]);
+  return rows[0]?.ciphertext ?? null;
+}
+
 interface FactRow {
   code: string;
   closed_at: Date | null;

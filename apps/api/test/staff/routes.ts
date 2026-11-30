@@ -181,6 +181,8 @@ export const STAFF_ROUTE_ROWS: readonly StaffRouteRow[] = [
   // Design build task 9: the moderator's read (a re-wrap to the certified device; a bad body stops at validation).
   { method: 'POST', url: '/staff/v1/disputes/:code/chat', perm: 'disputes.handle', allowed: MODERATORS, body: {} },
   { method: 'POST', url: '/staff/v1/disputes/:code/proof-request', perm: 'disputes.handle', allowed: MODERATORS, body: { side: 'buyer' } },
+  // Owner 30 Nov 2026: the case's evidence ciphertext (a video to play in staff-web); an unknown case: 404 past the guard.
+  { method: 'GET', url: '/staff/v1/disputes/:code/proofs/:id', perm: 'disputes.handle', allowed: MODERATORS },
   { method: 'POST', url: '/staff/v1/disputes/:code/freeze', perm: 'disputes.handle', allowed: MODERATORS, body: { side: 'seller', on: true, reason: 'no-reply' } },
   // Task 12: rulings. Bodies are valid in shape, so the allowed roles reach the handler (an unknown case: 404).
   { method: 'POST', url: '/staff/v1/disputes/:code/rulings', perm: 'disputes.handle', allowed: MODERATORS,

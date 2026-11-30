@@ -30,7 +30,9 @@
  * - `GET /v1/trades/:code/proofs/:id`: a party reads a `proof` or `evidence` ciphertext; an
  *   `unblurred` one is 404 to every trader (it is for the moderator only).
  *   NEEDS_P4_CHAT_MEMBERSHIP: no moderator read here (lead 2026-11-08: the moderator's copy follows
- *   the key-membership design, never plaintext through the API).
+ *   the key-membership design, never plaintext through the API). Owner 30 Nov 2026: the case's
+ *   moderator reads an `evidence` ciphertext through the staff API instead (proofs/staffRoutes.ts),
+ *   and opens it with the key from the chat; the unblurred copy still has no read.
  *
  * Someone outside the trade gets 404, as for an unknown trade. Owner-only, like the chat: a team
  * member gets 403 owner-only (proof-upload and proof-see-partner are waits-member-chat-key: members
