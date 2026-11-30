@@ -27,11 +27,16 @@ export const VIDEO_MIMES: readonly VideoMime[] = ['video/mp4', 'video/quicktime'
  * picture's path), which holds the file, its copy in the wasm heap, the AEAD output and the
  * ciphertext at once, and the wasm heap never shrinks afterwards. Measured with libsodium-wrappers
  * 0.8.4 on Node 24 (encrypt then decrypt): 50 MiB peaks near 280 MB resident, 100 MiB near 535 MB,
- * which a phone browser tab may not have. The API also buffers each body whole (Fastify
- * `parseAs: 'buffer'`) and keeps it in one Postgres bytea row. A minute or two of a phone's screen
+ * which a phone browser tab may not have. The API also buffers each body whole (proofs/routes.ts
+ * `readCapped`) and keeps it in one Postgres bytea row. A minute or two of a phone's screen
  * recording fits in 50 MiB; a longer one is trimmed first.
  */
 export const EVIDENCE_VIDEO_MAX_CIPHERTEXT = 50 * 1024 * 1024;
+/**
+ * Owner 30 Nov 2026: of a side's pieces of dispute evidence (the API's EVIDENCE_MAX_PER_SIDE, 5), at
+ * most this many may be videos. Here so the trader app can say the number it is held to (review N3).
+ */
+export const EVIDENCE_VIDEO_MAX_PER_SIDE = 2;
 /** The cap on the video file itself: the ciphertext adds a 24-byte nonce and a 16-byte tag. */
 export const VIDEO_MAX_BYTES = EVIDENCE_VIDEO_MAX_CIPHERTEXT - 40;
 

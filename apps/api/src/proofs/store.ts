@@ -3,6 +3,7 @@
  * uploader's device encrypted and serves it to the trade's parties; it never parses, decrypts or
  * describes it, and logs nothing about it (no id, trade code or size).
  */
+import { EVIDENCE_VIDEO_MAX_PER_SIDE as PROOF_EVIDENCE_VIDEO_MAX_PER_SIDE } from '@x2f/proof';
 import { chatPurgeDue, type ChatRetentionFacts } from '@x2f/trade';
 import type pg from 'pg';
 import type { Queryable } from '../db/pool.js';
@@ -19,7 +20,7 @@ export const EVIDENCE_MAX_PER_SIDE = 5;
  * this many may be videos. Videos share the evidence allowance (a video is evidence like a picture)
  * and have this cap inside it, so a trade holds at most 2 x 2 x 50 MiB of video.
  */
-export const EVIDENCE_VIDEO_MAX_PER_SIDE = 2;
+export const EVIDENCE_VIDEO_MAX_PER_SIDE: number = PROOF_EVIDENCE_VIDEO_MAX_PER_SIDE;
 /** The smallest ciphertext: a 24-byte nonce and a 16-byte tag. */
 export const PROOF_MIN_CIPHERTEXT = 40;
 

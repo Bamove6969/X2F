@@ -1,8 +1,12 @@
+import { EVIDENCE_VIDEO_MAX_PER_SIDE } from '@x2f/proof';
 import { useEffect, useId, useRef, useState } from 'react';
+import { ApiCallError } from '../../api/client.js';
 import { ChatFailed, chatClient, openTradeChat } from '../../chat/client.js';
 import { ProofInputError, putVideoEvidence } from '../../proof/upload.js';
-import { type PickedVideo, type VideoSendDeps, prepareVideo, sendVideoEvidence } from '../../proof/video.js';
+import { type PickedVideo, type VideoSendDeps, VideoKeyNotPosted, prepareVideo, sendVideoEvidence } from '../../proof/video.js';
 import { Button } from '../../ui/Button.js';
+import { CantDoThat } from '../../ui/CantDoThat.js';
+import { CANT_DO_TITLE, EVIDENCE_TOO_MANY_CODE, EVIDENCE_TOO_MANY_TEXT } from '../../ui/cantDoCodes.js';
 import { Notice } from '../../ui/Notice.js';
 
 // Owner Jess, 30 Nov 2026: a video is standard dispute evidence, but the automatic privacy tools
@@ -13,12 +17,12 @@ import { Notice } from '../../ui/Notice.js';
 // COPY-UNSIGNED
 export const VIDEO_ADD_TITLE = 'Add a video';
 // COPY-UNSIGNED
-export const VIDEO_ADD_HINT = 'MP4, MOV or WebM. The other trader and the moderator can see it in the chat.';
+export const VIDEO_ADD_HINT = `MP4, MOV or WebM, up to 50 MB. Up to ${EVIDENCE_VIDEO_MAX_PER_SIDE} videos from each side. The other trader and the moderator can see it in the chat.`;
 // COPY-UNSIGNED: shown before a video is picked, and again beside Send (owner 30 Nov 2026).
 export const VIDEO_PRIVACY_TITLE = 'Nothing in a video is blurred for you';
 // COPY-UNSIGNED
 export const VIDEO_PRIVACY_BODY =
-  "The automatic privacy tools work on pictures only. A video is sent exactly as it is. If it shows anything private, such as card or account numbers, names, or other chats, crop it or cover those parts with your own video editor before you add it.";
+  "The automatic privacy tools work on pictures only. A video is sent exactly as it is, including any location and device details saved in the file, which phone videos often have. If it shows anything private, such as card or account numbers, names, or other chats, crop it or cover those parts with your own video editor before you add it. To leave out the location, export or save a copy with your editor, or turn off location for your camera before you record.";
 // COPY-UNSIGNED
 export const VIDEO_READY = 'Video ready to send.';
 // COPY-UNSIGNED
@@ -37,6 +41,10 @@ export const VIDEO_UNREADABLE = 'This file is empty or unreadable. Pick another 
 export const VIDEO_SEND_FAILED = "Couldn't send your video. Check your connection and try again.";
 // COPY-UNSIGNED: as PROOF_SEND_UNCERTAIN (AddProof.tsx).
 export const VIDEO_SEND_UNCERTAIN = 'Your video may have been sent. Check the chat before you send it again.';
+// COPY-UNSIGNED (review N4): the video is stored, only its key has to go again.
+export const VIDEO_KEY_NOT_POSTED = "Your video is uploaded, but it hasn't reached the chat yet. Try again to post it. It won't upload again.";
+// COPY-UNSIGNED (review N3): 409 wrong-state, the dispute closed while the video was picked.
+export const VIDEO_DISPUTE_CLOSED = 'This dispute has closed, so the video was not added.';
 
 /** What a refused pick says, by ProofInputError code. */
 function pickError(e: unknown): string {
@@ -55,7 +63,22 @@ export function tradeVideoDeps(): VideoSendDeps {
   };
 }
 
-type Step = { s: 'pick'; error: string | null } | { s: 'preparing' } | { s: 'ready'; busy: boolean } | { s: 'sent' };
+type Step =
+  | { s: 'pick'; error: string | null }
+  | { s: 'preparing' }
+  | { s: 'ready'; busy: boolean }
+  | { s: 'sent' }
+  // Review N4: stored, its key not posted: Try again posts the key only.
+  | { s: 'post-failed'; busy: boolean; retry: () => Promise<{ proofId: string }> };
+
+/** What a refused or failed send says (review N3); `cantDo` when it is X2F's evidence allowance. */
+function sendError(e: unknown): { error: string; cantDo: boolean } {
+  const last = e instanceof VideoKeyNotPosted ? e.last : e;
+  if (last instanceof ChatFailed && last.code === 'uncertain') return { error: VIDEO_SEND_UNCERTAIN, cantDo: false };
+  if (e instanceof ApiCallError && e.code === EVIDENCE_TOO_MANY_CODE) return { error: EVIDENCE_TOO_MANY_TEXT, cantDo: true };
+  if (e instanceof ApiCallError && e.code === 'wrong-state') return { error: VIDEO_DISPUTE_CLOSED, cantDo: false };
+  return { error: VIDEO_SEND_FAILED, cantDo: false };
+}
 
 const MB = 1024 * 1024;
 
@@ -79,6 +102,8 @@ export function AddVideo({
   const warnId = useId();
   const input = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>({ s: 'pick', error: null });
+  /** Review N3: the evidence allowance, shown in CantDoThat. */
+  const [cantDo, setCantDo] = useState(false);
   const held = useRef<PickedVideo | null>(null);
   const sending = useRef(false);
   const alive = useRef(true);
@@ -130,7 +155,31 @@ export function AddVideo({
         sending.current = false;
         // The send zeroed the bytes once it encrypted them: a retry picks the file again.
         held.current = null;
-        if (alive.current) setStep({ s: 'pick', error: e instanceof ChatFailed && e.code === 'uncertain' ? VIDEO_SEND_UNCERTAIN : VIDEO_SEND_FAILED });
+        if (!alive.current) return;
+        const why = sendError(e);
+        // Review N4: stored but its key not posted (and not maybe posted): post the key again, only.
+        if (e instanceof VideoKeyNotPosted && why.error !== VIDEO_SEND_UNCERTAIN) {
+          setStep({ s: 'post-failed', busy: false, retry: e.retry });
+          return;
+        }
+        setCantDo(why.cantDo);
+        setStep({ s: 'pick', error: why.cantDo ? null : why.error });
+      },
+    );
+  };
+
+  const repost = (retry: () => Promise<{ proofId: string }>) => {
+    setStep({ s: 'post-failed', busy: true, retry });
+    retry().then(
+      () => {
+        onSent?.();
+        if (alive.current) setStep({ s: 'sent' });
+      },
+      (e: unknown) => {
+        if (!alive.current) return;
+        const why = sendError(e);
+        if (e instanceof VideoKeyNotPosted && why.error !== VIDEO_SEND_UNCERTAIN) setStep({ s: 'post-failed', busy: false, retry: e.retry });
+        else setStep({ s: 'pick', error: why.error });
       },
     );
   };
@@ -143,6 +192,19 @@ export function AddVideo({
       </Notice>
     </div>
   );
+
+  if (step.s === 'post-failed') {
+    return (
+      <div className="x2f-stack" data-part="add-video">
+        <Notice tone="caution" live="alert" data-part="video-key-not-posted">
+          {VIDEO_KEY_NOT_POSTED}
+        </Notice>
+        <Button variant="primary" disabled={step.busy} onClick={() => repost(step.retry)} data-part="video-repost">
+          Try again
+        </Button>
+      </div>
+    );
+  }
 
   if (step.s === 'sent') {
     return (
@@ -188,6 +250,7 @@ export function AddVideo({
   return (
     <div className="x2f-stack" data-part="add-video">
       {warning}
+      {cantDo ? <CantDoThat title={CANT_DO_TITLE.evidence} body={EVIDENCE_TOO_MANY_TEXT} from={EVIDENCE_TOO_MANY_CODE} onClose={() => setCantDo(false)} /> : null}
       {step.s === 'pick' && step.error ? (
         <Notice tone="caution" live="alert" data-part="video-cant-use">
           {step.error}

@@ -21,7 +21,7 @@ export {
   newProofId,
   proofCiphertextCap,
 } from './seal.js';
-export { type VideoMime, EVIDENCE_VIDEO_MAX_CIPHERTEXT, VIDEO_MAX_BYTES, VIDEO_MIMES, isVideoMime, sniffVideo } from './video.js';
+export { type VideoMime, EVIDENCE_VIDEO_MAX_CIPHERTEXT, EVIDENCE_VIDEO_MAX_PER_SIDE, VIDEO_MAX_BYTES, VIDEO_MIMES, isVideoMime, sniffVideo } from './video.js';
 export {
   type PictureAttachedPayload,
   type ProofAttachedPayload,

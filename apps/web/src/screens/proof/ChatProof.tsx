@@ -1,6 +1,7 @@
 import { type ProofAttachedPayload, type ReceiveDeps, decryptProof, isVideoPayload, proofCiphertextCap, proofKeyFromBase64 } from '@x2f/proof';
 import { noteProofChecked } from '../../proof/chatProof.js';
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '../../ui/Button.js';
 import { Notice } from '../../ui/Notice.js';
 import { PROOF_CHECKING, PROOF_REFUSED_BODY, PROOF_REFUSED_TITLE, ProofThumb } from './ProofThumb.js';
 import { VideoThumb } from './VideoThumb.js';
@@ -13,7 +14,9 @@ import { VideoThumb } from './VideoThumb.js';
 // the key or the bytes.
 // Owner 30 Nov 2026: a video (dispute evidence only) is fetched and decrypted the same way, under the
 // video cap, and its plaintext goes only to VideoThumb (its own receive check, then a Blob URL for
-// <video>, revoked when it goes).
+// <video>, revoked when it goes). Review B2 (30 Nov 2026): a video is fetched and decrypted only when
+// the trader taps "Play video" (a video can be 50 MiB), never as the chat opens; a picture still
+// opens at once.
 
 // DESIGNER-REVIEW: the proof card in the chat (no board yet; Plan 5 Task 15's ProofThumb card).
 // COPY-UNSIGNED
@@ -21,6 +24,10 @@ import { VideoThumb } from './VideoThumb.js';
 export const CHAT_PROOF_GONE = 'This proof is no longer stored.';
 // COPY-UNSIGNED
 export const CHAT_PROOF_TITLE = { proof: 'Payment proof', evidence: 'Dispute evidence' } as const;
+// COPY-UNSIGNED: a video opens only when asked (review B2, 30 Nov 2026).
+export const CHAT_VIDEO_PLAY = 'Play video';
+// COPY-UNSIGNED
+export const CHAT_VIDEO_HINT = 'A video can be large. It downloads when you tap Play.';
 
 /** The server has no such proof (purged after its retention, or never stored). */
 class ProofGone extends Error {
@@ -83,7 +90,7 @@ async function openChatProof(code: string, p: Wanted, f: typeof fetch = globalTh
   }
 }
 
-type State = { s: 'loading' } | { s: 'ready'; bytes: Uint8Array } | { s: 'gone' } | { s: 'refused' };
+type State = { s: 'idle' } | { s: 'loading' } | { s: 'ready'; bytes: Uint8Array } | { s: 'gone' } | { s: 'refused' };
 
 /**
  * A `proof.attached` line: the ciphertext is fetched and decrypted on this device, and the picture
@@ -105,7 +112,10 @@ export function ChatProof({
    */
   onWords?: Parameters<typeof ProofThumb>[0]['onWords'];
 }) {
-  const [state, setState] = useState<State>({ s: 'loading' });
+  const video = isVideoPayload(proof);
+  /** Review B2: a video is fetched only once asked; a picture at once. */
+  const [asked, setAsked] = useState(false);
+  const [state, setState] = useState<State>(video ? { s: 'idle' } : { s: 'loading' });
   const { proofId, sha256 } = proof;
   // The rest of the payload is read when the effect runs, not as a dependency.
   const latest = useRef(proof);
@@ -121,10 +131,15 @@ export function ChatProof({
   // Keyed on proofId and sha256, not the line object: every chat poll brings a new snapshot
   // object, and the same proof is fetched, decrypted and checked once (review M5).
   useEffect(() => {
+    const isVideo = isVideoPayload(latest.current);
+    if (isVideo && !asked) {
+      setState({ s: 'idle' });
+      return;
+    }
     let live = true;
     setState({ s: 'loading' });
     const { key, kind } = latest.current;
-    openChatProof(tradeCode, { proofId, key, sha256, kind, video: isVideoPayload(latest.current) }).then(
+    openChatProof(tradeCode, { proofId, key, sha256, kind, video: isVideo }).then(
       (bytes) => {
         if (!live) {
           bytes.fill(0);
@@ -144,13 +159,20 @@ export function ChatProof({
       live = false;
       wipe();
     };
-  }, [tradeCode, proofId, sha256]);
+  }, [tradeCode, proofId, sha256, asked]);
 
   const title = CHAT_PROOF_TITLE[proof.kind];
   return (
     <figure className="x2f-chat-proof" data-part="chat-proof" data-kind={proof.kind}>
       <figcaption className="x2f-chat-proof__title">{title}</figcaption>
-      {state.s === 'loading' ? (
+      {state.s === 'idle' ? (
+        <div className="x2f-stack" data-part="chat-video-idle">
+          <Button variant="secondary" onClick={() => setAsked(true)} data-part="chat-video-play">
+            {CHAT_VIDEO_PLAY}
+          </Button>
+          <p className="x2f-note">{CHAT_VIDEO_HINT}</p>
+        </div>
+      ) : state.s === 'loading' ? (
         <p className="x2f-proof-thumb__checking" aria-busy="true" data-part="proof-checking">
           {PROOF_CHECKING}
         </p>
@@ -162,7 +184,7 @@ export function ChatProof({
         <Notice tone="danger" title={PROOF_REFUSED_TITLE} data-part="proof-refused">
           {PROOF_REFUSED_BODY}
         </Notice>
-      ) : isVideoPayload(proof) ? (
+      ) : video && isVideoPayload(proof) ? (
         <VideoThumb
           bytes={state.bytes}
           mime={proof.mime}

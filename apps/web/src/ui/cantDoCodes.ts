@@ -111,6 +111,8 @@ export const CANT_DO_CODES = [
   'fingerprint-claimed',
   // Plan 4 Task 30: the account already has TICKET_OPEN_AT_ONCE support tickets not closed (Tickets.tsx).
   'too-many-tickets',
+  // Owner 30 Nov 2026 (review N3): a side's evidence allowance in a dispute (and its video cap inside it).
+  'too-many-proofs',
 ] as const;
 export type CantDoCode = (typeof CANT_DO_CODES)[number];
 
@@ -397,7 +399,19 @@ export const CANT_DO_TITLE = {
   notes: "This note can't be saved",
   // J-14 (D-059): the compromised form's own budget or its per-name daily cap. COPY-UNSIGNED
   compromised: "This report can't be sent yet",
+  // Owner 30 Nov 2026 (review N3): a video over a side's evidence allowance. COPY-UNSIGNED
+  evidence: "This video can't be added",
 } as const;
+
+/**
+ * Owner 30 Nov 2026 (review N3): a video the API refused with 409 `too-many-proofs`: the side's
+ * evidence allowance (the API's EVIDENCE_MAX_PER_SIDE, 5) or its video cap inside it (@x2f/proof
+ * EVIDENCE_VIDEO_MAX_PER_SIDE, 2; written here because this plain module imports no crypto package,
+ * and test/videoEvidence.test.tsx checks the numbers agree). COPY-UNSIGNED
+ */
+export const EVIDENCE_TOO_MANY_CODE = 'too-many-proofs' satisfies CantDoCode;
+export const EVIDENCE_TOO_MANY_TEXT =
+  'Each side can add up to 5 pieces of evidence to a dispute, and at most 2 of them can be videos. You have reached that. You can still write to the moderator in the chat.';
 
 /**
  * Plan 4 Task 27: a trade ban on take and post. COPY-UNSIGNED. The plan wants the ban's reason and

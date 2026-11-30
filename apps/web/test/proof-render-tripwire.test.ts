@@ -539,6 +539,8 @@ const CHATPROOF_IMPORTS: Readonly<Record<string, readonly string[]>> = {
   '../../proof/chatProof.js': ['noteProofChecked'],
   react: ['useEffect', 'useRef', 'useState'],
   '../../ui/Notice.js': ['Notice'],
+  // Review B2 (30 Nov 2026): the "Play video" button (a video is fetched only when asked). Presentational only.
+  '../../ui/Button.js': ['Button'],
   './ProofThumb.js': ['PROOF_CHECKING', 'PROOF_REFUSED_BODY', 'PROOF_REFUSED_TITLE', 'ProofThumb'],
   // Owner 30 Nov 2026: a video line's player.
   './VideoThumb.js': ['VideoThumb'],

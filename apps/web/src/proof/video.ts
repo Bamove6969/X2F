@@ -65,6 +65,24 @@ export async function prepareVideo(file: Blob): Promise<PickedVideo> {
   }
 }
 
+/**
+ * Review N4 (30 Nov 2026): the video is stored (the PUT succeeded; its proof id is spent) but its key
+ * did not reach the chat. `retry` posts the same `proof.attached` again for the same proof id, and only
+ * that: nothing is encrypted or uploaded again. The payload (the key and the type, never the video)
+ * stays in this closure, in memory only, as proof/upload.ts UnblurredPostFailed does.
+ */
+export class VideoKeyNotPosted extends Error {
+  constructor(
+    readonly proofId: string,
+    /** The post's error (a ChatFailed: uncertain, slow-down, not-ready...). */
+    readonly last: unknown,
+    readonly retry: () => Promise<{ proofId: string }>,
+  ) {
+    super('the video is stored but its key was not posted');
+    this.name = 'VideoKeyNotPosted';
+  }
+}
+
 export interface VideoSendDeps {
   /** `putVideoEvidence`: the ciphertext, `?kind=evidence&media=video`. */
   put(code: string, proofId: string, ciphertext: Uint8Array): Promise<void>;
@@ -104,6 +122,14 @@ export async function sendVideoEvidence(a: { code: string; video: PickedVideo },
     hidden: [],
     photoTakenAt: null,
   });
-  await deps.postAttached(a.code, env.payload as ProofAttachedPayload);
-  return { proofId };
+  const payload = env.payload as ProofAttachedPayload;
+  const post = async (): Promise<{ proofId: string }> => {
+    try {
+      await deps.postAttached(a.code, payload);
+    } catch (e) {
+      throw new VideoKeyNotPosted(proofId, e, post);
+    }
+    return { proofId };
+  };
+  return post();
 }

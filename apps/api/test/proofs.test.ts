@@ -446,6 +446,12 @@ describe('video evidence (owner 30 Nov 2026: a video or a picture; migration 940
     expect(errorOf(await put(buyer, code, newProofId(), 'evidence', body(64)))).toBe('too-many-proofs');
   });
 
+  it('review N3: the trader app\'s refusal words name these same numbers', async () => {
+    const { readFileSync } = await import('node:fs');
+    const text = readFileSync(new URL('../../web/src/ui/cantDoCodes.ts', import.meta.url), 'utf8');
+    expect(text).toContain(`Each side can add up to ${EVIDENCE_MAX_PER_SIDE} pieces of evidence to a dispute, and at most ${EVIDENCE_VIDEO_MAX_PER_SIDE} of them can be videos.`);
+  });
+
   it('a video after five pictures is too-many-proofs (the allowance is shared)', async () => {
     const { buyer, code } = await tradeIn('paid');
     await openDispute(code);
