@@ -88,15 +88,22 @@ describe('belowMinimum', () => {
 });
 
 describe('Settings, Login methods: at least two (owner Jess, 28 Nov 2026)', () => {
-  it('with two, Remove is off on both login methods and one line says why; recovery codes can still go', async () => {
+  it('with two, the login methods show Replace, not Remove (owner Jess, 30 Nov 2026), and one line says why; recovery codes can still go', async () => {
     const host = await shown(['passkey', 'security-key', 'recovery-codes']);
-    expect(disabledFlags(host)).toEqual([true, true, false]);
+    expect(disabledFlags(host)).toEqual([false]);
+    expect(host.querySelector('[data-method="passkey"] [data-part="remove"]')).toBeNull();
     const note = host.querySelector('[data-part="keeps-two"]')!;
     expect(note.textContent).toBe(METHODS_MINIMUM_NOTE);
-    const passkey = host.querySelector('[data-method="passkey"] [data-part="remove"]')!;
-    expect(passkey.getAttribute('aria-describedby')).toBe(note.id);
+    expect(host.querySelector('[data-method="passkey"] [data-part="replace"]')!.getAttribute('aria-describedby')).toBe(note.id);
     expect(host.querySelector('[data-method="recovery-codes"] [data-part="remove"]')!.hasAttribute('aria-describedby')).toBe(false);
-    click(passkey);
+  });
+
+  it('with two, a row kept that cannot be replaced (a password beside the app) keeps Remove, off, and removes nothing', async () => {
+    const host = await shown(['password', 'totp']);
+    const pw = host.querySelector<HTMLButtonElement>('[data-method="password"] [data-part="remove"]')!;
+    expect(pw.disabled).toBe(true);
+    expect(pw.getAttribute('aria-describedby')).toBe(host.querySelector('[data-part="keeps-two"]')!.id);
+    click(pw);
     await flush();
     expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual([]);
   });
@@ -109,7 +116,9 @@ describe('Settings, Login methods: at least two (owner Jess, 28 Nov 2026)', () =
 
   it('a PGP key not usable now does not count: it can go, the two keys beside it cannot', async () => {
     const host = await shown(['pgp:dead', 'passkey', 'security-key']);
-    expect(disabledFlags(host)).toEqual([false, true, true]);
+    expect(disabledFlags(host)).toEqual([false]);
+    expect(host.querySelector('[data-method="pgp"] [data-part="replace"]')).toBeNull();
+    expect(host.querySelectorAll('[data-part="replace"]').length).toBe(2);
   });
 
   it('an account below the rule keeps the old check: its only login method is refused at once', async () => {

@@ -290,9 +290,9 @@ test('removing the only login method is refused at once, without a confirm or a 
   expect(deletes).toBe(0);
 });
 
-// Owner Jess, 28 Nov 2026: an account holding two login methods keeps two. Remove is off on both,
-// with one line saying why.
-test('with two login methods Remove is off on both and one line says why', async ({ page }) => {
+// Owner Jess, 28 Nov 2026: an account holding two login methods keeps two, with one line saying why.
+// Owner Jess, 30 Nov 2026: with two, each shows Replace and no Remove.
+test('with two login methods each shows Replace, not Remove, and one line says why', async ({ page }) => {
   await base(page, {
     methods: [
       { type: 'passkey', id: 'k1', label: 'Passkey', createdAt: null, lastUsedAt: null },
@@ -301,11 +301,42 @@ test('with two login methods Remove is off on both and one line says why', async
     ],
   });
   await page.goto('/settings/security');
-  await expect(page.locator('[data-method="passkey"] [data-part="remove"]')).toBeDisabled();
-  await expect(page.locator('[data-method="security-key"] [data-part="remove"]')).toBeDisabled();
+  await expect(page.locator('[data-method="passkey"] [data-part="remove"]')).toHaveCount(0);
+  await expect(page.locator('[data-method="security-key"] [data-part="remove"]')).toHaveCount(0);
+  await expect(page.locator('[data-method="passkey"] [data-part="replace"]')).toBeEnabled();
+  await expect(page.locator('[data-method="security-key"] [data-part="replace"]')).toBeEnabled();
   await expect(page.locator('[data-method="recovery-codes"] [data-part="remove"]')).toBeEnabled();
+  await expect(page.locator('[data-method="recovery-codes"] [data-part="replace"]')).toHaveCount(0);
   await expect(page.locator('[data-part="keeps-two"]')).toHaveText('Every X2F account keeps at least two login methods. To remove one, add another first.');
-  await expect(page.locator('[data-method="passkey"] [data-part="remove"]')).toHaveAccessibleDescription(/at least two login methods/);
+  await expect(page.locator('[data-method="passkey"] [data-part="replace"]')).toHaveAccessibleDescription(/at least two login methods/);
+});
+
+// Owner Jess, 30 Nov 2026: with three or more, every login method offers Remove and Replace; the
+// trader chooses. Both buttons fit beside the label at phone width.
+test('with three login methods every row offers Replace and Remove, and they fit at 390 and 360 px', async ({ page }) => {
+  await base(page, {
+    methods: [
+      { type: 'pgp', id: 'p1', label: 'ABCDEF0123456789', createdAt: null, lastUsedAt: null },
+      { type: 'passkey', id: 'k1', label: 'Passkey on my long-named work laptop', createdAt: null, lastUsedAt: null },
+      { type: 'security-key', id: 'k2', label: 'Security key', createdAt: null, lastUsedAt: null },
+      { type: 'recovery-codes', id: 'recovery-codes', label: '1 left', createdAt: null, lastUsedAt: null },
+    ],
+  });
+  await page.goto('/settings/security');
+  for (const m of ['pgp', 'passkey', 'security-key']) {
+    await expect(page.locator(`[data-method="${m}"] [data-part="replace"]`)).toBeEnabled();
+    await expect(page.locator(`[data-method="${m}"] [data-part="remove"]`)).toBeEnabled();
+  }
+  await expect(page.locator('[data-method="recovery-codes"] [data-part="replace"]')).toHaveCount(0);
+  await expect(page.locator('[data-part="keeps-two"]')).toHaveCount(0);
+  for (const size of PHONE_VIEWPORTS) {
+    await setPhone(page, size);
+    await expectPhoneLayout(page);
+    // Neither button is pushed past the row's end.
+    const row = await page.locator('[data-method="passkey"]').boundingBox();
+    const remove = await page.locator('[data-method="passkey"] [data-part="remove"]').boundingBox();
+    expect(remove!.x + remove!.width).toBeLessThanOrEqual(row!.x + row!.width + 0.5);
+  }
 });
 
 test('a 409 methods-minimum (the server counted fewer than the list shows) opens CantDoThat', async ({ page }) => {
@@ -504,9 +535,10 @@ test('Replace: the add works but the removal fails; both stay and the result say
   await expect(result).toHaveAttribute('data-tone', 'caution');
   expect(s.deletes).toStrictEqual([undefined, 't2']);
   await expect(page.locator('[data-part="method-list"] .x2f-list__label')).toHaveText(['Passkey 1', 'ABCDEF0123456789', 'Passkey 2']);
-  // Three now: the old one can be removed by hand, and Replace is gone (nothing is kept).
+  // Three now: the old one can be removed by hand, and every row offers both (owner Jess, 30 Nov 2026).
   await expect(page.locator('[data-method="passkey"]').first().locator('[data-part="remove"]')).toBeEnabled();
-  await expect(page.locator('[data-part="replace"]')).toHaveCount(0);
+  await expect(page.locator('[data-part="method-list"] [data-part="replace"]')).toHaveCount(3);
+  await expect(page.locator('[data-part="method-list"] [data-part="remove"]')).toHaveCount(3);
 });
 
 // Plan 2 Task 16: the device limit, "One device at a time" (confirm-it's-you) and the approval

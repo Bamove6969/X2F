@@ -81,9 +81,10 @@ describe('Settings: the authenticator app goes with a password (owner, 16 Nov 20
 // Owner decision, 16 Nov 2026 (comms to-lead.log 17:50:46): a password does not stand alone (409
 // `password-alone` from the API); the client refuses the obvious case before any confirm.
 describe('Settings: a password does not stand alone (owner, 16 Nov 2026)', () => {
-  it('a password and the authenticator app are two login methods: neither can be removed (owner Jess, 28 Nov 2026)', async () => {
+  it('a password and the authenticator app are two login methods: neither can be removed (owner Jess, 28 Nov 2026); the app shows Replace instead (30 Nov)', async () => {
     const host = await shown(['password', 'totp']);
-    expect((host.querySelector('[data-method="totp"] [data-part="remove"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(host.querySelector('[data-method="totp"] [data-part="remove"]')).toBeNull();
+    expect(host.querySelector('[data-method="totp"] [data-part="replace"]')).not.toBeNull();
     expect((host.querySelector('[data-method="password"] [data-part="remove"]') as HTMLButtonElement).disabled).toBe(true);
     expect(host.querySelector('[data-part="keeps-two"]')!.textContent).toBe(METHODS_MINIMUM_NOTE);
   });
