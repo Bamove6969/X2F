@@ -569,7 +569,7 @@ const ENTRIES: readonly Entry[] = [
           `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
           `${WEB}/dispute/rules.ts:49 add the recording under Evidence on the dispute screen`,
           `${WEB}/dispute/DisputeRoom.tsx:201 proofUploadOn() && videoEvidenceShows(dispute, now)`,
-          `${WEB}/proof/AddVideo.tsx:21 The automatic privacy tools work on pictures only.`,
+          `${WEB}/proof/AddVideo.tsx:25 X2F doesn't blur or remove anything from videos.`,
           "packages/proof/src/video.ts:20 VideoMime = 'video/mp4' | 'video/quicktime' | 'video/webm'",
         ],
       },

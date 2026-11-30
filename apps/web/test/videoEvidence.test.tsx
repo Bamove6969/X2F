@@ -149,13 +149,16 @@ function pickFile(host: HTMLElement, file: File) {
 }
 
 describe('AddVideo: the warning before upload, then send', () => {
-  it('shows the pictures-only warning before anything is picked, and the picker takes video only', () => {
+  it('shows the no-filtering warning before anything is picked, and the picker takes video only', () => {
     const { host } = render(<AddVideo code={CODE} deps={{ put: vi.fn(), postAttached: vi.fn() }} />);
     const warn = host.querySelector('[data-part="video-privacy"]')!;
     expect(warn.textContent).toContain(VIDEO_PRIVACY_TITLE);
     expect(warn.textContent).toContain(VIDEO_PRIVACY_BODY);
-    expect(VIDEO_PRIVACY_BODY).toMatch(/automatic privacy tools work on pictures only/);
-    expect(VIDEO_PRIVACY_BODY).toMatch(/crop it or cover those parts with your own video editor/);
+    // Owner 30 Nov 2026: nothing is filtered; the trader removes location and crops or covers it.
+    expect(VIDEO_PRIVACY_BODY).toMatch(/^X2F doesn't blur or remove anything from videos\./);
+    expect(VIDEO_PRIVACY_BODY).toMatch(/check your video editor or share sheet for an option that removes location/);
+    expect(VIDEO_PRIVACY_BODY).toMatch(/Crop or cover anything you don't want seen/);
+    expect(VIDEO_PRIVACY_BODY).not.toMatch(/\u2014/);
     // Review N8: the file's own location and device details are named.
     expect(VIDEO_PRIVACY_BODY).toMatch(/location and device details/);
     // Review N3: the video limit is on the page before anything is picked.

@@ -434,12 +434,12 @@ describe('owner 30 Nov 2026: video is a standard evidence upload (behind the pro
     r.unmount();
   });
 
-  it('DisputeRoom offers "Add a video" with the pictures-only warning, a video-only picker, while the dispute is open', () => {
+  it('DisputeRoom offers "Add a video" with the no-filtering warning, a video-only picker, while the dispute is open', () => {
     const t = trade({ state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
     const r = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
     const add = evidence(r.host).querySelector('[data-part="add-video"]');
     expect(add).not.toBeNull();
-    expect(add!.querySelector('[data-part="video-privacy"]')?.textContent).toMatch(/privacy tools work on pictures only/);
+    expect(add!.querySelector('[data-part="video-privacy"]')?.textContent).toMatch(/X2F doesn't blur or remove anything from videos/);
     const input = add!.querySelector('input[type=file]') as HTMLInputElement;
     expect(input.accept).toBe('video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm');
     r.unmount();
