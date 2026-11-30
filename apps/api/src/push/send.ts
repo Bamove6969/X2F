@@ -1,5 +1,6 @@
 import { Agent } from 'node:https';
-import webpush, { type RequestOptions } from 'web-push';
+import * as webpush from 'web-push';
+import type { RequestOptions } from 'web-push';
 import type { Config } from '../config.js';
 import type { Queryable } from '../db/pool.js';
 import { canonicalEndpoint, publicOnlyLookup, type LookupFn } from './endpoint.js';

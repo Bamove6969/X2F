@@ -14,11 +14,12 @@
  * Kept apart from stack.ts so the trade-only stack stays as it was; stack.ts calls these functions
  * when `staff` is set. Every secret is random per run and dies with the run's work dir.
  */
+import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { connect, createServer as createTcpServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createServer as createTlsServer, type Server as TlsServer } from 'node:tls';
 import pg from 'pg';
 import { addKey, newPgp, pgpCode, StaffClient, type PgpPair } from './staffClient.js';
@@ -134,7 +135,7 @@ export async function prepareStaff(o: { root: string; work: string; logDir: stri
   // The production staff build, pinned to this run's moderation signing key.
   const staffDist = join(o.work, 'staff-web');
   const buildLog = join(o.logDir, 'staff-web-build.log');
-  execFileSync(process.execPath, [join(o.root, 'apps/staff-web/node_modules/vite/bin/vite.js'), 'build', '--outDir', staffDist, '--emptyOutDir', '--logLevel', 'warn'], {
+  execFileSync(process.execPath, [join(dirname(createRequire(join(o.root, 'apps/staff-web/package.json')).resolve('vite/package.json')), 'bin', 'vite.js'), 'build', '--outDir', staffDist, '--emptyOutDir', '--logLevel', 'warn'], {
     cwd: join(o.root, 'apps/staff-web'),
     stdio: ['ignore', openSync(buildLog, 'a'), openSync(buildLog, 'a')],
     env: { ...process.env, VITE_MOD_SIGNING_PUBLIC: o.modSigningPublic },
