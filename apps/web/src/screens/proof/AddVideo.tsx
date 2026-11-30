@@ -20,9 +20,9 @@ export const VIDEO_ADD_TITLE = 'Add a video';
 export const VIDEO_ADD_HINT = `MP4, MOV or WebM, up to 50 MB. Up to ${EVIDENCE_VIDEO_MAX_PER_SIDE} videos from each side. The other trader and the moderator can see it in the chat.`;
 // COPY-UNSIGNED: shown before a video is picked, and again beside Send (owner 30 Nov 2026).
 export const VIDEO_PRIVACY_TITLE = 'Nothing in a video is blurred for you';
-// COPY-UNSIGNED
+// COPY-UNSIGNED (owner 30 Nov 2026): X2F filters nothing in a video; the trader removes location and crops or covers in their own tools.
 export const VIDEO_PRIVACY_BODY =
-  "The automatic privacy tools work on pictures only. A video is sent exactly as it is, including any location and device details saved in the file, which phone videos often have. If it shows anything private, such as card or account numbers, names, or other chats, crop it or cover those parts with your own video editor before you add it. To leave out the location, export or save a copy with your editor, or turn off location for your camera before you record.";
+  "X2F doesn't blur or remove anything from videos. Your video is sent exactly as it is, including any location and device details saved in the file. Before you add it, check your video editor or share sheet for an option that removes location, and turn it on. Crop or cover anything you don't want seen, such as card numbers, names or other chats.";
 // COPY-UNSIGNED
 export const VIDEO_READY = 'Video ready to send.';
 // COPY-UNSIGNED
