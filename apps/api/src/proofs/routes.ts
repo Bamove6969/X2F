@@ -7,7 +7,9 @@
  *   `application/octet-stream` only (415 otherwise), 40 bytes to PROOF_MAX_CIPHERTEXT (400 / 413).
  *   Owner 30 Nov 2026: `media=video` (with `kind=evidence` only, else 400) is a video, up to
  *   EVIDENCE_VIDEO_MAX_CIPHERTEXT (50 MiB); a stated content-length over the declared media's cap is
- *   413 before the body is read. At most EVIDENCE_VIDEO_MAX_PER_SIDE of a side's evidence may be
+ *   413 before the body is read, and a body is cut at its media's cap as it is read (chunked too).
+ *   Review B1: a video must state its length (411), and its uploader must be a party with a dispute
+ *   open (404 / 409), before any of it is read. At most EVIDENCE_VIDEO_MAX_PER_SIDE of a side's evidence may be
  *   videos (409 too-many-proofs). The API cannot see inside the ciphertext: `media` only sizes and
  *   counts it, and the receiving device checks the decrypted bytes' type. A party to the trade:
  *   - `proof`: the buyer only (403 wrong-party), in secured | paid | refund_requested | disputed
@@ -40,7 +42,7 @@
  */
 import { normalizeTradeCode } from '@x2f/core';
 import { EVIDENCE_VIDEO_MAX_CIPHERTEXT, PROOF_MAX_CIPHERTEXT, isProofId } from '@x2f/proof';
-import type { FastifyInstance, onRequestAsyncHookHandler } from 'fastify';
+import type { FastifyInstance, FastifyRequest, onRequestAsyncHookHandler } from 'fastify';
 import { requireSession } from '../auth/sessions.js';
 import { ApiError } from '../errors.js';
 import {
@@ -90,21 +92,78 @@ function putQuery(q: Record<string, unknown>): { kind: StoredProofKind; media: S
   return { kind, media: 'video' };
 }
 
+/** A PUT's declared media, or a picture when the query is bad (the handler refuses it as 400). */
+function mediaOf(q: unknown): StoredProofMedia {
+  try {
+    return putQuery(q as Record<string, unknown>).media;
+  } catch {
+    return 'picture';
+  }
+}
+
 /**
  * Before the body is read: a stated content-length over the declared media's cap is 413, so a
- * picture upload cannot make the server buffer a video's 50 MiB. A body with no stated length is
- * read up to the route's limit (the video cap) and checked again in the handler.
+ * picture upload cannot make the server buffer a video's 50 MiB. Review B1 (30 Nov 2026): a video
+ * must state its length (411 otherwise, chunked included), and its uploader must be a party to the
+ * trade (404) with a dispute open (409 wrong-state), checked here with one indexed read, so nobody
+ * makes the server hold 50 MiB for a trade they cannot add evidence to. The handler checks all of
+ * it again under the trade's lock.
  */
-const mediaCapFirst: onRequestAsyncHookHandler = async (req) => {
-  let media: StoredProofMedia;
-  try {
-    media = putQuery(req.query as Record<string, unknown>).media;
-  } catch {
-    return; // the handler refuses the query
-  }
+const mediaGateFirst: onRequestAsyncHookHandler = async (req) => {
+  const media = mediaOf(req.query);
   const stated = req.headers['content-length'];
-  if (stated !== undefined && Number(stated) > MEDIA_CAP[media]) throw tooLarge();
+  if (stated !== undefined && !(/^\d+$/.test(stated) && Number(stated) <= MEDIA_CAP[media])) throw tooLarge();
+  if (media !== 'video') return;
+  if (stated === undefined || req.headers['transfer-encoding'] !== undefined) throw new ApiError(411, 'bad-request');
+  const { code } = target(req);
+  const { rows } = await req.server.deps.db.query<{ open: boolean }>(
+    `select (t.state = 'disputed' or exists (select 1 from disputes d where d.code = t.code and d.status <> 'closed')) as open
+       from trades t where t.code = $1 and $2 in (t.buyer_account_id, t.seller_account_id)`,
+    [code, req.auth.accountId],
+  );
+  if (rows.length === 0) throw notFound();
+  if (!rows[0]!.open) throw new ApiError(409, 'wrong-state');
 };
+
+/**
+ * Review B1 (30 Nov 2026): the body parser, capped by the declared media: a picture is cut at 4 MiB
+ * and a video at 50 MiB, whether or not a length was stated (chunked included). Over the cap is 413
+ * at once and the rest is discarded, never buffered; a body that ends short of its stated length is
+ * 400. (Fastify's own limit is per route, so it cannot tell the two media apart.)
+ */
+function readCapped(req: FastifyRequest, payload: NodeJS.ReadableStream, done: (err: Error | null, body?: Buffer) => void): void {
+  const cap = MEDIA_CAP[mediaOf(req.query)];
+  const parts: Buffer[] = [];
+  let total = 0;
+  let finished = false;
+  const finish = (err: Error | null, body?: Buffer) => {
+    if (finished) return;
+    finished = true;
+    payload.removeListener('data', onData);
+    payload.removeListener('end', onEnd);
+    payload.removeListener('error', onError);
+    if (err !== null) {
+      parts.length = 0;
+      // Read no more of a refused body (Node discards what is left once the answer is sent).
+      payload.pause();
+    }
+    done(err, body);
+  };
+  const onData = (c: Buffer) => {
+    total += c.length;
+    if (total > cap) finish(tooLarge());
+    else parts.push(c);
+  };
+  const onEnd = () => {
+    const stated = req.headers['content-length'];
+    if (stated !== undefined && Number(stated) !== total) finish(bad());
+    else finish(null, Buffer.concat(parts, total));
+  };
+  const onError = (e: Error) => finish(e);
+  payload.on('data', onData);
+  payload.on('end', onEnd);
+  payload.on('error', onError);
+}
 
 function target(req: { params: unknown }): { code: string; id: string } {
   const p = req.params as { code: string; id: string };
@@ -118,10 +177,10 @@ export function proofRoutes(app: FastifyInstance): void {
   void app.register(async (scope) => {
     // This scope reads raw octets only: JSON, forms and text are 415 here (and only here).
     scope.removeAllContentTypeParsers();
-    // The largest body any proof may have (a video's); each media's own cap is checked in mediaCapFirst and the handler.
-    scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: EVIDENCE_VIDEO_MAX_CIPHERTEXT }, (_req, b, done) => done(null, b));
+    // Each media's own cap, as the body is read (readCapped), before it (mediaGateFirst) and in the handler.
+    scope.addContentTypeParser('application/octet-stream', readCapped);
 
-    scope.put('/v1/trades/:code/proofs/:id', { onRequest: [requireTraderFirst, proofBudget, mediaCapFirst], preHandler: requireTrader, bodyLimit: EVIDENCE_VIDEO_MAX_CIPHERTEXT }, async (req, reply) => {
+    scope.put('/v1/trades/:code/proofs/:id', { onRequest: [requireTraderFirst, proofBudget, mediaGateFirst], preHandler: requireTrader, bodyLimit: EVIDENCE_VIDEO_MAX_CIPHERTEXT }, async (req, reply) => {
       const { code, id } = target(req);
       const { kind, media } = putQuery(req.query as Record<string, unknown>);
       const ciphertext = req.body;

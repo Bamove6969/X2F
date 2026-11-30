@@ -13,6 +13,7 @@
 // yet: proof-upload and proof-see-partner are waits-member-chat-key), and the proofs go with the
 // trade and on the chat's retention.
 import { EVIDENCE_VIDEO_MAX_CIPHERTEXT, PROOF_MAX_CIPHERTEXT, newProofId } from '@x2f/proof';
+import { Readable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
@@ -459,6 +460,71 @@ describe('video evidence (owner 30 Nov 2026: a video or a picture; migration 940
     expect(res.statusCode).toBe(401);
     const other = await trader();
     expect((await putVideo(other, code, newProofId(), body(64))).statusCode).toBe(404);
+  });
+});
+
+describe('review B1 (30 Nov 2026): nothing is buffered for an upload that cannot be stored', () => {
+  /** A body of `total` bytes in 64 KiB chunks that counts how much of it the server pulled. */
+  const source = (total: number) => {
+    const s = { pulled: 0 };
+    const stream = new Readable({
+      read() {
+        if (s.pulled >= total) return void this.push(null);
+        const n = Math.min(65_536, total - s.pulled);
+        s.pulled += n;
+        this.push(Buffer.alloc(n, 7));
+      },
+    });
+    return { s, stream };
+  };
+  const putStream = (who: { browser: Browser } | null, code: string, query: string, payload: Readable, length?: number) =>
+    app.inject({
+      method: 'PUT',
+      url: `/v1/trades/${code}/proofs/${newProofId()}?${query}`,
+      headers: { origin: ORIGIN, 'content-type': 'application/octet-stream', ...(length === undefined ? {} : { 'content-length': String(length) }) },
+      ...(who ? { cookies: who.browser.cookies } : {}),
+      payload,
+    });
+  const proofsIn = async (code: string) => (await deps.db.query<{ n: number }>('select count(*)::int as n from trade_proofs where trade_code = $1', [code])).rows[0]!.n;
+
+  it('an outsider\'s 50 MiB video PUT is 404, and a party\'s with no dispute open 409, before any of the body is read', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    const other = await trader();
+    const outsider = source(EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    const res = await putStream(other, code, 'kind=evidence&media=video', outsider.stream, EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    expect(res.statusCode).toBe(404);
+    expect(outsider.s.pulled).toBeLessThanOrEqual(65_536 * 2);
+    const early = source(EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    const notOpen = await putStream(buyer, code, 'kind=evidence&media=video', early.stream, EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    expect(notOpen.statusCode).toBe(409);
+    expect(errorOf(notOpen)).toBe('wrong-state');
+    expect(early.s.pulled).toBeLessThanOrEqual(65_536 * 2);
+    expect(await proofsIn(code)).toBe(0);
+  });
+
+  it('a video PUT must state its length: chunked (no content-length) is 411 before its body is read', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    await openDispute(code);
+    const chunked = source(1_000_000);
+    const res = await putStream(buyer, code, 'kind=evidence&media=video', chunked.stream);
+    expect(res.statusCode).toBe(411);
+    expect(chunked.s.pulled).toBeLessThanOrEqual(65_536 * 2);
+    expect(await proofsIn(code)).toBe(0);
+  });
+
+  it('a picture with no stated length is cut at 4 MiB, not read on to the video cap', async () => {
+    const { buyer, code } = await tradeIn('paid');
+    await openDispute(code);
+    const big = source(EVIDENCE_VIDEO_MAX_CIPHERTEXT);
+    const res = await putStream(buyer, code, 'kind=evidence', big.stream);
+    expect(res.statusCode).toBe(413);
+    expect(big.s.pulled).toBeLessThan(PROOF_MAX_CIPHERTEXT + 65_536 * 8);
+    // A chunked picture within the cap still goes, and a stated length the body does not reach is 400.
+    const ok = source(PROOF_MAX_CIPHERTEXT);
+    expect((await putStream(buyer, code, 'kind=evidence', ok.stream)).statusCode).toBe(204);
+    const short = source(1000);
+    expect((await putStream(buyer, code, 'kind=evidence', short.stream, 2000)).statusCode).toBe(400);
+    expect(await proofsIn(code)).toBe(1);
   });
 });
 
