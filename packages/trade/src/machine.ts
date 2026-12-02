@@ -124,6 +124,13 @@ export interface Trade {
    * record only. Later nudges (one per 15 min, no cap) leave it as it is.
    */
   sellerNudgedAt: Date | null;
+  /**
+   * Settled-without-device proof, phase 2 (API migration 970): the moderation watcher's `settled`
+   * report was recorded after the settled statement shipped, so a signed settled statement is owed for
+   * the sweep. Written by the internal report route (apps/api internal/routes.ts), never by an event;
+   * read only for the trade view. Absent: false.
+   */
+  settledStatementExpected?: boolean;
 }
 
 export type TradeEvent =
