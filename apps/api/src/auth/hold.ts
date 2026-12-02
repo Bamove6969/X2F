@@ -617,6 +617,9 @@ export const LIVE_SESSION_ROUTES: readonly string[] = [
   'DELETE /v1/team/members/:id/sessions',
   // Owner 2 Nov 2026: switching to a vendor account (routes/accountType.ts; the lock is the account's).
   'PUT /v1/account/type',
+  // Plan 7 Task 18: Delete my account (account/delete.ts; under the account lock, after the trades',
+  // disputes' and totals' locks; never staged: a waiting login gets 403 weak-session).
+  'POST /v1/account/delete',
   // Hold model v3: submitting and cancelling the changes waiting their 24 h (holdRoutes.ts), and
   // showing the recovery code that replaced a used one (recovery.ts).
   'POST /v1/account/hold/changes/submit',
@@ -769,6 +772,8 @@ export const HOLD_BLOCKED_ROUTES: readonly string[] = [
   'DELETE /v1/team/members/:id',
   // Owner 2 Nov 2026: switching to a vendor account waits out a hold (checked again under the lock).
   'PUT /v1/account/type',
+  // Plan 7 Task 18: no account is deleted during a hold (checked again under the lock).
+  'POST /v1/account/delete',
   // Plan 5 Task 10 (owner 1 Nov: during a hold the account is offline to everyone). Listing and
   // removing one's own claims stay open.
   'POST /v1/account/past-rep/start',

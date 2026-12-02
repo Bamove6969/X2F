@@ -5,6 +5,7 @@ import { subkey, type Config } from './config.js';
 import type { Queryable } from './db/pool.js';
 import { ApiError } from './errors.js';
 import { bannedTagSql, displayNameBanned } from './bans.js';
+import { burnedTagSql, displayNameBurned } from './account/burned.js';
 import { checkTermsSignature, optionalTermsSignature, sealTermsSignature, type TermsSignature } from './termsSignature.js';
 
 /**
@@ -119,6 +120,10 @@ export async function assertDisplayNameFree(db: Queryable, n: NewNames, config?:
   // The ban list (owner 2 Nov 2026, bans.ts): a banned display name reads as taken, early. Only
   // banned display names: a banned private login name is found by `createAccount`, generically.
   if (config !== undefined && (await displayNameBanned(db, config, n.displayKey))) throw new ApiError(409, 'display-name-taken');
+  // Plan 7 Task 18 (owner 2026-10-29b): a deleted account's names are burned forever; a burned
+  // display name reads as taken, early, as a banned one does (a burned login name is found by
+  // `createAccount`, generically).
+  if (config !== undefined && (await displayNameBurned(db, config, n.displayKey))) throw new ApiError(409, 'display-name-taken');
 }
 
 /** Domain separation of the login-name tag (FU-D). */
@@ -256,7 +261,9 @@ export async function lockNames(db: Queryable): Promise<void> {
  * hold (`account_holds.pending_change`) or among the changes waiting their 24 h (`hold_changes`, hold
  * model v3), of kind `login-name`, its tag under its key id, counts as taken in both namespaces too
  * (review round 2 N-M1), and so does a name on the ban list (owner 2 Nov 2026, bans.ts: a banned
- * display or login name, in either namespace). One query; the tags are computed by the caller.
+ * display or login name, in either namespace), and so does a burned name (Plan 7 Task 18: a
+ * deleted account's display or login name, in either namespace; account/burned.ts). One query; the
+ * tags are computed by the caller.
  */
 /** Every banned name is out of both namespaces (owner 2 Nov 2026, the ban list; bans.ts). */
 const BANNED_NAMES = ['display-name', 'login-name'] as const;
@@ -278,7 +285,8 @@ async function namesTaken(
          or exists (select 1 from accounts a where ${loginTagMatch('a', 2)} and a.id is distinct from $4)
          or exists (select 1 from accounts a where ${loginTagMatch('a', 5)} and a.id is distinct from $4)
          or ${pending(2)} or ${pending(5)}
-         or ${bannedTagSql(BANNED_NAMES, 2)} or ${bannedTagSql(BANNED_NAMES, 5)} as taken`,
+         or ${bannedTagSql(BANNED_NAMES, 2)} or ${bannedTagSql(BANNED_NAMES, 5)}
+         or ${burnedTagSql(2)} or ${burnedTagSql(5)} as taken`,
     [q.loginKey, q.login.ids, q.login.tags, q.self, q.display?.ids ?? [], q.display?.tags ?? []],
   );
   return rows[0]!.taken;

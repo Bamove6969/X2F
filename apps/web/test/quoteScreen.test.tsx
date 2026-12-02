@@ -652,6 +652,22 @@ describe('BuyQuote', () => {
     expect(where(host)).toBeNull();
   });
 
+  // Design 12 Nov (CantDoThat board, example trade-ban): take opts in to the ban popup (banNotice),
+  // so a trade-ban refusal gets the ban's title and the way to the ban notice, not feedback.
+  it('a trade-ban refusal opens the ban popup: "You can\'t trade right now" and the ban-notice line', async () => {
+    stub.take = () => ({ status: 403, json: { error: 'trade-ban', reasonCode: 'trade-problems', until: '2026-11-14T14:05:00.000Z' } });
+    const { host } = await open(`${BUY}&amount=412.50`);
+    await pick(host, 'w-cake');
+    fire(primary(host), new MouseEvent('click', { bubbles: true }));
+    await settle();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('h2')?.textContent).toBe("You can't trade right now");
+    expect(dialog.querySelector('[data-part="cant-do-message"]')?.textContent).toContain('Your account is banned from trading until');
+    expect(dialog.querySelector('[data-part="ban-notice-line"]')?.textContent).toBe('Think this is a mistake? See your ban notice to reach a moderator.');
+    expect(dialog.querySelector('[data-part="feedback-line"]')).toBeNull();
+    expect(where(host)).toBeNull();
+  });
+
   it('an offer the API marks opensAt is greyed with "Opens at Building"', async () => {
     stub.offers = [{ ...GHOST, opensAt: 'building' }];
     const { host } = await open(`${BUY}&amount=412.50`);

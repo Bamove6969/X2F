@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import {
-  BANNED_METHOD_IDS, catalog, getMethod, getProfile, isAvailable, isGiftCard, LAUNCH_PROFILE_IDS, loadCatalog, loadProfiles, PROFILES, tradeProfile, type MethodProfile,
+  BANNED_METHOD_IDS, catalog, getMethod, getProfile, isAvailable, isGiftCard, LAUNCH_PROFILE_IDS, loadCatalog, loadProfiles, PROFILES, tradeProfile, tradeViewProfile, type MethodProfile,
 } from '../src/methods/profiles.js';
 import { MAX_PAY_WINDOW_MIN, TIMERS } from '@x2f/trade';
 import type { LiveOfferQuery, LiveOfferStat } from '../src/methods/routes.js';
@@ -111,7 +111,7 @@ describe('method profiles', () => {
   });
 
   it('refuses a profile whose timing is out of range (owner 2026-11-07 F9: up to 4 days, was 24 h)', () => {
-    const base = { id: 'ZELLE', whatItIs: 'x', landsIn: 'your bank account', checkPrompt: 'Check it.', arrival: 'instant', payWindowMin: 90, fields: [{ key: 'k', label: 'L', kind: 'text' }] };
+    const base = { id: 'ZELLE', whatItIs: 'x', landsIn: 'your bank account', checkPrompt: 'Check it.', checkPlace: 'your bank account', checkPlaceMine: 'my bank account', arrival: 'instant', payWindowMin: 90, fields: [{ key: 'k', label: 'L', kind: 'text' }] };
     const load = (p: Record<string, unknown>) => () => loadProfiles({ profiles: [{ ...base, ...p }] }, catalog());
     expect(load({ confirmWindowMin: 5760 })).not.toThrow();
     expect(load({ confirmWindowMin: 90 })).not.toThrow();
@@ -121,12 +121,56 @@ describe('method profiles', () => {
   });
 
   it('a gift card profile may go down to 45 minutes (owner G50), and no lower; only gift cards (the rest keep 90)', () => {
-    const card = { id: 'OTHER_GIFT_CARD', whatItIs: 'x', landsIn: 'the card balance', checkPrompt: 'Check it.', arrival: 'instant', payWindowMin: 90, fields: [{ key: 'k', label: 'L', kind: 'text' }] };
+    const card = { id: 'OTHER_GIFT_CARD', whatItIs: 'x', landsIn: 'the card balance', checkPrompt: 'Check it.', checkPlace: 'the card balance', checkPlaceMine: 'the card balance', arrival: 'instant', payWindowMin: 90, fields: [{ key: 'k', label: 'L', kind: 'text' }] };
     const load = (p: Record<string, unknown>) => () => loadProfiles({ profiles: [{ ...card, ...p }] }, catalog());
     expect(load({ confirmWindowMin: 45 })).not.toThrow();
     expect(load({ confirmWindowMin: 44 })).toThrow(/confirmWindowMin must be 45-5760/);
     expect(getProfile('OTHER_GIFT_CARD')!.confirmWindowMin).toBe(45);
     for (const id of ['AMAZON_GIFT_CARD', 'STEAM_GIFT_CARD']) expect(tradeProfile(id).confirmWindowMin, id).toBe(45);
+  });
+
+  it('Minor 5 (review 2026-10-27): the place the seller checks, said to the seller and in their own voice, for all 8 launch profiles', () => {
+    // The checkbox reads "I checked <checkPlaceMine> myself and ..."; the title "Check <checkPlace> for ...".
+    const want: Record<string, [string, string]> = {
+      ZELLE: ['your bank account', 'my bank account'],
+      CASH_APP: ['your app balance', 'my app balance'],
+      REVOLUT: ['your app balance', 'my app balance'],
+      TRANSFERWISE: ['your account balance', 'my account balance'],
+      ACH_TRANSFER: ['your bank account', 'my bank account'],
+      SEPA: ['your bank account', 'my bank account'],
+      PAY_BY_MAIL: ['the envelope delivered to your mailing address', 'the envelope delivered to my mailing address'],
+      CUSTOM: ['the account or place you agreed on', 'the account or place we agreed on'],
+    };
+    expect(Object.keys(want)).toEqual(LAUNCH_PROFILE_IDS.slice(0, 8));
+    for (const [id, [place, mine]] of Object.entries(want)) {
+      expect([getProfile(id)!.checkPlace, getProfile(id)!.checkPlaceMine], id).toEqual([place, mine]);
+    }
+    // Every profile, the F9 ten included: no "your" in the seller's own words, no "my" in what they are told.
+    for (const p of PROFILES) {
+      expect(p.checkPlaceMine, p.id).not.toMatch(/\byour?\b/i);
+      expect(p.checkPlace, p.id).not.toMatch(/\b(?:my|we|i)\b/i);
+    }
+  });
+
+  it('refuses a profile file whose check place is missing, in the wrong voice or names the method', () => {
+    const file = JSON.parse(readFileSync(new URL('../../../data/payment-method-profiles.json', import.meta.url), 'utf8')) as { profiles: Record<string, unknown>[] };
+    const load = (over: Record<string, unknown>) => () => loadProfiles({ profiles: file.profiles.map((p) => (p.id === 'PAY_BY_MAIL' ? { ...p, ...over } : p)) }, catalog());
+    expect(load({ checkPlaceMine: undefined })).toThrow(/PAY_BY_MAIL: missing text/);
+    expect(load({ checkPlace: ' ' })).toThrow(/PAY_BY_MAIL: missing text/);
+    expect(load({ checkPlaceMine: 'the envelope delivered to your mailing address' })).toThrow(/PAY_BY_MAIL: checkPlaceMine/);
+    expect(load({ checkPlace: 'my envelope' })).toThrow(/PAY_BY_MAIL: checkPlace is/);
+    expect(load({ checkPlace: 'your cash by mail envelope' })).toThrow(/PAY_BY_MAIL: checkPlace must not name the method/);
+  });
+
+  it('the trade view carries only method-level copy from the profile (tradeViewProfile)', () => {
+    for (const id of [...LAUNCH_PROFILE_IDS, 'CHIME', 'STEAM_GIFT_CARD']) {
+      const v = tradeViewProfile(id);
+      const p = tradeProfile(id);
+      expect(Object.keys(v).sort(), id).toEqual(['checkPlace', 'checkPlaceMine', 'checkPrompt', 'fields', 'giftCard', 'id', 'landsIn', 'whatItIs']);
+      expect(v, id).toMatchObject({ id: p.id, checkPlace: p.checkPlace, checkPlaceMine: p.checkPlaceMine, giftCard: isGiftCard(id) });
+      expect(v.fields, id).toEqual(p.fields);
+      expect(v.fields, id).not.toBe(p.fields); // a copy: the view never hands out the shared table
+    }
   });
 
   it('has no profile for an unknown method', () => {

@@ -40,6 +40,7 @@ import { staffPayRoutes } from './pay.js';
 import { staffTradeStatusRoutes } from './tradeStatus.js';
 import { staffPerformanceRoutes } from './performance.js';
 import { staffPriceHealthRoutes } from './priceHealth.js';
+import { staffStatsRoutes } from '../stats/routes.js';
 import { ownerSetupRoutes } from './ownerSetup.js';
 import { serveStaffWeb } from './web.js';
 import { staffRevenueRoutes } from './revenue.js';
@@ -199,6 +200,8 @@ export async function buildStaffApi(
   staffNewsRoutes(app);
   // Owner Q13 (6 Nov): the owner's Price health page, moved from the trader API.
   staffPriceHealthRoutes(app);
+  // Plan 7 Task 14: the daily aggregate statistics (stats.read: the owner), collected now, published later.
+  staffStatsRoutes(app);
   // Plan 5 Task 10 (owner 2026-11-02): a claim's verified dollar figure (senior moderators and the owner).
   staffPastRepRoutes(app);
   staffReviewDisputeRoutes(app);

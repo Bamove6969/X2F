@@ -67,6 +67,8 @@ export const OWN_DATA_READS: Readonly<Record<string, string>> = {
   'GET /v1/account/past-rep': 'my own imported past reputation',
   'GET /v1/account/profile/traded-total': 'my own traded-total display setting',
   'GET /v1/account/away': 'my own Away switch: whether it is on and since when (the account owner only)',
+  // Plan 7 Task 18.
+  'GET /v1/account/delete': 'whether my own account may be deleted now: one refusal code or null (the account owner only)',
   'GET /v1/account/push': 'my own push subscription state and the VAPID public key',
   'GET /v1/account/record': "my own signed reputation record (Plan 5 Task 12); the account owner only, once a minute",
   'GET /v1/account/security/devices': 'my own trusted devices',
@@ -96,6 +98,7 @@ export const OWN_DATA_READS: Readonly<Record<string, string>> = {
   'GET /v1/trades/:code/blur-checks': 'one of my own trades (participants only): my side\'s blur-check asks',
   'GET /v1/trades/:code/dispute': 'one of my own trades (participants only)',
   'GET /v1/trades/:code/ruling-statement': 'one of my own trades (participants only)',
+  'GET /v1/trades/:code/settled-statement': 'one of my own trades (participants only)',
   // Review p4t22 M2: the signed after-refund ruling statement the seller's app verifies.
   'GET /v1/trades/:code/after-refund-statement': 'one of my own trades (participants only)',
   'GET /v1/trades/:code/review': 'one of my own trades (participants only)',
@@ -136,6 +139,8 @@ export const OWN_DATA_WRITES: Readonly<Record<string, string>> = {
   'PUT /v1/account/idle-reminder': 'my own idle reminder; answers it',
   // Owner 2 Nov 2026: Trader and Vendor accounts.
   'PUT /v1/account/type': 'switches my own account to a vendor account; answers its type',
+  // Plan 7 Task 18.
+  'POST /v1/account/delete': 'deletes my own account for good; answers that it is gone (the account owner only)',
   // Lien recovery, provisional owner answer Q2 (17 Nov 2026): the address recoveries owed to me go to.
   'POST /v1/account/liens/:id/recovery-address': "sets where recoveries on a lien owed to me are paid, signed by my own device's identity in the disputed trade; no data back",
   // Owner 26 Nov 2026 (lien grace): the person owed confirms they were paid the agreed way.

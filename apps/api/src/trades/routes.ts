@@ -17,9 +17,10 @@ import { roleOf, toTradeView, traderSummary, type TradeView } from './view.js';
 import { tradeSelfDestruct } from '../retention/tradePurge.js';
 import { appealOpenUntil } from '../disputes/appeals.js';
 import { hasAbility } from '../team/abilities.js';
+import type { TradeViewProfile } from '../methods/profiles.js';
 
-/** Task 3's `getProfile`; the default (until Task 3 is wired in) knows no profiles. */
-export type ProfileLookup = (methodId: string) => unknown;
+/** The trade view's method profile (`tradeViewProfile`, wired in app.ts); the default knows none. */
+export type ProfileLookup = (methodId: string) => TradeViewProfile | null;
 
 export interface TradeRouteOptions {
   /** Task 19's event bus; a no-op until then. */
@@ -108,7 +109,7 @@ export function tradeRoutes(app: FastifyInstance, opts: TradeRouteOptions = {}):
     const now = deps.clock();
     return toTradeView(t, me, now, {
       counterparty: await traderSummary(deps.db, other, now, me, other === t.sellerId ? 'seller' : 'buyer'),
-      profile: profile(t.methodId) ?? null,
+      profile: profile(t.methodId),
       sellerWalletApp: row.seller_wallet_app,
       counterpartyProblem: await counterpartyProblem(deps.db, t.code, other),
       cancelWaiting: await cancelWaiting(deps.db, t.code),

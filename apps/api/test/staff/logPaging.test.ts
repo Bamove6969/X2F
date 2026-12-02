@@ -303,10 +303,6 @@ describe('readers go through the stored id only; the scan is the curator\'s (re-
   const UNMARKED = 3;
   let reader: StaffBrowser;
   let senior: StaffBrowser;
-  /** The trade of the scan-cap tests: N closed cases, all marked, closed after every other case (seq N newest). */
-  let gap: SeededTrade;
-  const N = 483;
-  const gid = (seq: number) => trainingId(deps.config.trainingIdKey, gap.code, seq);
 
   beforeAll(async () => {
     expect(CLOSED_ROUNDS - (TRAINING_PAGE - 1)).toBe(STALE);
@@ -383,53 +379,11 @@ describe('readers go through the stored id only; the scan is the curator\'s (re-
     expect(((await owner.get(`/staff/v1/training/review/${idOf(STALE)}`)).json() as { status: string }).status).toBe('stale');
   });
 
-  it('GET /staff/v1/training reads at most TRAINING_SCAN_CAP rows: a short page, `next` readable, and paging still reaches the cases behind', async () => {
-    expect(TRAINING_SCAN_CAP).toBe(5 * TRAINING_PAGE);
-    // A trade closed after every other case, newest first: R0, 240 stale, R1, 240 stale, R2
-    // (more than 5 pages of stale cases in front of R2), then the earlier cases.
-    const gapSeller = await seedAccount(deps, { loginName: 'pg_gap_seller' });
-    const gapBuyer = await seedAccount(deps, { loginName: 'pg_gap_buyer' });
-    gap = await seedTrade(deps, { sellerId: gapSeller, buyerId: gapBuyer, poster: 'seller' });
-    const R = { R0: N, R1: N - 241, R2: 1 };
-    const base = new Date(T0.getTime() + 24 * 60 * MIN);
-    await deps.db.query(
-      `insert into disputes (code, seq, opened_by, reason, note, opened_at, reply_due_at, ruling_due_at, usd_cents, limit_usd_cents, status, closed_at)
-       select $1, s, 'buyer', 'paid', '', $2, $2, $2, 41250, 100000, 'closed', $2::timestamptz + s * interval '1 second' from generate_series(1, $3::int) s`,
-      [gap.code, base, N],
-    );
-    const seqs = Array.from({ length: N }, (_, i) => i + 1);
-    const ok = new Set(Object.values(R));
-    // A readable curation reviewed no fields (none here); a stale one names a field the case no longer has.
-    await deps.db.query(
-      `insert into training_cases (code, seq, training_id, field_tags, marked_by, marked_at)
-       select $1, s, t, f::jsonb, $5, $6 from unnest($2::int[], $3::text[], $4::text[]) as x(s, t, f)`,
-      [gap.code, seqs, seqs.map(gid), seqs.map((q) => (ok.has(q) ? '{}' : '{"note":"0"}')), ownerId, base],
-    );
-    const one = (await reader.get('/staff/v1/training')).json() as Items;
-    expect(one).toEqual({ items: [expect.objectContaining({ id: gid(R.R0) }), expect.objectContaining({ id: gid(R.R1) })], next: gid(R.R1) });
-    const two = (await reader.get(`/staff/v1/training?before=${one.next}`)).json() as Items;
-    expect(two.items.length).toBeLessThan(TRAINING_PAGE);
-    expect(two.items[0]!.id).toBe(gid(R.R2));
-    expect(two.next).toBe(two.items[two.items.length - 1]!.id);
-    expect((await reader.get(`/staff/v1/training/${two.next}`)).statusCode).toBe(200);
-    // Paging on reaches every readable case, each once, and ends.
-    const seen = [...one.items, ...two.items].map((i) => i.id);
-    let next = two.next;
-    while (next !== null) {
-      const p = (await reader.get(`/staff/v1/training?before=${next}`)).json() as Items;
-      seen.push(...p.items.map((i) => i.id));
-      next = p.next;
-    }
-    const earlier = Array.from({ length: CLOSED_ROUNDS }, (_, i) => CLOSED_ROUNDS - i).filter((q) => q !== STALE && q !== UNMARKED).map(idOf);
-    expect(seen).toEqual([gid(R.R0), gid(R.R1), gid(R.R2), ...earlier]);
-    // A run of hidden cases longer than the cap with nothing readable in it ends the list there.
-    await deps.db.query(`update training_cases set field_tags = '{"note":"0"}' where code = $1 and seq = $2`, [gap.code, R.R1]);
-    const short = (await reader.get('/staff/v1/training')).json() as Items;
-    expect(short).toEqual({ items: [expect.objectContaining({ id: gid(R.R0) })], next: gid(R.R0) });
-    expect((await reader.get(`/staff/v1/training?before=${gid(R.R0)}`)).json()).toEqual({ items: [], next: null });
-  });
-
-  it('GET /staff/v1/training: the cap boundary is exactly TRAINING_SCAN_CAP rows, and a list that ends at it is not capped', async () => {
+  describe('scan cap (TRAINING_SCAN_CAP)', () => {
+    /** The trade of the scan-cap tests: N closed cases, all marked, closed after every other case (seq N newest). */
+    let gap: SeededTrade;
+    const N = 483;
+    const gid = (seq: number) => trainingId(deps.config.trainingIdKey, gap.code, seq);
     type Mark = 'ok' | 'stale';
     const tags = (m: Mark) => (m === 'ok' ? '{}' : '{"note":"0"}');
     /** Marks every gap case stale, then the given seqs readable. */
@@ -437,32 +391,91 @@ describe('readers go through the stored id only; the scan is the curator\'s (re-
       await deps.db.query(`update training_cases set field_tags = $2::jsonb where code = $1`, [gap.code, tags('stale')]);
       await deps.db.query(`update training_cases set field_tags = $3::jsonb where code = $1 and seq = any($2::int[])`, [gap.code, readable, tags('ok')]);
     };
-    const get = async (before?: string) => (await reader.get(`/staff/v1/training${before ? `?before=${before}` : ''}`)).json() as Items;
-    const CAP = TRAINING_SCAN_CAP;
-    // Newest first, the row at position k (from 1) after the cursor gid(N) is gid(N - k); with no cursor, gid(N) is position 1.
-    await only(N, N - CAP);
-    // (2) From the top: gid(N) at position 1, the other readable case at position CAP + 1: it is not on this page...
-    expect(await get()).toEqual({ items: [expect.objectContaining({ id: gid(N) })], next: gid(N) });
-    // (1) ...and after the cursor it sits at position CAP exactly: it is on that page, and the page is capped.
-    expect(await get(gid(N))).toEqual({ items: [expect.objectContaining({ id: gid(N - CAP) })], next: gid(N - CAP) });
 
-    // (3) Exactly CAP rows after a cursor, then none: the list ends there, uncapped. The earlier
-    // trade's cases are made stale for this, so the CAP rows are gap seqs 1..(CAP - 52) and those 52.
-    const earlier = await deps.db.query<{ seq: number; field_tags: unknown }>('select seq, field_tags from training_cases where code = $1', [closed.code]);
-    const cursor = CAP - earlier.rowCount! + 1;
-    try {
-      await deps.db.query(`update training_cases set field_tags = $2::jsonb where code = $1`, [closed.code, tags('stale')]);
-      await only(cursor);
-      expect(await get(gid(cursor))).toEqual({ items: [], next: null });
-      // The oldest of those CAP rows readable: it is the CAP-th row read, and nothing is left unread, so `next` is null.
-      const oldest = (await deps.db.query<{ seq: number }>(
-        `select tc.seq from training_cases tc join disputes d on d.code = tc.code and d.seq = tc.seq where d.status = 'closed' order by d.closed_at, d.code, d.seq limit 1`,
-      )).rows[0]!.seq;
-      expect(oldest).toBe(1);
-      await deps.db.query(`update training_cases set field_tags = $2::jsonb where code = $1 and seq = 1`, [closed.code, JSON.stringify(earlier.rows.find((r) => r.seq === 1)!.field_tags)]);
-      expect(await get(gid(cursor))).toEqual({ items: [expect.objectContaining({ id: idOf(1) })], next: null });
-    } finally {
-      for (const r of earlier.rows) await deps.db.query('update training_cases set field_tags = $3::jsonb where code = $1 and seq = $2', [closed.code, r.seq, JSON.stringify(r.field_tags)]);
-    }
+    beforeAll(async () => {
+      const gapSeller = await seedAccount(deps, { loginName: 'pg_gap_seller' });
+      const gapBuyer = await seedAccount(deps, { loginName: 'pg_gap_buyer' });
+      gap = await seedTrade(deps, { sellerId: gapSeller, buyerId: gapBuyer, poster: 'seller' });
+      const base = new Date(T0.getTime() + 24 * 60 * MIN);
+      await deps.db.query(
+        `insert into disputes (code, seq, opened_by, reason, note, opened_at, reply_due_at, ruling_due_at, usd_cents, limit_usd_cents, status, closed_at)
+         select $1, s, 'buyer', 'paid', '', $2, $2, $2, 41250, 100000, 'closed', $2::timestamptz + s * interval '1 second' from generate_series(1, $3::int) s`,
+        [gap.code, base, N],
+      );
+      const seqs = Array.from({ length: N }, (_, i) => i + 1);
+      // A readable curation reviewed no fields (none here); a stale one names a field the case no longer has.
+      await deps.db.query(
+        `insert into training_cases (code, seq, training_id, field_tags, marked_by, marked_at)
+         select $1, s, t, $4::jsonb, $5, $6 from unnest($2::int[], $3::text[]) as x(s, t)`,
+        [gap.code, seqs, seqs.map(gid), tags('stale'), ownerId, base],
+      );
+    });
+
+    afterAll(async () => {
+      if (!gap) return;
+      await deps.db.query('delete from training_cases where code = $1', [gap.code]);
+      await deps.db.query('delete from disputes where code = $1', [gap.code]);
+    });
+
+    it('GET /staff/v1/training reads at most TRAINING_SCAN_CAP rows: a short page, `next` readable, and paging still reaches the cases behind', async () => {
+      expect(TRAINING_SCAN_CAP).toBe(5 * TRAINING_PAGE);
+      // A trade closed after every other case, newest first: R0, 240 stale, R1, 240 stale, R2
+      // (more than 5 pages of stale cases in front of R2), then the earlier cases.
+      const R = { R0: N, R1: N - 241, R2: 1 };
+      await only(R.R0, R.R1, R.R2);
+      const one = (await reader.get('/staff/v1/training')).json() as Items;
+      expect(one).toEqual({ items: [expect.objectContaining({ id: gid(R.R0) }), expect.objectContaining({ id: gid(R.R1) })], next: gid(R.R1) });
+      const two = (await reader.get(`/staff/v1/training?before=${one.next}`)).json() as Items;
+      expect(two.items.length).toBeLessThan(TRAINING_PAGE);
+      expect(two.items[0]!.id).toBe(gid(R.R2));
+      expect(two.next).toBe(two.items[two.items.length - 1]!.id);
+      expect((await reader.get(`/staff/v1/training/${two.next}`)).statusCode).toBe(200);
+      // Paging on reaches every readable case, each once, and ends.
+      const seen = [...one.items, ...two.items].map((i) => i.id);
+      let next = two.next;
+      while (next !== null) {
+        const p = (await reader.get(`/staff/v1/training?before=${next}`)).json() as Items;
+        seen.push(...p.items.map((i) => i.id));
+        next = p.next;
+      }
+      const earlier = Array.from({ length: CLOSED_ROUNDS }, (_, i) => CLOSED_ROUNDS - i).filter((q) => q !== STALE && q !== UNMARKED).map(idOf);
+      expect(seen).toEqual([gid(R.R0), gid(R.R1), gid(R.R2), ...earlier]);
+      // A run of hidden cases longer than the cap with nothing readable in it ends the list there.
+      await deps.db.query(`update training_cases set field_tags = '{"note":"0"}' where code = $1 and seq = $2`, [gap.code, R.R1]);
+      const short = (await reader.get('/staff/v1/training')).json() as Items;
+      expect(short).toEqual({ items: [expect.objectContaining({ id: gid(R.R0) })], next: gid(R.R0) });
+      expect((await reader.get(`/staff/v1/training?before=${gid(R.R0)}`)).json()).toEqual({ items: [], next: null });
+    });
+
+    it('GET /staff/v1/training: the cap boundary is exactly TRAINING_SCAN_CAP rows, and a list that ends at it is not capped', async () => {
+      const get = async (before?: string) => (await reader.get(`/staff/v1/training${before ? `?before=${before}` : ''}`)).json() as Items;
+      const CAP = TRAINING_SCAN_CAP;
+      // Newest first, the row at position k (from 1) after the cursor gid(N) is gid(N - k); with no cursor, gid(N) is position 1.
+      await only(N, N - CAP);
+      // (2) From the top: gid(N) at position 1, the other readable case at position CAP + 1: it is not on this page...
+      expect(await get()).toEqual({ items: [expect.objectContaining({ id: gid(N) })], next: gid(N) });
+      // (1) ...and after the cursor it sits at position CAP exactly: it is on that page, and the page is capped.
+      expect(await get(gid(N))).toEqual({ items: [expect.objectContaining({ id: gid(N - CAP) })], next: gid(N - CAP) });
+
+      // (3) Exactly CAP rows after a cursor, then none: the list ends there, uncapped. The earlier
+      // trade's cases are made stale for this, so the CAP rows are gap seqs 1..(CAP - 52) and those 52.
+      const earlier = await deps.db.query<{ seq: number; field_tags: unknown }>('select seq, field_tags from training_cases where code = $1', [closed.code]);
+      const cursor = CAP - earlier.rowCount! + 1;
+      try {
+        await deps.db.query(`update training_cases set field_tags = $2::jsonb where code = $1`, [closed.code, tags('stale')]);
+        await only(cursor);
+        expect(await get(gid(cursor))).toEqual({ items: [], next: null });
+        // The oldest of those CAP rows readable: it is the CAP-th row read, and nothing is left unread, so `next` is null.
+        const oldest = (await deps.db.query<{ seq: number }>(
+          `select tc.seq from training_cases tc join disputes d on d.code = tc.code and d.seq = tc.seq where tc.code = $1 and d.status = 'closed' order by d.closed_at, d.code, d.seq limit 1`,
+          [closed.code],
+        )).rows[0]!.seq;
+        expect(oldest).toBe(1);
+        await deps.db.query(`update training_cases set field_tags = $2::jsonb where code = $1 and seq = 1`, [closed.code, JSON.stringify(earlier.rows.find((r) => r.seq === 1)!.field_tags)]);
+        expect(await get(gid(cursor))).toEqual({ items: [expect.objectContaining({ id: idOf(1) })], next: null });
+      } finally {
+        for (const r of earlier.rows) await deps.db.query('update training_cases set field_tags = $3::jsonb where code = $1 and seq = $2', [closed.code, r.seq, JSON.stringify(r.field_tags)]);
+      }
+    });
   });
 });

@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MetadataService } from '@simplewebauthn/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fileAttestationPolicy, parseAllowlist } from '../src/auth/attestation.js';
 import { createTestCa, writeTestMds } from './helpers/softAuthenticator.js';
@@ -176,5 +177,39 @@ describe('fileAttestationPolicy', () => {
     await writeTestMds(dir, ca, { statements: [a], allow: [a] });
     await writeFile(join(dir, 'misnamed.json'), await readFile(join(dir, `${a}.json`)));
     await expect(fileAttestationPolicy(dir).init()).rejects.toThrow(/misnamed\.json/);
+  });
+
+  it('returns undefined from getProviderMetadata for zero/unknown AAGUIDs while keeping getStatement strict', async () => {
+    const policy = fileAttestationPolicy(SNAPSHOT, { warn: () => {} });
+    await policy.init();
+    const zeroAaguid = '00000000-0000-0000-0000-000000000000';
+    const unknownAaguid = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    await expect(MetadataService.getProviderMetadata(zeroAaguid)).resolves.toBeUndefined();
+    await expect(MetadataService.getProviderMetadata(unknownAaguid)).resolves.toBeUndefined();
+    await expect(MetadataService.getStatement(zeroAaguid)).rejects.toThrow(/No metadata statement found/);
+    await expect(MetadataService.getStatement(unknownAaguid)).rejects.toThrow(/No metadata statement found/);
+    await expect(MetadataService.getStatement(YUBIKEY_5_58)).resolves.toMatchObject({ aaguid: YUBIKEY_5_58 });
+  });
+
+  it('rethrows compromised AAGUID errors from getProviderMetadata', async () => {
+    const policy = fileAttestationPolicy(SNAPSHOT, { warn: () => {} });
+    await policy.init();
+    const entry = (MetadataService as unknown as {
+      metadataCache: { getMetadata(aaguid: string): { statusReports: Array<{ status: string }> } | undefined };
+    }).metadataCache.getMetadata(YUBIKEY_5_58)!;
+    const prevStatusReports = entry.statusReports;
+    try {
+      entry.statusReports = [{ status: 'ATTESTATION_KEY_COMPROMISE' }];
+      await expect(MetadataService.getProviderMetadata(YUBIKEY_5_58)).rejects.toThrow(/Detected compromised aaguid/);
+    } finally {
+      entry.statusReports = prevStatusReports;
+    }
+  });
+
+  it('rethrows unexpected getStatement errors from getProviderMetadata', async () => {
+    const policy = fileAttestationPolicy(SNAPSHOT, { warn: () => {} });
+    await policy.init();
+    vi.spyOn(MetadataService, 'getStatement').mockRejectedValueOnce(new Error('unexpected metadata failure'));
+    await expect(MetadataService.getProviderMetadata(YUBIKEY_5_58)).rejects.toThrow('unexpected metadata failure');
   });
 });

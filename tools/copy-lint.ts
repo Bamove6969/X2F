@@ -3,7 +3,8 @@
 //
 // - "!" is refused in user-visible text: JSX text, string literals (JSX attribute values included)
 //   and the text parts of template literals in JS/TS files (.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts)
-//   under apps/web/src and apps/staff-web/src (Plan 4 Task 16), with HTML entities decoded as React does in JSX (`Done&#33;`, `&excl;`).
+//   under apps/web/src and apps/staff-web/src (Plan 4 Task 16), and in packages/trade/src/banNotice.ts
+//   (the trader's ban notice, shared with the staff preview), with HTML entities decoded as React does in JSX (`Done&#33;`, `&excl;`).
 //   Code operators (!x, !==, a!) are syntax, not text, so they never reach the check; comments
 //   and regex literals are skipped too.
 // - An emoji code point is refused anywhere in any file under apps/web/src, comments included:
@@ -29,7 +30,7 @@
 //   Importing CantDoThat exempts nothing: each refusal must be routed or marked. A piece that
 //   starts like a fault report ("Could not load ...", "Your device can't ...") and holds no strong
 //   rule word is not judged (isFault).
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseAst } from 'rolldown/parseAst';
@@ -38,6 +39,10 @@ import { CANT_DO_CODES } from '../apps/web/src/ui/cantDoCodes.js';
 export const WEB_SRC = fileURLToPath(new URL('../apps/web/src/', import.meta.url));
 /** Plan 4 Task 16: the staff app's copy follows the same rules. */
 export const STAFF_WEB_SRC = fileURLToPath(new URL('../apps/staff-web/src/', import.meta.url));
+/** The trader-facing ban notice words, kept in packages/trade so the staff app can preview them. */
+export const BAN_NOTICE = fileURLToPath(new URL('../packages/trade/src/banNotice.ts', import.meta.url));
+/** What `npm run copy-lint` checks with no argument: folders, or single files of copy kept elsewhere. */
+export const DEFAULT_ROOTS: readonly string[] = [WEB_SRC, STAFF_WEB_SRC, BAN_NOTICE];
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 
 export interface Finding {
@@ -257,8 +262,9 @@ export function lintSource(src: string, file: string): Finding[] {
   return found.sort((a, b) => a.line - b.line || a.column - b.column);
 }
 
-/** Lints every source file under `root` the linter knows (JS/TS and the plain text kinds). */
+/** Lints every source file under `root` the linter knows (JS/TS and the plain text kinds); a file `root` is linted alone. */
 export function lintTree(root: string): Finding[] {
+  if (statSync(root).isFile()) return lintSource(readFileSync(root, 'utf8'), relative(REPO, root));
   const found: Finding[] = [];
   for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
@@ -271,7 +277,7 @@ export function lintTree(root: string): Finding[] {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const roots = process.argv[2] ? [resolve(process.argv[2])] : [WEB_SRC, STAFF_WEB_SRC];
+  const roots = process.argv[2] ? [resolve(process.argv[2])] : DEFAULT_ROOTS;
   const found = roots.flatMap((r) => lintTree(r));
   for (const f of found) {
     const what =

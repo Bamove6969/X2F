@@ -15,7 +15,7 @@ import { confirmSkipped, skipConfirm } from './confirmSkip.js';
 import { DisputeLocked } from './DisputeLocked.js';
 import { GiftCardEvidence } from '../giftcard/GiftCardRules.js';
 import { formatDate as utcDate, formatDateTime as utcDateTime } from '../../ui/dates.js';
-import { ESCROW_STOPPED, amounts, publicName, firstPerson, profileCopy, refusalCopy, type MethodInfo, type ReleaseEscrow, type ReleaseTrade } from './release/view.js';
+import { ESCROW_STOPPED, amounts, publicName, profileCopy, refusalCopy, type MethodInfo, type ReleaseEscrow, type ReleaseTrade } from './release/view.js';
 import './release/release.css';
 import { RELEASE_IS_FINAL } from './escrowCopy.js';
 
@@ -96,7 +96,7 @@ export function SellerConfirm({
   const buyer = publicName(trade.counterparty);
   const sums = amounts(trade, escrow);
   const amount = sums?.amount ?? 'the XMR';
-  const { place, checkPrompt } = profileCopy(trade.profile);
+  const { place, myPlace, checkPrompt } = profileCopy(trade.profile);
   const apiReleasing = trade.state === 'settling' && trade.settling === 'release';
   const releasing = apiReleasing || started;
   const signed = escrow.phase === 'done' || escrow.phase === 'settled-without-device';
@@ -304,7 +304,7 @@ export function SellerConfirm({
               }}
             />
             <span>
-              I checked {firstPerson(place)} myself and {theFiat} from {method.name} is there.
+              I checked {myPlace} myself and {theFiat} from {method.name} is there.
             </span>
           </label>
         </section>
