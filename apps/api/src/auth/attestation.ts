@@ -57,6 +57,8 @@ export function isUnknownAuthenticator(e: unknown): boolean {
   return e instanceof Error && /No metadata statement found/.test(e.message);
 }
 
+const baseGetProviderMetadata = MetadataService.getProviderMetadata.bind(MetadataService);
+
 /**
  * The repo's FIDO metadata snapshot (`apps/api/data/fido-mds`, P2-I5). `init` loads every `*.json`
  * statement into `MetadataService` in `strict` mode with no metadata server (no network fetch) and
@@ -101,6 +103,19 @@ export function fileAttestationPolicy(
       const missing = [...new Set([...owner, ...staff])].filter((id) => !have.has(id));
       if (missing.length > 0) throw new Error(`attestation: allowlisted AAGUID without a statement: ${missing.join(', ')}`);
       await MetadataService.initialize({ mdsServers: [], statements, verificationMode: 'strict' });
+      // @simplewebauthn/server 14.1 calls MetadataService.getProviderMetadata(aaguid) on every
+      // registration (including fmt 'none' passkeys with an all-zero or unknown AAGUID) and its
+      // implementation delegates to getStatement(), which throws in strict mode when the AAGUID is
+      // not in the snapshot. Keep strict mode on getStatement() (for attestation chain checks), and
+      // return undefined from getProviderMetadata() when no statement exists.
+      MetadataService.getProviderMetadata = async (aaguid) => {
+        try {
+          return await baseGetProviderMetadata(aaguid);
+        } catch (e) {
+          if (isUnknownAuthenticator(e)) return undefined;
+          throw e;
+        }
+      };
       allowed = { owner: new Set(owner), staff: new Set(staff) };
     },
     isAllowed(aaguid, fmt, kind) {
