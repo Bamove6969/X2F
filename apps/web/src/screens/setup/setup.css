@@ -1586,4 +1586,9 @@
 [data-screen='setup-backup'] [data-part='backup-warning'] .x2f-start__panel-title {
   justify-content: center;
   text-align: center;
+  /* Owner, 2 Dec 2026: bigger and bolder. */
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 800;
+  margin-bottom: 12px;
 }
