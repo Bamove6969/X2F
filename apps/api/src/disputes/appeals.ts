@@ -2,6 +2,7 @@ import { appealReviewers, type Dispute, type StaffRole } from '@x2f/staff';
 import { addOwnerAlert } from '../alerts.js';
 import type { Queryable } from '../db/pool.js';
 import { PUBLIC_NAME_COLUMN } from '../events/publicName.js';
+import { hasAbility } from '../team/abilities.js';
 
 /**
  * Plan 4 Task 24, the owner's appeal rules that read more than the dispute row:
@@ -75,14 +76,35 @@ export async function syncNoReviewerAlert(q: Queryable, d: Pick<Dispute, 'code' 
   return false;
 }
 
-/** D-005: until when an appeal can still be filed on the trade's current dispute, or null. */
-export async function appealOpenUntil(q: Queryable, code: string, now: Date): Promise<Date | null> {
-  const { rows } = await q.query<{ until: Date }>(
-    `select d.appeal_ends_at as until from disputes d
-      where d.code = $1 and d.seq = (select max(x.seq) from disputes x where x.code = $1)
+/**
+ * D-005 (review S1, lead call 12 Nov): whether this session is told the File appeal deadline: the
+ * account owner, or a member who can both file the appeal and open the dispute page the button
+ * leads to (File an appeal AND Answer the moderator). The trade view and the trades list both ask.
+ */
+export function seesAppealDeadline(auth: { memberId: string | null; memberAbilities: readonly string[] }): boolean {
+  return auth.memberId === null || (hasAbility(auth.memberAbilities, 'disputes-appeal') && hasAbility(auth.memberAbilities, 'disputes-answer'));
+}
+
+/**
+ * D-005: until when an appeal can still be filed on each of these trades' current dispute (the
+ * newest `seq`): a published round-1 ruling, no appeal yet, strictly before `appeal_ends_at`.
+ * Trades with no such dispute are not in the map.
+ */
+export async function appealsOpenUntil(q: Queryable, codes: readonly string[], now: Date): Promise<Map<string, Date>> {
+  const out = new Map<string, Date>();
+  if (codes.length === 0) return out;
+  const { rows } = await q.query<{ code: string; until: Date }>(
+    `select d.code, d.appeal_ends_at as until from disputes d
+      where d.code = any($1::text[]) and d.seq = (select max(x.seq) from disputes x where x.code = d.code)
         and d.status = 'published' and d.round = 1 and d.appeal_ends_at > $2
         and not exists (select 1 from dispute_appeals a where a.code = d.code and a.seq = d.seq)`,
-    [code, now],
+    [codes, now],
   );
-  return rows[0]?.until ?? null;
+  for (const r of rows) out.set(r.code, r.until);
+  return out;
+}
+
+/** D-005: until when an appeal can still be filed on the trade's current dispute, or null. */
+export async function appealOpenUntil(q: Queryable, code: string, now: Date): Promise<Date | null> {
+  return (await appealsOpenUntil(q, [code], now)).get(code) ?? null;
 }

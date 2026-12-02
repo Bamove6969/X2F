@@ -144,11 +144,17 @@ describe('disputeEntry (mirrors the state machine; the server clock decides)', (
     expect(disputeEntry(trade({ state: 'disputed' }), new Date(T0)).kind).toBe('opened');
   });
 
-  it('lets the buyer dispute a refund for 48 hours (owner 2026-10-29), and never the seller', () => {
+  it('lets the buyer dispute a refund for 72 hours (owner 2 Dec 2026, was 48), and never the seller', () => {
     const r = trade({ state: 'refunded', closedAt: iso(0) });
     const day = 24 * 60 * MIN;
-    expect(disputeEntry(r, new Date(T0 + 2 * day)).kind).toBe('open');
-    expect(disputeEntry(r, new Date(T0 + 2 * day + 1)).kind).toBe('none');
+    const hour = 60 * MIN;
+    // Past the old 48 hours, 71 h 59 min, and the last instant: open.
+    expect(disputeEntry(r, new Date(T0 + 2 * day + 1)).kind).toBe('open');
+    expect(disputeEntry(r, new Date(T0 + 72 * hour - MIN)).kind).toBe('open');
+    expect(disputeEntry(r, new Date(T0 + 3 * day)).kind).toBe('open');
+    // A millisecond on, and 72 h 1 min: closed.
+    expect(disputeEntry(r, new Date(T0 + 3 * day + 1)).kind).toBe('none');
+    expect(disputeEntry(r, new Date(T0 + 72 * hour + MIN)).kind).toBe('none');
     expect(disputeEntry({ ...r, role: 'seller' }, new Date(T0 + day)).kind).toBe('none');
   });
 

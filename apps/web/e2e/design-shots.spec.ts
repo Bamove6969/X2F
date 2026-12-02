@@ -760,7 +760,7 @@ test('47 Released (Task 24): the buyer\'s view', async ({ page }) => {
   await shot(page, '47-trade-released-buyer');
 });
 
-test("48 the buyer's refunded trade: why, and the 48-hour Open a dispute", async ({ page }) => {
+test("48 the buyer's refunded trade: why, and the 72-hour Open a dispute", async ({ page }) => {
   // The buyer's view of satoshi_ghost's trade (review 48: not mira.k), with the time-ran-out timeline in order.
   const ago = (min: number) => new Date(Date.parse(SERVER_NOW) - min * 60_000).toISOString();
   const base = sellerView({ role: 'buyer', state: 'refunded', settling: 'auto-refund', payBy: ago(620), closedAt: ago(600), txHash: 'ab'.repeat(32) });

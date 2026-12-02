@@ -4,7 +4,7 @@
  * from the board, design review 1 Nov 2026 shot 48). The escrow went back to the seller; the screen
  * says why (the hero: a chip and key mark, the headline and lead, the trade amount and "X2F fee:
  * None"), what happened when ("What happened": the timeline from the trade's own times), and, while the buyer may still
- * dispute the refund (48 hours after it, owner 2026-10-29; never after a cancel, owner 2026-10-29
+ * dispute the refund (72 hours after it, owner 2 Dec 2026, was 48; never after a cancel, owner 2026-10-29
  * question 4), the board's dispute card. The frame is the trade room's own (.x2f-pay).
  *
  * The rules are Task 27's, unchanged: `disputeEntry` decides whether a dispute can still be opened,
@@ -218,8 +218,8 @@ export function RefundedSlot({ view, serverClock }: TradeScreenProps) {
             </p>
             {Number.isFinite(closed) ? (
               <p className="x2f-fine" data-dispute-window="">
-                {/* COPY-UNSIGNED: the window is the owner's (48 hours after the refund). */}
-                You can open one for 48 hours after the refund, until <When at={closed + TIMERS.disputeAfterRefundHours * HOUR_MS} />.
+                {/* COPY-UNSIGNED: the window is the owner's (72 hours after the refund, owner 2 Dec 2026; was 48). */}
+                You can open one for {TIMERS.disputeAfterRefundHours} hours after the refund, until <When at={closed + TIMERS.disputeAfterRefundHours * HOUR_MS} />.
               </p>
             ) : null}
             {/* A secondary way on (design session 2 Nov): the danger text button with a chevron; Find another offer stays the primary. */}

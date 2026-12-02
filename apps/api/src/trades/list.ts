@@ -3,6 +3,7 @@ import type { Party, TradeState } from '@x2f/trade';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { requireSession } from '../auth/sessions.js';
 import { UNFINISHED_SQL } from '../banState.js';
+import { appealsOpenUntil, seesAppealDeadline } from '../disputes/appeals.js';
 import { ApiError } from '../errors.js';
 import { PUBLIC_NAME_COLUMN } from '../events/publicName.js';
 import { hasAbility } from '../team/abilities.js';
@@ -35,12 +36,22 @@ export interface TradeListItem {
    * are not a member acting, and the other side's team log is never read.
    */
   lastActedBy?: { memberName: string; at: string } | null;
+  /**
+   * D-005 (Plan 4: "File appeal button on the completed-trades list row"): on a closed row, until
+   * when an appeal can still be filed on its dispute (`TradeView.appealUntil`, the same rule:
+   * a published round-1 ruling, no appeal yet, before the deadline), else null. Only to a session
+   * the trade view tells (`seesAppealDeadline`: the account owner, or a member with both File an
+   * appeal and Answer the moderator); absent for everyone else and on open rows.
+   */
+  appealUntil?: string | null;
 }
 
 /** What `GET /v1/trades` answers: newest first; `next` is the cursor for the page after, null at the end. */
 export interface TradeListPage {
   trades: TradeListItem[];
   next: string | null;
+  /** The server's clock as it answered (as `TradeView.serverNow`), so a row's appeal deadline is read on it. */
+  serverNow: string;
 }
 
 export type TradeListStatus = 'open' | 'completed';
@@ -149,7 +160,8 @@ async function lastMemberActions(req: FastifyRequest, accountId: string, codes: 
  * banState.ts, lets the list through only while something is unfinished) it lists only the
  * unfinished trades: open ones, and closed ones whose dispute is not closed; the finished history is
  * left out. The account owner's open rows also say which
- * member last acted (`lastActedBy`, Plan 3 Task 42).
+ * member last acted (`lastActedBy`, Plan 3 Task 42); closed rows carry the appeal deadline
+ * (`appealUntil`, D-005) to a session the trade view tells it, and the page carries `serverNow`.
  */
 export function tradeListRoute(app: FastifyInstance): void {
   const session = requireSession({ ...FINISH_OPEN_TRADES, member: TRADE_READ });
@@ -185,6 +197,8 @@ export function tradeListRoute(app: FastifyInstance): void {
     const last = shown[shown.length - 1];
     // Review lead-trades-list-2 m1 (lead call): only a full owner session, the sessions that may read
     // GET /v1/team/audit; a recovery session (held or not) gets no such field.
+    const now = req.server.deps.clock();
+    const appeals = seesAppealDeadline(req.auth) ? await appealsOpenUntil(req.server.deps.db, shown.filter((r) => r.closed_at !== null).map((r) => r.code), now) : null;
     const acted = req.auth.memberId === null && req.auth.level === 'full' ? await lastMemberActions(req, me, shown.filter((r) => r.closed_at === null).map((r) => r.code)) : null;
     return {
       trades: shown.map((r) => ({
@@ -198,8 +212,10 @@ export function tradeListRoute(app: FastifyInstance): void {
         takenAt: r.taken_at.toISOString(),
         closedAt: r.closed_at === null ? null : r.closed_at.toISOString(),
         ...(acted !== null && r.closed_at === null ? { lastActedBy: acted.get(r.code) ?? null } : {}),
+        ...(appeals !== null && r.closed_at !== null ? { appealUntil: appeals.get(r.code)?.toISOString() ?? null } : {}),
       })),
       next: rows.length > limit && last !== undefined ? encodeCursor(last.taken_key, last.code) : null,
+      serverNow: now.toISOString(),
     };
   });
 }

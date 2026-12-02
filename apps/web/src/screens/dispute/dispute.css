@@ -605,3 +605,16 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* MyTrades board (D-005): the File appeal line under a Completed row: the deadline, then the button
+   at the end; on a narrow phone the button wraps under the words. */
+.dispute-appeal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--x2f-space-3);
+}
+.dispute-appeal-row time {
+  white-space: nowrap;
+}

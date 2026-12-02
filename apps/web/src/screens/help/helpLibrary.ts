@@ -21,9 +21,10 @@
  * - Nothing the code does not do is promised. Undecided rules (who should bear the Monero network
  *   fee: the answers say only what payouts.ts does today, the owner's 16 Nov split since the netfee
  *   merge, liens and their recovery, the
- *   per-payment-method pay windows of owner p11-29, the window to dispute a refund) are left out or
+ *   per-payment-method pay windows of owner p11-29) are left out or
  *   say plainly that the feature is "not in the app yet" (worded so, not "not available", so
- *   copy-lint does not read an explanation as a refusal).
+ *   copy-lint does not read an explanation as a refusal). The window to dispute a refund is decided
+ *   (72 hours, owner 2 Dec 2026) but has no answer here yet: the refunded trade screen states it.
  * - An answer that depends on the proof-upload build flag (VITE_X2F_PROOF_UPLOAD, proof/flag.ts)
  *   has both answers in `proofUpload`; `libraryQuestions` picks one with the same `proofUploadOn`
  *   the trade screens use.

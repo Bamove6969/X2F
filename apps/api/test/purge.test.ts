@@ -77,7 +77,7 @@ describe('purgeTradeAddresses (P3-I12)', () => {
     const refunded = await applyEvent(deps, trade.code, { type: 'settled', kind: 'auto-refund', txHash: 'ab'.repeat(32) }, 'system');
     expect(refunded.state).toBe('refunded');
     const edge = at(refunded.closedAt!, TRADE_ADDRESS_RETENTION_MS);
-    // The dispute window (48 h, owner 2026-10-29) ends long before the address retention: the
+    // The dispute window (72 h, owner 2 Dec 2026) ends long before the address retention: the
     // purge at the window's last instant keeps them, and the dispute opened then keeps them after.
     const lastDispute = at(refunded.closedAt!, TIMERS.disputeAfterRefundHours * 3_600_000);
     await purgeTradeAddresses(deps.db, lastDispute);
