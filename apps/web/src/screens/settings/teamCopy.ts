@@ -298,3 +298,51 @@ export const MY_ACCESS_COPY = {
   loadFailed: 'Could not load your access. Try again.',
   retry: 'Try again',
 } as const;
+
+/**
+ * Board MemberApproval (owner p11-27, S-107, 9 Nov 2026: no first-login approval; the lead is told),
+ * lead side: the notice the account owner sees on Team when a member logged in for the first time
+ * (alerts `team-member-joined` and `team-member-first-login`). COPY-UNSIGNED
+ */
+export const FIRST_LOGIN_COPY = {
+  title: (name: string) => `${name} logged in for the first time`,
+  body: "They're in now, with what you picked; nothing to approve. If you turned on this Jabber alert, we sent it there too.",
+  memberTag: 'Team member',
+  startsWith: 'Starts with',
+  device: 'Device',
+  review: 'Review what they can do',
+  ok: 'OK',
+  // The board's line; "Team" is the Team screen, which this notice sits on.
+  notExpected: "Didn't expect this? Switch them off in Team.",
+  showAgain: 'Show the notice again',
+} as const;
+
+/** The board's "Starting set (10 of 33 allowed)" for any set: the preset's name (or Custom), held of tickable. COPY-UNSIGNED */
+export function setText(presetId: string | null, presetLabel: string | null, held: number, of: number | null): string {
+  const name = presetId === 'start' ? 'Starting set' : presetLabel ?? 'Custom';
+  return of === null ? name : `${name} (${held} of ${of} allowed)`;
+}
+
+/**
+ * Board MemberApproval, member side: "You're in", once the join's second step started their first
+ * session. The board's "Save your own recovery code" row waits for a member's own recovery codes
+ * (`POST /v1/account/recovery-codes` refuses a member session today). COPY-UNSIGNED
+ */
+export const MEMBER_IN_COPY = {
+  chip: 'Signed',
+  title: "You're in",
+  // "You start with the starting set (10 of 33 allowed)" when the lead kept the start set.
+  body: (lead: string, start: string | null) =>
+    `Welcome to ${lead}'s team. We've let them know you're in.${start === null ? '' : ` You start with ${start}.`} From now on you log in without waiting, on any device.`,
+  vendor: 'Vendor',
+  member: 'Team member',
+  // Before the team's name has loaded (or when it did not): the board's words without the name.
+  bodyNoName: "We've let your team lead know you're in. From now on you log in without waiting, on any device.",
+  continue: 'Continue',
+} as const;
+
+/** The set a member starts with, as the member's welcome words it ("the starting set (10 of 33 allowed)"). COPY-UNSIGNED */
+export function memberSetText(presetId: string | null, held: number, of: number | null): string | null {
+  if (presetId !== 'start') return null;
+  return of === null ? 'the starting set' : `the starting set (${held} of ${of} allowed)`;
+}

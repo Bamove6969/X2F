@@ -32,6 +32,7 @@ import { authApi } from '../auth/authApi.js';
 import { holdSentence } from '../auth/refusals.js';
 import { StagedNote } from './HoldChanges.js';
 import { AbilityPicker } from './AbilityPicker.js';
+import { FirstLoginNotice } from './FirstLoginNotice.js';
 import { MyAccess } from './MyAccess.js';
 import { MemberSessions } from './MemberSessions.js';
 import { fetchCatalogue, presetBoxes, presetMatching, sendable, type Catalogue } from './teamApi.js';
@@ -395,6 +396,17 @@ export function Team() {
         </section>
 
         {mine ? <MyAccess /> : null}
+        {/* Board MemberApproval, lead side (owner p11-27): a member's first login is told here, nothing to approve. */}
+        {members !== null && !mine ? (
+          <FirstLoginNotice
+            members={members}
+            catalogue={cat}
+            onReview={(id) => {
+              const m = members.find((x) => x.id === id);
+              if (m !== undefined && cat !== null) setEditing({ id, boxes: [...(m.abilities ?? [])] });
+            }}
+          />
+        ) : null}
 
         {error !== null ? (
           <p className="x2f-error" role="alert">

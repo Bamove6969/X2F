@@ -3,7 +3,8 @@
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { catalogueView } from '../../api/src/team/abilities.js';
+import { PRESETS, catalogueView } from '../../api/src/team/abilities.js';
+import { firstLogins } from '../src/screens/settings/FirstLoginNotice.js';
 import { MemberInvite, inviteFromHash } from '../src/screens/auth/MemberInvite.js';
 import { Team, inviteLink } from '../src/screens/settings/Team.js';
 import { INVITE_INVALID_COPY } from '../src/screens/auth/InviteInvalid.js';
@@ -26,6 +27,7 @@ let meMember: unknown;
 let teamMe: { status: number; body: unknown };
 let inviteReply: { status: number; body: unknown };
 let signedIn: boolean;
+let alerts: unknown[];
 
 const CODE = 'A'.repeat(43);
 
@@ -36,6 +38,7 @@ function json(status: number, body: unknown): Response {
 beforeEach(() => {
   calls = [];
   signedIn = true;
+  alerts = [];
   refreshSession();
   teamStatus = 200;
   meMember = null;
@@ -59,6 +62,10 @@ beforeEach(() => {
     if (input === '/v1/team/invites') return json(inviteReply.status, inviteReply.body);
     if (input === '/v1/team/members/m1/limits' && method === 'PUT') return json(200, { ...(members[0] as object), band: body?.band, hours: body?.hours });
     if (input === '/v1/team/invite') return body?.invite === CODE ? json(200, { displayName: 'Aurora', roles: ['trades'], expiresAt: '2026-10-31T10:00:00.000Z' }) : json(404, { error: 'not-found' });
+    if (input === '/v1/account/alerts') return json(200, alerts);
+    if (/^\/v1\/account\/alerts\/[^/]+\/seen$/.test(input)) return json(204, null);
+    if (input === '/v1/team/join/second/pgp/start') return json(200, { challengeId: 'c2', encryptedMessage: 'MSG2', fingerprint: 'G' });
+    if (input === '/v1/team/join/second/pgp/finish') return json(201, { status: 'ok' });
     if (input === '/v1/terms') return json(200, { version: TERMS_TEXT_VERSION });
     if (input === '/v1/team/join/start') return json(200, { challengeId: 'c1', encryptedMessage: 'MSG', fingerprint: 'F' });
     if (input === '/v1/team/join/finish') return json(201, { setupId: 's1', needs: ['security-key', 'passkey', 'pgp'], setupUntil: '2026-10-31T10:00:00.000Z' });
@@ -348,6 +355,73 @@ describe('Team (settings)', () => {
   });
 });
 
+describe('first-login notice (board MemberApproval, lead side; owner p11-27)', () => {
+  const START = PRESETS.find((p) => p.id === 'start')!.abilities;
+  const firstLogin = (id: string, member: string, createdAt: string, extra: Record<string, unknown> = {}, seenAt: string | null = null) => ({
+    id, kind: 'team-member-first-login', detail: { member, method: 'pgp', deviceLabel: 'Firefox, Linux', ...extra }, createdAt, seenAt,
+  });
+
+  it('one notice per member, newest first, from unseen joined or first-login alerts only', () => {
+    const list = firstLogins([
+      { id: 'a1', kind: 'team-member-joined', detail: { member: 'Aurora' }, createdAt: '2026-11-03T09:00:00.000Z', seenAt: null },
+      firstLogin('a2', 'Aurora', '2026-11-03T09:12:00.000Z'),
+      firstLogin('a3', 'Basil', '2026-11-03T10:00:00.000Z', {}, '2026-11-03T10:01:00.000Z'),
+      { id: 'a4', kind: 'team-member-login', detail: { member: 'Basil' }, createdAt: '2026-11-03T11:00:00.000Z', seenAt: null },
+      { id: 'a5', kind: 'team-member-joined', detail: { member: 'Cleo' }, createdAt: '2026-11-03T12:00:00.000Z', seenAt: null },
+    ] as never);
+    expect(list).toEqual([
+      { member: 'Cleo', alertIds: ['a5'], at: '2026-11-03T12:00:00.000Z', deviceLabel: null },
+      { member: 'Aurora', alertIds: ['a2', 'a1'], at: '2026-11-03T09:12:00.000Z', deviceLabel: 'Firefox, Linux' },
+    ]);
+  });
+
+  it('Team opens the notice with the set, device and time; OK marks it seen and "Show the notice again" reopens it', async () => {
+    members = [{ ...(members[0] as object), abilities: START, preset: 'start' }, members[1]];
+    alerts = [firstLogin('a2', 'Aurora', '2026-11-03T09:12:00.000Z')];
+    render(<MemoryRouter><Team /></MemoryRouter>);
+    await settle();
+    const notice = document.querySelector('[data-part="first-login-notice"]')!;
+    expect(notice).not.toBeNull();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Aurora logged in for the first time');
+    const facts = document.querySelector('[data-part="first-login-facts"]')!.textContent!;
+    const tickable = catalogueView().groups.flatMap((g) => g.abilities).filter((a) => ['grantable', 'not-built', 'waits-member-keys', 'waits-member-chat-key'].includes(a.availability)).length;
+    expect(facts).toContain(`Starting set (${START.length} of ${tickable} allowed)`);
+    expect(facts).toContain('Firefox, Linux · 09:12 UTC');
+    expect(notice.textContent).not.toMatch(/Approve|Refuse/);
+    await act(async () => {
+      (document.querySelector('[data-part="first-login-ok"]') as HTMLButtonElement).click();
+    });
+    await settle();
+    expect(calls.filter((c) => c.method === 'POST' && c.url.startsWith('/v1/account/alerts/')).map((c) => c.url)).toEqual(['/v1/account/alerts/a2/seen']);
+    expect(document.querySelector('[data-part="first-login-notice"]')).toBeNull();
+    await act(async () => {
+      (document.querySelector('[data-part="first-login-again"]') as HTMLButtonElement).click();
+    });
+    expect(document.querySelector('[data-part="first-login-notice"]')).not.toBeNull();
+    await act(async () => {
+      (document.querySelector('[data-part="first-login-ok"]') as HTMLButtonElement).click();
+    });
+    await settle();
+    // Reopened, it is not marked twice.
+    expect(calls.filter((c) => c.method === 'POST' && c.url.startsWith('/v1/account/alerts/')).length).toBe(1);
+  });
+
+  it('"Review what they can do" opens that member\'s boxes; a seen alert opens nothing', async () => {
+    alerts = [firstLogin('a2', 'Aurora', '2026-11-03T09:12:00.000Z')];
+    const { host } = render(<MemoryRouter><Team /></MemoryRouter>);
+    await settle();
+    await act(async () => {
+      (document.querySelector('[data-part="first-login-review"]') as HTMLButtonElement).click();
+    });
+    expect(host.querySelector('[data-member="Aurora"] [data-part="save-boxes"]')).not.toBeNull();
+
+    alerts = [firstLogin('a2', 'Aurora', '2026-11-03T09:12:00.000Z', {}, '2026-11-03T09:13:00.000Z')];
+    render(<MemoryRouter><Team /></MemoryRouter>);
+    await settle();
+    expect(document.querySelector('[data-part="first-login-notice"]')).toBeNull();
+  });
+});
+
 describe('MemberInvite (join)', () => {
   it('reads the invite from the fragment, clears it from the address bar, has the Terms signed first, then shows the invite without naming the vendor', async () => {
     window.history.replaceState(null, '', `/team/join#${CODE}`);
@@ -397,6 +471,31 @@ describe('MemberInvite (join)', () => {
     await settle();
     expect(calls.find((c) => c.url === '/v1/team/join/finish')?.body).toEqual({ challengeId: 'c1', code: '12345678', termsSignature: { kind: 'typed', name: 'AK' } });
     expect(byPart(host, 'join-second')).not.toBeNull();
+
+    // Board MemberApproval, state `in`: the second step ends on "You're in", naming the lead now.
+    teamMe = { status: 200, body: { name: 'Aurora', chatLabel: 'Calcium Assistant 1', lead: { displayName: 'Calcium' }, preset: 'start', groups: [{ id: 'trades', label: 'Trades', boxes: PRESETS.find((p) => p.id === 'start')!.abilities.map((id) => ({ id, label: id, does: id, always: false, ready: true })) }], serverNow: '2026-10-30T10:00:00.000Z' } };
+    await act(async () => {
+      (byPart(host, 'second-pgp') as HTMLButtonElement).click();
+    });
+    const key2 = host.querySelector('#join-key') as HTMLTextAreaElement;
+    set.call(key2, 'KEY2');
+    fire(key2, new Event('input', { bubbles: true }));
+    await act(async () => {
+      (byPart(host, 'send-message') as HTMLButtonElement).click();
+    });
+    await settle();
+    type(host.querySelector('input[aria-label="Code"]') as HTMLInputElement, '87654321');
+    await act(async () => {
+      (byPart(host, 'prove') as HTMLButtonElement).click();
+    });
+    await settle();
+    expect(calls.some((c) => c.url === '/v1/team/join/second/pgp/finish')).toBe(true);
+    expect(host.querySelector('[data-screen="team-join-in"]')).not.toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe("You're in");
+    expect(byPart(host, 'member-in')?.textContent).toMatch(/^Signed/);
+    expect(byPart(host, 'member-in')?.textContent).toMatch(/Welcome to Calcium's team\. We've let them know you're in\. You start with the starting set \(\d+ of \d+ allowed\)\./);
+    expect(byPart(host, 'member-in-who')?.textContent).toContain('Aurora');
+    expect(byPart(host, 'member-in-continue')?.textContent).toBe('Continue');
   });
 
   it('a used or expired invite says so without naming the vendor (front door, design board InviteInvalid)', async () => {
