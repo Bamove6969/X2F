@@ -42,7 +42,7 @@ export const TRADE_SHRED_MIN_AGE_DAYS = TRADE_KEEP_DAYS;
  * in one transaction: the signed terms (both addresses and the deal), the sealed party state (the
  * moderator's trade identity), the wallet password (R27), the escrow state (the multisig wallet),
  * the watch state, the desk record, the counted sweeps, the settled statements (with the sweep's tx
- * key), the dispute record and the chat links of the trade (whose chats the chat shred has already destroyed). test/tradeShred.test.ts holds this list
+ * key) and the sweeps still waiting for their key, the dispute record and the chat links of the trade (whose chats the chat shred has already destroyed). test/tradeShred.test.ts holds this list
  * and TRADE_SHRED_KEPT to the schema.
  */
 export const TRADE_SHRED_TABLES = [
@@ -58,6 +58,7 @@ export const TRADE_SHRED_TABLES = [
   'mod_chat_access',
   'mod_chat_notices',
   'mod_settled_statements',
+  'mod_settled_pending',
 ] as const;
 /**
  * Moderation tables with a `trade` column the trade shred keeps, each by a rule:

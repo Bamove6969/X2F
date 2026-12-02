@@ -186,9 +186,12 @@ function check(c: PolicyContext, o: Outcome): boolean {
   // The API's view must agree with the deal this device holds, or nothing is settled.
   if (c.trade.poster !== c.deal.poster || c.trade.amountAtomic !== c.deal.amountAtomic) return false;
   if (o.builder === o.cosigner || (o.builder !== c.role && o.cosigner !== c.role)) return false;
-  const mine = c.role === 'buyer' ? c.own.payout : c.own.refund;
-  const signedMine = c.role === 'buyer' ? c.signedTerms.payout : c.signedTerms.refund;
-  if (typeof mine !== 'string' || mine === '' || mine !== signedMine) return false;
+  // p3 follow-up 4 (as settledPayouts, review (c)): the runtime builds `own` and signedTerms' own
+  // address from the same record field, so comparing them proved nothing and is gone. The address is
+  // bound by every run's verifyAttestation (`ownAddress`, deal-mismatch otherwise) before any party
+  // runs. Here only that the signed set has this side's address to pay.
+  const mine = c.role === 'buyer' ? c.signedTerms.payout : c.signedTerms.refund;
+  if (typeof mine !== 'string' || mine === '') return false;
   // Review B1: the buyer (the debtor) co-signs only signed terms whose recovery is exactly the one it
   // accepted before the take (none accepted: none), whatever the API or the signed terms say.
   if (c.role === 'buyer' && (c.signedTerms.lienRecovery?.amountAtomic ?? 0n) !== (c.own.lienRecoveryAtomic ?? 0n)) return false;
@@ -276,4 +279,27 @@ export function outcomeFor(kind: SettleKind, ctx: PolicyContext): Outcome | null
   }
   const o: Outcome = { kind: 'release', to, ...ROUTE[kind] };
   return cosignPolicy(ctx, o) ? o : null;
+}
+
+/**
+ * Settled-without-device proof, phase 2: the payouts a sweep of `kind` must make over `ctx.balance`
+ * (the whole escrow as this device read it), worked out exactly as this device builds or approves
+ * that settlement (`payoutsFor` over its own facts and the signed terms, never the statement's), or
+ * null when this device cannot work them out (its own address is not the signed one, an underfunded
+ * release, missing facts). The runtime checks the statement's tx against every payout of it, so the
+ * whole escrow is accounted for, this device's own payout included when it is a payee.
+ */
+export function settledPayouts(kind: SettleKind | RulingKind, ctx: PolicyContext): Payout[] | null {
+  try {
+    // Review (c): the runtime builds signedTerms' own address from the same record field as `own`, so
+    // comparing the two proved nothing and is gone. That address is bound where it matters: every run
+    // verifies the moderator's attestation against it (verifyAttestation `ownAddress`, deal-mismatch
+    // otherwise) before any party or proof runs. Here only that the set has an address to pay.
+    const mine = ctx.role === 'buyer' ? ctx.signedTerms.payout : ctx.signedTerms.refund;
+    if (typeof mine !== 'string' || mine === '') return null;
+    if (typeof ctx.balance !== 'bigint' || ctx.balance <= 0n) return null;
+    return expected(kind, ctx);
+  } catch {
+    return null;
+  }
 }

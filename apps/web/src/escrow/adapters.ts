@@ -61,6 +61,13 @@ export interface EscrowTradeView {
   instructionsMalformed: boolean;
   /** Review M1: the escrow has been secured per the view (`securedAt` set); from then on the view must carry the instructions. */
   securedSeen: boolean;
+  /**
+   * Settled-without-device proof, phase 2: the API recorded this trade's `settled` report after the
+   * settled statement shipped (`settledStatementExpected` true), so a signed statement is due for it.
+   * Only ever adds the expectation: the device also expects one by itself for a trade attested after
+   * SETTLED_STATEMENT_REQUIRED_FROM (runtime.ts `statementExpected`), whatever this says. False when absent.
+   */
+  settledStatementExpected: boolean;
 }
 
 /**
@@ -116,6 +123,7 @@ export function parseTradeView(v: unknown): EscrowTradeView | null {
     paymentInstructions: instructionsText(v.paymentInstructions),
     instructionsMalformed: v.paymentInstructions !== undefined && v.paymentInstructions !== null && instructionsText(v.paymentInstructions) === null,
     securedSeen: typeof v.securedAt === 'string',
+    settledStatementExpected: v.settledStatementExpected === true,
   };
 }
 
@@ -172,6 +180,14 @@ export function httpEscrowApi(f: typeof fetch = (u, i) => fetch(u, i), timeoutMs
     /** Review p4t22 M2: GET /v1/trades/:code/after-refund-statement; null while it answers 204. */
     async getAfterRefundStatement(code: string): Promise<{ statement: unknown; sig: unknown } | null> {
       const res = await call(path(code, '/after-refund-statement'));
+      if (res.status === 204) return null;
+      if (!res.ok) return fail(res);
+      const b = (await res.json()) as { statement?: unknown; sig?: unknown } | null;
+      return { statement: b?.statement, sig: b?.sig };
+    },
+    /** Settled-without-device proof, phase 2: GET /v1/trades/:code/settled-statement; null while it answers 204. */
+    async getSettledStatement(code: string): Promise<{ statement: unknown; sig: unknown } | null> {
+      const res = await call(path(code, '/settled-statement'));
       if (res.status === 204) return null;
       if (!res.ok) return fail(res);
       const b = (await res.json()) as { statement?: unknown; sig?: unknown } | null;

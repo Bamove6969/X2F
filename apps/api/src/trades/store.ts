@@ -108,6 +108,8 @@ export interface TradeRow {
   usd_cents: string | null;
   /** Migration 891 (owner 27 Nov 2026): the seller's lien recovery fixed at take, '0' for none. */
   seller_lien_recovery_atomic?: string;
+  /** Migration 970: a settled statement is owed for this trade's sweep (Trade.settledStatementExpected). */
+  settled_statement_expected?: boolean;
 }
 
 const big = (s: string): bigint => BigInt(s);
@@ -167,6 +169,7 @@ export function rowToTrade(r: TradeRow): Trade {
     cancelConfirmedAt: r.cancel_confirmed_at,
     cancelConfirmableAt: r.cancel_confirmable_at,
     sellerNudgedAt: r.seller_nudged_at ?? null,
+    ...(r.settled_statement_expected === true ? { settledStatementExpected: true } : {}),
   };
 }
 

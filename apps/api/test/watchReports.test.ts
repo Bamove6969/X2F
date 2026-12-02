@@ -532,9 +532,12 @@ describe('a ruling\'s payout reported by the watcher (Plan 4 Task 14, R-M2)', ()
 
   it('refund to the seller: the trade is refunded and no fee is booked (a full reversal, owner g63)', async () => {
     const { t, d } = await ruled('refund-to-seller');
+    expect((await loadTrade(deps.db, t.code))!.settledStatementExpected).toBeUndefined();
     const txHash = randomBytes(32).toString('hex');
     expect((await report({ kind: 'settled', trade: t.code, txHash, settleKind: 'dispute-seller' })).statusCode).toBe(201);
     expect(await loadTrade(deps.db, t.code)).toMatchObject({ state: 'refunded', settling: null, txHash, closedAt: NOW });
+    // Phase 2: a ruling's payout owes a settled statement too (the losing side's device needs it).
+    expect((await loadTrade(deps.db, t.code))!.settledStatementExpected).toBe(true);
     expect(await loadDispute(deps.db, t.code)).toMatchObject({ executedAt: NOW });
     expect(await executedLog(t.code)).toEqual([{ rulingId: d.ruling!.id, txHash }]);
     expect(await booked(t.code)).toBe(0);
@@ -978,6 +981,31 @@ describe('the settled statement (settled-without-device proof, phase 1)', () => 
     // A recorded tx with no statement kept: nothing is served (never the other one).
     await deps.db.query('update trades set tx_hash = $2 where code = $1', [t.code, randomBytes(32).toString('hex')]);
     expect((await get(t.code, buyer)).statusCode).toBe(204);
+  });
+
+  it('phase 2: the trade view says a statement is owed (settledStatementExpected) from the accepted settled report on, to both traders, before any statement arrives; never before, never for a refused report', async () => {
+    const view = async (code: string, side: 'buyer' | 'seller') => {
+      const { token } = await insertSession(deps, await party(code, side), 'trader');
+      const res = await app.inject({ method: 'GET', url: `/v1/trades/${code}`, cookies: { [SESSION_COOKIE]: token } });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { state: string; settledStatementExpected: unknown };
+    };
+    const t = await trade();
+    await driveTo(deps, t, 'settling', ESCROW);
+    expect((await view(t.code, 'buyer')).settledStatementExpected).toBe(false);
+    // A refused report (the kind the trade no longer names) records nothing, the flag included.
+    const refused = await report({ kind: 'settled', trade: t.code, txHash: randomBytes(32).toString('hex'), settleKind: 'mutual-cancel' });
+    expect(refused.statusCode).toBe(409);
+    expect((await view(t.code, 'seller')).settledStatementExpected).toBe(false);
+    const txHash = randomBytes(32).toString('hex');
+    expect((await report({ kind: 'settled', trade: t.code, txHash, settleKind: 'release' })).statusCode).toBe(201);
+    // Owed at once, with no statement kept yet (a slow statement never reads as "none will come").
+    expect((await deps.db.query('select 1 from settled_statements where code = $1', [t.code])).rows).toEqual([]);
+    for (const side of ['buyer', 'seller'] as const) expect(await view(t.code, side)).toMatchObject({ state: 'released', settledStatementExpected: true });
+    expect((await loadTrade(deps.db, t.code))!.settledStatementExpected).toBe(true);
+    // A trade closed before migration 970 (the column's default) says nothing is owed.
+    await deps.db.query('update trades set settled_statement_expected = false where code = $1', [t.code]);
+    expect((await view(t.code, 'buyer')).settledStatementExpected).toBe(false);
   });
 
   it('goes with its trade (on delete cascade)', async () => {

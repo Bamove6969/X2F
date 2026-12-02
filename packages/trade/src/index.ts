@@ -42,6 +42,7 @@ export {
 export {
   isSettledKind,
   isSettledStatement,
+  SETTLED_STATEMENT_REQUIRED_FROM,
   settledStatementBytes,
   settledStatementValid,
   signSettledStatement,

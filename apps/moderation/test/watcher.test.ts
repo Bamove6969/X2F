@@ -1264,6 +1264,81 @@ describe('the settled statement (settled-without-device proof, phase 1)', () => 
     await m.handle.stop();
   });
 
+  it('phase 2: its own tx\'s key that could not be read when the sweep was counted is asked for again on later passes; the statement is kept (counted time) and posted once', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const { code, p } = await swept(net, m, 'buyer-cancel', true);
+    p.handle.builderOf = () => 'buyer';
+    // The key read fails when the sweep is counted (a daemon that did not answer in time).
+    p.handle.txKeyOf = async () => {
+      throw new Error('daemon-unavailable');
+    };
+    const countedAt = clock;
+    await m.handle.watch();
+    expect(net.reports.filter((r) => r.kind === 'settled' && r.trade === code)).toHaveLength(1);
+    expect(statements(net, code)).toEqual([]);
+    expect(logs).toContain('settled-statement-no-key');
+    const pending = await db.query<{ tx_hash: string; kind: string; escrow_address: string }>('select tx_hash, kind, escrow_address from mod_settled_pending where trade = $1', [code]);
+    expect(pending.rows).toEqual([{ tx_hash: hash('b'), kind: 'buyer-cancel', escrow_address: ESCROW }]);
+    // Still none on the next pass: asked again, kept pending.
+    net.states.set(code, 'refunded');
+    clock = new Date(clock.getTime() + 60_000);
+    await m.handle.watch();
+    expect(statements(net, code)).toEqual([]);
+    expect((await db.query('select 1 from mod_settled_pending where trade = $1', [code])).rows).toHaveLength(1);
+    // The daemon answers again: the next pass keeps and posts the statement, the pending row goes.
+    p.handle.txKeyOf = async (h) => (h === hash('b') ? KEY : null);
+    clock = new Date(clock.getTime() + 60 * 60_000);
+    await m.handle.watch();
+    const [posted] = statements(net, code);
+    expect(posted!.statement).toEqual({ v: 1, trade: code, escrowAddress: ESCROW, kind: 'buyer-cancel', txHash: hash('b'), txKey: KEY });
+    expect(await verifySettledStatement(posted!.statement, posted!.sig, modSign.public, { trade: code, escrowAddress: ESCROW, kinds: ['buyer-cancel'] })).toMatchObject({ ok: true });
+    expect(logs).toContain('settled-statement-key-retried');
+    expect((await db.query('select 1 from mod_settled_pending where trade = $1', [code])).rows).toEqual([]);
+    // Kept as of the counting, so its 7-day posting window is the sweep's own.
+    const kept = await db.query<{ created_at: Date }>('select created_at from mod_settled_statements where trade = $1', [code]);
+    expect(kept.rows[0]!.created_at.getTime()).toBe(countedAt.getTime());
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(1);
+    await m.handle.stop();
+  });
+
+  it('phase 2: a key still missing 7 days after the counting is dropped (logged once), never asked again; an import-only sweep is never pending', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const { code, p } = await swept(net, m, 'auto-refund', true);
+    p.handle.builderOf = () => 'seller';
+    let asked = 0;
+    p.handle.txKeyOf = async () => {
+      asked += 1;
+      return null;
+    };
+    await m.handle.watch();
+    expect((await db.query('select 1 from mod_settled_pending where trade = $1', [code])).rows).toHaveLength(1);
+    net.states.set(code, 'refunded');
+    clock = new Date(clock.getTime() + SETTLED_STATEMENT_POST_MAX_MS - 60_000);
+    const before = asked;
+    await m.handle.watch();
+    expect(asked).toBeGreaterThan(before);
+    expect(logs).not.toContain('settled-statement-key-expired');
+    clock = new Date(clock.getTime() + 60_000);
+    await m.handle.watch();
+    const atExpiry = asked;
+    await m.handle.watch();
+    expect(asked).toBe(atExpiry); // dropped: never asked again
+    expect(logs.filter((l) => l === 'settled-statement-key-expired')).toHaveLength(1);
+    expect((await db.query('select 1 from mod_settled_pending where trade = $1', [code])).rows).toEqual([]);
+    expect(statements(net, code)).toEqual([]);
+    // A seller–buyer sweep shown only through an import whose key proved nothing is not counted, so never pending either.
+    const b = await swept(net, m, 'release', false, hash('c'));
+    b.p.funds = { ...b.p.funds, spendProofs: [{ from: 'seller', txHash: hash('c'), txKey: KEY }] };
+    await m.handle.watch();
+    expect((await db.query('select 1 from mod_settled_pending where trade = $1', [b.code])).rows).toEqual([]);
+    await m.handle.stop();
+  });
+
   it('posting: an unavailable API (or one from before the report, bad-body) is asked again; a refusal is recorded and never asked again', async () => {
     const { net, fetch } = fakeNetwork();
     const logs: string[] = [];
