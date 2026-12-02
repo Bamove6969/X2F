@@ -334,7 +334,7 @@ export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: 
 
 /** The ledger's digest of a backup: SHA-256 over the pinned fingerprint, the served key and what the backup holds. */
 async function digest(fp: string, publicKey: string, content: BackupContent): Promise<string> {
-  const body = encodeValue({ fp, publicKey: publicKey.replace(/\r\n/g, '\n').trim(), record: withoutWalletCache(content.record), password: content.password });
+  const body = encode({ fp, publicKey: publicKey.replace(/\r\n/g, '\n').trim(), record: withoutWalletCache(content.record), password: content.password });
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
   return Array.from(h, (x) => x.toString(16).padStart(2, '0')).join('');
 }

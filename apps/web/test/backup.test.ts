@@ -25,6 +25,8 @@ import {
 import { backupLedger, backupPin, fingerprintEnd } from '../src/escrow/backupPin.js';
 import { openEscrowStore, type EscrowRecord } from '../src/escrow/store.js';
 import { workerClient } from '../src/escrow/useEscrow.js';
+import { withKeySync, type KeySyncApi } from '../src/escrow/keySync.js';
+import { generateBoxKeyPair } from '@x2f/protocol';
 import { serveEscrow, type FromWorker, type Port } from '../src/escrow/worker.js';
 import { CODE, Hub, Parties, device, makeApi, modKey, tradeView, until, type ApiState, type Device } from './escrow-helpers.js';
 
@@ -508,6 +510,99 @@ describe('the worker\'s restore message', () => {
     expect(await base.load(CODE)).toBeNull();
     expect(await base.password(CODE)).toBeNull();
     expect(started).toEqual([]);
+    base.close();
+  });
+});
+
+describe('with escrow-key sync', () => {
+  function syncApi() {
+    const puts: string[] = [];
+    const api: KeySyncApi = {
+      readers: async () => [{ id: 'h', publicKey: (await generateBoxKeyPair()).boxPublic }],
+      putTrade: async (code) => (puts.push(code), { ok: true }),
+      deleteTrade: async () => {},
+      listTrades: async () => [],
+      getTrade: async () => null,
+      getReader: async () => null,
+      putReader: async () => ({ id: 'h' }),
+    };
+    return { api, puts };
+  }
+
+  it('both wrappers see every save (key sync around the backup, as the worker composes them), and a restore', async () => {
+    const f: string[] = [];
+    const up = backupUploader({
+      api: { backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: key.publicKey }], putBackup: async (code) => void f.push(code) },
+      pin: { get: async () => key.fingerprint },
+      timer: () => undefined,
+    });
+    const sync = syncApi();
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    const store = withKeySync(withBackup(base, up), sync.api);
+    await store.createPassword(CODE);
+    await store.save(record({ signalSeq: 1 }));
+    await store.save(record({ signalSeq: 2 }));
+    await up.idle();
+    await store.idle();
+    expect(f).toEqual([CODE, CODE]);
+    expect(sync.puts).toEqual([CODE, CODE]);
+    // A trade restored from its backup through the composed store is sealed for the readers too.
+    const other = { ...record(), code: 'H4KD-7QWP-2MXN-9RTC' };
+    const before = sync.puts.length;
+    expect(await store.restore(other, PASSWORD)).toBe(true);
+    await store.idle();
+    expect(sync.puts.slice(before)).toEqual(['H4KD-7QWP-2MXN-9RTC']);
+    base.close();
+  });
+
+  it('a backup restore waits for a key-sync restore under way (and so finds its trade), never running beside it', async () => {
+    const toWorker: ((e: { data: unknown }) => void)[] = [];
+    const toPage: ((e: MessageEvent<FromWorker>) => void)[] = [];
+    const port: Port = {
+      postMessage: (m) => queueMicrotask(() => toPage.forEach((cb) => cb({ data: structuredClone(m) } as MessageEvent<FromWorker>))),
+      addEventListener: (_t, cb) => toWorker.push(cb),
+    };
+    const worker = {
+      postMessage: (m: unknown) => queueMicrotask(() => toWorker.forEach((cb) => cb({ data: structuredClone(m) }))),
+      addEventListener: (_t: string, cb: (e: MessageEvent<FromWorker>) => void) => toPage.push(cb),
+    } as unknown as Worker;
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const order: string[] = [];
+    serveEscrow(
+      port,
+      async () => ({ start: async () => {}, resumeAll: async () => {}, act: async () => {}, retry: async () => {}, stop: async () => {}, stopAll: async () => {} }),
+      async () => {
+        order.push('sync-start');
+        await gate;
+        // Key sync writes the trade (a put) before the backup restore runs.
+        await base.importPassword(CODE, '7e'.repeat(32));
+        await base.save(record({ signalSeq: 500 }));
+        order.push('sync-end');
+        return [CODE];
+      },
+      undefined,
+      undefined,
+      {
+        restoreInto: async (c) => {
+          order.push('backup');
+          return base.restore(c.record, c.password);
+        },
+      },
+    );
+    const client = workerClient(worker);
+    const synced = client.restoreTrades!(await generateBoxKeyPair());
+    await until(() => order.length > 0);
+    const text = await decrypt(await makeBackup({ record: record(), password: PASSWORD }, key.publicKey, key.fingerprint), key.privateKey);
+    const restored = client.restore!(text);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['sync-start']);
+    release();
+    expect(await synced).toEqual([CODE]);
+    expect(await restored).toEqual({ ok: false, error: 'exists' });
+    expect(order).toEqual(['sync-start', 'sync-end', 'backup']);
+    expect((await base.load(CODE))?.signalSeq).toBe(500);
     base.close();
   });
 });

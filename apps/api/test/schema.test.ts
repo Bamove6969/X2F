@@ -309,7 +309,7 @@ describe('migrations', () => {
       const tag = randomBytes(32);
       await db.query(`insert into banned_identifiers (kind, tag_key_id, tag, account_id, banned_at) values ('display-name', 1, $1, $2, now())`, [tag, account]);
 
-      expect(await migrate(db)).toEqual(['863_trade_tag.sql', '864_escrow_key_sync.sql', '870_trades_release.sql', '890_lien_rate_full.sql', '891_seller_lien_recovery.sql', '892_totp_login.sql', '897_chat_private_lanes.sql', '900_lien_grace.sql', '910_auto_assign.sql', '920_jabber_trade_milestones.sql', '930_second_method_owed.sql', '940_proof_video.sql', '950_delete_account.sql', '960_settled_statements.sql', '970_settled_statement_expected.sql', '980_liens_on.sql', '990_refund_reason.sql', '995_escrow_revoke.sql']);
+      expect(await migrate(db)).toEqual(['863_trade_tag.sql', '864_escrow_key_sync.sql', '870_trades_release.sql', '890_lien_rate_full.sql', '891_seller_lien_recovery.sql', '892_totp_login.sql', '897_chat_private_lanes.sql', '900_lien_grace.sql', '910_auto_assign.sql', '920_jabber_trade_milestones.sql', '930_second_method_owed.sql', '940_proof_video.sql', '950_delete_account.sql', '960_settled_statements.sql', '970_settled_statement_expected.sql', '980_liens_on.sql', '990_refund_reason.sql', '995_escrow_revoke.sql', '1010_escrow_backups.sql']);
       expect((await db.query('select trade_tag, display_key from accounts')).rows).toEqual([{ trade_tag: 'Trader01', display_key: 'trader01' }]);
       expect((await db.query('select trade_tag, display_key from team_members')).rows).toEqual([{ trade_tag: 'Desk.Ana1', display_key: 'desk.ana1' }]);
       const gone = await db.query(`select 1 from information_schema.columns where column_name = 'display_name' and table_name in ('accounts', 'team_members')`);

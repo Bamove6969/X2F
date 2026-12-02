@@ -98,6 +98,18 @@ export function serveEscrow(
   } = {},
 ): void {
   const { restoreInto, backupAll } = backup;
+  /**
+   * A backup restore and an escrow-key sync restore never run at once: each checks which trades the
+   * store holds before writing one, and key sync's write is a put, so run together a synced copy
+   * could replace a trade just restored from its backup (and its fresh export/import round, R26).
+   * One after the other, the second sees the first's trade and leaves it (`exists`, or skipped).
+   */
+  let restoring: Promise<unknown> = Promise.resolve();
+  const oneRestoreAtATime = <T>(job: () => Promise<T>): Promise<T> => {
+    const run = restoring.then(job);
+    restoring = run.catch(() => undefined);
+    return run;
+  };
   const runtime = (async () =>
     makeRuntime(
       (code, status) => port.postMessage({ t: 'status', code, status }),
@@ -113,7 +125,9 @@ export function serveEscrow(
       const id = m.id;
       const ok = typeof m.boxPublic === 'string' && /^[0-9a-f]{64}$/.test(m.boxPublic) && m.boxSecret instanceof Uint8Array && m.boxSecret.length === 32;
       if (!ok || restore === undefined) return port.postMessage({ t: 'restored-trades', id, codes: null });
-      void restore({ boxPublic: m.boxPublic as string, boxSecret: m.boxSecret as Uint8Array }, { member: m.member === true }).then(
+      const reader = { boxPublic: m.boxPublic as string, boxSecret: m.boxSecret as Uint8Array };
+      const restoreTradesInto = restore;
+      void oneRestoreAtATime(() => restoreTradesInto(reader, { member: m.member === true })).then(
         (codes) => port.postMessage({ t: 'restored-trades', id, codes }),
         () => port.postMessage({ t: 'restored-trades', id, codes: null }),
       );
@@ -187,7 +201,8 @@ export function serveEscrow(
           } catch {
             return port.postMessage({ t: 'restored', id: m.id, result: { ok: false, error: 'bad-backup' } });
           }
-          const stored = restoreInto ? await restoreInto(content).catch(() => null) : null;
+          const into = restoreInto;
+          const stored = into ? await oneRestoreAtATime(() => into(content)).catch(() => null) : null;
           if (stored !== true) return port.postMessage({ t: 'restored', id: m.id, result: { ok: false, error: stored === false ? 'exists' : 'failed' } });
           const code = content.record.code;
           port.postMessage({ t: 'restored', id: m.id, result: { ok: true, code } });

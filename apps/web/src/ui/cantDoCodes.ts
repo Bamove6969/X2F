@@ -307,6 +307,9 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   // Plan 6 Task 18: the escrow worker's backup upload, never shown (the next save tries again).
   'backup-too-large': 'a device check on its own escrow backup (never shown)',
   'backup-version-stale': 'a device step out of order (a newer backup is stored; never shown)',
+  // The escrow worker's own backup checks (escrow/backup.ts BackupError): never an API refusal.
+  'bad-key': 'the PGP key served for a backup will not encrypt; the worker skips the upload until the next save (never shown)',
+  'bad-backup': 'a pasted backup that is not a whole decrypted X2F backup; the backup card says so inline (an input check)',
   // Private moderator lanes (owner 27 Nov): the lane's own state, never a rule about the user.
   'wrong-lane': 'a device check on a private moderator message (a fault)',
   'no-lane': 'the moderator has no private line to this trader yet (the engine waits)',
