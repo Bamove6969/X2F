@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 
-export const PORT = 4317;
+export const PORT = Number(process.env.PORT ?? 4317);
 const repo = fileURLToPath(new URL('../../..', import.meta.url));
 // Machines whose preinstalled Chromium differs from this Playwright's pinned build point at it here
 // (never `playwright install` on a shared machine).

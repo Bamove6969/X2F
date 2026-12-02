@@ -9,7 +9,7 @@ import { MOD_TEST_SIGNING_PUBLIC } from './modKey.js';
  * The build pins the e2e's own moderation signing key (modKey.ts): a production build without
  * VITE_MOD_SIGNING_PUBLIC fails (vite.config.ts).
  */
-export const PORT = 4318;
+export const PORT = Number(process.env.PORT ?? 4318);
 const repo = fileURLToPath(new URL('../../..', import.meta.url));
 // As apps/web/e2e: a machine whose Chromium differs from Playwright's pinned build points at it.
 const executablePath = process.env.X2F_CHROMIUM_PATH;
