@@ -5,7 +5,7 @@ import { makeQuiz, QUIZ_ROUNDS, randomIndex } from '../src/screens/settings/reco
 import { PHRASE } from './recoveryWordsHelper.js';
 
 describe('makeQuiz', () => {
-  it('asks two different numbers 1 to 16, each with four different words, the right one among them', () => {
+  it('asks two different numbers 1 to 16, each with six different words, the right one among them', () => {
     const words = PHRASE.split(' ');
     const seen = new Set<number>();
     for (let i = 0; i < 500; i++) {
@@ -15,8 +15,8 @@ describe('makeQuiz', () => {
       for (const q of quiz) {
         seen.add(q.n);
         expect(q.answer).toBe(words[q.n - 1]);
-        expect(q.choices).toHaveLength(4);
-        expect(new Set(q.choices).size).toBe(4);
+        expect(q.choices).toHaveLength(6);
+        expect(new Set(q.choices).size).toBe(6);
         expect(q.choices).toContain(q.answer);
         // The other words come from the phrase itself.
         for (const c of q.choices) expect(words).toContain(c);
@@ -29,14 +29,14 @@ describe('makeQuiz', () => {
   it('the right word is not always in the same place', () => {
     const places = new Set<number>();
     for (let i = 0; i < 200; i++) for (const q of makeQuiz(PHRASE)) places.add(q.choices.indexOf(q.answer));
-    expect(places).toEqual(new Set([0, 1, 2, 3]));
+    expect(places).toEqual(new Set([0, 1, 2, 3, 4, 5]));
   });
 
-  it('a phrase of one repeated word still gets four different words (filled from the list)', () => {
+  it('a phrase of one repeated word still gets six different words (filled from the list)', () => {
     const same = Array.from({ length: 16 }, () => 'acid').join(' ');
     for (const q of makeQuiz(same)) {
       expect(q.answer).toBe('acid');
-      expect(new Set(q.choices).size).toBe(4);
+      expect(new Set(q.choices).size).toBe(6);
       expect(q.choices).toContain('acid');
     }
   });

@@ -15,6 +15,7 @@ import { PgpChallenge } from '../src/screens/setup/PgpChallenge.js';
 import { Username } from '../src/screens/setup/Username.js';
 import { fire, render } from './render.js';
 import { PHRASE, answer, listedWords, passQuiz, question } from './recoveryWordsHelper.js';
+import { ordinal } from '../src/screens/settings/recoveryCopy.js';
 
 /** A 64-symbol code as the server makes them (16 groups of four). */
 /** The server's one code: 16 words (owner proposal, 2 Dec 2026). */
@@ -248,9 +249,9 @@ describe('/setup/backup: 16 words, written down, then two "Which is word #N?" qu
     expect(first.round).toBe(1);
     expect(first.n).toBeGreaterThanOrEqual(1);
     expect(first.n).toBeLessThanOrEqual(16);
-    expect(new Set(first.choices).size).toBe(4);
+    expect(new Set(first.choices).size).toBe(6);
     expect(first.choices).toContain(words[first.n - 1]);
-    expect(byPart(host, 'quiz-question')!.textContent).toBe(`Which is word #${first.n}?`);
+    expect(byPart(host, 'quiz-question')!.textContent).toBe(`What is the ${ordinal(first.n)} word of your recovery code?`);
     expect(byPart(host, 'quiz-progress')!.textContent).toBe('Question 1 of 2');
     // The words are never on a quiz screen, and neither is the page's warning.
     expect(byPart(host, 'recovery-code')).toBeNull();
@@ -279,7 +280,7 @@ describe('/setup/backup: 16 words, written down, then two "Which is word #N?" qu
       const n = answer(host, CODE, { wrong: true });
       expect(byPart(host, 'recovery-quiz')).toBeNull();
       expect(byPart(host, 'quiz-wrong')!.textContent).toBe(
-        `That was not word #${n}. Check your words against what you wrote down, then answer two new questions.`,
+        `That was not the ${ordinal(n)} word. Check your words against what you wrote down, then answer two new questions.`,
       );
       expect(listedWords(host)).toEqual(CODE.split(' '));
       click(byPart(host, 'recovery-next'));

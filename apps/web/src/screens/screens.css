@@ -445,8 +445,8 @@ textarea.x2f-textarea--tall {
 }
 
 .x2f-quiz__choice {
-  min-height: 64px;
-  padding: 10px 12px;
+  min-height: 56px;
+  padding: 8px 10px;
   border: 1px solid var(--x2f-line);
   border-radius: var(--x2f-radius-md);
   background: var(--x2f-surface-raised);

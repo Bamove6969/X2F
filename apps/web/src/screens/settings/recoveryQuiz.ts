@@ -8,7 +8,7 @@
 import { BIP39_ENGLISH, recoveryWords } from '@x2f/auth-client';
 
 export const QUIZ_ROUNDS = 2;
-const CHOICES = 4;
+const CHOICES = 6; // owner, 2 Dec 2026: six words to pick from, as in Cake Wallet
 
 export interface QuizRound {
   /** 1-based word number asked for. */

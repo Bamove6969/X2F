@@ -7986,7 +7986,7 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 |---|---|
 | `apps/web/src/screens/settings/recoveryCopy.ts:32` | `This is not a wallet seed. Never type it into a wallet.` |
 
-**Marker (line 54):** The 16 words as a numbered list, and the two-question check after "I've written it down" (owner, 2 Dec 2026: a word quiz in the pattern of Cake Wallet's and Stack Wallet's seed check: one numbered question at a time, four words to tap, then a passed screen). X2F's own wording. COPY-UNSIGNED
+**Marker (line 54):** The 16 words as a numbered list, and the two-question check after "I've written it down" (owner, 2 Dec 2026: a word quiz in the pattern of Cake Wallet's and Stack Wallet's seed check: one numbered question at a time, six words to pick from and an orange Next, then a passed screen). X2F's own wording. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
@@ -7996,9 +7996,9 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 | `apps/web/src/screens/settings/recoveryCopy.ts:64` | `Check your recovery code` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:65` | `Tap the right word from what you wrote down.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:66` | `Question ${round} of ${of}` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:67` | `Which is word #${n}?` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:67` | `What is the ${ordinal(n)} word of your recovery code?` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:68` | `Choices for word #${n}` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:69` | `That was not word #${n}. Check your words against what you wrote down, then answer two new questions.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:69` | `That was not the ${ordinal(n)} word. Check your words against what you wrote down, then answer two new questions.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:70` | `You passed` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:71` | `You wrote your recovery code down correctly. Keep the paper somewhere safe, apart from your phone and your security keys.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:72` | `Continue` |

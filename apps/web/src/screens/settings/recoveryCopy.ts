@@ -54,9 +54,17 @@ export const NEW_CODE_COPY = {
 /**
  * The 16 words as a numbered list, and the two-question check after "I've written it down" (owner,
  * 2 Dec 2026: a word quiz in the pattern of Cake Wallet's and Stack Wallet's seed check: one
- * numbered question at a time, four words to tap, then a passed screen). X2F's own wording.
+ * numbered question at a time, six words to pick from and an orange Next, then a passed screen). X2F's own wording.
  * COPY-UNSIGNED
  */
+/** 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th ... 16th. */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  const last = n % 10;
+  return `${n}${last === 1 ? 'st' : last === 2 ? 'nd' : last === 3 ? 'rd' : 'th'}`;
+}
+
 export const WORDS_COPY = {
   listLabel: 'Your recovery code, 16 words',
   written: "I've written it down",
@@ -64,9 +72,9 @@ export const WORDS_COPY = {
   quizTitle: 'Check your recovery code',
   quizLead: 'Tap the right word from what you wrote down.',
   progress: (round: number, of: number) => `Question ${round} of ${of}`,
-  question: (n: number) => `Which is word #${n}?`,
+  question: (n: number) => `What is the ${ordinal(n)} word of your recovery code?`,
   choices: (n: number) => `Choices for word #${n}`,
-  wrong: (n: number) => `That was not word #${n}. Check your words against what you wrote down, then answer two new questions.`,
+  wrong: (n: number) => `That was not the ${ordinal(n)} word. Check your words against what you wrote down, then answer two new questions.`,
   passedTitle: 'You passed',
   passedBody: 'You wrote your recovery code down correctly. Keep the paper somewhere safe, apart from your phone and your security keys.',
   passedNext: 'Continue',

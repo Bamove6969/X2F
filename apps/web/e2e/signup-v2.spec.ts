@@ -11,6 +11,7 @@ import { expectPhoneLayout, setPhone } from './phone.js';
 import type { ParityViewport } from './parity.js';
 import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { PHRASE, answerQuiz, listedWords } from './recoveryWords.js';
+import { ordinal } from '../src/screens/settings/recoveryCopy.js';
 
 const VIEWPORTS = ['443x794', '390x844'] as const satisfies readonly ParityViewport[];
 // Review of third-signup-r3 (16 Nov 2026), M5a: the mock serves the version the app's Terms text is.
@@ -231,7 +232,7 @@ for (const v of VIEWPORTS) {
     // A wrong word goes back to the words with a plain message.
     const missed = await answerQuiz(page, CODE, { wrong: true });
     await expect(page.locator('[data-part="quiz-wrong"]')).toHaveText(
-      `That was not word #${missed}. Check your words against what you wrote down, then answer two new questions.`,
+      `That was not the ${ordinal(missed)} word. Check your words against what you wrote down, then answer two new questions.`,
     );
     expect(await listedWords(shown)).toEqual(CODE.split(' '));
     await page.click('[data-part="recovery-next"]');

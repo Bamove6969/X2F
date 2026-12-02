@@ -17,7 +17,7 @@ export async function answerQuiz(scope: Page | Locator, phrase: string, o: { wro
   const n = Number(await quiz.getAttribute('data-n'));
   const right = phrase.split(' ')[n - 1]!;
   const choices = await quiz.locator('[data-part="quiz-choice"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-word')!));
-  expect(choices).toHaveLength(4);
+  expect(choices).toHaveLength(6);
   expect(choices).toContain(right);
   const pick = o.wrong ? choices.find((c) => c !== right)! : right;
   // Owner, 2 Dec 2026: Next stays faded until a word is picked.
