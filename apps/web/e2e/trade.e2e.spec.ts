@@ -164,7 +164,11 @@ for (const [label, size] of SIZES) {
     test('surplus after secured: extra coins hold the release until they have 12 blocks, then everything is swept to the buyer less 1% of the grown amount and their network-fee share; fee and payroll wallets split 1% less their shares', async ({ browser }) => {
       const o = await openTrade(browser, size, 'seller');
       await inRooms(o, async () => {
-        const extra = XMR / 10_000n;
+        // The late coins are a second escrow output, so the release spends two inputs. On regtest's
+        // fees (~0.0033 XMR for that tx, split over 3 bearers) a 0.0001 XMR extra leaves each half
+        // of the 1% (0.0010005 XMR) below its network-fee share, and wallet2 refuses the set for good
+        // ("destination amount is zero", party.ts UNBUILDABLE). 0.1 XMR keeps both halves above it.
+        const extra = XMR / 10n;
         await fund(o);
         expect((await tradeView<TradeView>(o.seller, o.code)).releasable).toBe(true);
         await pay((await tradeView<TradeView>(o.seller, o.code)).funding?.escrowAddress ?? (await sql<{ escrow_address: string }>('select escrow_address from trades where code = $1', [o.code]))[0]!.escrow_address, extra);
