@@ -677,7 +677,7 @@ describe('review S2: the clock-out pays exactly the quote it showed', () => {
     expect(errorOf(await mod.b.post('/staff/v1/pay/clock-out', { addressId: addr }))).toBe('bad-request');
     const q = await quoteOf(mod);
     const [body, sig] = q.split('.');
-    expect(errorOf(await postClockOut(mod, `${body}.${sig!.slice(0, -2)}AA`, addr))).toBe('quote-invalid');
+    expect(errorOf(await postClockOut(mod, `${body}.${sig!.startsWith('A') ? 'B' : 'A'}${sig!.slice(1)}`, addr))).toBe('quote-invalid');
     expect(errorOf(await postClockOut(mod, 'garbage', addr))).toBe('quote-invalid');
     // Another member's quote (of their own session) is not this member's.
     expect(errorOf(await postClockOut(mod, await quoteOf(other), addr))).toBe('quote-invalid');

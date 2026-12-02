@@ -23,6 +23,7 @@ import type { DeskArmed } from './execute.js';
 import { sweepTag } from './keystore.js';
 import type { Link, WatchItem } from './link.js';
 import { freeLienRecoveries, unfreeLienRecoveries } from './lienRecovery.js';
+import { keepSettledStatement, postSettledStatements } from './settled.js';
 
 /**
  * The moderation service's chain watcher (Plan 3 Task 9), the I/O around `@x2f/trade`'s pure
@@ -40,6 +41,11 @@ export interface WatcherOptions {
   db: pg.Pool;
   /** MOD_KEYSTORE_KEY: the shredded trades' sweep tags (claimSweep, review lead-mod-purge M2). */
   keystoreKey: Uint8Array;
+  /**
+   * MOD_SIGNING_SECRET: signs the settled statement of each sweep this watcher counted
+   * (settled-without-device proof, phase 1; settled.ts). Absent: no statements (tests of other parts).
+   */
+  signingSecret?: Uint8Array;
   link: Link;
   /** Starts one moderator party (the real one is `startModParty` with the production I/O). */
   startParty: (a: ModPartyArgs) => Promise<PartyHandle>;
@@ -212,6 +218,11 @@ export interface SweepContext {
    * whether it is this trade's: false when it was already counted for another trade. Absent: no record (tests of the pure parts).
    */
   claim?: (txHash: string) => Promise<boolean>;
+  /**
+   * Settled-without-device proof (phase 1): told the tx key that just proved an import-only sweep
+   * (`proveSweep` true), so the settled statement carries a key this service checked itself.
+   */
+  proved?: (txHash: string, txKey: string) => void;
   log: (e: { reason: string }) => void;
 }
 
@@ -295,7 +306,10 @@ async function proven(o: Outgoing, f: Funds, ctx: SweepContext): Promise<boolean
   // Either party's key may prove the minimums (one of them may have sent no key: '').
   for (const p of naming) {
     if (p.txKey === '') continue;
-    if (await ctx.prove(o.txHash, p.txKey, minimums)) return true;
+    if (await ctx.prove(o.txHash, p.txKey, minimums)) {
+      ctx.proved?.(o.txHash, p.txKey);
+      return true;
+    }
   }
   return false;
 }
@@ -327,6 +341,16 @@ const reportBody = (trade: string, r: WatchReport, settledKind: SettleKind | Rul
   return { kind: 'late-funds', trade };
 };
 
+/**
+ * A report the API took. 409 `wrong-state` counts as taken: every report is safe to repeat, and the
+ * watch state is saved only after a whole pass was accepted, so a pass that crashed (or lost its save
+ * to a stale version) after the API applied its reports repeats them, and the API, already past them,
+ * answers `wrong-state`. Treating that as a refusal would stall the trade for good. The cost: a
+ * `wrong-state` that is NOT a repeat (the trade moved on some other way) is taken too; for `settled`
+ * the settled statement that follows is then checked by the API against the trade's own recorded tx
+ * (`wrong-tx`) and recorded here as refused, never posted again, so nothing is claimed that the
+ * trade does not record.
+ */
 const accepted = (r: { status: number; error: string | null }): boolean => r.status === 201 || r.status === 200 || (r.status === 409 && r.error === 'wrong-state');
 
 export function createWatcher(o: WatcherOptions): Watcher {
@@ -457,6 +481,8 @@ export function createWatcher(o: WatcherOptions): Watcher {
       : o.openDesk ? (sweepKindAgrees(NO_DESK_FACTS, pulled.settleKind) ? pulled.settleKind : null)
       : pulled.settleKind;
     if (settleKind !== pulled.settleKind && (f.outgoing ?? []).some((x) => !state.sweepTxs.includes(x.txHash))) o.log({ reason: 'sweep-kind-vetoed' });
+    /** The spend.info keys proveSweep proved in this pass, per tx (the settled statement's key for an import-only sweep). */
+    const provedKeys = new Map<string, string>();
     const spend = await spendEvidence(f, state, {
       settleKind,
       terms: args.terms,
@@ -464,6 +490,9 @@ export function createWatcher(o: WatcherOptions): Watcher {
       payrollWallet: args.payrollWallet,
       ...(handle.proveSweep ? { prove: (h, k, m) => handle.proveSweep!(h, k, m) } : {}),
       claim: (txHash) => claimSweep(o.db, row.trade, txHash, o.keystoreKey),
+      proved: (txHash, txKey) => {
+        if (!provedKeys.has(txHash)) provedKeys.set(txHash, txKey);
+      },
       log: o.log,
     });
     // The wallet sync and the proof above can take long (finding 1): the trade's state and pause
@@ -498,6 +527,14 @@ export function createWatcher(o: WatcherOptions): Watcher {
     // refuses settle-kind-unknown and the watcher backs off), never by the desk or the API.
     const settledKind = own ? (builder === 'mod' ? signedKind : (signedKind ?? deskNow?.record().armed?.kind ?? item.settleKind)) : settleKind;
     if (!(await post(row.trade, step.reports, settledKind))) return true;
+    // Settled-without-device proof (phase 1): once the API accepted `settled` for a sweep counted
+    // here, this service signs the settled statement with a key it holds itself (its own party's
+    // for a tx it signed, else the spend.info key proveSweep proved above) and keeps it to post.
+    const settledReport = step.reports.find((r) => r.kind === 'settled');
+    if (o.signingSecret && settledReport !== undefined && settledReport.kind === 'settled' && spend !== null && settledReport.txHash === spend.txHash) {
+      const txKey = own ? (handle.txKeyOf ? await handle.txKeyOf(spend.txHash).catch(() => null) : null) : (provedKeys.get(spend.txHash) ?? null);
+      await keepSettledStatement(o.db, { trade: row.trade, escrowAddress: row.escrow_address, kind: settledKind, txHash: spend.txHash, txKey }, o.signingSecret, o.log, o.now());
+    }
     // Review B1, M2: a lien recovery signed for this trade stops counting once it can no longer be
     // paid: a sweep counted here for a kind that never pays it (a refund), or a watch that ends with
     // no coin ever received. A release, a ruling for the buyer, or a kind nothing names keeps it.
@@ -570,6 +607,13 @@ export function createWatcher(o: WatcherOptions): Watcher {
 
   /** One watcher pass (run one at a time through `tick`). */
   const pass = async (): Promise<void> => {
+    await passTrades();
+    // Settled-without-device proof (phase 1): the statements kept (this pass or earlier) go to the API
+    // until it took or refused each; never in the way of the watch itself.
+    if (o.signingSecret) await postSettledStatements(o.db, (b) => o.link.report(b), o.log, o.now()).catch(() => o.log({ reason: 'settled-statements-post-failed' }));
+  };
+
+  const passTrades = async (): Promise<void> => {
     let api: Map<string, WatchItem>;
     const pulledAt = o.now(); // before the read: the list is never taken as newer than it is
     try {

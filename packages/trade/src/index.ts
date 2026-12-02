@@ -39,6 +39,18 @@ export {
   type RulingStatementExpect,
   type RulingStatementRefusal,
 } from './rulingStatement.js';
+export {
+  isSettledKind,
+  isSettledStatement,
+  settledStatementBytes,
+  settledStatementValid,
+  signSettledStatement,
+  verifySettledStatement,
+  type SettledStatement,
+  type SettledStatementCheck,
+  type SettledStatementExpect,
+  type SettledStatementRefusal,
+} from './settledStatement.js';
 export { escrowCheckWords } from './checkWords.js';
 export { WORDLIST } from './wordlist.js';
 export {

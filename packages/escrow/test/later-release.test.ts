@@ -282,6 +282,20 @@ describe('a later release from a paid-out escrow, on regtest', () => {
     // Review I3: each tx is named by its own release's builder, not the current one's.
     expect(t.parties.mod.builderOf?.(first)).toBe('buyer');
     expect(t.parties.mod.builderOf?.(s!)).toBe('mod');
+    // Settled-without-device proof (phase 1): the moderator holds each of its own txs' secret key, the
+    // co-signed one from its wallet (it submitted it), the one it built from buildRelease, and the key
+    // proves the payout (check_tx_key), as a non-participating device will on its own daemon.
+    const cosignedKey = await t.parties.mod.txKeyOf!(first);
+    const builtKey = await t.parties.mod.txKeyOf!(s!);
+    expect(cosignedKey).toMatch(/^(?:[0-9a-f]{64})+$/);
+    expect(builtKey).toMatch(/^(?:[0-9a-f]{64})+$/);
+    expect(await t.parties.mod.proveSweep!(first, cosignedKey!, [{ address: refund.address, amountAtomic: amount }])).toBe(true);
+    expect(await t.parties.mod.proveSweep!(s!, builtKey!, [{ address: seller.address, amountAtomic: lateAmount }])).toBe(true);
+    expect(await t.parties.mod.proveSweep!(s!, cosignedKey!, [{ address: seller.address, amountAtomic: lateAmount }])).toBe(false);
+    // Only for a tx this party signed: an unknown tx, or a party that signed none, gives nothing.
+    expect(await t.parties.mod.txKeyOf!('f'.repeat(64))).toBeNull();
+    expect(await t.parties.mod.txKeyOf!('not a hash')).toBeNull();
+    expect(await t.parties.seller.txKeyOf!(first)).toBeNull();
   });
 
   it(`the safety cap: after ${MAX_LATER_RELEASES} later releases an escrow refuses another`, async () => {

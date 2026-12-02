@@ -271,6 +271,16 @@ export interface PartyHandle {
    * the party's work queue. Optional so that test doubles may leave it out (then nothing is proven).
    */
   proveSweep?(txHash: string, txKey: string, minimums: Payout[]): Promise<boolean>;
+  /**
+   * Settled-without-device proof, phase 1 (lead call: option C): the secret key of a tx this party
+   * itself signed for this escrow (a release whose tx it built or co-signed, phase `signed`, `done`
+   * or `superseded`, the history too), or null when it signed no such tx or holds no key for it.
+   * The builder kept `buildRelease`'s key; the co-signer submitted the tx, so its wallet stores the
+   * key (`txKey`, as spend.info). Read in the party's work queue; never signs, exports or sends.
+   * The moderation watcher signs it into the settled statement a non-participating trader's device
+   * checks on its own daemon. Optional so that test doubles may leave it out (then no statement).
+   */
+  txKeyOf?(txHash: string): Promise<string | null>;
   stop(): Promise<void>;
 }
 
@@ -1595,6 +1605,24 @@ export function runParty(a: PartyArgs): PartyHandle {
             const fee = r.feeAtomic > MAX_NETWORK_FEE ? MAX_NETWORK_FEE : r.feeAtomic;
             const shares = networkFeeShares(fee < 0n ? 0n : fee, feeBearers(minimums));
             resolve(minimums.every((m, i) => r.received[i]! + shares[i]! >= m.amountAtomic));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+    },
+    txKeyOf(txHash) {
+      return new Promise((resolve, reject) => {
+        chain = chain.then(async () => {
+          if (stopped) return reject(new PartyError('stopped'));
+          if (failure && (failure instanceof PartyError || !session)) return reject(failure); // as funds(): no peer needed
+          try {
+            if (typeof txHash !== 'string' || !TX_HASH.test(txHash)) return resolve(null);
+            const rel = allReleases().find((r) => r.txHash === txHash && (r.phase === 'signed' || r.phase === 'done' || r.phase === 'superseded'));
+            if (!rel) return resolve(null);
+            // The wallet read is bounded like proveSweep's (a stuck daemon rejects as daemon-unavailable).
+            const key = rel.txKey ?? (session.txKey ? await bounded('tx key', () => session.txKey!(txHash)) : null);
+            resolve(typeof key === 'string' && TX_KEY.test(key) ? key : null);
           } catch (e) {
             reject(e);
           }
