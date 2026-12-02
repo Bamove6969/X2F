@@ -909,6 +909,21 @@
   font-weight: 600;
 }
 
+/* CantDoThat boards: the info callout led by an 18 px icon, 14/20, with a faint muted outline. */
+.x2f-info-block--icon {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid color-mix(in srgb, var(--x2f-ink-muted) 30%, transparent);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.x2f-info-block--icon > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
 /* On the Desktop layout a `wide="dialog"` sheet is a centred 520 px dialog (LoginApprove-Wide). */
 @media (min-width: 1000px) {
   .x2f-sheet-layer[data-wide='dialog']:not([data-pane-of]) {

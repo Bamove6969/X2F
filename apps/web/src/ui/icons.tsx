@@ -235,6 +235,8 @@ const SHAPES = {
   ),
   'arrow-up-right': <path d="M7 17L17 7M9 7h8v8" />,
   'arrow-down-right': <path d="M7 7l10 10M17 9v8H9" />,
+  // MyOffers-Wide: a buying offer's side tile (selling is arrow-up-right).
+  'arrow-down-left': <path d="M17 7L7 17M15 17H7V9" />,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof SHAPES;

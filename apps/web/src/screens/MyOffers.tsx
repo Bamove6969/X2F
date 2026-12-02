@@ -11,8 +11,15 @@
 //
 // A "can't do that" refusal (trading hold, the offer cap) opens the shared CantDoThat popup with its
 // feedback link (Plan 5 Task 21); the rest (maintenance, no wallet, a method off the catalog) are
-// not refusals and stay inline. Not built yet: the board's per-offer Edit link (no edit screen until
-// Task 35), and the Wide board's table layout (tripwire NEEDS_DESIGN_MYOFFERS).
+// not refusals and stay inline. The boards' three stat tiles (on, selling, buying; craft pass 7 Nov)
+// sit under the title. Not built yet: the board's per-offer Edit link (no edit screen until Task
+// 35), the currency chips, the payment-types drop-down and the no-rate states (tripwire
+// NEEDS_DESIGN_MYOFFERS).
+//
+// Desktop (1000 px and wider): the MyOffers-Wide board (docs/design-boards/MyOffers-Wide.dc.html).
+// The count line over the title, the stat tiles under it and Post an offer on the right of the
+// header row; the selection bar (Turn on, Turn off, Clear) above the table; the offers as a table
+// (myoffers/OfferTable.tsx). No footer bar there.
 //
 // Two panes (a fold open, 600-999 px; Fold-MyOffers board): the list in the first pane, each card's
 // text a "show details" row (kit PickButton, inside the SelectCard's body), and the shown offer's
@@ -27,6 +34,7 @@ import { CantDoThat } from '../ui/CantDoThat.js';
 import { CANT_DO_TITLE, MY_OFFERS_HOLD, TRADING_HOLD_CODE, myOffersCantDoText, postCantDoText, type CantDoCode } from '../ui/cantDoCodes.js';
 import { Checkbox } from '../ui/Checkbox.js';
 import { EmptyState } from '../ui/EmptyState.js';
+import { StatTiles } from '../ui/Identity.js';
 import { Icon } from '../ui/icons.js';
 import { hasPanes, useFoldLayout } from '../ui/fold.js';
 import { Notice, type NoticeTone } from '../ui/Notice.js';
@@ -36,6 +44,7 @@ import { SelectAll } from '../ui/SelectAll.js';
 import { SelectCard } from '../ui/SelectCard.js';
 import { Switch } from '../ui/Switch.js';
 import { MyOfferDetail } from './myoffers/MyOfferDetail.js';
+import { OfferTable } from './myoffers/OfferTable.js';
 import { fetchMyOffers, switchOffers, type MyOffer, type OfferState, type SwitchResult } from './myoffers/api.js';
 import {
   FOOTNOTE,
@@ -79,6 +88,7 @@ export function MyOffers() {
   const ids = useId();
   const layout = useFoldLayout();
   const panes = hasPanes(layout);
+  const wide = layout === 'wide';
   const [shownId, setShownId] = useState<string | null>(null);
 
   /** One read of the list; throws when it fails. */
@@ -196,21 +206,91 @@ export function MyOffers() {
   const ready = load.kind === 'ready';
   const listed = ready && offers.length > 0;
 
+  // The boards' stat tiles (craft pass, 7 Nov). COPY-UNSIGNED: "on", "selling", "buying".
+  const stats = listed ? (
+    <StatTiles
+      items={[
+        { value: String(offers.filter((o) => o.status === 'live').length), label: 'on' },
+        { value: String(offers.filter((o) => o.side === 'sell').length), label: 'selling' },
+        { value: String(offers.filter((o) => o.side === 'buy').length), label: 'buying' },
+      ]}
+    />
+  ) : null;
+
+  // The screen's primary action: Post an offer, or a trader's way to become a vendor.
+  const primary = (className: string) =>
+    trader ? (
+      // Owner 2 Nov 2026: only vendors post; a trader's way is Settings > Account type.
+      <Link className={className} to={ACCOUNT_TYPE_PATH} data-primary="" data-part="account-type">
+        {ACCOUNT_TYPE_COPY.switchButton}
+      </Link>
+    ) : (
+      // During a trading hold, posting is refused: the CantDoThat popup instead of the form (batch 3).
+      <Link
+        className={className}
+        to="/post"
+        state={{ from: MY_OFFERS_PATH }}
+        data-primary=""
+        data-part="post"
+        onClick={(e) => {
+          if (!held) return;
+          e.preventDefault();
+          setCantDo({ title: CANT_DO_TITLE.post, body: postCantDoText(TRADING_HOLD_CODE), from: TRADING_HOLD_CODE });
+        }}
+      >
+        Post an offer
+      </Link>
+    );
+
+  // The selection's three actions, in the footer bar on a phone and above the table on Desktop.
+  const selectionButtons = (
+    <>
+      <Button variant="quiet" disabled={busy} onClick={() => setSelected(new Set())} data-part="clear">
+        Clear
+      </Button>
+      {/* Batch 3 board: Turn on / Turn off are disabled during a trading hold, like the switches. */}
+      <Button variant="secondary" disabled={busy || held} onClick={() => void run(idsFor(offers, selected), 'live', true)} data-part="turn-on">
+        Turn on
+      </Button>
+      <Button variant="secondary" disabled={busy || held} onClick={() => void run(idsFor(offers, selected), 'paused', true)} data-part="turn-off">
+        Turn off
+      </Button>
+    </>
+  );
+
   const list = (
-    <main className="x2f-screen" data-screen="my-offers">
-      <header className="x2f-row">
-        <Link to="/sell" aria-label="Back" className="x2f-icon-button">
-          <Icon name="chevron-left" />
-        </Link>
-        <div className="x2f-stack">
-          <h1 className="x2f-screen__title">My offers</h1>
-          {listed ? (
-            <span className="x2f-note" data-part="count">
-              {countLine(offers, held)}
-            </span>
-          ) : null}
-        </div>
-      </header>
+    <main className="x2f-screen" data-screen="my-offers" data-wide={wide ? 'true' : undefined}>
+      {wide ? (
+        <header className="x2f-offers-wide__head">
+          <div className="x2f-offers-wide__title">
+            {listed ? (
+              <span className="x2f-note" data-part="count">
+                {countLine(offers, held)}
+              </span>
+            ) : null}
+            <h1 className="x2f-screen__title">My offers</h1>
+            {stats}
+          </div>
+          {ready ? primary('x2f-button x2f-button--primary x2f-offers-wide__post') : null}
+        </header>
+      ) : (
+        <>
+          <header className="x2f-row">
+            <Link to="/sell" aria-label="Back" className="x2f-icon-button">
+              <Icon name="chevron-left" />
+            </Link>
+            <div className="x2f-stack">
+              <h1 className="x2f-screen__title">My offers</h1>
+              {listed ? (
+                <span className="x2f-note" data-part="count">
+                  {countLine(offers, held)}
+                </span>
+              ) : null}
+            </div>
+          </header>
+          {stats}
+        </>
+      )}
 
       {load.kind === 'loading' ? <p className="x2f-note">Loading…</p> : null}
       {load.kind === 'failed' ? (
@@ -257,7 +337,37 @@ export function MyOffers() {
 
       {cantDo ? <CantDoThat title={cantDo.title} body={cantDo.body} from={cantDo.from} items={cantDo.items} onClose={() => setCantDo(null)} /> : null}
 
-      {listed ? (
+      {listed && wide ? (
+        <>
+          {nSelected > 0 ? (
+            <div className="x2f-offers-wide__bar" role="region" aria-label="Selected offers" data-selection="true" data-part="bar">
+              <span className="x2f-offers-wide__count" aria-hidden="true">
+                {nSelected} selected
+              </span>
+              {selectionButtons}
+            </div>
+          ) : null}
+          <OfferTable
+            offers={offers}
+            ids={ids}
+            selected={selected}
+            allSelected={allSelected}
+            mixed={nSelected > 0 && !allSelected}
+            hint={allHint(nSelected, offers.length)}
+            busy={busy}
+            held={held}
+            whyFor={whyFor}
+            onSelectAll={() => setSelected(allSelected ? new Set() : new Set(offers.map((o) => o.id)))}
+            onSelect={toggleSelected}
+            onSwitch={(o) => void run([o.id], o.status === 'live' ? 'paused' : 'live', false)}
+          />
+          <p className="x2f-note" data-part="footnote">
+            {FOOTNOTE}
+          </p>
+        </>
+      ) : null}
+
+      {listed && !wide ? (
         <>
           {/* "Select all" only ticks every offer (or clears the ticks); it never turns anything on or off. */}
           <SelectAll
@@ -357,45 +467,13 @@ export function MyOffers() {
         </span>
       ) : null}
 
-      {listed && nSelected > 0 ? (
+      {wide ? null : listed && nSelected > 0 ? (
         <ActionBar role="region" aria-label="Selected offers" data-selection="true" data-part="bar">
           <span aria-hidden="true">{nSelected} selected</span>
-          <Button variant="quiet" disabled={busy} onClick={() => setSelected(new Set())} data-part="clear">
-            Clear
-          </Button>
-          {/* Batch 3 board: Turn on / Turn off are disabled during a trading hold, like the switches. */}
-          <Button variant="secondary" disabled={busy || held} onClick={() => void run(idsFor(offers, selected), 'live', true)} data-part="turn-on">
-            Turn on
-          </Button>
-          <Button variant="secondary" disabled={busy || held} onClick={() => void run(idsFor(offers, selected), 'paused', true)} data-part="turn-off">
-            Turn off
-          </Button>
-        </ActionBar>
-      ) : ready && trader ? (
-        <ActionBar>
-          {/* Owner 2 Nov 2026: only vendors post; a trader's way is Settings > Account type. */}
-          <Link className="x2f-button x2f-button--primary" to={ACCOUNT_TYPE_PATH} data-primary="" data-part="account-type">
-            {ACCOUNT_TYPE_COPY.switchButton}
-          </Link>
+          {selectionButtons}
         </ActionBar>
       ) : ready ? (
-        <ActionBar>
-          {/* During a trading hold, posting is refused: the CantDoThat popup instead of the form (batch 3). */}
-          <Link
-            className="x2f-button x2f-button--primary"
-            to="/post"
-            state={{ from: MY_OFFERS_PATH }}
-            data-primary=""
-            data-part="post"
-            onClick={(e) => {
-              if (!held) return;
-              e.preventDefault();
-              setCantDo({ title: CANT_DO_TITLE.post, body: postCantDoText(TRADING_HOLD_CODE), from: TRADING_HOLD_CODE });
-            }}
-          >
-            Post an offer
-          </Link>
-        </ActionBar>
+        <ActionBar>{primary('x2f-button x2f-button--primary')}</ActionBar>
       ) : null}
     </main>
   );

@@ -4,7 +4,7 @@
  * - Security (/settings/security): login methods, the recovery code, account changes, the payout
  *   wait, and the way on to Devices and sessions and the idle reminder.
  * - Alerts (/settings/alerts): the alarm sound, Jabber notices and the alerts list.
- * - Account (/settings/account): account type, team and blocked traders, and the Away switch.
+ * - Account (/settings/account): account type, team and Blocked users, and the Away switch.
  * - Preferences (/settings/preferences): Start on, Preferred currency and the clock line, saved on
  *   this device (Preferences.tsx, prefs.ts).
  * - Help (/settings/help): the guided tour and the welcome screen.
@@ -161,7 +161,7 @@ export function AlertsSettings() {
   );
 }
 
-/** Settings → Account: account type, team and blocked traders (each still its own screen and route). */
+/** Settings → Account: account type, team and Blocked users (each still its own screen and route). */
 export function AccountSettings() {
   return (
     <OwnerOnly screen="settings-account">
@@ -183,7 +183,7 @@ export function AccountSettings() {
             <SettingsRow to={TEAM_PATH} part="team-link">
               {TEAM_COPY.title}
             </SettingsRow>
-            {/* Task 37: the Blocked list (Block board's Settings, Blocked traders). */}
+            {/* Task 37: the Blocked list (Block board's Settings, Blocked users). */}
             <SettingsRow to={BLOCKED_PATH} part="blocked-link">
               {BLOCK_COPY.title}
             </SettingsRow>

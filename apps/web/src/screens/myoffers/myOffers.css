@@ -1,0 +1,173 @@
+/* My offers on the Desktop layout: the MyOffers-Wide board (docs/design-boards/MyOffers-Wide.dc.html).
+   Board values: header row with the title on the left and Post an offer (48 high, 160 wide) on the
+   right; the selection bar above the table (surface, radius 16); the table on one grid, 44 | 60 |
+   2.3fr | 1fr | 1fr | 1.3fr, gap 16; rows radius 16; a ticked row is a 2 px ink ring on the raised
+   surface; an Off row is transparent with a 1 px line border. Kit tokens only. */
+
+.x2f-offers-wide__head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--x2f-space-4);
+}
+
+.x2f-offers-wide__title {
+  display: flex;
+  flex-direction: column;
+  gap: var(--x2f-space-1);
+  min-width: 0;
+}
+
+/* The three stat tiles under the title: 420 px wide on the board. */
+.x2f-offers-wide__title .x2f-stats {
+  width: 420px;
+  max-width: 100%;
+  margin-top: var(--x2f-space-3);
+}
+
+.x2f-offers-wide__post.x2f-button {
+  flex-shrink: 0;
+  width: auto;
+  min-width: 160px;
+  height: 48px;
+  min-height: 48px;
+  font-size: 16px;
+  padding: 0 var(--x2f-space-6);
+}
+
+.x2f-offers-wide__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--x2f-space-3);
+  padding: var(--x2f-space-2) var(--x2f-space-2) var(--x2f-space-2) var(--x2f-space-5);
+  border-radius: var(--x2f-radius-lg);
+  background: var(--x2f-surface);
+}
+
+.x2f-offers-wide__bar > .x2f-button {
+  width: auto;
+}
+
+.x2f-offers-wide__count {
+  flex-grow: 1;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.x2f-offer-table {
+  display: flex;
+  flex-direction: column;
+  gap: var(--x2f-space-2);
+}
+
+.x2f-offer-table__head,
+.x2f-offer-table__row {
+  display: grid;
+  grid-template-columns: 44px 60px minmax(0, 2.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: var(--x2f-space-4);
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.x2f-offer-table__head {
+  padding: var(--x2f-space-1) 18px var(--x2f-space-1) 10px;
+  border-bottom: 1px solid var(--x2f-surface-raised);
+}
+
+.x2f-offer-table__row {
+  padding: 10px var(--x2f-space-4) 10px var(--x2f-space-2);
+  border: 2px solid transparent;
+  border-radius: var(--x2f-radius-lg);
+  background: var(--x2f-surface);
+}
+
+.x2f-offer-table__row[data-on='false'] {
+  padding: 11px 17px 11px 9px;
+  border: 1px solid var(--x2f-line);
+  background: transparent;
+}
+
+.x2f-offer-table__row[data-selected='true'] {
+  padding: 10px var(--x2f-space-4) 10px var(--x2f-space-2);
+  border: 2px solid var(--x2f-ink);
+  background: var(--x2f-surface-raised);
+}
+
+.x2f-offer-table__cell--center {
+  display: flex;
+  justify-content: center;
+}
+
+.x2f-offer-table__label {
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--x2f-ink-muted);
+}
+
+.x2f-offer-table__all {
+  display: flex;
+  flex-direction: column;
+}
+
+.x2f-offer-table__offer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.x2f-offer-table__tile {
+  display: flex;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--x2f-radius-md);
+  background: var(--x2f-surface-raised);
+  color: var(--x2f-ink);
+}
+
+.x2f-offer-table__row[data-selected='true'] .x2f-offer-table__tile {
+  background: var(--x2f-surface);
+}
+
+.x2f-offer-table__text,
+.x2f-offer-table__price,
+.x2f-offer-table__status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.x2f-offer-table__row[data-on='false'] .x2f-select-card__title,
+.x2f-offer-table__row[data-on='false'] .x2f-offer-table__price .x2f-select-card__mono {
+  color: var(--x2f-ink-muted);
+}
+
+.x2f-offer-table__price .x2f-select-card__mono {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.x2f-offer-table__sub {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--x2f-ink-muted);
+}
+
+.x2f-offer-table__limits {
+  font-family: var(--x2f-font-mono);
+  font-size: 15px;
+  color: var(--x2f-ink-muted);
+}
+
+.x2f-offer-table__status .x2f-select-card__status {
+  margin-top: 0;
+  font-size: 13px;
+}

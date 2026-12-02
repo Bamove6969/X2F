@@ -816,7 +816,7 @@ function PostOfferForm() {
           <span className="post-muted">{FEE_SENTENCE}</span>
         </section>
 
-        {/* Task 36: the way to My offers (no board places it yet: NEEDS_DESIGN_MYOFFERS). */}
+        {/* Task 36: the way to My offers. The MyOffers boards are in docs/design-boards (under the Desktop rail's Post offer), but no PostOffer board places this link. DESIGNER-REVIEW */}
         <Link className="x2f-button x2f-button--quiet" to={MY_OFFERS_PATH} data-part="my-offers">
           My offers
         </Link>

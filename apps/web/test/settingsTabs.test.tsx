@@ -86,7 +86,7 @@ describe('note #101: which tab each settings screen is under', () => {
 });
 
 describe('note #101: the tab pages', () => {
-  it('Account links on to Account type, Profile visibility, Team, Blocked traders and Delete my account (Plan 7 Task 18), each at its own route', () => {
+  it('Account links on to Account type, Profile visibility, Team, Blocked users and Delete my account (Plan 7 Task 18), each at its own route', () => {
     const { host } = render(
       <MemoryRouter initialEntries={[ACCOUNT_PATH]}>
         <AccountSettings />

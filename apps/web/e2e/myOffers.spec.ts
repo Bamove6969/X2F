@@ -1,8 +1,8 @@
 // My offers (Plan 3 Task 36). The API is stubbed with page.route in the shapes of
 // apps/api/src/offers/routes.ts (GET /v1/account/offers → MyOffer[]; POST /v1/account/offers/status
 // → { status, results }), which apps/api/test/offersBulk.test.ts checks against the real routes.
-// The behaviour and structure follow Claude Design's MyOffers board (origin/wip/design-brief, not on
-// the line yet: tripwire NEEDS_DESIGN_MYOFFERS) and the design review of 1 Nov 2026 (shots 31-35),
+// The behaviour and structure follow Claude Design's MyOffers board (docs/design-boards, not in
+// design/x2f-app yet: tripwire NEEDS_DESIGN_MYOFFERS) and the design review of 1 Nov 2026 (shots 31-35),
 // so the phone layout rule and the review's structure checks run at both phone sizes, but there is
 // no expectParity until the board lands.
 import { expect, test, type Page, type Route } from '@playwright/test';

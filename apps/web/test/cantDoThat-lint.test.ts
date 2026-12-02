@@ -321,16 +321,20 @@ describe('review I3: every error code the web knows is classified', () => {
   });
 });
 
-// TRIPWIRE (local tree only): there are no Claude Design boards yet for the popup or the form (brief
-// ~/x2f-comms/design-brief-2026-10-29.md, items 4 and 5; the owner wants Claude Design to decide all
-// aesthetics). Both are built from the existing kit (Sheet, Button, screens.css classes) with no
-// styling of their own and have no parity entry. When the boards land, match CantDoThat and
-// Feedback to them, add expectParity entries for both, and delete this tripwire.
-describe('Task 21 waits for its Claude Design boards', () => {
-  it('NEEDS_DESIGN_CANTDOTHAT: no board for CantDoThat or the feedback form yet', () => {
+// TRIPWIRE (local tree only): the CantDoThat and Feedback boards are in docs/design-boards (the
+// design record, merged onto main 26 Nov 2026: CantDoThat, CantDoThat-Wide, Feedback, Feedback-Wide;
+// the owner wants Claude Design to decide all aesthetics). Both screens are built to them from the
+// kit (Sheet, Button, screens.css classes): CantDoThat's info tile, default title, mono digits, the
+// feedback callout with its chat icon, the trade-ban variant, OK; Feedback's form, "Send
+// anonymously" and the thank-you. Not built: Feedback's caution callout above the form at the daily
+// limit (the API says so only on the 11th send, as a 429; the build shows that line then). Like the
+// other design tripwires, this waits for the boards to be taken onto the line (design/x2f-app/):
+// then add expectParity entries for both and delete this tripwire.
+describe('Task 21 waits for its Claude Design boards on the line', () => {
+  it('NEEDS_DESIGN_CANTDOTHAT: the CantDoThat and Feedback boards are not in design/x2f-app yet', () => {
     const boards = join(ROOT, 'design/x2f-app');
     const names = existsSync(boards) ? readdirSync(boards, { recursive: true }).map(String) : [];
-    expect(names.filter((n) => /cant-?do|feedback/i.test(n)), 'a CantDoThat or Feedback board landed: match the screens to it').toEqual([]);
+    expect(names.filter((n) => /cant-?do|feedback/i.test(n)), 'a CantDoThat or Feedback board landed in design/x2f-app: add parity for both').toEqual([]);
   });
 });
 

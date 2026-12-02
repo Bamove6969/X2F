@@ -9,8 +9,11 @@
  * "Block <name>" and Cancel as separate full-width buttons (never run together).
  * Focus (review M2): opening moves it to the question, Cancel returns it to "Block <name>", and the
  * outcome is announced (role="status") and focused. Nothing is shown to the person being blocked.
+ * The board's 8 Nov sheet (owner p7-6) adds an optional "Note (only you see it)": saved with
+ * `PUT .../note` once the block lands; if only the note fails, the block stands and the done line
+ * says the note wasn't saved.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiCallError } from '../../api/client.js';
 import { Button } from '../../ui/Button.js';
@@ -18,15 +21,18 @@ import { CantDoThat } from '../../ui/CantDoThat.js';
 import { Notice } from '../../ui/Notice.js';
 import { Sheet } from '../../ui/Sheet.js';
 import { CANNOT_BLOCK, CANNOT_BLOCK_CODE, CANT_DO_TITLE } from '../../ui/cantDoCodes.js';
-import { blockTrader } from './blockApi.js';
+import { BLOCK_NOTE_MAX, blockTrader, setBlockNote } from './blockApi.js';
 import { BLOCK_COPY as C } from './blockCopy.js';
+import '../screens.css';
 
 export const BLOCKED_PATH = '/settings/blocked';
 
-type State = { kind: 'idle' } | { kind: 'asking' } | { kind: 'busy' } | { kind: 'done' } | { kind: 'refused' } | { kind: 'error'; text: string };
+type State = { kind: 'idle' } | { kind: 'asking' } | { kind: 'busy' } | { kind: 'done'; noteFailed: boolean } | { kind: 'refused' } | { kind: 'error'; text: string };
 
 export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlocked?: () => void }) {
   const [state, setState] = useState<State>({ kind: 'idle' });
+  const [note, setNote] = useState('');
+  const noteId = useId();
   const ask = useRef<HTMLParagraphElement>(null);
   const open = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLParagraphElement>(null);
@@ -46,11 +52,25 @@ export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlock
     setState(next);
   };
 
+  // Cancel (or closing the sheet) drops the note, so the next ask starts empty.
+  const cancel = () => {
+    setNote('');
+    go({ kind: 'idle' }, 'open');
+  };
+
   const block = async () => {
     setState({ kind: 'busy' });
     try {
       await blockTrader(tradeTag);
-      go({ kind: 'done' }, 'done');
+      let noteFailed = false;
+      if (note.trim() !== '') {
+        try {
+          await setBlockNote(tradeTag, note);
+        } catch {
+          noteFailed = true;
+        }
+      }
+      go({ kind: 'done', noteFailed }, 'done');
       onBlocked?.();
     } catch (e) {
       const refused = e instanceof ApiCallError && (e.status === 404 || e.status === 400);
@@ -65,6 +85,7 @@ export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlock
       <div data-part="block-done">
         <p className="x2f-note" role="status" tabIndex={-1} ref={done}>
           {C.done(tradeTag)}
+          {state.noteFailed ? ` ${C.sheetNoteFailed}` : ''}
         </p>
         {/* The kit's quiet button look on a router link (no new CSS). */}
         <Link className="x2f-button x2f-button--quiet" to={BLOCKED_PATH}>
@@ -90,7 +111,7 @@ export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlock
         title={C.confirmTitle(tradeTag)}
         initialFocus="#block-ask-h"
         onClose={() => {
-          if (state.kind !== 'busy') go({ kind: 'idle' }, 'open');
+          if (state.kind !== 'busy') cancel();
         }}
       >
         <div className="x2f-sheet__content" data-part="block-ask">
@@ -108,12 +129,27 @@ export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlock
           <Notice tone="neutral" icon={false} live="off">
             {C.openTrades}
           </Notice>
+          <div className="x2f-field" data-part="block-note-field">
+            <label className="x2f-label" htmlFor={noteId}>
+              {C.sheetNoteLabel}
+            </label>
+            <input
+              className="x2f-input"
+              id={noteId}
+              maxLength={BLOCK_NOTE_MAX}
+              placeholder={C.sheetNotePlaceholder}
+              value={note}
+              disabled={state.kind === 'busy'}
+              onChange={(e) => setNote(e.target.value)}
+              data-part="block-note"
+            />
+          </div>
           <p className="x2f-fine">{C.later}</p>
           <div className="x2f-sheet__actions">
             <Button variant="danger-outline" disabled={state.kind === 'busy'} onClick={() => void block()} data-part="block-confirm">
               {C.action(tradeTag)}
             </Button>
-            <Button variant="quiet" disabled={state.kind === 'busy'} onClick={() => go({ kind: 'idle' }, 'open')}>
+            <Button variant="quiet" disabled={state.kind === 'busy'} onClick={cancel}>
               {C.cancel}
             </Button>
           </div>
