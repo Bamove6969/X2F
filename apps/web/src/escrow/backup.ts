@@ -15,6 +15,7 @@
  */
 import { freshRoundAfterRestore, RESTORE_SEQ_GAP } from '@x2f/escrow';
 import { normalizeTradeCode } from '@x2f/core';
+import sodium from 'libsodium-wrappers';
 import { decode, encode, type EscrowRecord, type EscrowStore } from './store.js';
 
 /** The API's limit on one stored backup (armored), and so the device's. */
@@ -75,8 +76,8 @@ export async function makeBackup(content: BackupContent, publicKeyArmored: strin
     armored = await pgp.encrypt({
       message: await pgp.createMessage({ text: `${BACKUP_HEADER}\n${body}\n` }),
       encryptionKeys: key,
+      // Not compressed (security review nit 5): the keys-only record fits uncompressed.
       format: 'armored',
-      config: { preferredCompressionAlgorithm: pgp.enums.compression.zlib },
     });
   } catch {
     throw new BackupError('bad-key');
@@ -136,6 +137,28 @@ export function readBackup(decryptedText: string): BackupContent {
 }
 
 /**
+ * Security review (optional item): the restored identity's secret keys are the ones its public keys
+ * name (an Ed25519 signing pair and its X25519 box pair), so a backup cannot pair one trade's public
+ * identity with other secrets. The runtime then verifies the moderation-signed attestation against
+ * this identity before anything else runs, as on every start (participants-mismatch otherwise).
+ */
+export async function identityMatches(rec: EscrowRecord): Promise<boolean> {
+  await sodium.ready;
+  const id = rec.identity;
+  try {
+    if (id.signSecret.length !== 64 || id.boxSecret.length !== 32) return false;
+    // An Ed25519 secret key is its seed then its public key: both must give the named public key.
+    const fromSeed = sodium.crypto_sign_seed_keypair(id.signSecret.slice(0, 32)).publicKey;
+    if (sodium.to_hex(id.signSecret.slice(32)) !== sodium.to_hex(fromSeed)) return false;
+    const signPublic = sodium.to_hex(fromSeed);
+    const boxPublic = sodium.to_hex(sodium.crypto_scalarmult_base(id.boxSecret));
+    return signPublic === id.signPublic && boxPublic === id.boxPublic;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The record a restored trade's first run uses (and stores before anything else): the party state
  * starts a fresh export/import round before any build or co-sign (@x2f/escrow
  * freshRoundAfterRestore, R26), both seqs jump past anything the lost device may have sent after the
@@ -173,21 +196,36 @@ export interface BackupPinReader {
 export interface BackupUploader {
   /** Backs up `code` again soon, from what `read` gives then (null: nothing to back up). */
   schedule(code: string, read: () => Promise<BackupContent | null>): void;
-  /** Resolves once nothing is scheduled or running (tests). */
+  /** Resolves once nothing is running (tests; a retry waiting on its timer does not count). */
   idle(): Promise<void>;
 }
+
+/** The first retry of a failed upload waits this long; each next one twice as long, up to BACKUP_RETRY_MAX_MS. */
+export const BACKUP_RETRY_MS = 30_000;
+export const BACKUP_RETRY_MAX_MS = 30 * 60_000;
+
+/** A timer the uploader's retries run on (setTimeout by default; tests pass their own). */
+export type RetryTimer = (fn: () => void, ms: number) => unknown;
 
 /**
  * Uploads each trade's latest backup, one at a time per trade; a save while one is running asks for
  * one more run afterwards (never a queue of stale ones). Backs up only to the pinned key, and only
  * when the API still offers that key: without a pin, or with a pin the API no longer offers, it
- * uploads nothing. `version` is the device clock in ms, always above the last one sent for the
- * trade. Every failure is silent: the next save tries again.
+ * uploads nothing (and the settings card says backups stopped). `version` is the device clock in ms,
+ * always above the last one sent for the trade.
+ *
+ * Security review B1: a failed backup (the API or the network, a key that will not read) is tried
+ * again on its own, BACKUP_RETRY_MS later and then twice as long each time up to
+ * BACKUP_RETRY_MAX_MS, until one goes through; a save in between runs at once and starts the wait
+ * over. Nothing about a failure is logged.
  */
-export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: () => number }): BackupUploader {
+export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: () => number; timer?: RetryTimer }): BackupUploader {
   const now = o.now ?? Date.now;
+  const timer: RetryTimer = o.timer ?? ((fn, ms) => setTimeout(fn, ms));
   const runs = new Map<string, { dirty: boolean; read: () => Promise<BackupContent | null>; done: Promise<void> }>();
   const lastVersion = new Map<string, number>();
+  /** Per trade: the wait before its next retry, and the generation of the retry timer in force. */
+  const retry = new Map<string, { delay: number; gen: number }>();
   let keys: { at: number; list: Promise<BackupKey[]> } | null = null;
   const backupKeys = (): Promise<BackupKey[]> => {
     if (keys === null || now() - keys.at >= BACKUP_KEY_TTL_MS) {
@@ -210,7 +248,7 @@ export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: 
     lastVersion.set(code, version);
     await o.api.putBackup(code, { armored, version });
   };
-  return {
+  const up: BackupUploader = {
     schedule(code, read) {
       const run = runs.get(code);
       if (run) {
@@ -221,16 +259,43 @@ export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: 
       const r = { dirty: true, read, done: Promise.resolve() };
       runs.set(code, r);
       r.done = (async () => {
+        let failed = false;
         while (r.dirty) {
           r.dirty = false;
-          await once(code, r.read).catch(() => undefined);
+          failed = await once(code, r.read).then(
+            () => false,
+            () => true,
+          );
         }
         runs.delete(code);
+        const prev = retry.get(code);
+        if (!failed) {
+          retry.delete(code);
+          return;
+        }
+        const delay = prev ? Math.min(prev.delay * 2, BACKUP_RETRY_MAX_MS) : BACKUP_RETRY_MS;
+        const gen = (prev?.gen ?? 0) + 1;
+        retry.set(code, { delay, gen });
+        const read = r.read;
+        timer(() => {
+          // Only the latest failure's timer runs; a later success cleared it.
+          if (retry.get(code)?.gen === gen) up.schedule(code, read);
+        }, delay);
       })();
     },
     async idle() {
       while (runs.size > 0) await Promise.all([...runs.values()].map((r) => r.done));
     },
+  };
+  return up;
+}
+
+/** What the uploader reads for `code` from `store`: the stored record and password, as a resume would. */
+function storedContent(store: EscrowStore, code: string): () => Promise<BackupContent | null> {
+  return async () => {
+    const record = await store.load(code);
+    const password = await store.password(code);
+    return record === null || password === null ? null : { record, password };
   };
 }
 
@@ -244,14 +309,18 @@ export function withBackup(store: EscrowStore, uploader: BackupUploader): Escrow
     ...store,
     async save(rec) {
       await store.save(rec);
-      const code = rec.code;
-      uploader.schedule(code, async () => {
-        const record = await store.load(code);
-        const password = await store.password(code);
-        return record === null || password === null ? null : { record, password };
-      });
+      uploader.schedule(rec.code, storedContent(store, rec.code));
     },
   };
+}
+
+/**
+ * Security review B1: backs up every trade the store holds now, with no save needed: when a key is
+ * pinned (the settings card asks the worker), and once when the worker starts (a trade whose last
+ * backup failed before a reload, or that was saved before any pin).
+ */
+export async function backUpEvery(store: EscrowStore, uploader: BackupUploader): Promise<void> {
+  for (const code of await store.codes()) uploader.schedule(code, storedContent(store, code));
 }
 
 /** The API side of the uploader (worker fetch, same origin, bounded like the escrow API). */

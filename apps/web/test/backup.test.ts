@@ -6,10 +6,14 @@ import type { PartyArgs, PartyState } from '@x2f/escrow';
 import { RESTORE_SEQ_GAP } from '@x2f/escrow';
 import { IDBFactory } from 'fake-indexeddb';
 import * as openpgp from 'openpgp';
+import sodium from 'libsodium-wrappers';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   BACKUP_HEADER,
+  BACKUP_RETRY_MAX_MS,
+  BACKUP_RETRY_MS,
   BackupError,
+  backUpEvery,
   backupUploader,
   makeBackup,
   readBackup,
@@ -37,8 +41,9 @@ async function decrypt(armored: string, privateKey: string): Promise<string> {
   return (await openpgp.decrypt({ message, decryptionKeys })).data as string;
 }
 
-const SIGN_SECRET = new Uint8Array(64).map((_, i) => (i * 7 + 3) & 0xff);
 const BOX_SECRET = new Uint8Array(32).map((_, i) => (i * 11 + 5) & 0xff);
+/** A real identity (its secrets are the ones its publics name), set in beforeAll. */
+let IDENT: EscrowRecord['identity'];
 const PASSWORD = '9f'.repeat(32);
 const SESSION_KEYS = 'wallet-keys-marker-1c0ffee';
 
@@ -63,7 +68,7 @@ function record(over: Partial<EscrowRecord> = {}): EscrowRecord {
     v: 1,
     code: CODE,
     role: 'seller',
-    identity: { signPublic: 'ab'.repeat(32), boxPublic: 'cd'.repeat(32), signSecret: SIGN_SECRET, boxSecret: BOX_SECRET },
+    identity: IDENT,
     registered: true,
     chatPrepared: true,
     attestation: null,
@@ -88,6 +93,9 @@ let key: Pair;
 let other: Pair;
 beforeAll(async () => {
   [key, other] = await Promise.all([pair(), pair()]);
+  await sodium.ready;
+  const sign = sodium.crypto_sign_seed_keypair(new Uint8Array(32).map((_, i) => (i * 7 + 3) & 0xff));
+  IDENT = { signPublic: sodium.to_hex(sign.publicKey), boxPublic: sodium.to_hex(sodium.crypto_scalarmult_base(BOX_SECRET)), signSecret: sign.privateKey, boxSecret: BOX_SECRET };
 });
 
 describe('makeBackup and readBackup', () => {
@@ -131,7 +139,7 @@ describe('makeBackup and readBackup', () => {
   it('no plaintext secret appears in the armored text', async () => {
     const armored = await makeBackup({ record: record(), password: PASSWORD }, key.publicKey, key.fingerprint);
     const flat = armored.replace(/\s/g, '');
-    for (const secret of [hex(SIGN_SECRET), hex(BOX_SECRET), PASSWORD, SESSION_KEYS, 'signSecret', BACKUP_HEADER.replace(/\s/g, '')]) {
+    for (const secret of [hex(IDENT.signSecret), hex(BOX_SECRET), PASSWORD, SESSION_KEYS, 'signSecret', BACKUP_HEADER.replace(/\s/g, '')]) {
       expect(flat.includes(secret), secret.slice(0, 12)).toBe(false);
       expect(armored.includes(btoa(secret).slice(4, 24)), secret.slice(0, 12)).toBe(false);
     }
@@ -290,13 +298,90 @@ describe('the uploader', () => {
         puts.push(b.version);
       },
     };
-    const up = backupUploader({ api, pin: { get: async () => key.fingerprint }, now: () => 5 });
+    const up = backupUploader({ api, pin: { get: async () => key.fingerprint }, now: () => 5, timer: () => undefined });
     up.schedule(CODE, content);
     await up.idle();
     fail = false;
     up.schedule(CODE, content);
     await up.idle();
     expect(puts).toEqual([6]);
+  });
+
+  it('failed upload retried with no further save, waiting twice as long each time, until one goes through', async () => {
+    let failures = 2;
+    const puts: number[] = [];
+    const api: BackupApi = {
+      backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: key.publicKey }],
+      putBackup: async (_c, b) => {
+        if (failures > 0) {
+          failures--;
+          throw new Error('api 503');
+        }
+        puts.push(b.version);
+      },
+    };
+    const timers: { fn: () => void; ms: number }[] = [];
+    let clock = 100;
+    const up = backupUploader({ api, pin: { get: async () => key.fingerprint }, now: () => clock, timer: (fn, ms) => timers.push({ fn, ms }) });
+    up.schedule(CODE, content);
+    await up.idle();
+    expect(puts).toEqual([]);
+    expect(timers.map((t) => t.ms)).toEqual([BACKUP_RETRY_MS]);
+    // No save: the retry timer alone backs the trade up again.
+    clock = 200;
+    timers[0]!.fn();
+    await up.idle();
+    expect(timers.map((t) => t.ms)).toEqual([BACKUP_RETRY_MS, 2 * BACKUP_RETRY_MS]);
+    clock = 300;
+    timers[1]!.fn();
+    await up.idle();
+    expect(puts).toEqual([300]);
+    // Once one went through, nothing more is retried.
+    expect(timers).toHaveLength(2);
+  });
+
+  it('the wait between retries stops growing at BACKUP_RETRY_MAX_MS; a success in between cancels the waiting retry', async () => {
+    let fail = true;
+    const puts: number[] = [];
+    const api: BackupApi = {
+      backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: key.publicKey }],
+      putBackup: async (_c, b) => {
+        if (fail) throw new Error('offline');
+        puts.push(b.version);
+      },
+    };
+    const timers: { fn: () => void; ms: number }[] = [];
+    const up = backupUploader({ api, pin: { get: async () => key.fingerprint }, now: () => 1, timer: (fn, ms) => timers.push({ fn, ms }) });
+    up.schedule(CODE, content);
+    await up.idle();
+    for (let i = 0; i < 10; i++) {
+      timers.at(-1)!.fn();
+      await up.idle();
+    }
+    expect(timers.at(-1)!.ms).toBe(BACKUP_RETRY_MAX_MS);
+    expect(Math.max(...timers.map((t) => t.ms))).toBe(BACKUP_RETRY_MAX_MS);
+    // A save goes through; the retry still waiting on its timer then does nothing.
+    fail = false;
+    up.schedule(CODE, content);
+    await up.idle();
+    expect(puts).toHaveLength(1);
+    const n = timers.length;
+    timers.at(-1)!.fn();
+    await up.idle();
+    expect(puts).toHaveLength(1);
+    expect(timers).toHaveLength(n);
+  });
+
+  it('no pin or no offered key is not a failure: nothing is retried', async () => {
+    const f = fakeApi([{ fingerprint: other.fingerprint, publicKey: other.publicKey }]);
+    const timers: number[] = [];
+    const up = backupUploader({ api: f.api, pin: { get: async () => key.fingerprint }, timer: (_fn, ms) => timers.push(ms) });
+    up.schedule(CODE, content);
+    await up.idle();
+    const up2 = backupUploader({ api: f.api, pin: { get: async () => null }, timer: (_fn, ms) => timers.push(ms) });
+    up2.schedule(CODE, content);
+    await up2.idle();
+    expect(timers).toEqual([]);
   });
 
   it('withBackup backs a trade up from what was stored, after the save', async () => {
@@ -351,7 +436,7 @@ describe('the worker\'s restore message', () => {
       undefined,
       undefined,
       undefined,
-      (c) => base.restore(c.record, c.password),
+      { restoreInto: (c) => base.restore(c.record, c.password) },
     );
     const client = workerClient(worker);
     const armored = await makeBackup({ record: record(), password: PASSWORD }, key.publicKey, key.fingerprint);
@@ -364,6 +449,111 @@ describe('the worker\'s restore message', () => {
     expect(await base.password(CODE)).toBe(PASSWORD);
     expect(await client.restore!(text)).toEqual({ ok: false, error: 'exists' });
     expect(started).toEqual([CODE]);
+    base.close();
+  });
+
+  it('refuses a backup whose secret keys are not the ones its identity names (bad-backup), storing nothing', async () => {
+    const { port, worker } = pairPorts();
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    const started: string[] = [];
+    serveEscrow(
+      port,
+      async () => ({ start: async (code) => void started.push(code), resumeAll: async () => {}, act: async () => {}, retry: async () => {}, stop: async () => {}, stopAll: async () => {} }),
+      undefined,
+      undefined,
+      undefined,
+      { restoreInto: (c) => base.restore(c.record, c.password) },
+    );
+    const client = workerClient(worker);
+    for (const identity of [{ ...IDENT, boxPublic: 'cd'.repeat(32) }, { ...IDENT, signPublic: 'ab'.repeat(32) }, { ...IDENT, signSecret: IDENT.signSecret.slice(0, 32) }, { ...IDENT, signSecret: Uint8Array.of(...IDENT.signSecret.slice(0, 32), ...new Uint8Array(32).fill(9)) }]) {
+      const armored = await makeBackup({ record: record({ identity }), password: PASSWORD }, key.publicKey, key.fingerprint);
+      expect(await client.restore!(await decrypt(armored, key.privateKey))).toEqual({ ok: false, error: 'bad-backup' });
+    }
+    expect(await base.load(CODE)).toBeNull();
+    expect(await base.password(CODE)).toBeNull();
+    expect(started).toEqual([]);
+    base.close();
+  });
+});
+
+describe('the store\'s restore', () => {
+  it('a password already stored with no record: refused (add, never put), the password kept and no record written', async () => {
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    const existing = await base.createPassword(CODE);
+    expect(await base.restore(record(), PASSWORD)).toBe(false);
+    expect(await base.password(CODE)).toBe(existing);
+    expect(existing).not.toBe(PASSWORD);
+    expect(await base.load(CODE)).toBeNull();
+    // A record already stored with no password: refused too, nothing changed.
+    const other = await openEscrowStore({ indexedDB: new IDBFactory() });
+    await other.save(record({ signalSeq: 3 }));
+    expect(await other.restore(record({ signalSeq: 50 }), PASSWORD)).toBe(false);
+    expect((await other.load(CODE))?.signalSeq).toBe(3);
+    expect(await other.password(CODE)).toBeNull();
+    base.close();
+    other.close();
+  });
+});
+
+describe('backing up every stored trade (no save needed)', () => {
+  it('pin, then trade backed up with no further save', async () => {
+    const { port, worker } = (() => {
+      const toWorker: ((e: { data: unknown }) => void)[] = [];
+      const p: Port = { postMessage: () => undefined, addEventListener: (_t, cb) => toWorker.push(cb) };
+      const w = { postMessage: (m: unknown) => queueMicrotask(() => toWorker.forEach((cb) => cb({ data: structuredClone(m) }))), addEventListener: () => undefined } as unknown as Worker;
+      return { port: p, worker: w };
+    })();
+    const puts: { code: string; armored: string }[] = [];
+    const api: BackupApi = {
+      backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: key.publicKey }],
+      putBackup: async (code, b) => void puts.push({ code, armored: b.armored }),
+    };
+    const pin = backupPin({ indexedDB: new IDBFactory() });
+    const up = backupUploader({ api, pin, timer: () => undefined });
+    // A trade saved before any key was pinned: its one save backed up nothing.
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    const store = withBackup(base, up);
+    await store.createPassword(CODE);
+    await store.save(record({ signalSeq: 77 }));
+    await up.idle();
+    // The worker starts: every stored trade once (still no pin, so nothing).
+    await backUpEvery(store, up);
+    await up.idle();
+    expect(puts).toEqual([]);
+    serveEscrow(
+      port,
+      async () => ({ start: async () => {}, resumeAll: async () => {}, act: async () => {}, retry: async () => {}, stop: async () => {}, stopAll: async () => {} }),
+      undefined,
+      undefined,
+      undefined,
+      { backupAll: () => backUpEvery(store, up) },
+    );
+    const client = workerClient(worker);
+    // The settings card pins a key, then asks the worker: the trade is backed up with no further save.
+    await pin.set(key.fingerprint);
+    client.backupAll!();
+    await until(() => puts.length > 0);
+    await up.idle();
+    expect(puts.map((p) => p.code)).toEqual([CODE]);
+    const back = readBackup(await decrypt(puts[0]!.armored, key.privateKey));
+    expect(back.record.signalSeq).toBe(77);
+    expect(back.password).toBe(await base.password(CODE));
+    base.close();
+  });
+
+  it('the worker starting backs up every stored trade once, with a pin already set', async () => {
+    const puts: string[] = [];
+    const api: BackupApi = {
+      backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: key.publicKey }],
+      putBackup: async (code) => void puts.push(code),
+    };
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    await base.createPassword(CODE);
+    await base.save(record());
+    const up = backupUploader({ api, pin: { get: async () => key.fingerprint }, timer: () => undefined });
+    await backUpEvery(withBackup(base, up), up);
+    await up.idle();
+    expect(puts).toEqual([CODE]);
     base.close();
   });
 });

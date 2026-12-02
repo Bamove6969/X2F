@@ -77,6 +77,11 @@ export function backupPin(o: { indexedDB?: IDBFactory } = {}): BackupPin {
 }
 
 /** The end of a fingerprint the user is shown: its last 16 hex digits, upper case, in fours. */
+/** The whole fingerprint, upper case, in fours (what the user compares against their own key). */
+export function fingerprintFull(fingerprint: string): string {
+  return (fingerprint.replace(/\s/g, '').toUpperCase().match(/.{1,4}/g) ?? []).join(' ');
+}
+
 export function fingerprintEnd(fingerprint: string): string {
   return (fingerprint.slice(-16).toUpperCase().match(/.{1,4}/g) ?? []).join(' ');
 }

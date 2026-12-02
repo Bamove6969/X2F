@@ -31,6 +31,8 @@ export interface EscrowClient {
   holdsTrade?(code: string): Promise<boolean>;
   /** Plan 6 Task 18: restores a trade from a backup's decrypted text on this device, and starts it. */
   restore?(text: string): Promise<RestoreResult>;
+  /** Security review B1: back up every trade this device holds now (a backup key was just pinned). */
+  backupAll?(): void;
 }
 
 /** An EscrowClient over a worker speaking the worker.ts protocol. Resumes every stored trade at once. */
@@ -112,6 +114,7 @@ export function workerClient(w: WorkerPort): EscrowClient {
         restoring.set(id, resolve);
         post({ t: 'restore', id, text });
       }),
+    backupAll: () => post({ t: 'backup-all' }),
     subscribe(code, cb) {
       let set = subs.get(code);
       if (!set) subs.set(code, (set = new Set()));
