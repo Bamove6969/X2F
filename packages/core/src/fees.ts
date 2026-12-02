@@ -62,7 +62,7 @@ export function wallet2PayOrder(n: number): number[] {
  * Of the permutations that work, the first (lexicographic) in which the lowest-indexed bearer is
  * also the first bearer wallet2 pays is taken (it pays the odd atomic unit), else the first that
  * works. `order[k]` is the payout index passed at position k; `subtractFrom` the positions passed
- * as subtractFeeFrom (checked on regtest: monero-ts 0.11.16, tools/regtest and escrow tests).
+ * as subtractFeeFrom (observed on regtest with monero-ts 0.11.16, tools/regtest and escrow tests).
  */
 export function feeSplitLayout(bearers: readonly boolean[]): { order: number[]; subtractFrom: number[] } {
   const n = bearers.length;
