@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { DELETED, DELETE_REFUSALS } from '../src/account/delete.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1794,8 +1795,14 @@ describe('Task 18 seams', () => {
     // Plan 7's whole-trade purge (701, wip/lead-retention) landed and deletes trades as x2f_purge, so
     // 199's trigger now runs on every purged trade (tradePurge.test.ts). Points (1) and (2) are still
     // open and belong to Plan 7 Task 18 (Delete my account): revisit them when it lands.
+    // Plan 7 Task 18 landed (account/delete.ts): (2) is decided, fail closed: a delete is refused
+    // while the team has a member or an open invite (409 team-not-empty), and the account's team log
+    // goes in the delete's own transaction (950 lets team_audit rows of a deleted account go). (1),
+    // a separate schema-owner role, is still open.
     expect(readFileSync(`${ROOT}apps/api/migrations/199_team_audit_trades.sql`, 'utf8')).toMatch(/after delete on trades/);
-    expect(existsSync(`${ROOT}apps/api/src/account/delete.ts`), 'Plan 7 Task 18 landed: decide the team log retention and roles').toBe(false);
+    expect(existsSync(`${ROOT}apps/api/src/account/delete.ts`)).toBe(true);
+    expect(DELETED.map(([t]) => t)).toContain('team_audit');
+    expect(DELETE_REFUSALS).toContain('team-not-empty');
   });
 });
 

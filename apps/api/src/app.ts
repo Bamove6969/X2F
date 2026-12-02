@@ -56,6 +56,7 @@ import { traderBanRoutes } from './staff/bans.js';
 import { teamRoutes } from './routes/team.js';
 import { installRefusalAudit, teamAuditRoutes } from './routes/teamAudit.js';
 import { accountTypeRoutes } from './routes/accountType.js';
+import { deleteAccountRoutes } from './account/delete.js';
 import { jabberRoutes } from './jabber/routes.js';
 import type { JabberSender } from './jabber/sender.js';
 import { noteRoutes } from './team/notes.js';
@@ -357,6 +358,8 @@ export async function buildApi(deps: Deps, options: BuildOptions = {}): Promise<
   traderBanRoutes(app);
   // Owner 2 Nov 2026: Trader and Vendor accounts.
   accountTypeRoutes(app);
+  // Plan 7 Task 18: Delete my account.
+  deleteAccountRoutes(app);
   // Plan 2 Task 16: new-device approval (the new device's poll and the logged-in device's decision).
   approvalRoutes(app);
   // J-23 groundwork: the chat-key courier between a person's own strong devices (ciphertext only).

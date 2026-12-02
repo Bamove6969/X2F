@@ -323,7 +323,17 @@ export type ApiErrorCode =
   // D-059 (J-14, ported): a trade one of whose accounts is locked by a compromised report takes no
   // trader or moderator event (409); a compromised report does not close while its lock holds (409).
   | 'trade-held'
-  | 'account-locked';
+  | 'account-locked'
+  // Plan 7 Task 18 (owner Q7; P7-A12, lead default, Revision 2026-10-29c): Delete my account is
+  // refused (409) while a trade is open, a dispute is open, a ruling's 48-hour appeal window runs,
+  // the buyer's window to dispute a refund runs, or the account still has a team member (lead
+  // default, fail closed: deleting a team would strand its members' own logins). An unpaid lien or
+  // owed fee, either side, or a moderator's freeze answers the existing 'lien'.
+  | 'trade-open'
+  | 'dispute-open'
+  | 'appeal-window'
+  | 'refund-dispute-window'
+  | 'team-not-empty';
 
 /** An error the client may see: the handler replies `{ error: code, ...extra }` with `status`. */
 export class ApiError extends Error {

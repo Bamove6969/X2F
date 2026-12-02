@@ -87,7 +87,7 @@ describe('note #101: which tab each settings screen is under', () => {
 });
 
 describe('note #101: the tab pages', () => {
-  it('Account links on to Account type, Team and Blocked traders, each at its own route', () => {
+  it('Account links on to Account type, Team, Blocked traders and Delete my account (Plan 7 Task 18), each at its own route', () => {
     const { host } = render(
       <MemoryRouter initialEntries={[ACCOUNT_PATH]}>
         <AccountSettings />
@@ -96,7 +96,7 @@ describe('note #101: the tab pages', () => {
     expect(host.querySelector('h1')!.textContent).toBe('Settings');
     expect(host.querySelector('main')!.getAttribute('data-settings-tab')).toBe('account');
     const hrefs = [...host.querySelectorAll('[data-part="account-links"] a')].map((a) => a.getAttribute('href'));
-    expect(hrefs).toEqual([ACCOUNT_TYPE_PATH, TEAM_PATH, BLOCKED_PATH]);
+    expect(hrefs).toEqual([ACCOUNT_TYPE_PATH, TEAM_PATH, BLOCKED_PATH, '/settings/delete-account']);
   });
 
   it('Alerts holds the alerts list that used to sit on Security', async () => {

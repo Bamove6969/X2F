@@ -21,6 +21,7 @@ import { BLOCKED_PATH } from './BlockAction.js';
 import { BLOCK_COPY } from './blockCopy.js';
 import { TEAM_COPY, TEAM_PATH } from './teamCopy.js';
 import { ACCOUNT_TYPE_COPY, ACCOUNT_TYPE_PATH } from './accountTypeCopy.js';
+import { DELETE_ACCOUNT_COPY, DELETE_ACCOUNT_PATH } from './deleteAccountCopy.js';
 import { Alerts } from './Alerts.js';
 import { AwayCard } from './Away.js';
 import { OwnerOnly } from './OwnerOnly.js';
@@ -180,6 +181,10 @@ export function AccountSettings() {
             {/* Task 37: the Blocked list (Block board's Settings, Blocked traders). */}
             <SettingsRow to={BLOCKED_PATH} part="blocked-link">
               {BLOCK_COPY.title}
+            </SettingsRow>
+            {/* Plan 7 Task 18 (owner Q7): Delete my account, last. */}
+            <SettingsRow to={DELETE_ACCOUNT_PATH} part="delete-account-link">
+              {DELETE_ACCOUNT_COPY.link}
             </SettingsRow>
           </ul>
         </section>

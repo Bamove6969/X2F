@@ -80,6 +80,11 @@ export function becomeVendorAction(): Extract<ConfirmAction, { kind: 'become-ven
   return { kind: 'become-vendor' };
 }
 
+/** Plan 7 Task 18: the action deleting the account for good is confirmed for. */
+export function deleteAccountAction(): Extract<ConfirmAction, { kind: 'delete-account' }> {
+  return { kind: 'delete-account' };
+}
+
 /** The action removing a member (or cancelling an invite) is confirmed for. */
 export function teamRemoveAction(memberId: string): Extract<ConfirmAction, { kind: 'team-remove' }> {
   return { kind: 'team-remove', memberId };
