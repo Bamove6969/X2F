@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 // Plan 5 Task 21 (owner, 2026-10-29; spec 5.2): the shared "can't do that" popup and the feedback form.
 // The copy-lint rule, its ratchet and the design tripwire are in cantDoThat-lint.test.ts (node env).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -131,7 +133,7 @@ describe('CantDoThat', () => {
     render(
       <MemoryRouter initialEntries={['/sell']}>
         <Routes>
-          <Route path="/sell" element={<CantDoThat title="This trade can't start" body={body} from="trade-ban" onClose={onClose} />} />
+          <Route path="/sell" element={<CantDoThat title="This trade can't start" body={body} from="trade-ban" banNotice onClose={onClose} />} />
           <Route path={BANNED_PATH} element={<Where />} />
         </Routes>
       </MemoryRouter>,
@@ -155,7 +157,7 @@ describe('CantDoThat', () => {
   it('a trade ban without a title from the screen gets the ban\'s title too; any other refusal keeps the default and feedback', () => {
     render(
       <MemoryRouter>
-        <CantDoThat body={TRADE_BAN_TEXT} from="trade-ban" onClose={() => {}} />
+        <CantDoThat body={TRADE_BAN_TEXT} from="trade-ban" banNotice onClose={() => {}} />
       </MemoryRouter>,
     );
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(CANT_DO_TITLE.tradeBan);
@@ -164,11 +166,30 @@ describe('CantDoThat', () => {
     expect(BAN_NOTICE_PATH).toBe(BANNED_PATH);
   });
 
+  it('without banNotice (not take or post: My offers\' bulk popup), a trade ban keeps the screen\'s title and the feedback line', () => {
+    render(
+      <MemoryRouter>
+        <CantDoThat title={CANT_DO_TITLE.myOffers} body="x" from="trade-ban" items={['Buying XMR · EUR, Revolut: stayed off']} onClose={() => {}} />
+      </MemoryRouter>,
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('h2')?.textContent).toBe(CANT_DO_TITLE.myOffers);
+    expect(dialog.querySelector('[data-part="feedback-line"]')?.textContent).toBe(LINE);
+    expect(dialog.querySelector('[data-part="ban-notice-line"]')).toBeNull();
+  });
+
+  it('take (Quote) and post (PostOffer) opt in to the ban popup; My offers does not', () => {
+    const src = (f: string) => readFileSync(join(import.meta.dirname, '..', 'src', 'screens', f), 'utf8');
+    expect(src('quote/Quote.tsx')).toMatch(/<CantDoThat [^>]*title=\{TAKE_CANT_TITLE\}[^>]*\bbanNotice\b/);
+    expect(src('PostOffer.tsx')).toMatch(/<CantDoThat [^>]*title=\{POST_CANT_TITLE\} body=\{refusal\}[^>]*\bbanNotice\b/);
+    expect(src('MyOffers.tsx')).not.toMatch(/banNotice/);
+  });
+
   it('a trading hold or a lien is not a ban: the feedback line stays', () => {
     for (const from of ['trading-hold', 'lien'] as const) {
       const r = render(
         <MemoryRouter>
-          <CantDoThat title="This trade can't start" body="x" from={from} onClose={() => {}} />
+          <CantDoThat title="This trade can't start" body="x" from={from} banNotice onClose={() => {}} />
         </MemoryRouter>,
       );
       const dialog = document.querySelector('[role="dialog"]')!;

@@ -27,10 +27,11 @@ import { Sheet } from './Sheet.js';
  * design/x2f-app yet, so there is no parity entry (tripwire NEEDS_DESIGN_CANTDOTHAT in
  * test/cantDoThat-lint.test.ts).
  *
- * Design 12 Nov (the boards' `example` tweak = trade-ban): a `trade-ban` refusal, on take or on post,
- * is titled "You can't trade right now" whatever title the screen passed, and its feedback line is
- * swapped for "Think this is a mistake? See your ban notice to reach a moderator.", with "ban
- * notice" linking to the ban notice. OK stays.
+ * Design 12 Nov (the boards' `example` tweak = trade-ban): a `trade-ban` refusal on take or on post
+ * (the screens pass `banNotice`) is titled "You can't trade right now" whatever title the screen
+ * passed, and its feedback line is swapped for "Think this is a mistake? See your ban notice to
+ * reach a moderator.", with "ban notice" linking to the ban notice. OK stays. Elsewhere (My offers'
+ * bulk popup) a trade ban keeps the screen's title and the feedback line: no board draws it.
  */
 
 /** The owner's sentence, split around the linked word. */
@@ -47,6 +48,7 @@ export function CantDoThat({
   body,
   from,
   items,
+  banNotice = false,
   onClose,
 }: {
   open?: boolean;
@@ -56,10 +58,12 @@ export function CantDoThat({
   from: string;
   /** Which things were refused and why, one line each, under the body (My offers' mixed case). */
   items?: readonly string[] | undefined;
+  /** Take and post only (design 12 Nov): a `trade-ban` refusal gets the ban's title and the ban-notice line. */
+  banNotice?: boolean;
   onClose: () => void;
 }) {
   const msgId = useId();
-  const tradeBan = from === TRADE_BAN_CODE;
+  const tradeBan = banNotice && from === TRADE_BAN_CODE;
   return (
     <Sheet
       open={open}

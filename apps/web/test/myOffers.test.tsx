@@ -400,6 +400,18 @@ describe('the My offers screen', () => {
     expect(q(host, '[data-part="hold-notice"]')).toBeNull();
   });
 
+  it('a Turn on a trade ban refused keeps My offers\' own title and the feedback line: the take/post ban popup (design 12 Nov) is not used here', async () => {
+    onSwitch = (body) => ({ status: 200, json: { status: body.status, results: body.ids.map((id) => ({ id, status: 'paused', refused: 'trade-ban' })) } });
+    const host = await mount();
+    await click(tick(host, B));
+    await click(q(host, '[data-part="turn-on"]'));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('h2')?.textContent).toBe(CANT_DO_TITLE.myOffers);
+    expect(dialog.querySelector('[data-part="feedback-line"] a')?.getAttribute('href')).toBe('/feedback?from=trade-ban');
+    expect(dialog.querySelector('[data-part="ban-notice-line"]')).toBeNull();
+    expect(dialog.textContent).not.toContain(CANT_DO_TITLE.tradeBan);
+  });
+
   it('the hold state comes from the latest Turn on and is cleared by a fresh list read (review M1)', async () => {
     onSwitch = (body) => ({
       status: 200,
