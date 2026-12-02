@@ -11,7 +11,7 @@ import type pg from 'pg';
 import { withTx } from '../auth/liveSession.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
-import { hasAbility, type AbilityNeed } from './abilities.js';
+import { hasAbility, memberRefusal, type AbilityNeed } from './abilities.js';
 import { assertInsideBand, bandOf, insideHours } from './limits.js';
 
 /** Every action the log records. */
@@ -243,7 +243,7 @@ export async function assertLiveMember(
   );
   const live = rows[0];
   if (!live) throw new ApiError(401, 'not-authenticated');
-  if (!hasAbility(live.abilities, need)) throw new ApiError(403, 'forbidden');
+  if (!hasAbility(live.abilities, need)) throw new ApiError(403, memberRefusal(need));
   if (!insideHours(live.hours, now)) throw new ApiError(401, 'outside-login-hours');
   await assertInsideBand(q, bandOf(live.band_min_atomic, live.band_max_atomic), on);
 }

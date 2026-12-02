@@ -79,7 +79,10 @@ export function tradeRoutes(app: FastifyInstance, opts: TradeRouteOptions = {}):
   // reading a trade (active or past), the trade events (each
   // event's own box, checked again in the handler: EVENT_ABILITY).
   const readTrade = requireSession({ ...FINISH_OPEN_TRADES, member: TRADE_READ });
-  const sendEvent = requireSession({ ...FINISH_OPEN_TRADES, member: MEMBER_EVENT_ABILITIES });
+  // Owner Jess, 2 Dec 2026: a member who still reads the trade but whose step box was taken away
+  // reaches the handler, whose per-event check answers 403 `trade-access-ended` by name (the room
+  // then drops the step on every trade); anyone else is `forbidden` here.
+  const sendEvent = requireSession({ ...FINISH_OPEN_TRADES, member: [...MEMBER_EVENT_ABILITIES, ...TRADE_READ] });
   const hook = opts.publish ?? noPublish;
   const profile = opts.profile ?? (() => null);
   const txConfirmations = opts.txConfirmations ?? noConfirmations;

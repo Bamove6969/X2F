@@ -53,4 +53,15 @@ export const TRADE_KEYS_COPY = {
 export const TEAM_KEYS_COPY = {
   ready: 'Trade key backup set up',
   waiting: 'No trade key backup yet. They set it up in their own Security settings.',
+  /**
+   * Owner Jess, 2 Dec 2026: taking trade access away ends it on every trade at once, the ones the
+   * member already opened included (it used to say it could not take those back). COPY-UNSIGNED
+   * (owner 2 Dec 2026).
+   *
+   * Not UI, said honestly here: a member device that already decrypted a trade record could keep a
+   * stale copy outside X2F. X2F blocks every use of it through X2F (each request checks the member's
+   * boxes live) and locks each trade again under new keys (escrow/keySync.ts `reseal`).
+   */
+  revokeNote:
+    "Untick Hold trade keys, untick a trade box, or remove the member, and their access to every trade ends at once, including trades they already opened. Your device then locks those trades again with new keys the next time you open X2F.",
 } as const;

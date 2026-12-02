@@ -7,13 +7,13 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setEscrowClient, type EscrowClient } from '../src/escrow/useEscrow.js';
-import { loadMemberTrade, storeHolds } from '../src/escrow/memberKey.js';
+import { dropMemberTrades, loadMemberTrade, storeHolds } from '../src/escrow/memberKey.js';
 import type { TradeView } from '../src/api/trade.js';
 import '../src/screens/trade/screens.js';
 import { actsOf, boxesOf, confirmedEvent, memberStep, NO_ACTS } from '../src/screens/trade/memberActs.js';
 import { MEMBER_ROOM_COPY } from '../src/screens/trade/memberCopy.js';
 import { TradeRoom } from '../src/screens/trade/TradeRoom.js';
-import { CANT_DO_TITLE } from '../src/ui/cantDoCodes.js';
+import { CANT_DO_TITLE, TRADE_ACCESS_ENDED_TEXT, teamCantDoText } from '../src/ui/cantDoCodes.js';
 import { refreshSession } from '../src/session/useSession.js';
 import { SERVER_NOW, sellerView } from '../e2e/refundViews.js';
 import { render } from './render.js';
@@ -42,13 +42,15 @@ let calls: string[];
 let eventAnswer: ((type: string, body: Record<string, unknown>) => Response | null) | null;
 let start: ReturnType<typeof vi.fn<EscrowClient['start']>>;
 let holds: boolean;
+let forget: ReturnType<typeof vi.fn<NonNullable<EscrowClient['forgetMemberTrades']>>>;
 
 beforeEach(() => {
   calls = [];
   holds = true;
   eventAnswer = null;
   start = vi.fn<EscrowClient['start']>();
-  setEscrowClient({ start, act: vi.fn(async () => {}), retry: vi.fn(), subscribe: () => () => undefined, holdsTrade: async () => holds, restoreTrades: async () => [] });
+  forget = vi.fn(async () => ['AAAA-BBBB-CCCC-DDDD']);
+  setEscrowClient({ start, act: vi.fn(async () => {}), retry: vi.fn(), subscribe: () => () => undefined, holdsTrade: async () => holds, restoreTrades: async () => [], forgetMemberTrades: forget });
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -136,6 +138,16 @@ describe('the member key (memberKey.ts)', () => {
     expect(await loadMemberTrade({ restoreTrades: async () => [], holdsTrade: async () => false }, code, { boxPublic: 'ab'.repeat(32), boxSecret: new Uint8Array(32) })).toBe('not-in-copy');
     expect(await loadMemberTrade({ restoreTrades: async () => null, holdsTrade: async () => true }, code, { boxPublic: 'ab'.repeat(32), boxSecret: new Uint8Array(32) })).toBe('failed');
   });
+
+  it("owner 2 Dec 2026: a load marks the codes as the member's, and dropping them asks the worker; a client that cannot says none", async () => {
+    const code = sellerView().code;
+    const restoreTrades = vi.fn(async () => [code]);
+    await loadMemberTrade({ restoreTrades, holdsTrade: async () => true }, code, { boxPublic: 'ab'.repeat(32), boxSecret: new Uint8Array(32) });
+    expect(restoreTrades).toHaveBeenCalledWith(expect.anything(), { member: true });
+    expect(await dropMemberTrades({ forgetMemberTrades: async () => [code] })).toEqual([code]);
+    expect(await dropMemberTrades({ forgetMemberTrades: async () => Promise.reject(new Error('x')) })).toEqual([]);
+    expect(await dropMemberTrades({})).toEqual([]);
+  });
 });
 
 describe('confirmed events (release-trade, fund-trade)', () => {
@@ -217,5 +229,31 @@ describe("a member's trade room with boxes", () => {
     const { host } = await room(sellerView({ state: 'paid', paidAt: iso(-10), confirmBy: iso(20) }) as TradeView, [KEYS, 'trades-release']);
     expect(host.querySelector('[data-member-step="release"]')).not.toBeNull();
     expect(host.textContent).toMatch(/Hold to release/);
+  });
+
+  // Owner Jess, 2 Dec 2026: the lead took the member's trade access away; it ends on every trade at once.
+  it('fund refused with trade-access-ended: the step is dropped, the device deletes the trade keys it restored, and the member is told in plain words', async () => {
+    eventAnswer = () => json({ error: 'trade-access-ended' }, 403);
+    const { host } = await room(sellerFunding(), [KEYS, 'trades-fund']);
+    expect(forget).not.toHaveBeenCalled();
+    await act(async () => button(host, MEMBER_ROOM_COPY.fundStart)!.click());
+    await flush();
+    expect(document.body.querySelector('[data-part="cant-do-that"]')?.getAttribute('data-from')).toBe('trade-access-ended');
+    expect(document.body.textContent).toContain(CANT_DO_TITLE.teamTradeAccess);
+    expect(document.body.textContent).toContain(TRADE_ACCESS_ENDED_TEXT);
+    expect(host.querySelector('[data-member-step]')).toBeNull();
+    expect(button(host, MEMBER_ROOM_COPY.fundStart)).toBeUndefined();
+    expect(forget).toHaveBeenCalled();
+  });
+
+  it('boxes without Hold trade keys on opening: the trade keys this device restored are deleted', async () => {
+    await room(buyerSecured(), ['trades-see-active', 'trades-mark-paid']);
+    expect(forget).toHaveBeenCalled();
+  });
+
+  it('the refusal words say access ended on every trade, the opened ones included', () => {
+    expect(teamCantDoText('trade-access-ended')).toBe(TRADE_ACCESS_ENDED_TEXT);
+    expect(TRADE_ACCESS_ENDED_TEXT).toMatch(/every trade/);
+    expect(TRADE_ACCESS_ENDED_TEXT).toMatch(/already opened/);
   });
 });

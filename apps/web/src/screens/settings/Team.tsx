@@ -396,6 +396,7 @@ export function Team() {
           <p className="x2f-note">{C.ownerKeeps}</p>
           <p className="x2f-note">{C.twoFactors}</p>
           <p className="x2f-note">{C.releaseNote}</p>
+          <p className="x2f-note" data-part="trade-access-revoke">{TEAM_KEYS_COPY.revokeNote}</p>
           <p className="x2f-note">{C.oneReputation}</p>
           <p className="x2f-note">{C.firstLoginNote}</p>
         </section>

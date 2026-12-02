@@ -23,6 +23,19 @@
  * A member the holder assigned ("Hold trade keys") restores the copies sealed to them the same
  * way, on their own device, when one of their trade boxes needs the escrow there (memberKey.ts;
  * owner Jess, 26 Nov 2026: fund, release, proof and I've paid are separate boxes).
+ *
+ * Revoking (owner Jess, 2 Dec 2026: taking a member's trade access away ends it on every trade at
+ * once, including ones they already opened): the API deletes every content key sealed to the
+ * member in the same transaction and flags those copies (migration 950). On the holder's next app
+ * load the worker's `reseal` seals each flagged trade the device holds again under a NEW content key
+ * to the readers the API lists now (the member no longer among them), with the same
+ * compare-and-swap PUT as every write, which clears the flag. A content key the member copied
+ * before then opens no later version of the record.
+ *
+ * What this cannot undo, said plainly (not UI): a member device that already decrypted a record
+ * could hold a stale copy of it outside X2F. X2F blocks every use of it through X2F (the API checks
+ * the member's boxes live on each request and refuses with `trade-access-ended`; the member's
+ * device then deletes its copies, memberKey.ts `dropMemberTrades`), and rotates the keys as above.
  */
 import { generateBoxKeyPair, openSealed, sealTo, type BoxKeyPair } from '@x2f/protocol';
 import { decode, encode, type EscrowRecord, type EscrowStore } from './store.js';
@@ -244,6 +257,8 @@ export interface KeySyncApi {
   getTrade(code: string): Promise<{ version: number; ciphertext: string; wrapped: string } | null>;
   getReader(): Promise<{ id: string; publicKey: string; unlocks: UnlockEnvelope[] } | null>;
   putReader(body: { publicKey: string; unlocks: UnlockEnvelope[] }): Promise<{ id: string }>;
+  /** The holder only: the trades whose copy a revoked member's old key still opens (`GET /v1/escrow-keys/reseal`). */
+  resealCodes?(): Promise<string[]>;
 }
 
 export function httpKeySyncApi(f: typeof fetch = (u, i) => fetch(u, i)): KeySyncApi {
@@ -290,6 +305,9 @@ export function httpKeySyncApi(f: typeof fetch = (u, i) => fetch(u, i)): KeySync
     async putReader(body) {
       return json(await call('/v1/escrow-keys/reader', { method: 'PUT', body: JSON.stringify(body) }));
     },
+    async resealCodes() {
+      return (await json<{ codes: string[] }>(await call('/v1/escrow-keys/reseal'))).codes;
+    },
   };
 }
 
@@ -301,7 +319,7 @@ export function httpKeySyncApi(f: typeof fetch = (u, i) => fetch(u, i)): KeySync
  * background: the local store stays the truth; a failed upload is retried by the next write. With
  * no reader registered yet (the API lists none) nothing is uploaded.
  */
-export function withKeySync(inner: EscrowStore, api: KeySyncApi, o: { now?: () => number; onError?: (e: unknown) => void } = {}): EscrowStore & { idle(): Promise<void> } {
+export function withKeySync(inner: EscrowStore, api: KeySyncApi, o: { now?: () => number; onError?: (e: unknown) => void } = {}): EscrowStore & { idle(): Promise<void>; reseal(): Promise<string[]> } {
   const now = o.now ?? (() => Date.now());
   const versions = new Map<string, number>();
   const queues = new Map<string, Promise<void>>();
@@ -349,6 +367,27 @@ export function withKeySync(inner: EscrowStore, api: KeySyncApi, o: { now?: () =
     close: () => inner.close(),
     async idle() {
       await Promise.all([...queues.values()]);
+    },
+    /**
+     * Owner Jess, 2 Dec 2026: after a revoke, seals each flagged trade this device holds again under
+     * a new content key, to the readers the API lists now (`push`, the usual compare-and-swap PUT,
+     * which clears the flag). Run once on the holder's app load (worker.ts). Returns the codes
+     * sealed again; a member's session (403 owner-only) and a trade this device does not hold are
+     * skipped (another holder device does those).
+     */
+    async reseal() {
+      if (api.resealCodes === undefined) return [];
+      const codes = await api.resealCodes();
+      const have = new Set(await inner.codes());
+      const mine = codes.filter((c) => have.has(c));
+      let failed = false;
+      for (const code of mine) {
+        const run = (queues.get(code) ?? Promise.resolve()).then(() => push(code));
+        queues.set(code, run.catch((e: unknown) => o.onError?.(e)));
+        await run.catch(() => (failed = true));
+      }
+      if (failed) throw new KeySyncError('api');
+      return mine;
     },
   };
 }

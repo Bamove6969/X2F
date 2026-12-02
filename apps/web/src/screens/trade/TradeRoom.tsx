@@ -113,8 +113,10 @@ import { SelfDestructed, SelfDestructNotice, useSelfDestruct } from './SelfDestr
 import { TradeGlance } from './TradeGlance.js';
 import { CounterpartyCard } from './TradeTimeline.js';
 import { ConfirmOpenProvider, useConfirm } from '../auth/ConfirmSheet.js';
-import { isCantDoCode, type CantDoCode } from '../../ui/cantDoCodes.js';
-import { actsOf, MemberActsContext, memberStep, useMemberBoxes, type MemberRoomActs } from './memberActs.js';
+import { isCantDoCode, TRADE_ACCESS_ENDED_CODE, type CantDoCode } from '../../ui/cantDoCodes.js';
+import { actsOf, MemberActsContext, memberStep, NO_ACTS, useMemberBoxes, type MemberRoomActs } from './memberActs.js';
+import { dropMemberTrades, MEMBER_KEYS_BOX } from '../../escrow/memberKey.js';
+import { escrowClient } from '../../escrow/useEscrow.js';
 import { MemberRefusal, MemberStepRoom } from './MemberKeys.js';
 
 export interface TradeScreenProps {
@@ -328,11 +330,30 @@ function MemberRoom({ code, view, refresh }: { code: string; view: TradeView; re
   // Owner Jess, 26 Nov 2026: the member's own boxes (GET /v1/team/me) pick the step they may take
   // here (memberActs.ts); while they load, and for every other step, the room stays as it was.
   const boxes = useMemberBoxes();
-  const acts = useMemo(() => actsOf(boxes ?? []), [boxes]);
+  // Owner Jess, 2 Dec 2026: once the API says the member's trade access ended (`trade-access-ended`),
+  // the room drops every step at once, on this trade and all others, and this device deletes the
+  // trade keys it restored for the member (memberKey.ts `dropMemberTrades`). The same when the boxes
+  // read on opening no longer hold "Hold trade keys" (taken away since the keys were loaded).
+  const [ended, setEnded] = useState(false);
+  const acts = useMemo(() => (ended ? NO_ACTS : actsOf(boxes ?? [])), [boxes, ended]);
   const step = boxes === null ? null : memberStep(view, acts);
+  const keysGone = boxes !== null && !boxes.includes(MEMBER_KEYS_BOX);
+  useEffect(() => {
+    if (keysGone || ended) void dropMemberTrades(escrowClient());
+  }, [keysGone, ended]);
   const { prove, confirmUi, open } = useConfirm();
   const [refusal, setRefusal] = useState<CantDoCode | null>(null);
-  const member = useMemo<MemberRoomActs>(() => ({ acts, prove, refused: (c) => setRefusal(isCantDoCode(c) ? c : null) }), [acts, prove]);
+  const member = useMemo<MemberRoomActs>(
+    () => ({
+      acts,
+      prove,
+      refused: (c) => {
+        if (c === TRADE_ACCESS_ENDED_CODE) setEnded(true);
+        setRefusal(isCantDoCode(c) ? c : null);
+      },
+    }),
+    [acts, prove],
+  );
   const stepScreen = step === null ? null : screenFor(view, nowMs);
   return (
     <main data-screen="trade" data-trade-state={view.state} data-role={view.role} data-member="">

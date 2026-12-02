@@ -9,8 +9,8 @@ import { ESCROW_COPY_KEEP_AFTER_CLOSE_MS, purgeEscrowBlobs } from '../src/escrow
 import { rolesToAbilities, sortAbilities } from '../src/team/abilities.js';
 import { addUnusedKeys, makeVendor, seedAccount } from './helpers/accounts.js';
 import { testDb } from './helpers/db.js';
-import { Browser } from './helpers/totp.js';
-import { seedTrade } from './helpers/trades.js';
+import { Browser, ORIGIN } from './helpers/totp.js';
+import { driveTo, seedTrade } from './helpers/trades.js';
 import { tradeApp } from './helpers/tradeApp.js';
 
 // Escrow-key sync (migration 864, escrowSync/routes.ts): the API keeps ciphertext only, for the
@@ -70,7 +70,7 @@ async function tradeOf(seller: Who): Promise<string> {
 }
 
 describe('escrow-key sync routes', () => {
-  it('registers all eight routes', () => {
+  it('registers all nine routes', () => {
     for (const r of ESCROW_SYNC_ROUTES) {
       const [method, url] = r.split(' ') as ['GET' | 'PUT' | 'DELETE', string];
       expect(app.hasRoute({ method, url }), r).toBe(true);
@@ -109,7 +109,7 @@ describe('escrow-key sync routes', () => {
     expect(err(await holder.browser.put(`/v1/escrow-keys/trades/${theirs}`, { version: 1, ciphertext: b64(100), wraps: [{ readerId, wrapped: b64(80) }] }))).toEqual({ status: 404, error: 'not-found' });
     // A member who registered a reader key but holds no "Hold trade keys" box cannot even register.
     const plain = await member(holder.id, rolesToAbilities(['trades']));
-    expect(err(await plain.browser.put('/v1/escrow-keys/reader', { publicKey: hexKey(), unlocks: [prfUnlock()] }))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await plain.browser.put('/v1/escrow-keys/reader', { publicKey: hexKey(), unlocks: [prfUnlock()] }))).toEqual({ status: 403, error: 'trade-access-ended' });
     // An unassigned reader (another account's) is refused; so is a copy without the holder's own wrap.
     const otherReader = ((await other.browser.get('/v1/escrow-keys/reader')).json() as { id: string }).id;
     expect(err(await holder.browser.put(`/v1/escrow-keys/trades/${code}`, { version: 1, ciphertext: b64(100), wraps: [{ readerId, wrapped: b64(80) }, { readerId: otherReader, wrapped: b64(80) }] })))
@@ -150,7 +150,7 @@ describe('escrow-key sync routes', () => {
     const confirmToken = await issueConfirmToken(deps, { sessionId: rows[0]!.id, accountId: holder.id, action: { kind: 'team-abilities', memberId: m.id, abilities: without.join(',') }, method: 'passkey' });
     const patched = await holder.browser.patch(`/v1/team/members/${m.id}`, { abilities: without, confirmToken });
     expect(patched.statusCode, patched.body).toBe(200);
-    expect(err(await m.browser.get(`/v1/escrow-keys/trades/${code}`))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await m.browser.get(`/v1/escrow-keys/trades/${code}`))).toEqual({ status: 403, error: 'trade-access-ended' });
     const left = await deps.db.query('select reader_id from escrow_blob_wraps where account_id = $1 and trade_code = $2', [holder.id, code]);
     expect(left.rows).toEqual([{ reader_id: holderReader }]);
     // No longer a reader the holder may seal to.
@@ -211,10 +211,132 @@ describe('escrow-key sync routes', () => {
     expect(Object.keys(body).sort()).toEqual(['keys', 'pgp']);
     // A member's are their own login's; a member without "Hold trade keys" is refused.
     const plain = await member(holder.id, rolesToAbilities(['trades']));
-    expect(err(await plain.browser.get('/v1/escrow-keys/unlock-methods'))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await plain.browser.get('/v1/escrow-keys/unlock-methods'))).toEqual({ status: 403, error: 'trade-access-ended' });
     const assigned = await member(holder.id, sortAbilities([...rolesToAbilities(['trades']), 'trades-escrow-keys']));
     const theirs = (await assigned.browser.get('/v1/escrow-keys/unlock-methods')).json() as { keys: unknown[]; pgp: unknown[] };
     expect(theirs.pgp).toEqual([]);
     expect(JSON.stringify(theirs)).not.toContain(fingerprint.toUpperCase());
+  });
+
+  // Owner Jess, 2 Dec 2026: when the lead takes a member's trade access away, the member loses
+  // access to ALL trades at once, including ones they already opened (migration 950).
+  describe('revoking trade access ends it on every trade at once (owner 2 Dec 2026)', () => {
+    const keysBoxes = sortAbilities(['trades-see-active', 'trades-escrow-keys', 'trades-fund', 'trades-release', 'trades-upload-proof', 'trades-mark-paid']);
+
+    async function holderSession(holder: Who): Promise<string> {
+      const { rows } = await deps.db.query<{ id: string }>('select id from sessions where account_id = $1 and member_id is null and revoked_at is null order by created_at desc limit 1', [holder.id]);
+      return rows[0]!.id;
+    }
+    async function setBoxes(holder: Who, memberId: string, abilities: string[]): Promise<void> {
+      const confirmToken = await issueConfirmToken(deps, { sessionId: await holderSession(holder), accountId: holder.id, action: { kind: 'team-abilities', memberId, abilities: abilities.join(',') }, method: 'passkey' });
+      const r = await holder.browser.patch(`/v1/team/members/${memberId}`, { abilities, confirmToken });
+      expect(r.statusCode, r.body).toBe(200);
+    }
+    async function removeMember(holder: Who, memberId: string): Promise<void> {
+      const confirmToken = await issueConfirmToken(deps, { sessionId: await holderSession(holder), accountId: holder.id, action: { kind: 'team-remove', memberId }, method: 'passkey' });
+      const r = await app.inject({ method: 'DELETE', url: `/v1/team/members/${memberId}`, headers: { origin: ORIGIN }, cookies: holder.browser.cookies, payload: { confirmToken } });
+      expect(r.statusCode, r.body).toBe(204);
+    }
+    /** A holder with two trades, each sealed to the holder and the member (who has read both already). */
+    async function setUp(abilities = keysBoxes) {
+      const holder = await team();
+      const holderReader = await register(holder.browser);
+      const m = await member(holder.id, abilities);
+      const memberReader = await register(m.browser);
+      const buyer = await trader();
+      const sell = await seedTrade(deps, { sellerId: holder.id, buyerId: buyer.id, poster: 'seller' });
+      const seller = await trader();
+      const buy = await seedTrade(deps, { sellerId: seller.id, buyerId: holder.id, poster: 'seller' });
+      for (const code of [sell.code, buy.code]) {
+        const put = await holder.browser.put(`/v1/escrow-keys/trades/${code}`, { version: 1, ciphertext: b64(200), wraps: [{ readerId: holderReader, wrapped: b64(80) }, { readerId: memberReader, wrapped: b64(80) }] });
+        expect(put.statusCode, put.body).toBe(200);
+        // The member opened both before the revoke.
+        expect((await m.browser.get(`/v1/escrow-keys/trades/${code}`)).statusCode).toBe(200);
+      }
+      expect((await holder.browser.get('/v1/escrow-keys/reseal')).json()).toEqual({ codes: [] });
+      return { holder, holderReader, m, memberReader, sell, buy };
+    }
+    const memberWraps = async (memberReader: string) =>
+      (await deps.db.query('select trade_code from escrow_blob_wraps where reader_id = $1', [memberReader])).rows.length;
+    /** Every member route that needs trade access, in the same (still live) member session. */
+    const tradeAccessRoutes = (m: { browser: Browser }, sell: string, buy: string) => [
+      () => m.browser.get('/v1/escrow-keys/reader'),
+      () => m.browser.put('/v1/escrow-keys/reader', { publicKey: hexKey(), unlocks: [prfUnlock()] }),
+      () => m.browser.get('/v1/escrow-keys/trades'),
+      () => m.browser.get(`/v1/escrow-keys/trades/${sell}`),
+      () => m.browser.get(`/v1/escrow-keys/trades/${buy}`),
+      () => m.browser.get('/v1/escrow-keys/unlock-methods'),
+      () => m.browser.post(`/v1/trades/${sell}/events`, { type: 'fund-started', confirmToken: 'x' }),
+      () => m.browser.post(`/v1/trades/${sell}/events`, { type: 'release-started', confirmToken: 'x' }),
+      () => m.browser.post(`/v1/trades/${buy}/events`, { type: 'mark-paid', fiatCents: '100' }),
+      () => app.inject({ method: 'PUT', url: `/v1/trades/${buy}/proofs/${'a'.repeat(32)}?kind=proof`, headers: { origin: ORIGIN, 'content-type': 'application/octet-stream' }, cookies: m.browser.cookies, payload: randomBytes(64) }),
+    ];
+
+    it("unticking Hold trade keys (and the boxes that need it) refuses every route at once, mid-session, deletes the member's keys on every trade, and flags them for reseal", async () => {
+      const { holder, m, memberReader, sell, buy } = await setUp();
+      await driveTo(deps, sell.trade, 'funding');
+      expect(await memberWraps(memberReader)).toBe(2);
+      // The lead keeps only See active trades: the same member session, no new login.
+      await setBoxes(holder, m.id, ['trades-see-active']);
+      expect(await memberWraps(memberReader)).toBe(0);
+      for (const call of tradeAccessRoutes(m, sell.code, buy.code)) expect(err(await call())).toEqual({ status: 403, error: 'trade-access-ended' });
+      // The trade itself is still readable with See active trades (the room shows it plainly).
+      expect((await m.browser.get(`/v1/trades/${sell.code}`)).statusCode).toBe(200);
+      // Both copies must be sealed again under a new key; a write clears each.
+      expect(((await holder.browser.get('/v1/escrow-keys/reseal')).json() as { codes: string[] }).codes.sort()).toEqual([sell.code, buy.code].sort());
+      expect(err(await m.browser.get('/v1/escrow-keys/reseal'))).toEqual({ status: 403, error: 'owner-only' });
+      const holderReader = ((await holder.browser.get('/v1/escrow-keys/reader')).json() as { id: string }).id;
+      expect(err(await holder.browser.put(`/v1/escrow-keys/trades/${sell.code}`, { version: 2, ciphertext: b64(200), wraps: [{ readerId: holderReader, wrapped: b64(80) }, { readerId: memberReader, wrapped: b64(80) }] })))
+        .toEqual({ status: 400, error: 'reader-not-assigned' });
+      expect((await holder.browser.put(`/v1/escrow-keys/trades/${sell.code}`, { version: 2, ciphertext: b64(200), wraps: [{ readerId: holderReader, wrapped: b64(80) }] })).statusCode).toBe(200);
+      expect((await holder.browser.get('/v1/escrow-keys/reseal')).json()).toEqual({ codes: [buy.code] });
+    });
+
+    it('taking one member trade step away refuses that step on every trade, including one the member already started', async () => {
+      const { holder, m, sell, buy } = await setUp();
+      await driveTo(deps, sell.trade, 'funding');
+      // Keys stay; the four steps go.
+      await setBoxes(holder, m.id, ['trades-see-active', 'trades-escrow-keys']);
+      const steps = tradeAccessRoutes(m, sell.code, buy.code).slice(6);
+      for (const call of steps) expect(err(await call())).toEqual({ status: 403, error: 'trade-access-ended' });
+      // Hold trade keys alone still reads the copies (no reseal: nothing was unsealed).
+      expect((await m.browser.get(`/v1/escrow-keys/trades/${sell.code}`)).statusCode).toBe(200);
+      expect((await holder.browser.get('/v1/escrow-keys/reseal')).json()).toEqual({ codes: [] });
+    });
+
+    it("removing the member ends the session at once, deletes their keys and reader on every trade, and flags the copies", async () => {
+      const { holder, m, memberReader, sell, buy } = await setUp();
+      await removeMember(holder, m.id);
+      for (const call of tradeAccessRoutes(m, sell.code, buy.code)) expect((await call()).statusCode).toBe(401);
+      expect(await memberWraps(memberReader)).toBe(0);
+      expect((await deps.db.query('select 1 from escrow_readers where id = $1', [memberReader])).rows).toEqual([]);
+      expect(((await holder.browser.get('/v1/escrow-keys/reseal')).json() as { codes: string[] }).codes.sort()).toEqual([sell.code, buy.code].sort());
+    });
+
+    it("a member's disabled login (suspended) is refused at once and their keys go in the same write", async () => {
+      const { holder, m, memberReader, sell, buy } = await setUp();
+      const { rows } = await deps.db.query<{ member_account_id: string }>('select member_account_id from team_members where id = $1', [m.id]);
+      await deps.db.query('update accounts set disabled_at = $2 where id = $1', [rows[0]!.member_account_id, deps.clock()]);
+      for (const call of tradeAccessRoutes(m, sell.code, buy.code)) expect(err(await call())).toEqual({ status: 403, error: 'account-disabled' });
+      expect(await memberWraps(memberReader)).toBe(0);
+      expect(((await holder.browser.get('/v1/escrow-keys/reseal')).json() as { codes: string[] }).codes.sort()).toEqual([sell.code, buy.code].sort());
+    });
+
+    it('any write path revokes: a direct boxes update drops the wraps in its own transaction, and a rollback keeps them', async () => {
+      const { m, memberReader } = await setUp();
+      const c = await deps.db.connect();
+      try {
+        await c.query('begin');
+        await c.query("update team_members set abilities = array['trades-see-active'] where id = $1", [m.id]);
+        expect((await c.query('select 1 from escrow_blob_wraps where reader_id = $1', [memberReader])).rows).toEqual([]);
+        await c.query('rollback');
+      } finally {
+        c.release();
+      }
+      expect(await memberWraps(memberReader)).toBe(2);
+      // Other changes (a box that is not Hold trade keys) leave them alone.
+      await deps.db.query('update team_members set abilities = $2 where id = $1', [m.id, keysBoxes.filter((a) => a !== 'trades-mark-paid')]);
+      expect(await memberWraps(memberReader)).toBe(2);
+    });
   });
 });

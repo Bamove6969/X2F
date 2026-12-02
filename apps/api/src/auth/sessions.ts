@@ -9,7 +9,7 @@ import { addAlert } from '../alerts.js';
 import type { Queryable } from '../db/pool.js';
 import type { EventBus } from '../events/bus.js';
 import { ApiError } from '../errors.js';
-import { hasAbility } from '../team/abilities.js';
+import { hasAbility, memberRefusal } from '../team/abilities.js';
 import { insideHours } from '../team/limits.js';
 import type { MemberAccess } from '../team/perms.js';
 import { COOKIE_ATTRS, deviceHash, ensureDeviceCookie, trustDevice } from './device.js';
@@ -492,7 +492,9 @@ export function requireSession(
     }
     if (row.member_id !== null) {
       if (opts.member === undefined) throw new ApiError(403, 'owner-only');
-      if (!hasAbility(row.member_abilities ?? [], opts.member)) throw new ApiError(403, 'forbidden');
+      // Owner Jess, 2 Dec 2026: the boxes are read live on every request (never cached), so a box
+      // taken away mid-session refuses the very next request; a trade-access box says so by name.
+      if (!hasAbility(row.member_abilities ?? [], opts.member)) throw new ApiError(403, memberRefusal(opts.member));
     }
     if (opts.kinds && !opts.kinds.includes(row.kind)) throw new ApiError(403, 'wrong-account-kind');
     // Plan 4 Task 27 (2026-10-29b): a site-banned account (its team members' sessions included)

@@ -10,8 +10,18 @@
  * Every step below also needs the box that reads the trade (See active trades `trades-see-active`
  * for an open trade, See trade history for a closed one), runs inside the member's working hours and
  * trade-size band, and writes the member's own team-log row (`team_audit`, actor_kind 'member', the
- * trade's code and amount) in the step's transaction. Without the step's box: 403 `forbidden`.
+ * trade's code and amount) in the step's transaction. Without the step's box: 403 `trade-access-ended`.
  * A trade rule refusal (wrong side, wrong state) is 409 `<rule>` as for the account owner.
+ *
+ * Owner Jess, 2 Dec 2026: when the lead takes a member's trade access away (Hold trade keys, any of
+ * the four boxes below, or the member), the member loses it on ALL trades at once, including ones
+ * they already opened. Nothing is cached: requireSession reads the member's boxes on every request
+ * and `assertLiveMember` reads them again inside the step's transaction, so the next request after
+ * the change (in the same session) is 403 `trade-access-ended` (401 once removed, 403
+ * `account-disabled` once their login is disabled). Unticking Hold trade keys, the removal and a
+ * disabled login also delete every trade key sealed to the member, for every trade of the account,
+ * in that transaction, and the lead's device then seals each of those trades again under a new key
+ * (migration 950, escrowSync/routes.ts).
  *
  * 1. Fund the escrow (`trades-fund`, row 23; seller side). Needs Hold trade keys (`trades-escrow-keys`).
  *    a. Confirm token, bound to this trade, from the member's own passkey / security key or PGP key:

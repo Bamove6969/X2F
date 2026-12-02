@@ -706,6 +706,16 @@ const ENTRIES: readonly Entry[] = [
       "apps/api/src/trades/routes.ts:192 { kind: confirmKind, tradeCode: row.code }", 'apps/api/src/team/abilities.ts:146-148 team-invite', 'apps/api/src/team/abilities.ts:165 account-delete'],
   },
   {
+    id: 'member-access-ends',
+    topic: 'teams',
+    q: "What happens when I take a member's trade access away?",
+    // Owner Jess, 2 Dec 2026: it ends on every trade at once, the ones they already opened included. COPY-UNSIGNED
+    a: 'It ends at once, on every trade, including trades they already opened. Untick Hold trade keys or a trade box, or remove the member, and X2F refuses their next step and deletes the trade keys it kept for them. Your device then locks those trades again with new keys the next time you open X2F.',
+    sources: ["apps/api/src/team/abilities.ts:266 export const TRADE_ACCESS_BOXES",
+      'apps/api/migrations/950_escrow_revoke.sql:18 create function escrow_revoke_member',
+      'apps/web/src/escrow/keySync.ts:378 async reseal()'],
+  },
+  {
     id: 'member-chat',
     topic: 'teams',
     q: 'Can team members chat with traders?',

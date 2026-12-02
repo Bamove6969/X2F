@@ -18,6 +18,9 @@ import {
   sendProof,
 } from '../../proof/upload.js';
 import { Button } from '../../ui/Button.js';
+import { ApiCallError } from '../../api/client.js';
+import { TRADE_ACCESS_ENDED_CODE } from '../../ui/cantDoCodes.js';
+import { useMemberActs } from '../trade/memberActs.js';
 import { Notice } from '../../ui/Notice.js';
 import { BlurCheck, type BlurCheckAnswer } from './BlurCheck.js';
 import { BlurEditor } from './BlurEditor.js';
@@ -154,6 +157,7 @@ export function AddProof({
   const inputId = useId();
   const input = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>({ s: 'pick', error: null });
+  const member = useMemberActs();
   /** The prepared proof this screen holds, whatever step it shows; `sending` while a send is in flight. */
   const held = useRef<PreparedProof | null>(null);
   const sending = useRef(false);
@@ -235,6 +239,12 @@ export function AddProof({
               },
               (e: unknown) => {
                 sending.current = false;
+                // Owner Jess, 2 Dec 2026: a member whose trade access ended meanwhile: the room drops it (memberActs.ts).
+                if (member !== null && e instanceof ApiCallError && e.code === TRADE_ACCESS_ENDED_CODE) {
+                  release();
+                  member.refused(e.code);
+                  return;
+                }
                 if (!alive.current) release();
                 else setStep({ s: 'edit', prepared, busy: false, notice: proofSendNotice(e) });
               },

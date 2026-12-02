@@ -21,7 +21,7 @@
 import type { CLIENT_EVENTS, TradeEvent } from '@x2f/trade';
 import type { FastifyRequest } from 'fastify';
 import { ApiError } from '../errors.js';
-import { hasAbility, type AbilityNeed } from './abilities.js';
+import { hasAbility, memberRefusal, type AbilityNeed } from './abilities.js';
 
 export { legacyRoles, parseAbilities, parseRoles, rolesToAbilities, TEAM_ROLES, type TeamRole } from './abilities.js';
 
@@ -109,9 +109,12 @@ export const MEMBER_EVENT_ABILITIES: readonly string[] = [
   ...new Set(Object.entries(EVENT_ABILITY).filter(([e]) => !MEMBER_SIGNING_EVENTS_LIST.includes(e)).map(([, a]) => a)),
 ];
 
-/** 403 `forbidden` unless the calling session is the account owner's or a member's holding `need`. */
+/**
+ * 403 unless the calling session is the account owner's or a member's holding `need`: `forbidden`,
+ * or `trade-access-ended` for a trade-access box (abilities.ts `memberRefusal`, owner 2 Dec 2026).
+ */
 export function assertMemberMay(auth: { memberId: string | null; memberAbilities: readonly string[] }, need: AbilityNeed): void {
-  if (auth.memberId !== null && !hasAbility(auth.memberAbilities, need)) throw new ApiError(403, 'forbidden');
+  if (auth.memberId !== null && !hasAbility(auth.memberAbilities, need)) throw new ApiError(403, memberRefusal(need));
 }
 
 /**

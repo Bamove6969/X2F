@@ -79,6 +79,7 @@ const NOT_AUTH_CLIENT = [
   'GET /v1/currencies',
   'GET /v1/escrow-keys/reader', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
   'GET /v1/escrow-keys/readers', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
+  'GET /v1/escrow-keys/reseal', // the holder's reseal after a member's trade access ends (owner, 2 Dec 2026): apps/web/src/escrow/keySync.ts
   'GET /v1/escrow-keys/trades', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
   'GET /v1/escrow-keys/trades/:code', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
   'GET /v1/escrow-keys/unlock-methods', // trade key backup (owner, 26 Nov 2026): apps/web/src/screens/settings/tradeKeys.ts

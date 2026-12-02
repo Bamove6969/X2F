@@ -22,13 +22,12 @@ import { createAccount, type NewNames } from '../accounts.js';
 import type { TermsSignature } from '../termsSignature.js';
 import type { Config } from '../config.js';
 import type { Queryable } from '../db/pool.js';
-import { ESCROW_KEYS_ABILITY, dropMemberWraps } from '../escrowSync/store.js';
 import { ApiError } from '../errors.js';
 import { requireLiveSessionInTx, type LiveSession } from '../auth/liveSession.js';
 import type { EventBus } from '../events/bus.js';
 import type { RetentionJob } from '../retention.js';
 import { assertVendor } from '../routes/accountType.js';
-import { hasAbility, isCustomSet, legacyRoles, presetOf, sortAbilities, type PresetId, type TeamRole } from './abilities.js';
+import { hasAbility, isCustomSet, TRADE_ACCESS_BOXES, legacyRoles, presetOf, sortAbilities, type PresetId, type TeamRole } from './abilities.js';
 import { assistantLabel } from './label.js';
 import { applyLimits, bandOf, bandView, storedHours, type LoginHours, type MemberLimits, type TradeBandView } from './limits.js';
 import { MAX_TEAM_MEMBERS, STREAM_ABILITY, TRADE_PART_ABILITY } from './perms.js';
@@ -261,7 +260,9 @@ export async function applyMemberRemoval(c: Queryable, accountId: string, member
   const row = rows[0];
   if (!row) throw new ApiError(404, 'not-found');
   if (row.member_account_id !== null) await deleteMemberLogin(c, row.member_account_id);
-  // Escrow-key sync (migration 864): a removed member's reader key goes, with its unlocks and every wrap sealed to it.
+  // Escrow-key sync (migrations 864, 950): the team_members trigger already deleted every trade key
+  // sealed to the member and flagged those copies for the lead's device to reseal; their reader key
+  // goes too, with its unlocks.
   await c.query('delete from escrow_readers where member_id = $1', [memberId]);
   const s = await c.query<{ id: string }>('update sessions set revoked_at = $2 where member_id = $1 and revoked_at is null returning id', [memberId, now]);
   return s.rows.map((r) => r.id);
@@ -336,12 +337,16 @@ async function updateAbilities(c: Queryable, accountId: string, memberId: string
   );
   const r = rows[0];
   if (!r) return null;
-  // Escrow-key sync (migration 864): unticking "Hold trade keys" takes the member's copies away at
-  // once (the lead's device stops sealing to them; the read route checks the box too).
-  if (!hasAbility(abilities, ESCROW_KEYS_ABILITY)) await dropMemberWraps(c, memberId);
+  // Escrow-key sync (migrations 864, 950): unticking "Hold trade keys" takes the member's copies
+  // away at once, in this transaction: the team_members trigger deletes every trade key sealed to
+  // them and flags those copies for the lead's device to seal again under new keys (reseal). The
+  // read routes check the box live on every request too (owner Jess, 2 Dec 2026).
   // A stream carries the parts the boxes allowed when it opened (review trades-list I1): any change
   // to the trades boxes ends it, and the reconnect takes the new ones (or is refused without either).
-  const parts = (set: readonly string[]) => Object.values(TRADE_PART_ABILITY).map((a) => hasAbility(set, a)).join();
+  // Owner 2 Dec 2026: taking away a trade-access box (Hold trade keys, or a member trade step) ends
+  // the member's streams too (the reconnect is checked against the new boxes).
+  const parts = (set: readonly string[]) =>
+    [...Object.values(TRADE_PART_ABILITY).map((a) => hasAbility(set, a)), ...[...TRADE_ACCESS_BOXES].map((a) => hasAbility(set, a))].join();
   const changed = before.rows[0] === undefined || parts(before.rows[0].abilities) !== parts(abilities);
   const s = !changed && hasAbility(abilities, STREAM_ABILITY) ? [] : (await c.query<{ id: string }>('select id from sessions where member_id = $1', [memberId])).rows.map((x) => x.id);
   return { row: r, sessions: s };
