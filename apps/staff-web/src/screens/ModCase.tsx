@@ -928,7 +928,10 @@ function RulingCard({
         <p className="x2f-staff-hint" data-part="payout-waiting">
           {r.payoutWait.reason === 'winner-committed'
             ? `Since ${hhmm(r.payoutWait.since)}, the payout has been waiting: the winner's app reports it is committed to an earlier payout it built (it sent the moderator a built set for another outcome), so it will not sign this ruling's payout.`
-            : `Since ${hhmm(r.payoutWait.since)}, the payout has been waiting: the winner's app has not taken part. Either it has not been opened, or it is committed to an earlier payout the moderator takes no part in.`}
+            : r.payoutWait.reason === 'unbuildable'
+              ? // Item 34 (UNBUILDABLE): the escrow wallet cannot build this ruling's payout set (an output is below its network fee share). COPY-UNSIGNED
+                `Since ${hhmm(r.payoutWait.since)}, the payout could not be built: one of the payout amounts is too small to cover its share of the network fee. The moderation service has stopped retrying this payout.`
+              : `Since ${hhmm(r.payoutWait.since)}, the payout has been waiting: the winner's app has not taken part. Either it has not been opened, or it is committed to an earlier payout the moderator takes no part in.`}
         </p>
       ) : null}
       {/* Review p4t22 M1 (d): the moderation gate will not carry out a ruling, and why. COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}

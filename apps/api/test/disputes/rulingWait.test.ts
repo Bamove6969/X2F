@@ -145,4 +145,14 @@ describe('ruling-wait: why a ruling payout waits on its winner', () => {
     await deps.db.query("update trades set state = 'released' where code = $1", [t.code]);
     expect((await caseView(t.code)).payoutWait).toBeNull();
   });
+
+  it('Item 34: unbuildable is accepted, logged once, idempotent on repeat, and surfaced on the staff case view', async () => {
+    const t = await ruled();
+    const r = await report({ kind: 'ruling-wait', trade: t.code, reason: 'unbuildable' });
+    expect([r.statusCode, r.json()]).toEqual([201, { ok: true }]);
+    // Repeat is 201 and logs nothing.
+    expect((await report({ kind: 'ruling-wait', trade: t.code, reason: 'unbuildable' })).statusCode).toBe(201);
+    expect(await waits(t.code)).toEqual([{ actor: 'system', reason: 'unbuildable' }]);
+    expect((await caseView(t.code)).payoutWait).toEqual({ reason: 'unbuildable', since: NOW.toISOString() });
+  });
 });

@@ -197,7 +197,7 @@ export interface PartyHandle {
    * did, in a signed DONE for this release that is not yet checked on the chain (the builder checks
    * it before its settle() resolves: `landed`). Nothing more is signed or sent by this party for it.
    * False before then, for another outcome (review m3: tied to `o` by its digest), with no settle,
-   * and for a release that was exhausted or superseded. Read from the saved state (it survives a
+   * and for a release that was exhausted, unbuildable or superseded. Read from the saved state (it survives a
    * restart); pure, no daemon call. A screen uses it to word the wait (gap 4).
    */
   settleSent?(o: Outcome): boolean;

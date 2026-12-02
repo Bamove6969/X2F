@@ -874,7 +874,9 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
    * Ruling-winner reasons (lead 22 Nov; review-lead-fix-ruling-pay, builder's question 1):
    * `{ kind: 'ruling-wait', trade, reason }`, why the moderation process's handed ruling payout waits
    * on its winner: `winner-committed` (the winner's party sent the moderator a built set for another
-   * outcome), `winner-offline` (it has not taken part, as far as the moderator can tell), or null
+   * outcome), `winner-offline` (it has not taken part, as far as the moderator can tell), `unbuildable`
+   * (Item 34: the wallet refused to build this payout set because an output is below its fee share;
+   * moderation stopped retrying it), or null
    * (it did, now). Only for a disputed trade whose ruling statement is kept (`wrong-state`,
    * `no-statement`). Each change is logged as `ruling.payout-waiting` (system; `none` for null), the
    * same reason again is 201 and logs nothing, and the staff case view shows the latest. Nothing
@@ -883,7 +885,7 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
   const rulingWait = async (body: Record<string, unknown>, reply: { code(n: number): { send(b: unknown): unknown } }): Promise<unknown> => {
     if (!keysAre(body, ['kind', 'trade', 'reason'])) throw new Refused(400, 'bad-body');
     const reason = body.reason;
-    if (reason !== null && reason !== 'winner-committed' && reason !== 'winner-offline') throw new Refused(400, 'bad-body');
+    if (reason !== null && reason !== 'winner-committed' && reason !== 'winner-offline' && reason !== 'unbuildable') throw new Refused(400, 'bad-body');
     const code = typeof body.trade === 'string' ? normalizeTradeCode(body.trade) : null;
     if (code === null) throw new Refused(400, 'bad-body');
     const t = await loadTrade(o.db, code);

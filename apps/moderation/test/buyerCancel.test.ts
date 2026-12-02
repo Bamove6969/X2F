@@ -1,5 +1,6 @@
 // Plan 3 Task 10: the buyer-cancel refund (spec 2.3), rulings, and the lost device (spec 9).
 // Hermetic (see harness.ts and the note at the top of autoRefund.test.ts).
+import { PartyError } from '@x2f/escrow';
 import { generateIdentity } from '@x2f/protocol';
 import { fiatCents } from '@x2f/trade';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -642,3 +643,46 @@ describe('a lost device (spec 9)', () => {
     await m.handle.stop();
   });
 });
+
+describe('Item 34: desk unbuildable refund stops retrying that payout set and allows a different set', () => {
+  it('logs auto-refund-unbuildable once (no settle-failed spam), skips repeated passes for the same set, and retries if the balance changes', async () => {
+    const { net, fetch } = fakeNetwork(ctx);
+    const m = await moderation(ctx, fetch);
+    const l = await inFunding(ctx, m, net);
+    await secured(ctx, l);
+    l.party.onSettle = (o) =>
+      o.to[0]?.amountAtomic === FUNDS ? Promise.reject(new PartyError('unbuildable', 'could not build: destination amount is zero')) : undefined;
+
+    later(ctx, 91 * MIN);
+    await acked(l, l.seller, 'trade.refund-request', {});
+    net.states.set(l.code, 'settling');
+    net.settleKinds.set(l.code, 'auto-refund');
+
+    await m.handle.watch();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(l.party.settles).toHaveLength(1);
+    expect(m.logs.filter((x) => x === 'auto-refund-unbuildable')).toHaveLength(1);
+    expect(m.logs).not.toContain('auto-refund-settle-failed');
+
+    // Subsequent passes with the exact same payout set do NOT re-request or re-log.
+    later(ctx, MIN);
+    await m.handle.watch();
+    later(ctx, MIN);
+    await m.handle.watch();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(l.party.settles).toHaveLength(1);
+    expect(m.logs.filter((x) => x === 'auto-refund-signing')).toHaveLength(1);
+    expect(m.logs.filter((x) => x === 'auto-refund-unbuildable')).toHaveLength(1);
+    expect(m.logs).not.toContain('auto-refund-settle-failed');
+
+    // A different payout set (late surplus raises the balance) IS tried normally.
+    const bigger = FUNDS + 100_000_000n;
+    l.party.funds = { ...l.party.funds, balance: bigger, unlocked: bigger };
+    later(ctx, MIN);
+    await m.handle.watch();
+    expect(l.party.settles).toHaveLength(2);
+    expect(l.party.settles[1]).toEqual({ kind: 'release', to: [{ address: TERMS.sellerRefund, amountAtomic: bigger }], builder: 'seller', cosigner: 'mod' });
+    await m.handle.stop();
+  });
+});
+

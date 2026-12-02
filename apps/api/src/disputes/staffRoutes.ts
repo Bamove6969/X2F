@@ -940,7 +940,7 @@ async function freezeAllowed(q: Queryable, d: Dispute, side: Side, reason: 'no-r
  * Ruling-winner reasons (lead 22 Nov): the latest `ruling.payout-waiting` the moderation process
  * reported for the trade (internal `ruling-wait`), with when it was logged, or null (none, or `none`).
  */
-async function payoutWaitOf(q: Queryable, code: string): Promise<{ reason: 'winner-committed' | 'winner-offline'; since: string } | null> {
+async function payoutWaitOf(q: Queryable, code: string): Promise<{ reason: 'winner-committed' | 'winner-offline' | 'unbuildable'; since: string } | null> {
   const { rows } = await q.query<{ detail: string; at: Date }>(
     "select detail, at from activity_log where trade_code = $1 and action = 'ruling.payout-waiting' order by id desc limit 1",
     [code],
@@ -948,7 +948,7 @@ async function payoutWaitOf(q: Queryable, code: string): Promise<{ reason: 'winn
   const r = rows[0];
   if (r === undefined) return null;
   const reason = (JSON.parse(r.detail) as { reason?: unknown }).reason;
-  return reason === 'winner-committed' || reason === 'winner-offline' ? { reason, since: r.at.toISOString() } : null;
+  return reason === 'winner-committed' || reason === 'winner-offline' || reason === 'unbuildable' ? { reason, since: r.at.toISOString() } : null;
 }
 
 /**
