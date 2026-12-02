@@ -7,12 +7,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../../src/app.js';
 import { withTx } from '../../src/auth/liveSession.js';
 import { applyLienVoid, expirePendingRateRequests } from '../../src/disputes/lien.js';
-import { settleRecovery } from '../../src/disputes/recovery.js';
-import { appendLog } from '../../src/log/append.js';
 import { verifyLogChain } from '../../src/log/verify.js';
+import { applyEvent } from '../../src/trades/store.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { SESSION_COOKIE, StaffBrowser, TRADER_ORIGIN, errorOf, insertSession, logEntries, seedStaff, seedTap, staffApps } from '../helpers/staffApp.js';
-import { XMR, seedTrade } from '../helpers/trades.js';
+import { XMR, driveTo, seedTrade } from '../helpers/trades.js';
 
 const T0 = new Date('2026-11-16T12:00:00Z');
 
@@ -36,14 +35,14 @@ beforeAll(async () => {
 });
 afterAll(async () => close());
 
-async function lien(amount = 2n * XMR, realTrade = false): Promise<{ id: string; debtor: string; creditor: string }> {
+async function lien(amount = 2n * XMR, realTrade = false, feeAtomic = 0n): Promise<{ id: string; debtor: string; creditor: string }> {
   const debtor = await seedAccount(deps, { loginName: `d${Math.random().toString(36).slice(2, 10)}` });
   const creditor = await seedAccount(deps, { loginName: `c${Math.random().toString(36).slice(2, 10)}` });
   const code = realTrade ? (await seedTrade(deps, { sellerId: debtor, buyerId: creditor, poster: 'seller' })).trade.code : null;
   const { rows } = await deps.db.query<{ id: string }>(
-    `insert into liens (debtor_account_id, creditor_account_id, amount_atomic, from_code, dispute_seq, round, cause, created_at, changed_at)
-     values ($1, $2, $3, coalesce($5, gen_random_uuid()::text), 1, 1, 'restitution', $4, $4) returning id::text`,
-    [debtor, creditor, amount.toString(), T0, code],
+    `insert into liens (debtor_account_id, creditor_account_id, amount_atomic, fee_atomic, from_code, dispute_seq, round, cause, created_at, changed_at)
+     values ($1, $2, $3, $6, coalesce($5, gen_random_uuid()::text), 1, 1, 'restitution', $4, $4) returning id::text`,
+    [debtor, creditor, amount.toString(), T0, code, feeAtomic.toString()],
   );
   return { id: rows[0]!.id, debtor, creditor };
 }
@@ -289,25 +288,47 @@ describe('lien.rate-expired activity log', () => {
     expect((await verifyLogChain(deps.db)).ok).toBe(true);
   });
 
-  it('logs lien.rate-expired when a lien is repaid through recovery settlement', async () => {
+  it('logs lien.rate-expired under the lien source trade when repaid through applyEvent settled', async () => {
     const l = await lien(XMR, true);
     const code = await fromCodeOf(l.id);
     const req = ((await mod.post(`/staff/v1/liens/${l.id}/rate`, { rateBps: 5000, reason: 'Half share' })).json() as { id: string }).id;
     const other = await seedAccount(deps, { loginName: `s${Math.random().toString(36).slice(2, 10)}` });
     const payTrade = (await seedTrade(deps, { sellerId: other, buyerId: l.debtor, poster: 'seller' })).trade;
+    await driveTo(deps, payTrade, 'paid');
     await deps.db.query(
       `insert into lien_recovery_holds (lien_id, trade_code, debtor_side, amount_atomic, rate_bps, address, address_statement, address_sig, status, created_at)
        values ($1, $2, 'buyer', $3, 10000, '44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A', '{}'::jsonb, repeat('0', 128), 'open', $4)`,
       [l.id, payTrade.code, XMR.toString(), T0],
     );
-    await withTx(deps.db, async (c) => {
-      const logs = await settleRecovery(c, payTrade.code, 'completed', true, T0, XMR);
-      for (const entry of logs) {
-        await appendLog(c, { at: T0, actor: { kind: 'system' }, tradeCode: entry.tradeCode ?? payTrade.code, action: entry.action, detail: entry.detail });
-      }
-    });
+    await applyEvent(deps, payTrade.code, { type: 'settled', kind: 'release', txHash: 'ab'.repeat(32) }, 'system');
+    expect(payTrade.code).not.toBe(code);
+    // Recorded under the lien's from_code (trades/store.ts `l.tradeCode ?? code`), not the settling trade's code.
     expect(await expiredLogsFor(l.id)).toEqual([{ actorKind: 'system', tradeCode: code, detail: { lienId: l.id, requestId: req } }]);
+    const repaid = (await deps.db.query<{ trade_code: string | null }>(
+      `select trade_code from activity_log where action = 'lien.repaid' and detail::jsonb ->> 'lienId' = $1`,
+      [l.id],
+    )).rows;
+    expect(repaid).toEqual([{ trade_code: payTrade.code }]);
     expect((await deps.db.query<{ status: string }>('select status from lien_rate_requests where id = $1', [req])).rows[0]!.status).toBe('expired');
+    expect((await verifyLogChain(deps.db)).ok).toBe(true);
+  });
+
+  it('paid-off-platform with fee_atomic > 0 keeps status active, expires the pending rate request once, and a later write-off logs no duplicate', async () => {
+    const owner = await existingOwner();
+    const l = await lien(2n * XMR, true, XMR / 100n);
+    const code = await fromCodeOf(l.id);
+    const req = ((await mod.post(`/staff/v1/liens/${l.id}/rate`, { rateBps: 4000, reason: 'Fee-bearing lien' })).json() as { id: string }).id;
+    const tap1 = await seedTap(deps, seniorId, { kind: 'lien-paid-off-platform', lienId: l.id });
+    const res = await senior.post(`/staff/v1/liens/${l.id}/paid-off-platform`, { tapId: tap1 });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ status: 'active' });
+    expect((await deps.db.query<{ status: string; repaid_off_platform_at: Date | null }>('select status, repaid_off_platform_at from liens where id = $1', [l.id])).rows[0]).toMatchObject({ status: 'active' });
+    expect((await deps.db.query<{ status: string }>('select status from lien_rate_requests where id = $1', [req])).rows[0]!.status).toBe('expired');
+    expect(await expiredLogsFor(l.id)).toEqual([{ actorKind: 'system', tradeCode: code, detail: { lienId: l.id, requestId: req } }]);
+    // Later ending the still-active fee-bearing lien writes no duplicate lien.rate-expired entry.
+    const tap2 = await seedTap(deps, owner.id, { kind: 'lien-uncollectible', lienId: l.id });
+    expect((await owner.b.post(`/staff/v1/liens/${l.id}/uncollectible`, { tapId: tap2 })).statusCode).toBe(200);
+    expect(await expiredLogsFor(l.id)).toHaveLength(1);
     expect((await verifyLogChain(deps.db)).ok).toBe(true);
   });
 
