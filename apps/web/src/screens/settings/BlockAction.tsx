@@ -52,6 +52,12 @@ export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlock
     setState(next);
   };
 
+  // Cancel (or closing the sheet) drops the note, so the next ask starts empty.
+  const cancel = () => {
+    setNote('');
+    go({ kind: 'idle' }, 'open');
+  };
+
   const block = async () => {
     setState({ kind: 'busy' });
     try {
@@ -105,7 +111,7 @@ export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlock
         title={C.confirmTitle(tradeTag)}
         initialFocus="#block-ask-h"
         onClose={() => {
-          if (state.kind !== 'busy') go({ kind: 'idle' }, 'open');
+          if (state.kind !== 'busy') cancel();
         }}
       >
         <div className="x2f-sheet__content" data-part="block-ask">
@@ -143,7 +149,7 @@ export function BlockAction({ tradeTag, onBlocked }: { tradeTag: string; onBlock
             <Button variant="danger-outline" disabled={state.kind === 'busy'} onClick={() => void block()} data-part="block-confirm">
               {C.action(tradeTag)}
             </Button>
-            <Button variant="quiet" disabled={state.kind === 'busy'} onClick={() => go({ kind: 'idle' }, 'open')}>
+            <Button variant="quiet" disabled={state.kind === 'busy'} onClick={cancel}>
               {C.cancel}
             </Button>
           </div>

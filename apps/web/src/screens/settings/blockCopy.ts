@@ -43,6 +43,8 @@ export const BLOCK_COPY = {
   // Review Q1: unblocking deletes the row and its note (migration 362). COPY-UNSIGNED
   noteGoesOnUnblock: 'Unblocking deletes your note.',
   noteSave: 'Save',
+  // The row Save's accessible name, unique per row (starts with the visible word, WCAG 2.5.3). COPY-UNSIGNED
+  noteSaveFor: (name: string) => `Save note for ${name}`,
   noteCancel: 'Cancel',
   noteSaved: (name: string) => `Note saved for ${name}.`,
   noteRemoved: (name: string) => `Note removed for ${name}.`,

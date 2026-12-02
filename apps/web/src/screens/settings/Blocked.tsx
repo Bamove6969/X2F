@@ -226,7 +226,7 @@ function BlockNote({ name, note, save }: { name: string; note: string | null; sa
         />
         <span className="x2f-note">{C.notePrivate}</span>
         <span className="x2f-row">
-          <Button variant="secondary" aria-disabled={saving} onClick={() => void submit()} data-part="note-save">
+          <Button variant="secondary" aria-disabled={saving} aria-label={C.noteSaveFor(name)} onClick={() => void submit()} data-part="note-save">
             {C.noteSave}
           </Button>
           <Button variant="quiet" onClick={() => setEditing(false)} data-part="note-cancel">

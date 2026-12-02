@@ -187,7 +187,11 @@ describe('Blocked (settings)', () => {
       fire(el, new Event('input', { bubbles: true }));
     };
     type(box, 'Rude in chat.');
-    fire(row('mira.k').querySelector('[data-part="note-save"]')!, new MouseEvent('click', { bubbles: true }));
+    // Visible "Save" (the board's word); each row's accessible name says whose note it saves.
+    const save = row('mira.k').querySelector('[data-part="note-save"]')!;
+    expect(save.textContent).toBe('Save');
+    expect(save.getAttribute('aria-label')).toBe('Save note for mira.k');
+    fire(save, new MouseEvent('click', { bubbles: true }));
     await settle();
     expect(calls.at(-1)).toEqual({ url: '/v1/account/blocks/mira.k/note', method: 'PUT', body: { note: 'Rude in chat.' } });
     expect(row('mira.k').querySelector('[data-part="block-note"]')?.textContent).toBe('Rude in chat.');
@@ -298,6 +302,19 @@ describe('BlockAction', () => {
     ]);
     expect(byPart(host, 'block-done')?.textContent).not.toContain("wasn't saved");
     expect(byPart(host, 'block-done')?.querySelector('a')?.textContent).toBe('Blocked users');
+  });
+
+  it('Cancel drops the typed note, so the next ask starts empty', async () => {
+    const { host } = render(<MemoryRouter><BlockAction tradeTag="nightowl_44" /></MemoryRouter>);
+    fire(byPart(host, 'block-open')!, new MouseEvent('click', { bubbles: true }));
+    const box = () => byPart(document.body, 'block-note') as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box(), 'Rude.');
+    fire(box(), new Event('input', { bubbles: true }));
+    expect(box().value).toBe('Rude.');
+    fire([...document.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!, new MouseEvent('click', { bubbles: true }));
+    fire(byPart(host, 'block-open')!, new MouseEvent('click', { bubbles: true }));
+    expect(box().value).toBe('');
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([]);
   });
 
   it('a note that fails to save leaves the block done and says so', async () => {
