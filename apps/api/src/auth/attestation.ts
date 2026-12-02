@@ -54,7 +54,7 @@ export function parseNextUpdate(readme: string): Date {
  * statement in the snapshot: for staff and owner that is a policy refusal, not a broken response.
  */
 export function isUnknownAuthenticator(e: unknown): boolean {
-  return e instanceof Error && /No metadata statement found/.test(e.message);
+  return e instanceof Error && /^No metadata statement found for aaguid "/.test(e.message);
 }
 
 const baseGetProviderMetadata = MetadataService.getProviderMetadata.bind(MetadataService);
@@ -69,7 +69,8 @@ const baseGetProviderMetadata = MetadataService.getProviderMetadata.bind(Metadat
  * the README's `nextUpdate`, `init` warns (stderr by default) that the snapshot needs a refresh.
  *
  * `MetadataService` is process-wide: the last policy initialised is the one registration checks
- * certificate chains against.
+ * certificate chains against, and the `getProviderMetadata` wrapper is installed only by
+ * `fileAttestationPolicy.init()`.
  */
 export function fileAttestationPolicy(
   dir: string,
