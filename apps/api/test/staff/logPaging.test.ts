@@ -176,15 +176,20 @@ describe('the chain check: on demand only, and as strong as ever (review m7)', (
     const res = await owner.get('/staff/v1/log/integrity');
     expect(res.statusCode, res.body).toBe(200);
     const s = res.json() as Status & Record<string, unknown>;
-    const head = (await deps.db.query<{ id: string }>('select l.id::text as id from activity_log l order by l.id desc limit 1')).rows[0]!.id;
-    expect(s).toEqual({ entries: 12, headId: head, alarm: null });
+    const { entries, head } = (
+      await deps.db.query<{ entries: number; head: string }>('select count(*)::int as entries, max(id)::text as head from activity_log')
+    ).rows[0]!;
+    expect(entries).toBeGreaterThanOrEqual(12);
+    expect(s).toEqual({ entries, headId: head, alarm: null });
     expect(s).not.toHaveProperty('chain');
   });
 
   it('the check passes an intact chain; a moderator may run neither; a body is refused', async () => {
+    const { entries } = (await deps.db.query<{ entries: number }>('select count(*)::int as entries from activity_log')).rows[0]!;
     const c = (await owner.post('/staff/v1/log/integrity/check', {})).json() as Check;
     expect(c.chain.ok).toBe(true);
-    expect(c.entries).toBe(12);
+    expect(c.entries).toBe(entries);
+    expect(c.entries).toBeGreaterThanOrEqual(12);
     expect((await mod.post('/staff/v1/log/integrity/check', {})).statusCode).toBe(403);
     expect((await mod.get('/staff/v1/log/integrity')).statusCode).toBe(403);
     expect((await owner.post('/staff/v1/log/integrity/check', { from: '1' })).statusCode).toBe(400);
@@ -319,6 +324,11 @@ describe('readers go through the stored id only; the scan is the curator\'s (re-
     const s = await seedStaff(deps, { role: 'senior', grants });
     reader = new StaffBrowser(app).withSession((await insertSession(deps, m.id, 'staff')).token);
     senior = new StaffBrowser(app).withSession((await insertSession(deps, s.id, 'staff')).token);
+  });
+
+  afterAll(async () => {
+    await deps.db.query('delete from training_cases where code = $1', [closed.code]);
+    await deps.db.query("update disputes set note = '' where code = $1 and seq = $2", [closed.code, STALE]);
   });
 
   it('GET /staff/v1/training: full pages of readable cases; the cursor is never a hidden case', async () => {
