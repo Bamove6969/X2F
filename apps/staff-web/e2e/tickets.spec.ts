@@ -51,7 +51,8 @@ test('a helper with the grant takes, answers and closes a ticket; the queue show
   await stub(page, posts);
   await page.goto('/');
   await expect(page).toHaveURL(/\/tickets$/);
-  await expect(page.locator('nav[aria-label="Staff"] a')).toHaveText(['Tickets']);
+  // The rail places My pay for every paid role, a helper included (StaffShell, #156).
+  await expect(page.locator('nav[aria-label="Staff"] a')).toHaveText(['Tickets', 'My pay']);
   const queue = page.locator('[data-screen="ticket-queue"]');
   await expect(queue.locator('tbody tr')).toHaveCount(1);
   await expect(queue).toContainText('Wallets');
@@ -82,5 +83,6 @@ test('a helper without the grant has no Tickets page', async ({ page }) => {
   await page.route('**/staff/v1/**', (route) => (new URL(route.request().url()).pathname === '/staff/v1/me' ? json({ ...HELPER, nav: [] })(route) : json({ error: 'forbidden' }, 403)(route)));
   await page.goto('/tickets');
   await expect(page.locator('[data-part="nothing-for-role"]')).toBeVisible();
-  await expect(page.locator('nav[aria-label="Staff"] a')).toHaveCount(0);
+  // No Tickets link: the rail keeps only My pay, which every paid role has (StaffShell, #156).
+  await expect(page.locator('nav[aria-label="Staff"] a')).toHaveText(['My pay']);
 });

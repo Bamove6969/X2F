@@ -146,9 +146,12 @@ function expectOnly(failures: string[], known: RegExp[]): void {
 /**
  * StaffSettings copy the page does not show: the board's pay section is Plan 4's A3 (per case, and
  * a helper's monthly rate), which Task 33 as built replaced (per completed dispute at a correct
- * clock-out, and a senior's large-trade share; StaffSettings.tsx, OWNER-Q).
+ * clock-out, and a senior's large-trade share; StaffSettings.tsx, OWNER-Q). The pay fields' unit,
+ * "USD in XMR", left with them for Staff pay at /settings/pay (#192, board StaffPaySetup), where
+ * Settings keeps only a "Staff pay" card that links there.
  */
 const KNOWN_SETTINGS = [
+  /^board copy missing: "USD in XMR"$/,
   /^board copy missing: "Paid monthly in XMR\. Amounts to be decided; check with the lawyer before the first payment\."$/,
   /^board copy missing: "Senior moderator, per case"$/,
   /^board copy missing: "Includes co-approving large rulings\."$/,
@@ -200,8 +203,12 @@ test('StaffSettings parity at 1280x1240; pay amounts not set read "Not set"', as
   await stub(page, await softKey(page));
   await page.goto('/settings');
   await expect(page.getByRole('textbox', { name: 'Large-trade limit' })).toHaveValue('1000');
-  await expect(page.getByRole('textbox', { name: 'Moderator, minimum per dispute', exact: true })).toHaveAttribute('placeholder', 'Not set');
   expectOnly(await parityFailures(page, 'StaffSettings', []), KNOWN_SETTINGS);
+  // The pay amounts moved off Settings onto Staff pay at /settings/pay (#192, board StaffPaySetup),
+  // opened from the Settings "Staff pay" card; an amount not set still reads "Not set" there.
+  await page.getByRole('region', { name: 'Staff pay' }).getByRole('link', { name: 'Set staff pay' }).click();
+  await expect(page).toHaveURL(/\/settings\/pay$/);
+  await expect(page.getByRole('textbox', { name: 'Moderator, per case (minimum)', exact: true })).toHaveAttribute('placeholder', 'Not set');
 });
 
 test('StaffOverview parity at 1280x1500; 141 banner characters put the counter in danger and disable Show to everyone', async ({ page }) => {
