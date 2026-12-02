@@ -158,3 +158,60 @@ test('OwnerSetup parity at the board size, the code and username inputs masked',
   }
   expect(failures.filter((f) => !KNOWN_A9.includes(f))).toEqual([]);
 });
+
+test('staff page and solo titles compute to 28px/32px bold display font from --x2f-title-* tokens', async ({ page }) => {
+  await stubSetup(page);
+  await page.goto('/setup');
+  const soloTitle = page.locator('.x2f-staff-solo__title');
+  await expect(soloTitle).toBeVisible();
+  const soloStyle = await soloTitle.evaluate((el) => {
+    const s = getComputedStyle(el);
+    const root = getComputedStyle(document.documentElement);
+    return {
+      fontSize: s.fontSize,
+      lineHeight: s.lineHeight,
+      fontWeight: s.fontWeight,
+      fontFamily: s.fontFamily,
+      displayFamily: root.getPropertyValue('--x2f-font-display').trim(),
+      titleFamily: root.getPropertyValue('--x2f-title-family').trim(),
+    };
+  });
+  expect(soloStyle.titleFamily).toBe(soloStyle.displayFamily);
+  expect(soloStyle.fontFamily).toContain('DM Sans');
+  expect(soloStyle.fontSize).toBe('28px');
+  expect(soloStyle.lineHeight).toBe('32px');
+  expect(soloStyle.fontWeight).toBe('700');
+
+  // Signed-in shell page (.x2f-staff-page__title).
+  await page.unroute('**/staff/v1/**');
+  await page.route('**/staff/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/staff/v1/me') {
+      return json({
+        displayName: 'lumen.k',
+        role: 'owner',
+        nav: ['log'],
+        sessionEndsAt: new Date(Date.now() + 8 * 3_600_000).toISOString(),
+      })(route);
+    }
+    if (path === '/staff/v1/owner/alerts') return json({ items: [], unread: 0, next: null })(route);
+    if (path === '/staff/v1/log') return json({ entries: [], nextCursor: null })(route);
+    return json({ error: 'not-found' }, 404)(route);
+  });
+  await page.goto('/log');
+  const pageTitle = page.locator('.x2f-staff-page__title');
+  await expect(pageTitle).toBeVisible();
+  const pageStyle = await pageTitle.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return {
+      fontSize: s.fontSize,
+      lineHeight: s.lineHeight,
+      fontWeight: s.fontWeight,
+      fontFamily: s.fontFamily,
+    };
+  });
+  expect(pageStyle.fontFamily).toContain('DM Sans');
+  expect(pageStyle.fontSize).toBe('28px');
+  expect(pageStyle.lineHeight).toBe('32px');
+  expect(pageStyle.fontWeight).toBe('700');
+});

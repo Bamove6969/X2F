@@ -6,6 +6,14 @@
  * `x2f-staff*`, so nothing here can collide with apps/web's stylesheets.
  */
 
+/* Staff page and solo titles (boards StaffMyPay, StaffLogin: 28/32 px bold display). */
+:root {
+  --x2f-title-family: var(--x2f-font-display);
+  --x2f-title-size: 28px;
+  --x2f-title-line: 32px;
+  --x2f-title-weight: 700;
+}
+
 .x2f-staff {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
