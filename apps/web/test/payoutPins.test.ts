@@ -224,8 +224,8 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
   // escrow), and only round 2 (the appeal's ruling, never appealed again).
   describe('disputed: a ruling for the seller', () => {
     const disputedView = (over: Record<string, unknown> = {}) => tradeView({ state: 'disputed', dispute: { by: 'seller', at: '2026-10-23T13:00:00.000Z' }, ...over });
-    async function rulingStatement(secret: Uint8Array, winner: 'buyer' | 'seller', round: 1 | 2) {
-      const pays = winner === 'seller' ? [{ address: ADDR.seller, amountAtomic: funded().balance.toString() }] : [{ address: ADDR.buyer, amountAtomic: AMOUNT.toString() }];
+    async function rulingStatement(secret: Uint8Array, winner: 'buyer' | 'seller', round: 1 | 2, payouts?: RulingStatement['payouts']) {
+      const pays = payouts ?? (winner === 'seller' ? [{ address: ADDR.seller, amountAtomic: funded().balance.toString() }] : [{ address: ADDR.buyer, amountAtomic: AMOUNT.toString() }]);
       const s: RulingStatement = { v: 1, trade: CODE, escrowAddress: ESCROW_ADDRESS, round, rulingId: `r-${round}`, outcome: winner === 'buyer' ? 'release-to-buyer' : 'refund-to-seller', winner, payouts: pays, issuedAt: '2026-10-23T14:00:00.000Z' };
       return { statement: s, sig: await signRulingStatement(s, secret) };
     }
@@ -283,6 +283,16 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
       t.state.rulingStatement = await rulingStatement(t.mod.secret, 'buyer', 2);
       t.state.view = disputedView();
       await until(() => (t.state.rulingReads?.buyer ?? 0) >= 1);
+      await t.parties.ticks('buyer', 4);
+      stillAsks(t);
+      expect(buyerSettles(t.parties)).toEqual([]);
+    });
+
+    it('a final (round 2) verified ruling naming the buyer as winner still asks even when its payouts omit the buyer address', async () => {
+      const t = await disputedAsking();
+      t.state.rulingStatement = await rulingStatement(t.mod.secret, 'buyer', 2, [{ address: ADDR.seller, amountAtomic: funded().balance.toString() }]);
+      t.state.view = disputedView();
+      await until(async () => (await t.buyer.store.load(CODE))?.rulingWinner === 'buyer');
       await t.parties.ticks('buyer', 4);
       stillAsks(t);
       expect(buyerSettles(t.parties)).toEqual([]);
