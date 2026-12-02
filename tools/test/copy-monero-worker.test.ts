@@ -23,14 +23,14 @@ afterAll(async () => {
 });
 
 describe('the manifest', () => {
-  it("names exactly monero-ts 0.11.16's dist/monero.worker.js, with the tarball's SHA-256", async () => {
+  it("names exactly monero-ts 0.11.22's dist/monero.worker.js, with the tarball's SHA-256", async () => {
     const m = await readMoneroManifest();
-    expect([...m.entries()]).toEqual([['monero.worker.js', '2e53c27e4518c5e59ae9f6378550cd00c68bb0221d8ee751bd0a12cc39263c3e']]);
+    expect([...m.entries()]).toEqual([['monero.worker.js', 'a118abf560ecbba372fc41a0c41cef468feb4c5e3f732598d1316c4c06a78b84']]);
     expect(MONERO_WORKER_ASSETS).toEqual([{ from: 'monero-ts/dist/monero.worker.js', to: 'monero.worker.js' }]);
     // The pin the manifest was computed from: a monero-ts upgrade must regenerate it.
     const pkg = JSON.parse(await readFile(join(REPO, 'packages', 'escrow', 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
-    expect(pkg.dependencies['monero-ts']).toBe('0.11.16');
-    expect(await readFile(join(REPO, 'tools', 'monero-worker.sha256'), 'utf8')).toContain('monero-ts-0.11.16.tgz');
+    expect(pkg.dependencies['monero-ts']).toBe('0.11.22');
+    expect(await readFile(join(REPO, 'tools', 'monero-worker.sha256'), 'utf8')).toContain('monero-ts-0.11.22.tgz');
   });
 });
 
