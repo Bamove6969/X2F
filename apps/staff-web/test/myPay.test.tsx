@@ -191,7 +191,11 @@ describe('My pay', () => {
     // One plain confirm, nothing sent yet.
     expect(part('confirm-remove')?.textContent).toContain('Remove this address?');
     expect(api.calls.some((c) => c.method === 'DELETE')).toBe(false);
-    await click(button('Yes, remove'));
+    // The confirm names the address like Remove does, so a screen reader hears which one goes.
+    const yes = part('confirm-remove')!.querySelector('button')!;
+    expect(yes.textContent).toBe('Yes, remove');
+    expect(yes.getAttribute('aria-label')).toBe(`Yes, remove ${shown}`);
+    await click(document.querySelector(`button[aria-label="Yes, remove ${shown}"]`));
     expect(api.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([`/staff/v1/pay/addresses/${id}`]);
     const left = [...part('addresses')!.querySelectorAll('[data-part="address"]')].map((li) => li.textContent);
     expect(left).toHaveLength(1);

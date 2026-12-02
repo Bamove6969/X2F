@@ -4,9 +4,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BADGES as REP_BADGES, type CatalogueId } from '@x2f/reputation';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Avatar, initialsOf, ModTile, RoleTag } from '../src/ui/Avatar.js';
-import { BADGE_SET, BadgeCard, BadgeChip, BadgeChips, badgeFromApi, BadgeRow, BadgeSeal, badgesFromApi } from '../src/ui/Badges.js';
+import { BADGE_SET, BadgeCard, CATALOGUE_ID, BadgeChip, BadgeChips, badgeFromApi, BadgeRow, BadgeSeal, badgesFromApi } from '../src/ui/Badges.js';
 import { CompactTrader, IdentityRow, MonoDigits, RecipientRow, StatTiles, TraderCard, traderStats } from '../src/ui/Identity.js';
 import { advance, fire, key, render } from './render.js';
 
@@ -21,7 +22,7 @@ function rule(selector: string): string {
 
 const SATOSHI = { name: 'satoshi_ghost', trusted: true, online: true, vendor: true, meta: 'replies in about 4 min' };
 const MIRA = { name: 'mira.k', trusted: true, online: false, vendor: false, meta: 'Last seen 1 h ago' };
-const SIX = badgesFromApi(['trusted', 'fast', 'veteran', 'pgp', 'security-key', 'trades-100']);
+const SIX = badgesFromApi(['trusted', 'fast', 'veteran-1', 'pgp', 'security-key', 'trades-100']);
 
 function setHover(on: boolean): void {
   window.matchMedia = ((q: string) => ({ matches: on && q.includes('hover: hover'), media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
@@ -190,7 +191,25 @@ describe('Badges (kit 3, rulings 1, 4, 5)', () => {
     expect(badgeFromApi('trades-500')?.name).toBe('500 trades');
     expect(badgeFromApi('nonsense')).toBeNull();
     expect(badgeFromApi('toString')).toBeNull();
+    // Only catalogue ids: the bare kit keys are not API ids.
+    expect(badgeFromApi('veteran')).toBeNull();
+    expect(badgeFromApi('hw')).toBeNull();
+    expect(badgeFromApi('m100')).toBeNull();
+    expect(badgeFromApi('veteran-1')?.name).toBe('Veteran');
+    expect(badgeFromApi('veteran-3')?.name).toBe('Veteran · 3 years');
+    expect(badgeFromApi('veteran-5')?.meaning).toBe('Trading on X2F for 5+ years.');
     expect(Object.values(BADGE_SET).map((b) => b.tone)).not.toContain('monero');
+  });
+
+  it("the kit's names and meanings are @x2f/reputation's BADGES words, and every catalogue id has a kit badge", () => {
+    expect(SIX.map((b) => b.key)).toEqual(['trusted', 'fast', 'veteran', 'pgp', 'hw', 'm100']);
+    for (const [key, b] of Object.entries(BADGE_SET)) {
+      const rep = REP_BADGES[CATALOGUE_ID[key as keyof typeof BADGE_SET]];
+      expect({ key, name: b.name, meaning: b.meaning }).toEqual({ key, name: rep.label, meaning: `${rep.meaning}.` });
+    }
+    for (const id of Object.keys(REP_BADGES) as CatalogueId[]) {
+      expect(badgeFromApi(id), id).toMatchObject({ name: REP_BADGES[id].label, meaning: `${REP_BADGES[id].meaning}.` });
+    }
   });
 
   it('seals at 22 / 28 / 40 have radius 999 / 9 / 12, a 16% fill and a 55% ring; milestones show the number', () => {
@@ -245,7 +264,7 @@ describe('Badges (kit 3, rulings 1, 4, 5)', () => {
         <BadgeRow badge={BADGE_SET.veteran} earned={{ pre: 'Earned', date: '1 Oct 2026' }} />
       </ul>,
     );
-    expect(host.textContent).toBe('VeteranTrading on X2F for over a year.Earned 1 Oct 2026');
+    expect(host.textContent).toBe('VeteranTrading on X2F for 1+ year.Earned 1 Oct 2026');
     expect(host.querySelector('.x2f-badge-row__earned .x2f-digits')!.textContent).toBe('1 Oct 2026');
   });
 

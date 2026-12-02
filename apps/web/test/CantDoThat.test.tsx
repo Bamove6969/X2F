@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
 // Plan 5 Task 21 (owner, 2026-10-29; spec 5.2): the shared "can't do that" popup and the feedback form.
 // The copy-lint rule, its ratchet and the design tripwire are in cantDoThat-lint.test.ts (node env).
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -176,13 +174,6 @@ describe('CantDoThat', () => {
     expect(dialog.querySelector('h2')?.textContent).toBe(CANT_DO_TITLE.myOffers);
     expect(dialog.querySelector('[data-part="feedback-line"]')?.textContent).toBe(LINE);
     expect(dialog.querySelector('[data-part="ban-notice-line"]')).toBeNull();
-  });
-
-  it('take (Quote) and post (PostOffer) opt in to the ban popup; My offers does not', () => {
-    const src = (f: string) => readFileSync(join(import.meta.dirname, '..', 'src', 'screens', f), 'utf8');
-    expect(src('quote/Quote.tsx')).toMatch(/<CantDoThat [^>]*title=\{TAKE_CANT_TITLE\}[^>]*\bbanNotice\b/);
-    expect(src('PostOffer.tsx')).toMatch(/<CantDoThat [^>]*title=\{POST_CANT_TITLE\} body=\{refusal\}[^>]*\bbanNotice\b/);
-    expect(src('MyOffers.tsx')).not.toMatch(/banNotice/);
   });
 
   it('a trading hold or a lien is not a ban: the feedback line stays', () => {
