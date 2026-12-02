@@ -1592,3 +1592,8 @@
   font-weight: 700;
   margin-bottom: 12px;
 }
+/* Owner, 2 Dec 2026: the "Store it offline" line sits inside the pink box's edges (its 2px border and
+   14px padding), though it is below the box. */
+[data-screen='setup-backup'] .x2f-start__note-big {
+  padding-inline: 16px;
+}
