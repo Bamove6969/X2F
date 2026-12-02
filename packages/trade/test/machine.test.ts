@@ -8,6 +8,7 @@ import {
   awaitingCancelConfirm,
   amountForFunds,
   payoutsFor,
+  refundReasonFor,
   SYSTEM_EVENTS,
   TIMERS,
   TradeRuleError,
@@ -1511,5 +1512,52 @@ describe('extra XMR (spec 11.1, owner 2026-10-20)', () => {
     expect(disputedRefund.state).toBe('refunded');
     expect(disputedRefund.dispute).not.toBeNull();
     expect(rule(() => apply(disputedRefund, { type: 'open-dispute' }, 'buyer', at(265)))).toBe('wrong-state');
+  });
+});
+
+describe('refundReason (API migration 990): `settled` records why it closed the trade as refunded', () => {
+  const tx = 'cc'.repeat(32);
+  const settle = (t: Trade, kind: Parameters<typeof refundReasonFor>[0], min: number): Trade => apply(t, { type: 'settled', kind, txHash: tx }, 'system', at(min));
+
+  test('each refund kind records its reason; nothing else changes with it', () => {
+    const cases: [Trade, Parameters<typeof refundReasonFor>[0], string][] = [
+      [sellerCancelled(), 'auto-refund', 'no-show'],
+      [apply(secured(), { type: 'buyer-cancel' }, 'buyer', at(45)), 'buyer-cancel', 'buyer-cancel'],
+      [run([[{ type: 'propose-cancel' }, 'seller', 40], [{ type: 'accept-cancel' }, 'buyer', 41]], secured()), 'mutual-cancel', 'mutual-cancel'],
+      [run([[chain(1_000_000n, 1_000_000n, 10), 'system', 5], [{ type: 'tick' }, 'system', 1 + TIMERS.fundMin + 1]], funding()), 'lapse-refund', 'lapse'],
+    ];
+    for (const [from, kind, reason] of cases) {
+      const r = settle(from, kind, 200);
+      expect(r).toMatchObject({ state: 'refunded', settling: kind, refundReason: reason });
+      // A record only: without the reason the result is exactly what it was before 990.
+      const { refundReason: _, ...rest } = r;
+      expect(rest).toEqual({ ...from, state: 'refunded', settling: kind, settleBy: null, txHash: tx, closedAt: at(200) });
+    }
+  });
+
+  test("a ruling's refund to the seller records ruling; a release and the buyer's ruling record none", () => {
+    const disputed = apply(paid(), { type: 'open-dispute' }, 'seller', at(170));
+    expect(settle(disputed, 'dispute-seller', 200)).toMatchObject({ state: 'refunded', settling: null, refundReason: 'ruling' });
+    expect('refundReason' in settle(disputed, 'dispute-buyer', 200)).toBe(false);
+    expect('refundReason' in settle(settling(), 'release', 60)).toBe(false);
+  });
+
+  test("a refund landing on a disputed seller's cancel keeps the trade disputed and records nothing yet", () => {
+    const d = apply(sellerCancelled(), { type: 'open-dispute' }, 'buyer', at(122));
+    expect('refundReason' in settle(d, 'auto-refund', 125)).toBe(false);
+  });
+
+  test('later events keep it: the seller confirms the cancel, an after-refund dispute opens', () => {
+    const r = refunded();
+    expect(r.refundReason).toBe('buyer-cancel');
+    expect(apply(r, { type: 'confirm-cancel', returnConfirmations: 10 }, 'seller', at(70)).refundReason).toBe('buyer-cancel');
+    const noShow = settle(sellerCancelled(), 'auto-refund', 130);
+    expect(apply(noShow, { type: 'open-dispute' }, 'buyer', at(140))).toMatchObject({ state: 'disputed', refundReason: 'no-show' });
+  });
+
+  test('refundReasonFor maps every kind', () => {
+    expect((['release', 'mutual-cancel', 'buyer-cancel', 'auto-refund', 'lapse-refund', 'dispute-buyer', 'dispute-seller'] as const).map(refundReasonFor)).toEqual([
+      null, 'mutual-cancel', 'buyer-cancel', 'no-show', 'lapse', null, 'ruling',
+    ]);
   });
 });

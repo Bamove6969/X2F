@@ -1,5 +1,5 @@
 import { addressEnd } from '@x2f/accounts';
-import { CLOSED_STATES, apply, isRulingKind, type By, type Trade, type TradeEvent, type TradeState } from '@x2f/trade';
+import { CLOSED_STATES, apply, isRulingKind, type By, type RefundReason, type Trade, type TradeEvent, type TradeState } from '@x2f/trade';
 import type pg from 'pg';
 import type { Deps } from '../app.js';
 import type { Queryable } from '../db/pool.js';
@@ -110,6 +110,8 @@ export interface TradeRow {
   seller_lien_recovery_atomic?: string;
   /** Migration 970: a settled statement is owed for this trade's sweep (Trade.settledStatementExpected). */
   settled_statement_expected?: boolean;
+  /** Migration 990: why the trade was refunded (Trade.refundReason); null before 990 or when not refunded. Written only by applyEvent. */
+  refund_reason?: RefundReason | null;
 }
 
 const big = (s: string): bigint => BigInt(s);
@@ -170,6 +172,7 @@ export function rowToTrade(r: TradeRow): Trade {
     cancelConfirmableAt: r.cancel_confirmable_at,
     sellerNudgedAt: r.seller_nudged_at ?? null,
     ...(r.settled_statement_expected === true ? { settledStatementExpected: true } : {}),
+    ...(r.refund_reason != null ? { refundReason: r.refund_reason } : {}),
   };
 }
 
@@ -436,6 +439,12 @@ export async function applyEvent(
         `update trades set ${cols.map(([c], i) => `${c} = $${i + 2}`).join(', ')} where code = $1`,
         [code, ...cols.map(([, v]) => v)],
       );
+      // Migration 990: the refund's reason, set by `settled` closing the trade as refunded (a
+      // record only; no event clears it). Its own write on the row already locked above, so
+      // stateColumns (also the take's insert) stays as it was before 990.
+      if (next.refundReason !== prev.refundReason) {
+        await client.query('update trades set refund_reason = $2 where code = $1', [code, next.refundReason ?? null]);
+      }
       const record = eventRecord(e);
       await client.query('insert into trade_events (code, at, by, event) values ($1, $2, $3, $4)', [
         code, now, by, JSON.stringify(record),

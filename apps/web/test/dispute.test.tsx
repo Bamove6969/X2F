@@ -21,6 +21,8 @@ import {
   rulingCopy,
   rulingFinal,
   paidOutAtomic,
+  refundReason,
+  refundReasonOf,
   xmrInText,
   xmrInTextExact,
   VIDEO_EVIDENCE,
@@ -180,6 +182,30 @@ describe('disputeEntry (mirrors the state machine; the server clock decides)', (
     for (const settling of ['release', 'buyer-cancel', 'mutual-cancel'] as const) {
       expect(disputeEntry(trade({ state: 'settling', settling, settleBy: iso(15), role: 'buyer' }), new Date(T0)).kind).toBe('none');
     }
+  });
+});
+
+describe('refundReasonOf: the recorded reason (API migration 990) first, else the inference', () => {
+  const D = { by: 'system' as const, at: '2026-10-01T00:00:00Z' };
+  it('takes a recorded reason as it is, whatever settling and the dispute say', () => {
+    expect(refundReasonOf({ refundReason: 'no-show', settling: 'auto-refund', dispute: D })).toBe('no-show');
+    expect(refundReasonOf({ refundReason: 'ruling', settling: 'mutual-cancel', dispute: null })).toBe('ruling');
+    expect(refundReasonOf({ refundReason: 'lapse', settling: null, dispute: null })).toBe('lapse');
+  });
+  it('infers for a trade refunded before it was recorded (null, absent or unknown)', () => {
+    for (const refundReason of [null, undefined, 'other', 7]) {
+      expect(refundReasonOf({ refundReason, settling: 'auto-refund', dispute: D })).toBe('ruling');
+      expect(refundReasonOf({ refundReason, settling: 'auto-refund', dispute: null })).toBe('no-show');
+      expect(refundReasonOf({ refundReason, settling: 'buyer-cancel', dispute: null })).toBe('buyer-cancel');
+      expect(refundReasonOf({ refundReason, settling: 'mutual-cancel', dispute: null })).toBe('mutual-cancel');
+      expect(refundReasonOf({ refundReason, settling: 'lapse-refund', dispute: null })).toBe('lapse');
+      expect(refundReasonOf({ refundReason, settling: null, dispute: null })).toBeNull();
+    }
+  });
+  it('one line per reason', () => {
+    expect((['ruling', 'buyer-cancel', 'no-show', 'mutual-cancel', 'lapse', null] as const).map((r) => refundReason(r).title)).toEqual([
+      'Refunded by the dispute decision', 'You cancelled this trade', 'The payment time ran out', 'You both cancelled this trade', 'The funding time ran out', 'Refunded',
+    ]);
   });
 });
 

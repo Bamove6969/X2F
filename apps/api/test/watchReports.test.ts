@@ -1015,3 +1015,80 @@ describe('the settled statement (settled-without-device proof, phase 1)', () => 
     expect(rows).toEqual([{ confdeltype: 'c' }]);
   });
 });
+
+describe('refund_reason (migration 990): every refund path records why, and the trade view says so', () => {
+  const view = async (code: string, side: 'buyer' | 'seller') => {
+    const { rows } = await deps.db.query<{ id: string }>(`select ${side}_account_id as id from trades where code = $1`, [code]);
+    const { token } = await insertSession(deps, rows[0]!.id, 'trader');
+    const res = await app.inject({ method: 'GET', url: `/v1/trades/${code}`, cookies: { [SESSION_COOKIE]: token } });
+    expect(res.statusCode).toBe(200);
+    return res.json() as { state: string; refundReason: unknown };
+  };
+  const column = async (code: string) => (await deps.db.query<{ r: string | null }>('select refund_reason as r from trades where code = $1', [code])).rows[0]!.r;
+  /** The watcher reports the settlement the trade names; both traders then see `reason`, as does the column. */
+  const settles = async (t: Trade, settleKind: string, state: 'refunded' | 'released', reason: string | null) => {
+    expect((await view(t.code, 'buyer')).refundReason).toBeNull();
+    expect((await report({ kind: 'settled', trade: t.code, txHash: randomBytes(32).toString('hex'), settleKind })).statusCode).toBe(201);
+    for (const side of ['buyer', 'seller'] as const) expect(await view(t.code, side)).toMatchObject({ state, refundReason: reason });
+    expect(await column(t.code)).toBe(reason);
+  };
+
+  it("the seller's cancel after the time to pay (auto-refund) records no-show", async () => {
+    const t = await trade();
+    const secured = await driveTo(deps, t, 'secured');
+    await applyEvent({ db: deps.db, clock: () => new Date(secured.payBy!.getTime() + 60_000) }, t.code, { type: 'request-refund' }, 'seller');
+    await settles(t, 'auto-refund', 'refunded', 'no-show');
+  });
+
+  it("the buyer's cancel records buyer-cancel, and the seller's Confirm cancel keeps it", async () => {
+    const t = await trade();
+    await driveTo(deps, t, 'secured');
+    await applyEvent(deps, t.code, { type: 'buyer-cancel' }, 'buyer');
+    await settles(t, 'buyer-cancel', 'refunded', 'buyer-cancel');
+    await applyEvent(deps, t.code, { type: 'confirm-cancel', returnConfirmations: 10 }, 'seller');
+    expect(await column(t.code)).toBe('buyer-cancel');
+  });
+
+  it('a cancel both sides agreed to records mutual-cancel', async () => {
+    const t = await trade();
+    await driveTo(deps, t, 'secured');
+    await applyEvent(deps, t.code, { type: 'propose-cancel' }, 'seller');
+    await applyEvent(deps, t.code, { type: 'accept-cancel' }, 'buyer');
+    await settles(t, 'mutual-cancel', 'refunded', 'mutual-cancel');
+  });
+
+  it('the funding time running out (lapse-refund) records lapse', async () => {
+    const t = await trade();
+    const f = await driveTo(deps, t, 'funding');
+    await applyEvent(deps, t.code, { type: 'chain', receivedAtomic: 1_000_000n, unlockedAtomic: 1_000_000n, confirmations: 10 }, 'system');
+    await applyEvent({ db: deps.db, clock: () => new Date(f.fundBy!.getTime() + 60_000) }, t.code, { type: 'tick' }, 'system');
+    await settles(t, 'lapse-refund', 'refunded', 'lapse');
+  });
+
+  it("a dispute decision's refund to the seller records ruling; a ruling for the buyer and a release record none", async () => {
+    for (const [outcome, kind, state, reason] of [
+      ['refund-to-seller', 'dispute-seller', 'refunded', 'ruling'],
+      ['release-to-buyer', 'dispute-buyer', 'released', null],
+    ] as const) {
+      const t = await trade();
+      await driveTo(deps, t, 'settling');
+      expect((await report({ kind: 'spend-unshown', trade: t.code })).statusCode).toBe(201);
+      await publishRuling(deps, t.code, { outcome });
+      await settles(t, kind, state, reason);
+    }
+    const t = await trade();
+    await driveTo(deps, t, 'settling');
+    await settles(t, 'release', 'released', null);
+  });
+
+  it('a trade refunded before 990 (null) says null, and the apps keep inferring', async () => {
+    const t = await trade();
+    await driveTo(deps, t, 'secured');
+    await applyEvent(deps, t.code, { type: 'buyer-cancel' }, 'buyer');
+    expect((await report({ kind: 'settled', trade: t.code, txHash: randomBytes(32).toString('hex'), settleKind: 'buyer-cancel' })).statusCode).toBe(201);
+    await deps.db.query('update trades set refund_reason = null where code = $1', [t.code]);
+    expect(await view(t.code, 'buyer')).toMatchObject({ state: 'refunded', refundReason: null });
+    // The column takes only the five reasons.
+    await expect(deps.db.query(`update trades set refund_reason = 'other' where code = $1`, [t.code])).rejects.toThrow(/check/);
+  });
+});
