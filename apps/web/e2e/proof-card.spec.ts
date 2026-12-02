@@ -15,9 +15,10 @@ import { encryptProof, newProofId, proofKeyToBase64, type ProofAttachedPayload }
 import type { FastifyInstance } from 'fastify';
 import { startFixtures } from './fixtures-serve.js';
 import { boardTexts, boardViewport, missingTexts } from './parity.js';
+import { webPortFor } from './ports.js';
 
 const CODE = 'K7M2-9QXA-4FTR-8WPN';
-const PORT = 4343;
+const PORT = webPortFor('proof-card');
 const BASE = `http://127.0.0.1:${PORT}`;
 const NOW = '2026-10-25T12:00:00.000Z';
 const CLOSING = 'Look for a $412.50 payment with the note K7M2-9QXA-4FTR-8WPN in your bank. Screenshot checks catch mistakes, but only your bank proves the money arrived.';

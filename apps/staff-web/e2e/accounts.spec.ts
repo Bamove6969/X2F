@@ -9,6 +9,9 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { BAN_RULES, hasIssuedAt, inviteTokenHash, stampIssuedAt, tapChallenge, type KeyTapIntent } from '@x2f/staff';
+import { staffPortFor } from './ports.js';
+
+const RESET_LINK = `http://localhost:${staffPortFor('main')}/invite/RESET-TOKEN`;
 
 const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const H = 3_600_000;
@@ -116,7 +119,7 @@ async function stub(page: Page, me: typeof SENIOR, credId: string | null, world:
     }
     if (key === 'POST /staff/v1/members/m-1/reset-security') {
       if (body.tapId !== `tap-${s.taps.length}`) return json({ error: 'tap-invalid' }, 403)(route);
-      return json({ inviteId: body.inviteId, link: 'http://localhost:4318/invite/RESET-TOKEN', expiresAt: body.expiresAt }, 201)(route);
+      return json({ inviteId: body.inviteId, link: RESET_LINK, expiresAt: body.expiresAt }, 201)(route);
     }
     return json({ error: 'not-found' }, 404)(route);
   });
@@ -230,7 +233,7 @@ test("the owner resets a member's security: a typed-name confirm, then a tap bou
   await sheet.getByLabel('Type dmitri_k to confirm').fill('dmitri_k');
   await go.click();
   await page.getByRole('button', { name: 'Tap key and reset' }).click();
-  await expect(page.getByLabel('Security reset link')).toHaveValue('http://localhost:4318/invite/RESET-TOKEN');
+  await expect(page.getByLabel('Security reset link')).toHaveValue(RESET_LINK);
   const call = s.calls.find((c) => c.path === '/staff/v1/members/m-1/reset-security')!;
   expect(s.taps).toEqual([{ kind: 'reset-staff-security', accountId: 'm-1', inviteId: call.body.inviteId, tokenHash: inviteTokenHash(call.body.token as string), expiresAt: call.body.expiresAt }]);
   expect(call.body.tapId).toBe('tap-1');

@@ -6,6 +6,7 @@ import Fastify from 'fastify';
 import { STAFF_CSP } from '../../api/src/staff/app.js';
 import { serveStaffWeb } from '../../api/src/staff/web.js';
 import { addSecurityHeaders, clientErrorHandler, frameworkErrors } from '../../api/src/static/serve.js';
+import { staffBasePort } from './ports.js';
 
 const app = Fastify({ logger: false, frameworkErrors, clientErrorHandler });
 app.addHook('onRequest', addSecurityHeaders);
@@ -14,4 +15,4 @@ app.addHook('onRequest', (_req, reply, done) => {
   done();
 });
 await serveStaffWeb(app, fileURLToPath(new URL('../dist', import.meta.url)));
-await app.listen({ host: 'localhost', port: Number(process.env.X2F_E2E_PORT ?? 4318) });
+await app.listen({ host: 'localhost', port: staffBasePort() });

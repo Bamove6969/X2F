@@ -24,9 +24,10 @@ import sodium from 'libsodium-wrappers';
 import { PAY_SECURED } from '../src/fixtures/payBoard.js';
 import type { GroundTruth } from './fixtures/proofs/make.js';
 import { startFixtures } from './fixtures-serve.js';
+import { webPortFor } from './ports.js';
 import { signedIn } from './session.js';
 
-const PORT = 4341;
+const PORT = webPortFor('proof');
 const BASE = `http://127.0.0.1:${PORT}`;
 const CODE = PAY_SECURED.code;
 const CHAT = 'C7AT-2M9Q-XA4F-TR8W';

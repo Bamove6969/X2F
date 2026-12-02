@@ -17,9 +17,10 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { BOARD_BUY_QUOTE as B } from '../src/fixtures/quoteBoard.js';
 import { startFixtures } from './fixtures-serve.js';
 import { boardTexts, missingTexts } from './parity.js';
+import { webPortFor } from './ports.js';
 import { INSIDE } from './session.js';
 
-const PORT = 4331;
+const PORT = webPortFor('review');
 const BASE = `http://127.0.0.1:${PORT}`;
 /** The trade that just completed (the Review board's: satoshi_ghost sold to this buyer). */
 const OLD = 'H8N4-2PQX-7KRT-3MWV';
