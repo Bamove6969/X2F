@@ -376,6 +376,7 @@ textarea.x2f-textarea--tall {
 /* Owner, 2 Dec 2026: "Copy words" right under the list. */
 .x2f-words__copy {
   display: flex;
+  text-align: center; /* Owner, 2 Dec 2026: the "Copied" line is centred. */
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
