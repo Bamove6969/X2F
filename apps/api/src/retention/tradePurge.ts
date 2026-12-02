@@ -66,10 +66,10 @@ import { PURGE_ROLE } from '../trades/purge.js';
  * (and a collector that finds a purge holding it steps aside for the tick): the two never interleave.
  * The days collected are read again in the delete's own snapshot, which starts with that lock call,
  * so a collection that committed while it waited only frees its trades on the next pass (never
- * sooner than they are counted). It then locks the
- * trade `for update` (as applyEvent does), then its disputes and its chat, and the facts are read again under those locks with the same clock, so a dispute
- * opened or an appeal filed since the scan keeps the trade. Logs nothing (the scheduler logs the
- * job name and a count only).
+ * sooner than they are counted). It then locks the trade `for update` (as applyEvent does), then
+ * its disputes and its chat, and the facts are read again under those locks with the same clock,
+ * so a dispute opened or an appeal filed since the scan keeps the trade. Logs nothing (the
+ * scheduler logs the job name and a count only).
  */
 
 /** Trades read per scan page. */
