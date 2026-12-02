@@ -3,23 +3,23 @@
  * G32): after a recovery-code login the used code is replaced, and the new one is shown once to a
  * session allowed to read it (a strong full login, or the recovery session once its 24 hours are
  * over): `me().recoveryCodeToShow`. Show it (`POST /v1/account/recovery-code/reveal` → `{ code }`;
- * the server forgets it in the same step), have it written down, then Done.
+ * the server forgets it in the same step), have it written down, then the same two-question word
+ * check as sign-up (owner, 2 Dec 2026: 16 words; `WordCheck`), then Continue.
  */
 import { useEffect, useId, useState } from 'react';
 import { AuthApiError } from '@x2f/auth-client';
 import { refreshSession } from '../../session/useSession.js';
 import { Button } from '../../ui/Button.js';
-import { Checkbox } from '../../ui/Checkbox.js';
 import { Notice } from '../../ui/Notice.js';
 import { authApi } from '../auth/authApi.js';
-import { NEW_CODE_COPY as C, codeGroups } from './recoveryCopy.js';
+import { NEW_CODE_COPY as C } from './recoveryCopy.js';
+import { WordCheck } from './RecoveryWords.js';
 
 type Step = { kind: 'ask' } | { kind: 'shown'; code: string } | { kind: 'gone' };
 
 export function NewRecoveryCode() {
   const [due, setDue] = useState(false);
   const [step, setStep] = useState<Step>({ kind: 'ask' });
-  const [written, setWritten] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
@@ -92,26 +92,17 @@ export function NewRecoveryCode() {
         </>
       ) : null}
       {step.kind === 'shown' ? (
-        <>
-          <p className="x2f-label">{C.codeLabel}</p>
-          <ol className="x2f-codes" data-part="new-code" aria-label={`${C.codeLabel} ${codeGroups(step.code).join(' ')}`}>
-            {codeGroups(step.code).map((g, i) => (
-              <li className="x2f-codes__item" key={i}>
-                {g}
-              </li>
-            ))}
-          </ol>
-          <Notice tone="caution" live="status" data-part="new-code-save">
-            <p>{C.save}</p>
-          </Notice>
-          <div className="x2f-row">
-            <Checkbox checked={written} onChange={setWritten} aria-labelledby={`${id}-written`} data-part="new-code-written" />
-            <span id={`${id}-written`}>{C.written}</span>
-          </div>
-          <Button variant="secondary" disabled={!written} onClick={done} data-part="new-code-done">
-            {C.done}
-          </Button>
-        </>
+        <WordCheck
+          phrase={step.code}
+          primary="secondary"
+          part="new-code"
+          onDone={done}
+          intro={
+            <Notice tone="caution" live="status" data-part="new-code-save">
+              <p>{C.save}</p>
+            </Notice>
+          }
+        />
       ) : null}
     </section>
   );

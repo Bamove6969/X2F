@@ -7,6 +7,7 @@ import { CONFIRM_CANCELLED } from '../src/screens/auth/ConfirmSheet.js';
 import { authApi } from '../src/screens/auth/authApi.js';
 import { RecoveryCodes } from '../src/screens/settings/RecoveryCodes.js';
 import { fire, render } from './render.js';
+import { PHRASE, passQuiz } from './recoveryWordsHelper.js';
 
 function mount(ui: React.ReactNode) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);
@@ -39,7 +40,7 @@ describe('RecoveryCodes screen component', () => {
   it('generates and displays new recovery codes on click when applied', async () => {
     const prove = vi.fn().mockResolvedValue('confirm-token-123');
     const onDone = vi.fn();
-    const fakeCodes = ['ABCD-1234', 'EFGH-5678', 'IJKL-9012'];
+    const fakeCodes = [PHRASE];
 
     vi.spyOn(authApi, 'newRecoveryCodes').mockResolvedValue({
       codes: fakeCodes,
@@ -53,17 +54,18 @@ describe('RecoveryCodes screen component', () => {
     });
 
     // Verification notice
-    expect(host.querySelector('.x2f-note')?.textContent).toBe('Save this now. It works once, and you will not see it again.');
+    expect(host.querySelector('[data-part="recovery-save"]')?.textContent).toBe(
+      'Write these 16 words down now, in order. They work once, and you will not see them again.',
+    );
 
-    // Codes list
-    const list = host.querySelector('[data-part="code-list"]');
-    expect(list).not.toBeNull();
-    const items = [...host.querySelectorAll('[data-part="code-list"] li')].map((li) => li.textContent);
-    expect(items).toEqual(fakeCodes);
+    // The 16 words, numbered
+    const items = [...host.querySelectorAll('[data-part="code-list"] li')].map((li) => li.querySelector('.x2f-words__w')?.textContent);
+    expect(items).toEqual(PHRASE.split(' '));
 
-    // Done button
-    const doneBtn = host.querySelector('[data-part="recovery-done"]')!;
-    expect(doneBtn.textContent).toBe('I have saved it');
+    // Done only after the two-question check
+    passQuiz(host, PHRASE);
+    const doneBtn = host.querySelector('[data-part="recovery-continue"]')!;
+    expect(doneBtn.textContent).toBe('Continue');
 
     act(() => {
       fire(doneBtn, new MouseEvent('click', { bubbles: true }));

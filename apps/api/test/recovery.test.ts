@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { newRecoveryCode, normalizeRecoveryCode } from '@x2f/accounts';
+import { BIP39_ENGLISH, newRecoveryCode, normalizeRecoveryCode } from '@x2f/accounts';
 import type { FastifyInstance } from 'fastify';
 import { Secret } from 'otpauth';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,8 @@ const T0 = new Date('2026-10-17T06:00:00Z'); // a step boundary, early in the UT
 const HOUR = 3600_000;
 // Owner demo note, 12 Nov 2026 (/setup/backup): the recovery code is about four times longer than
 // the old 16 symbols: 64 Crockford base32 symbols in 16 groups of four (320 bits).
-const CODE = /^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){15}$/;
+/** Owner proposal, 2 Dec 2026: 16 BIP39 English words, lower case, single spaces. */
+const CODE = /^[a-z]{3,8}( [a-z]{3,8}){15}$/;
 
 let app: FastifyInstance;
 let deps: Deps;
@@ -133,7 +134,7 @@ async function racing<T>(prefix: string, n: number, run: () => Promise<T>): Prom
 }
 
 describe('POST /v1/account/recovery-codes', () => {
-  it('returns one code (hold model v3) of 64 symbols, stored only as its keyed hash', async () => {
+  it('returns one code (hold model v3) of 16 words, stored only as its keyed hash', async () => {
     const { id } = await account();
     const codes = await newCodes(await loggedIn(id));
     expect(codes).toHaveLength(1);
@@ -170,7 +171,7 @@ describe('recovery-code keys (FU-C, ASVS 2.6.2)', () => {
 
   it('a legacy set (plain SHA-256, key_id null) still works once per code until it is regenerated', async () => {
     const { id, username } = await account();
-    const legacy = ['ABCD-EFGH-JKMN-PQRS', 'BCDE-FGHJ-KMNP-QRST'];
+    const legacy = ['amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scene', 'analyst business pattern champion venture fence robust umbrella smoke orphan turn real welcome surprise type pupil'];
     for (const c of legacy) await insert(id, sha(normalizeRecoveryCode(c)!), null);
     expect((await backup(new Browser(app), username, 'recovery-code', legacy[0]!)).statusCode).toBe(200);
     expect((await backup(new Browser(app), username, 'recovery-code', legacy[0]!)).statusCode).toBe(401);
@@ -182,10 +183,10 @@ describe('recovery-code keys (FU-C, ASVS 2.6.2)', () => {
 
   it('with X2F_LEGACY_SECRETS=off a legacy code is refused and stays unused (review M1)', async () => {
     const { id, username } = await account();
-    await insert(id, sha(normalizeRecoveryCode('GHJK-MNPQ-RSTV-WXYZ')!), null);
+    await insert(id, sha(normalizeRecoveryCode('angry immense sunset usage autumn fun firm scissors rough clown deer tennis paddle merry park around')!), null);
     deps.config.legacySecrets = false;
     try {
-      expect((await backup(new Browser(app), username, 'recovery-code', 'GHJK-MNPQ-RSTV-WXYZ')).statusCode).toBe(401);
+      expect((await backup(new Browser(app), username, 'recovery-code', 'angry immense sunset usage autumn fun firm scissors rough clown deer tennis paddle merry park around')).statusCode).toBe(401);
     } finally {
       deps.config.legacySecrets = true;
     }
@@ -195,24 +196,24 @@ describe('recovery-code keys (FU-C, ASVS 2.6.2)', () => {
 
   it('a SHA-256 value stored as keyed, or a keyed value stored as legacy, does not match', async () => {
     const { id, username } = await account();
-    await insert(id, sha(normalizeRecoveryCode('CDEF-GHJK-MNPQ-RSTV')!), deps.config.recoveryCodeKeys.current);
-    await insert(id, currentKeyed(id, 'DEFG-HJKM-NPQR-STVW'), null);
-    expect((await backup(new Browser(app), username, 'recovery-code', 'CDEF-GHJK-MNPQ-RSTV')).statusCode).toBe(401);
-    expect((await backup(new Browser(app), username, 'recovery-code', 'DEFG-HJKM-NPQR-STVW')).statusCode).toBe(401);
+    await insert(id, sha(normalizeRecoveryCode('anchor convince base enrich thumb raw neglect story rotate brand magic advice lamp celery bridge dilemma')!), deps.config.recoveryCodeKeys.current);
+    await insert(id, currentKeyed(id, 'ancient divorce loyal hybrid spatial awake laptop balcony asthma abstract chest siren laptop echo upgrade cheap'), null);
+    expect((await backup(new Browser(app), username, 'recovery-code', 'anchor convince base enrich thumb raw neglect story rotate brand magic advice lamp celery bridge dilemma')).statusCode).toBe(401);
+    expect((await backup(new Browser(app), username, 'recovery-code', 'ancient divorce loyal hybrid spatial awake laptop balcony asthma abstract chest siren laptop echo upgrade cheap')).statusCode).toBe(401);
   });
 
   it('is bound to the account: another account\'s keyed value of the same code does not match', async () => {
     const a = await account();
     const b = await account();
-    await insert(b.id, currentKeyed(a.id, 'EFGH-JKMN-PQRS-TVWX'), deps.config.recoveryCodeKeys.current);
-    expect((await backup(new Browser(app), b.username, 'recovery-code', 'EFGH-JKMN-PQRS-TVWX')).statusCode).toBe(401);
+    await insert(b.id, currentKeyed(a.id, 'anger explain wage never save lawn report question shy unique diesel argue fatal answer borrow float'), deps.config.recoveryCodeKeys.current);
+    expect((await backup(new Browser(app), b.username, 'recovery-code', 'anger explain wage never save lawn report question shy unique diesel argue fatal answer borrow float')).statusCode).toBe(401);
   });
 
   it('accepts a code under an older key still in the ring, and not once that key is removed', async () => {
     const { id, username } = await account();
     const old = new Uint8Array(randomBytes(32));
     const saved = deps.config.recoveryCodeKeys;
-    const code = 'FGHJ-KMNP-QRST-VWXY';
+    const code = 'angle genre guitar riot satisfy devote fashion reject march example space catalog smooth chalk moment child';
     await insert(id, keyed(old, id, normalizeRecoveryCode(code)!), 3);
     try {
       deps.config.recoveryCodeKeys = { current: saved.current, keys: new Map([[saved.current, saved.keys.get(saved.current)!]]) };
@@ -251,22 +252,23 @@ describe('backup login with a recovery code', () => {
     expect(again.json()).toEqual({ error: 'credentials-invalid' });
   });
 
-  it('the long code logs in exactly as shown, dashes and all (79 characters), and once only', async () => {
+  it('the phrase logs in as shown, or written out leniently (numbers, commas, new lines, capitals, 4-letter starts), and once only', async () => {
     const { id, username } = await account();
     const [code] = await newCodes(await loggedIn(id));
-    expect(code).toHaveLength(79);
-    const res = await backup(new Browser(app), username, 'recovery-code', code!);
+    const words = code!.split(' ');
+    expect(words).toHaveLength(16);
+    const written = words.map((w, i) => `${i + 1}. ${(w.length > 4 ? w.slice(0, 4) : w).toUpperCase()}`).join(',\n');
+    const res = await backup(new Browser(app), username, 'recovery-code', written);
     expect(res.statusCode).toBe(200);
     expect((await backup(new Browser(app), username, 'recovery-code', code!)).statusCode).toBe(401);
   });
 
-  it('a code of the old 16-symbol format, stored before the change, still logs in once', async () => {
+  it('a code of the 64-symbol format no longer reads (dropped, 2 Dec 2026: nothing launched with it)', async () => {
     const { id, username } = await account();
-    const old = 'K7M2-9QXA-4FTR-8WPN';
-    const keyId = deps.config.recoveryCodeKeys.current;
-    await deps.db.query('insert into recovery_codes (account_id, code_hash, key_id) values ($1, $2, $3)', [id, currentKeyed(id, old), keyId]);
-    expect((await backup(new Browser(app), username, 'recovery-code', old.toLowerCase())).statusCode).toBe(200);
-    expect((await backup(new Browser(app), username, 'recovery-code', old)).statusCode).toBe(401);
+    await newCodes(await loggedIn(id));
+    const res = await backup(new Browser(app), username, 'recovery-code', 'K7M2-9QXA-4FTR-8WPN-K7M2-9QXA-4FTR-8WPN-K7M2-9QXA-4FTR-8WPN-K7M2-9QXA-4FTR-8WPN');
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: 'credentials-invalid' });
   });
 
   it('inside its hour the recovery-code login makes a new code and adds methods without a confirm; after it, a confirm is needed', async () => {
@@ -286,7 +288,7 @@ describe('backup login with a recovery code', () => {
     const codes = await newCodes(await loggedIn(id));
     await deps.db.query('update accounts set disabled_at = $2 where id = $1', [id, now]);
     // A wrong code says nothing about the account being disabled.
-    const wrong = await backup(new Browser(app), username, 'recovery-code', 'ABCD-EFGH-JKMN-PQRT');
+    const wrong = await backup(new Browser(app), username, 'recovery-code', 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme');
     expect(wrong.statusCode).toBe(401);
     expect(wrong.json()).toEqual({ error: 'credentials-invalid' });
     const res = await backup(new Browser(app), username, 'recovery-code', codes[0]!);
@@ -299,12 +301,12 @@ describe('backup login with a recovery code', () => {
 
   it('an unknown username, a malformed code and a staff account all answer like a wrong code (R2)', async () => {
     const { id: staffId, username: staffName } = await account({ kind: 'staff' });
-    const staffCode = 'ABCD-EFGH-JKMN-PQRS';
+    const staffCode = 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scene';
     await deps.db.query('insert into recovery_codes (account_id, code_hash) values ($1, $2)', [staffId, sha(staffCode)]);
     const { username } = await account();
     const cases: Array<[string, string]> = [
-      ['nobody-at-all', 'ABCD-EFGH-JKMN-PQRT'],
-      [username, 'ABCD-EFGH-JKMN-PQRT'],
+      ['nobody-at-all', 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme'],
+      [username, 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme'],
       [username, 'not a code'],
       [staffName, staffCode],
     ];
@@ -336,9 +338,9 @@ describe('backup login with a recovery code', () => {
     const codes = await newCodes(await loggedIn(id));
     const b = new Browser(app);
     for (let i = 0; i < 4; i++) {
-      expect((await backup(b, username, 'recovery-code', 'ABCD-EFGH-JKMN-PQRT')).statusCode).toBe(401);
+      expect((await backup(b, username, 'recovery-code', 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme')).statusCode).toBe(401);
     }
-    const wrong = await backup(b, username, 'recovery-code', 'ABCD-EFGH-JKMN-PQRS');
+    const wrong = await backup(b, username, 'recovery-code', 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scene');
     expect(wrong.statusCode).toBe(429);
     expect(wrong.json()).toMatchObject({ error: 'slow-down' });
     // Owner S-109 (p11-34, 9 Nov 2026): "a correct recovery code always gets in".
@@ -408,7 +410,7 @@ describe('I-1: backup login costs the same queries for a known and an unknown lo
       await newCodes(await loggedIn(id));
       const ghost = name('ghost');
       void secret;
-      const wrong = 'ABCD-EFGH-JKMN-PQRT';
+      const wrong = 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme';
       const method = kind;
       const browser = (withCookie: boolean) => {
         const b = new Browser(app);
@@ -449,20 +451,20 @@ describe('no patterns in recovery codes (R9)', () => {
     const { id } = await account();
     expect((await newCodes(await loggedIn(id)))[0]).toMatch(CODE);
     const all = new Set<string>();
-    const counts = Array.from({ length: 64 }, () => new Array<number>(32).fill(0));
-    const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    const counts = Array.from({ length: 16 }, () => new Array<number>(2048).fill(0));
+    const index = new Map(BIP39_ENGLISH.map((w, i) => [w, i]));
     for (let i = 0; i < 10_000; i++) {
       const c = newRecoveryCode();
       all.add(c);
-      [...c.replaceAll('-', '')].forEach((ch, pos) => counts[pos]![alphabet.indexOf(ch)]!++);
+      c.split(' ').forEach((w, pos) => counts[pos]![index.get(w)!]!++);
     }
     expect(all.size).toBe(10_000);
+    // 16 words of 2048 (11 bits each, `& 0x7ff`): each position's chi-square over 2047 degrees of
+    // freedom has mean 2047 and standard deviation about 64; 2400 is 5.5 deviations out (R9).
     for (const position of counts) {
-      const expected = 10_000 / 32;
+      const expected = 10_000 / 2048;
       const chi = position.reduce((s, c) => s + (c - expected) ** 2 / expected, 0);
-      // 31 degrees of freedom. With 64 positions (the 64-symbol code, 12 Nov 2026) at this threshold,
-      // about one false alarm in 1,500 runs, plus the TOTP check's share (R9; review I-1).
-      expect(chi).toBeLessThan(76);
+      expect(chi).toBeLessThan(2400);
     }
   });
 });

@@ -3,6 +3,7 @@
 // log-out, and the one confirm sheet for an action-bound confirm (here: making recovery codes).
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
+import { PHRASE, listedWords, passWordQuiz } from './recoveryWords.js';
 import { screenStatus } from './session.js';
 
 type Overview = Record<string, unknown>;
@@ -83,7 +84,7 @@ test('a wrong PGP code in the confirm sheet keeps the sheet and the action; the 
     if (body.confirmToken === undefined) {
       return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'confirm-required', action: 'new-recovery-codes' }) });
     }
-    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ codes: Array.from({ length: 10 }, (_, i) => `code-${i}`) }) });
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ codes: [PHRASE] }) });
   });
 
   await page.goto('/settings/security');
@@ -96,7 +97,7 @@ test('a wrong PGP code in the confirm sheet keeps the sheet and the action; the 
   await expect(page).toHaveURL(/\/settings\/security$/);
 
   await confirmWithPgp(page);
-  await expect(page.locator('[data-part="code-list"] li')).toHaveCount(10);
+  await expect(page.locator('[data-part="code-list"] li')).toHaveCount(16);
   await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 });
 
@@ -143,7 +144,7 @@ test('making recovery codes opens the confirm sheet exactly once, then shows the
     if (body.confirmToken === undefined) {
       return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'confirm-required', action: 'new-recovery-codes' }) });
     }
-    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ codes: Array.from({ length: 10 }, (_, i) => `code-${i}`) }) });
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ codes: [PHRASE] }) });
   });
 
   await page.goto('/settings/security');
@@ -153,8 +154,12 @@ test('making recovery codes opens the confirm sheet exactly once, then shows the
   await expect(page.locator('[role="dialog"]')).toHaveCount(1);
   await confirmWithPgp(page);
 
-  await expect(page.locator('[data-part="code-list"] li')).toHaveCount(10);
+  await expect(page.locator('[data-part="code-list"] li')).toHaveCount(16);
   await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+  // Owner, 2 Dec 2026: the same two-question word check as sign-up, then the form closes.
+  expect(await listedWords(page.locator('[data-part="code-list"]'))).toEqual(PHRASE.split(' '));
+  await passWordQuiz(page, PHRASE);
+  await expect(page.locator('[data-part="recovery-codes"]')).toHaveCount(0);
 });
 
 test('removing the last method is refused with Plan 2’s message', async ({ page }) => {
@@ -350,17 +355,17 @@ test('a new recovery code is shown once, after the reminder, and must be written
   let reveals = 0;
   await page.route('**/v1/account/recovery-code/reveal', (r) => {
     reveals += 1;
-    return json({ code: 'K7QM4XD2VT9BHP3A' })(r);
+    return json({ code: PHRASE })(r);
   });
   await page.goto('/settings/security');
   const card = page.locator('[data-part="new-recovery-code"]');
   await expect(card).toContainText('your emergency way back in');
   await card.locator('[data-part="new-code-show"]').click();
-  await expect(card.locator('[data-part="new-code"] li')).toHaveText(['K7QM', '4XD2', 'VT9B', 'HP3A']);
+  expect(await listedWords(card.locator('[data-part="new-code"]'))).toEqual(PHRASE.split(' '));
   await expect(card).toContainText('You will not see it again.');
-  await expect(card.locator('[data-part="new-code-done"]')).toBeDisabled();
-  await card.locator('input[type="checkbox"]').check();
-  await card.locator('[data-part="new-code-done"]').click();
+  // Owner, 2 Dec 2026: written down, then the same two-question word check as sign-up.
+  await expect(card.locator('[data-part="recovery-next"]')).toBeDisabled();
+  await passWordQuiz(card, PHRASE);
   await expect(card).toHaveCount(0);
   expect(reveals).toBe(1);
 });

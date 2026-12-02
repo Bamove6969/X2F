@@ -174,8 +174,16 @@ const ENTRIES: readonly Entry[] = [
     id: 'recovery-code',
     topic: 'getting-started',
     q: 'What is the recovery code?',
-    a: 'It is your one backup way in if you lose your login method, and you save it while you sign up. Each code works once: after you use it, X2F gives you a new one.',
-    sources: [`${AUTH}/recovery.ts:5 ONE code (`, `${AUTH}/recovery.ts:10 used is replaced there by a new one`, `${WEB}/setup/SetupFlow.tsx:11 recovery code, required`],
+    a: 'It is your one backup way in if you lose your login method, and you save it while you sign up. It is 16 words: write them down in order, then answer two questions about them to show you have them. It is not a wallet seed, so never type it into a wallet. Each code works once: after you use it, X2F gives you a new one.',
+    sources: [
+      `${AUTH}/recovery.ts:4 ONE code (`,
+      `${AUTH}/recovery.ts:11 used is replaced there by a new one`,
+      `${WEB}/setup/SetupFlow.tsx:11 recovery code, required`,
+      `packages/accounts/src/recoveryPhrase.ts:19 RECOVERY_WORD_COUNT = 16`,
+      `${WEB}/settings/recoveryQuiz.ts:10 QUIZ_ROUNDS = 2`,
+      `${WEB}/settings/recoveryCopy.ts:32 This is not a wallet seed`,
+    ],
+    facts: ['recoveryCodeWords', 'recoveryQuizQuestions'],
   },
   {
     id: 'session-length',
@@ -594,7 +602,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'safety',
     q: 'What happens when I log in with my recovery code?',
     a: 'You are logged in straight away, with nothing held, and every other device on your account is logged out. For the next 60 minutes you can add or remove any login method without confirming, so you can replace the ones you lost. The code you used stops working, and X2F shows you a new one once. Anyone else with your code could do the same, so keep it secret.',
-    sources: [`${AUTH}/recovery.ts:7 A recovery-code login is a full session, at once`, `${AUTH}/recovery.ts:8 In the login's transaction it logs everyone else`, `${AUTH}/sessions.ts:58 RECOVERY_WINDOW_MS`],
+    sources: [`${AUTH}/recovery.ts:8 A recovery-code login is a full session, at once`, `${AUTH}/recovery.ts:9 In the login's transaction it logs everyone else`, `${AUTH}/sessions.ts:58 RECOVERY_WINDOW_MS`],
     facts: ['recoveryWindowMinutes'],
   },
   {
@@ -618,7 +626,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'safety',
     q: 'I am not logged in anywhere else. Can I log in on a new device?',
     a: "Yes, with a passkey, security key or PGP key, or with your username and your authenticator app's code. If you have none of them with you, use your recovery code: it logs out every other device, and for the next 60 minutes you can replace your login methods.",
-    sources: [`${AUTH}/totp.ts:353 /v1/login/totp`, `${AUTH}/recovery.ts:7 A recovery-code login is a full session, at once`, `${AUTH}/sessions.ts:58 RECOVERY_WINDOW_MS`],
+    sources: [`${AUTH}/totp.ts:353 /v1/login/totp`, `${AUTH}/recovery.ts:8 A recovery-code login is a full session, at once`, `${AUTH}/sessions.ts:58 RECOVERY_WINDOW_MS`],
     facts: ['recoveryWindowMinutes'],
   },
   {

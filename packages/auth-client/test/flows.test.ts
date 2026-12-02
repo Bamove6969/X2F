@@ -13,6 +13,7 @@ import {
   createAuthApi,
   loginWithPasskey,
   loginWithSecurityKey,
+  normalizeRecoveryCode,
   registerWithWebAuthn,
   withConfirm,
   type AuthApi,
@@ -301,6 +302,9 @@ describe('confirm it\'s you (P2-C2)', () => {
     const result = await withConfirm({ kind: 'new-recovery-codes' }, run, prove);
     // Hold model v3 (owner 2 Nov 2026): ONE recovery code.
     expect(result.codes).toHaveLength(1);
+    // Owner proposal, 2 Dec 2026: 16 BIP39 words, already in the form the backup login compares.
+    expect(result.codes[0]!.split(' ')).toHaveLength(16);
+    expect(normalizeRecoveryCode(result.codes[0]!)).toBe(result.codes[0]);
     expect(prove).toHaveBeenCalledTimes(1);
     expect(prove).toHaveBeenCalledWith({ kind: 'new-recovery-codes' });
     expect(run).toHaveBeenCalledTimes(2);

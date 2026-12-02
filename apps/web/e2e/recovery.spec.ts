@@ -9,6 +9,7 @@
 // phone layout (expectPhoneLayout) at PHONE_VIEWPORTS only.
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
+import { PHRASE } from './recoveryWords.js';
 
 const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
@@ -42,7 +43,9 @@ for (const viewport of PHONE_VIEWPORTS) {
     await page.goto('/login/backup?returnTo=%2Fbuy');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Use a backup');
     await page.getByLabel('Your login name').fill(' nightowl ');
-    await page.getByLabel('A recovery code').fill('ABCD-EFGH-JKMN-PQRT');
+    // Owner proposal, 2 Dec 2026: 16 words in one box, with a running count.
+    await page.getByLabel('Your recovery code').fill(PHRASE.split(' ').map((w, i) => `${i + 1}. ${w}`).join('\n'));
+    await expect(page.locator('[data-part="backup-code-count"]')).toHaveText('16 of 16 words');
     await expectPhoneLayout(page);
     await expectAtLeast44(page, '#backup-login-name, #backup-code, [data-part="backup-login"]');
     await page.locator('[data-part="backup-login"]').click();
@@ -52,7 +55,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     const burned = page.locator('[data-part="code-burned"]');
     await expect(burned).toContainText(BURNED_TITLE);
     await expect(burned).toContainText(BURNED_BODY);
-    expect(sent).toMatchObject({ loginName: 'nightowl', kind: 'recovery-code', code: 'ABCD-EFGH-JKMN-PQRT' });
+    expect(sent).toMatchObject({ loginName: 'nightowl', kind: 'recovery-code', code: PHRASE.split(' ').map((w, i) => `${i + 1}. ${w}`).join('\n') });
     await expectPhoneLayout(page);
     await expectAtLeast44(page, '[data-part="recovery-continue"]');
     await page.locator('[data-part="recovery-continue"]').click();

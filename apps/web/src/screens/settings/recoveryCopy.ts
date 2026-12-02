@@ -1,4 +1,5 @@
-// The recovery-code words outside sign-up: the notice after a recovery-code login, and the new code
+// The recovery code is 16 words since the owner's proposal of 2 Dec 2026 (BIP39 English list; it
+// was 64 symbols). The recovery-code words outside sign-up: the notice after a recovery-code login, and the new code
 // shown once after it (RecoveryCode board; owner G32, S-111). Owner, 26 Nov 2026: no passwords and
 // no 24-hour holds; a recovery-code login may change every login method for an hour. COPY-UNSIGNED.
 
@@ -27,6 +28,8 @@ export const SIGNUP_CODE_WARNING = {
     'For one hour after they use it, they can remove every one of your login methods and replace them with their own, shutting you out of your own account. Without help from our moderators, you may not be able to get back in.',
     'Once in, they can see your open trades, chat as you and change the wallets your coins are paid to.',
     'X2F staff will never ask for this code. Never type it into a chat or an email, and never keep it in a screenshot, a photo or a cloud note.',
+    // Owner, 2 Dec 2026 (the 16-word code). COPY-UNSIGNED
+    'This is not a wallet seed. Never type it into a wallet.',
     'You have one recovery code at a time. If anyone else may have seen it, make a new one in Security settings straight away. That cancels this one.',
   ],
   ack: 'I understand that anyone with this code can take over my account, and I will keep it secret.',
@@ -40,9 +43,7 @@ export const NEW_CODE_COPY = {
     'A recovery code is your emergency way back in. Anyone who has it can log in as you, log you out everywhere and replace every login method on your account, so keep it secret.',
   ready: 'Have paper ready before you show it.',
   show: 'Show my new code',
-  codeLabel: 'Recovery code',
   save: 'Write it down now and keep it apart from your phone, your security keys and your PGP key. You will not see it again.',
-  written: "I've written it down",
   done: 'Done',
   gone: 'There is no new code to show here. It was probably shown on another device first.',
   failed: 'Could not show your code. Try again.',
@@ -50,10 +51,23 @@ export const NEW_CODE_COPY = {
   bannerLink: 'Go to Security',
 } as const;
 
-/** Splits a code into groups of 4 for reading (the RecoveryCode board: "K7QM 4XD2 VT9B HP3A"). */
-export function codeGroups(code: string): string[] {
-  const clean = code.replace(/[\s-]/g, '');
-  const out: string[] = [];
-  for (let i = 0; i < clean.length; i += 4) out.push(clean.slice(i, i + 4));
-  return out;
-}
+/**
+ * The 16 words as a numbered list, and the two-question check after "I've written it down" (owner,
+ * 2 Dec 2026: a word quiz in the pattern of Cake Wallet's and Stack Wallet's seed check: one
+ * numbered question at a time, four words to tap, then a passed screen). X2F's own wording.
+ * COPY-UNSIGNED
+ */
+export const WORDS_COPY = {
+  listLabel: 'Your recovery code, 16 words',
+  written: "I've written it down",
+  next: 'Next',
+  quizTitle: 'Check your recovery code',
+  quizLead: 'Tap the right word from what you wrote down.',
+  progress: (round: number, of: number) => `Question ${round} of ${of}`,
+  question: (n: number) => `Which is word #${n}?`,
+  choices: (n: number) => `Choices for word #${n}`,
+  wrong: (n: number) => `That was not word #${n}. Check your words against what you wrote down, then answer two new questions.`,
+  passedTitle: 'You passed',
+  passedBody: 'You wrote your recovery code down correctly. Keep the paper somewhere safe, apart from your phone and your security keys.',
+  passedNext: 'Continue',
+} as const;

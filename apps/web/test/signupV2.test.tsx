@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 // Sign-up v2 (owner demo notes, 12 Nov 2026, /setup/name, /setup/login, /setup/backup): the login
 // methods are ticked (several at once) and set up one after another, the recovery code comes after
-// all of them; the recovery code is one long code, shown with "I've written it down" and Next, then
-// typed back without seeing it (red until it matches, green when it does), and Back shows the same
-// code again. Against a stubbed API.
+// all of them; the recovery code is 16 words (owner proposal, 2 Dec 2026), shown numbered with
+// "I've written it down" and Next, then two "Which is word #N?" questions with four words to tap,
+// then "You passed". Against a stubbed API.
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,9 +14,11 @@ import { AuthenticatorStep } from '../src/screens/setup/MoreMethods.js';
 import { PgpChallenge } from '../src/screens/setup/PgpChallenge.js';
 import { Username } from '../src/screens/setup/Username.js';
 import { fire, render } from './render.js';
+import { PHRASE, answer, listedWords, passQuiz, question } from './recoveryWordsHelper.js';
 
 /** A 64-symbol code as the server makes them (16 groups of four). */
-const CODE = 'K7M2-9QXA-4FTR-8WPN-ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-0ABC-DEFG-HJKM-NPQR';
+/** The server's one code: 16 words (owner proposal, 2 Dec 2026). */
+const CODE = PHRASE;
 const SIGNING = { fingerprint: '3f2a9c417b0ed5a261c80e4b92d71f6ac3b80d15', publicKey: '-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEsigning\n-----END PGP PUBLIC KEY BLOCK-----\n' };
 
 function json(status: number, body: unknown): Response {
@@ -199,7 +201,7 @@ describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026)',
   });
 });
 
-describe('/setup/backup: one long recovery code, written down, then typed back unseen (owner, 12 Nov 2026)', () => {
+describe('/setup/backup: 16 words, written down, then two "Which is word #N?" questions (owner, 2 Dec 2026)', () => {
   async function shown(api = setup({ registered: true })) {
     const host = show(<Backup />, api);
     expect(byPart(host, 'backup-skip')).toBeNull();
@@ -219,73 +221,87 @@ describe('/setup/backup: one long recovery code, written down, then typed back u
     expect(host.textContent).not.toMatch(/recovery codes|these now|each works/i);
   });
 
-  it('screen A shows the code with "I\'ve written it down" and Next, which waits for the tick; nothing to type yet', async () => {
+  it('the warning says it is not a wallet seed (owner, 2 Dec 2026)', () => {
+    const host = show(<Backup />, setup({ registered: true }));
+    expect(byPart(host, 'backup-warning')!.textContent).toContain('This is not a wallet seed. Never type it into a wallet.');
+  });
+
+  it('the words screen numbers the 16 words 1 to 16, with "I\'ve written it down" and Next, which waits for the tick', async () => {
     const { host } = await shown();
-    expect(byPart(host, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
-    expect(host.querySelector('#recovery-typeback')).toBeNull();
+    expect(listedWords(host)).toEqual(CODE.split(' '));
+    expect([...host.querySelectorAll('[data-part="recovery-code"] li')].map((li) => li.getAttribute('data-n'))).toEqual(
+      Array.from({ length: 16 }, (_, i) => String(i + 1)),
+    );
+    expect(host.querySelector('[data-part="recovery-code"]')!.tagName).toBe('OL');
+    expect(byPart(host, 'recovery-quiz')).toBeNull();
     expect(disabled(byPart(host, 'recovery-next'))).toBe(true);
     click(byPart(host, 'recovery-written'));
     expect(disabled(byPart(host, 'recovery-next'))).toBe(false);
   });
 
-  it('screen B hides the code, is red until the code matches and green when it does, then Next goes on', async () => {
+  it('two questions with four different words each, never the list; both right is "You passed", then Continue goes on', async () => {
     const { host, api } = await shown();
     click(byPart(host, 'recovery-written'));
     click(byPart(host, 'recovery-next'));
+    const words = CODE.split(' ');
+    const first = question(host);
+    expect(first.round).toBe(1);
+    expect(first.n).toBeGreaterThanOrEqual(1);
+    expect(first.n).toBeLessThanOrEqual(16);
+    expect(new Set(first.choices).size).toBe(4);
+    expect(first.choices).toContain(words[first.n - 1]);
+    expect(byPart(host, 'quiz-question')!.textContent).toBe(`Which is word #${first.n}?`);
+    expect(byPart(host, 'quiz-progress')!.textContent).toBe('Question 1 of 2');
+    // The words are never on a quiz screen, and neither is the page's warning.
     expect(byPart(host, 'recovery-code')).toBeNull();
-    expect(host.textContent).not.toContain(CODE.slice(5, 14));
-    const input = host.querySelector<HTMLInputElement>('#recovery-typeback')!;
-    const go = () => byPart(host, 'recovery-continue');
-    expect(input.getAttribute('data-match')).toBe('empty');
-    expect(disabled(go())).toBe(true);
-    type(input, CODE.slice(0, 20));
-    expect(input.getAttribute('data-match')).toBe('no');
-    expect(disabled(go())).toBe(true);
-    type(input, `${CODE.slice(0, -1)}0`);
-    expect(input.getAttribute('data-match')).toBe('no');
-    // Typed in lower case without dashes: the dashes go in by themselves, and it matches.
-    type(input, CODE.toLowerCase().replaceAll('-', ''));
-    expect(input.value).toBe(CODE);
-    expect(input.getAttribute('data-match')).toBe('yes');
-    expect(byPart(host, 'recovery-match')!.textContent).toBeTruthy();
-    expect(disabled(go())).toBe(false);
-    click(go());
+    expect(byPart(host, 'backup-warning')).toBeNull();
+    answer(host, CODE);
+    const second = question(host);
+    expect(second.round).toBe(2);
+    expect(second.n).not.toBe(first.n);
+    expect(byPart(host, 'quiz-progress')!.textContent).toBe('Question 2 of 2');
+    expect(api.update).not.toHaveBeenCalledWith({ backup: 'recovery-codes' });
+    answer(host, CODE);
+    expect(byPart(host, 'quiz-passed')!.textContent).toContain('You passed');
+    expect(api.update).not.toHaveBeenCalledWith({ backup: 'recovery-codes' });
+    click(byPart(host, 'recovery-continue'));
     expect(api.update).toHaveBeenCalledWith({ backup: 'recovery-codes' });
     // Nothing is sent for the check: one call made the code, none checked it.
     expect(made).toBe(1);
   });
 
-  it('dashes go in by themselves as the code is typed', async () => {
-    const { host } = await shown();
-    click(byPart(host, 'recovery-written'));
-    click(byPart(host, 'recovery-next'));
-    const input = host.querySelector<HTMLInputElement>('#recovery-typeback')!;
-    type(input, 'k7m29');
-    expect(input.value).toBe('K7M2-9');
+  it('a wrong word on either question goes back to the words with a plain message; Next asks again from question 1', async () => {
+    for (const at of [1, 2]) {
+      const { host, api } = await shown();
+      click(byPart(host, 'recovery-written'));
+      click(byPart(host, 'recovery-next'));
+      if (at === 2) answer(host, CODE);
+      const n = answer(host, CODE, { wrong: true });
+      expect(byPart(host, 'recovery-quiz')).toBeNull();
+      expect(byPart(host, 'quiz-wrong')!.textContent).toBe(
+        `That was not word #${n}. Check your words against what you wrote down, then answer two new questions.`,
+      );
+      expect(listedWords(host)).toEqual(CODE.split(' '));
+      click(byPart(host, 'recovery-next'));
+      expect(question(host).round).toBe(1);
+      expect(byPart(host, 'quiz-wrong')).toBeNull();
+      answer(host, CODE);
+      answer(host, CODE);
+      click(byPart(host, 'recovery-continue'));
+      expect(api.update).toHaveBeenCalledWith({ backup: 'recovery-codes' });
+      host.remove();
+    }
+    expect(made).toBe(2);
   });
 
-  it('Back returns to screen A with the same code; no new code is made', async () => {
-    const { host } = await shown();
-    click(byPart(host, 'recovery-written'));
-    click(byPart(host, 'recovery-next'));
-    type(host.querySelector<HTMLInputElement>('#recovery-typeback')!, 'WRONG');
-    click(byPart(host, 'recovery-back'));
-    expect(byPart(host, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
-    expect(made).toBe(1);
-    // And forward again the box starts empty.
-    expect(disabled(byPart(host, 'recovery-next'))).toBe(false);
-    click(byPart(host, 'recovery-next'));
-    expect(host.querySelector<HTMLInputElement>('#recovery-typeback')!.value).toBe('');
-  });
-
-  it('the code is kept in the flow\'s memory, so the step shown again shows the same code without making a new one', async () => {
+  it('the code is kept in the flow\'s memory, so the step shown again shows the same words without making a new one', async () => {
     const api = setup({ registered: true });
     const { host } = await shown(api);
     expect(api.update).toHaveBeenCalledWith({ recoveryCode: CODE });
     host.remove();
     const again = show(<Backup />, setup({ registered: true, recoveryCode: CODE }));
     expect(byPart(again, 'recovery-make')).toBeNull();
-    expect(byPart(again, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    expect(listedWords(again)).toEqual(CODE.split(' '));
     expect(made).toBe(1);
   });
 });
@@ -297,9 +313,7 @@ describe('lead calls, 12 Nov 2026', () => {
     click(byPart(host, 'recovery-understood'));
     click(byPart(host, 'recovery-make'));
     await flush();
-    click(byPart(host, 'recovery-written'));
-    click(byPart(host, 'recovery-next'));
-    type(host.querySelector<HTMLInputElement>('#recovery-typeback')!, CODE);
+    passQuiz(host, CODE);
     click(byPart(host, 'recovery-continue'));
     expect(api.update).toHaveBeenCalledWith({ backup: 'recovery-codes' });
     expect(api.go).toHaveBeenCalledWith('wallet');

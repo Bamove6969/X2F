@@ -1,6 +1,6 @@
 // Getting started (Plan 3 Task 28): Terms first, then names, the login methods (two kinds, no
 // passwords since 26 Nov 2026: a PGP key and code, a passkey or security key, an authenticator app),
-// the recovery codes (required: shown, ticked and one typed back, owner S-017), an
+// the recovery code (required: shown, ticked and checked with two word questions, owner S-017), an
 // optional extra backup (or Skip for now), the first payout wallet, and Welcome with Start
 // trading back to `returnTo`. Owner G25 (6 Nov 2026): right after sign-up, Start trading ends the
 // sign-up session and goes to Log in (keeping `returnTo`); the login asks the session length, then
@@ -12,14 +12,15 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as openpgp from 'openpgp';
 import { BOARD_BUY_QUOTE as B } from '../src/fixtures/quoteBoard.js';
 import { expectParity, type ParityViewport } from './parity.js';
+import { PHRASE, passWordQuiz } from './recoveryWords.js';
 
 const PHONES = ['390x844', '360x800'] as const satisfies readonly ParityViewport[];
-/** The server's one recovery code (hold model v3), 64 symbols since the owner's demo notes (12 Nov 2026). */
-const RECOVERY_CODE = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789';
+/** The server's one recovery code (hold model v3): 16 words since the owner's proposal of 2 Dec 2026. */
+const RECOVERY_CODE = PHRASE;
 
 /**
- * Owner S-017 and demo notes (12 Nov 2026): make the recovery code, tick "I've written it down",
- * Next, then type it back on the next screen (the code out of sight) and Next.
+ * Owner S-017 and the owner's proposal of 2 Dec 2026: make the recovery code, tick "I've written it
+ * down", Next, then answer two "Which is word #N?" questions (the words out of sight) and Continue.
  */
 async function saveRecoveryCodes(page: Page): Promise<void> {
   await expect(page.locator('[data-part="backup-skip"]')).toHaveCount(0);
@@ -28,11 +29,7 @@ async function saveRecoveryCodes(page: Page): Promise<void> {
   await page.check('[data-part="recovery-understood"]');
   await page.click('[data-part="recovery-make"]');
   await expect(page.locator('[data-part="recovery-next"]')).toBeDisabled();
-  await page.check('[data-part="recovery-written"]');
-  await page.click('[data-part="recovery-next"]');
-  await expect(page.locator('[data-part="recovery-continue"]')).toBeDisabled();
-  await page.fill('#recovery-typeback', RECOVERY_CODE);
-  await page.click('[data-part="recovery-continue"]');
+  await passWordQuiz(page, RECOVERY_CODE);
 }
 
 /**

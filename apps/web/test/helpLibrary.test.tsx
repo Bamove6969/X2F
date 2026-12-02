@@ -146,6 +146,8 @@ function buildFacts(c: Imported = IMPORTED, read: (p: string) => string = source
     appealGoalHours: `decide within ${k('packages/staff/src/dispute.ts', 'APPEAL_GOAL_H')} hours`,
     minMethodKinds: `at least ${['no', 'one', 'two', 'three', 'four'][k('packages/accounts/src/loginRule.ts', 'MIN_METHOD_KINDS')]} different kinds`,
     recoveryWindowMinutes: `${k('apps/api/src/auth/sessions.ts', 'RECOVERY_WINDOW_MS') / MIN} minutes`,
+    recoveryCodeWords: `${k('packages/accounts/src/recoveryPhrase.ts', 'RECOVERY_WORD_COUNT')} words`,
+    recoveryQuizQuestions: `answer ${['no', 'one', 'two', 'three', 'four'][k('apps/web/src/screens/settings/recoveryQuiz.ts', 'QUIZ_ROUNDS')]} questions`,
     approvalMinutes: `${k('apps/api/src/auth/approval.ts', 'APPROVAL_TTL_MS') / MIN} minutes`,
     maxDevices: `up to ${k('apps/api/src/auth/approval.ts', 'DEFAULT_MAX_DEVICES')} at a time`,
     trustedDeviceDays: `${k('apps/api/src/auth/device.ts', 'TRUSTED_DEVICE_TTL_MS') / DAY} days`,

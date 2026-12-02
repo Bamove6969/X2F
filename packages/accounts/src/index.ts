@@ -16,7 +16,9 @@ export {
   lookAlikeKey,
   staffNameKey,
 } from './username.js';
-export { formatRecoveryInput, newLoginCode, newRecoveryCode, normalizeLoginCode, normalizeRecoveryCode } from './loginCode.js';
+export { newLoginCode, normalizeLoginCode } from './loginCode.js';
+export { newRecoveryCode, normalizeRecoveryCode, RECOVERY_WORD_COUNT, recoveryTokens, recoveryWord, recoveryWords, recoveryWordSuggestions } from './recoveryPhrase.js';
+export { BIP39_ENGLISH } from './bip39English.js';
 export {
   type InspectOptions,
   type KeyInspection,

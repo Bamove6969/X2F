@@ -36,8 +36,9 @@ const settle = () =>
     await new Promise((r) => setTimeout(r, 0));
   });
 
-function type(input: HTMLInputElement, value: string) {
-  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const set = Object.getOwnPropertyDescriptor(proto, 'value')!.set!;
   set.call(input, value);
   fire(input, new Event('input', { bubbles: true }));
 }
@@ -49,7 +50,7 @@ describe('S-111: a used recovery code is burned', () => {
     answer = (url) => (url === '/v1/login/backup' ? json(200, { status: 'ok' }) : json(500, { error: 'internal' }));
     const { host } = render(<MemoryRouter><BackupLogin /></MemoryRouter>);
     type(host.querySelector<HTMLInputElement>('#backup-login-name')!, 'nightowl');
-    type(host.querySelector<HTMLInputElement>('#backup-code')!, 'ABCD-EFGH-JKMN-PQRT');
+    type(host.querySelector<HTMLTextAreaElement>('#backup-code')!, 'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid');
     click(host.querySelector('[data-part="backup-login"]')!);
     await settle();
     const notice = host.querySelector('[data-part="code-burned"]');

@@ -92,7 +92,7 @@ export function guideSteps(s: SeedSummary | null, staff: StaffSummary | null = n
       title: '1. Sign up',
       links: [link('/'), link('/setup')],
       who: 'Nobody: make a new account of your own (it gets no door, see Log in).',
-      todo: [`Tap Create account; read and sign the Terms (v${TERMS_TEXT_VERSION}); pick a username and a Trade Tag; tick the login methods you want.`, 'Save the one recovery code, then type it back on the next screen.', `Paste a payout address when asked (any address shape the form accepts is fine on regtest).${ROUND ? ' "New in this demo" above walks each screen.' : ''}`],
+      todo: [`Tap Create account; read and sign the Terms (v${TERMS_TEXT_VERSION}); pick a username and a Trade Tag; tick the login methods you want.`, 'Write down the 16-word recovery code, then answer the two "Which is word #N?" questions.', `Paste a payout address when asked (any address shape the form accepts is fine on regtest).${ROUND ? ' "New in this demo" above walks each screen.' : ''}`],
     },
     {
       title: '2. Log in',

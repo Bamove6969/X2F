@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 // Owner 1 Nov 2026 (register S-017; lead job J-09): the recovery code is required at sign-up:
-// shown, ticked "I've written it down", typed back (or pasted) before going on; other backups stay
-// optional after that. Owner demo notes, 12 Nov 2026: one long code (hold model v3 already made
-// one), and the type-back on its own screen without the code in view. Against a stubbed API.
+// shown, ticked "I've written it down" and checked before going on. Owner proposal, 2 Dec 2026: 16
+// words and a two-question word check in place of the type-back. Against a stubbed API.
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,9 +9,10 @@ import { Backup } from '../src/screens/setup/Backup.js';
 import { INITIAL, SetupContext, type SetupApi, type SetupState } from '../src/screens/setup/kit.js';
 import { needsBackup } from '../src/screens/setup/SetupFlow.js';
 import { fire, render } from './render.js';
+import { PHRASE, answer, listedWords, passQuiz } from './recoveryWordsHelper.js';
 
-/** The server's one code (64 symbols), and a second, different one. */
-const CODES = ['0', '1'].map((d) => `${'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-'.repeat(2).slice(0, 75)}000${d}`);
+/** The server's one code (16 words, owner proposal of 2 Dec 2026). */
+const CODES = [PHRASE];
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -43,12 +43,6 @@ const flush = () =>
 const byPart = (host: ParentNode, part: string) => host.querySelector<HTMLElement>(`[data-part="${part}"]`);
 const click = (el: Element | null) => fire(el!, new MouseEvent('click', { bubbles: true }));
 
-function type(input: HTMLInputElement, value: string) {
-  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-  set.call(input, value);
-  fire(input, new Event('input', { bubbles: true }));
-}
-
 function setup(state: Partial<SetupState> = {}): SetupApi {
   return {
     state: { ...INITIAL, terms: { version: 'v1' }, tradeTag: 'Lumen.K', loginName: 'juniper.oak', ...state },
@@ -77,13 +71,6 @@ describe('S-017: the recovery code is required at sign-up', () => {
     return { host, api };
   }
 
-  /** Owner, 12 Nov 2026: screen A (the code, the tick, Next), then screen B (type it in unseen). */
-  function toTypeBack(host: HTMLElement) {
-    click(byPart(host, 'recovery-written'));
-    click(byPart(host, 'recovery-next'));
-    return host.querySelector<HTMLInputElement>('#recovery-typeback')!;
-  }
-
   it('offers no way past the step before the code is made: no Skip, no other method', () => {
     const host = show(<Backup />, setup({ registered: true }));
     expect(byPart(host, 'backup-skip')).toBeNull();
@@ -105,34 +92,25 @@ describe('S-017: the recovery code is required at sign-up', () => {
     expect(byPart(host, 'recovery-code')).not.toBeNull();
   });
 
-  it('shows the one code, and going on waits for the tick and the typed-back code', async () => {
+  it('shows the one code, and going on waits for the tick and two right words', async () => {
     const { host, api } = await shown();
-    expect(byPart(host, 'recovery-code')!.textContent!.replace(/\s/g, '')).toBe(CODES[0]!.replaceAll('-', ''));
+    expect(listedWords(host)).toEqual(CODES[0]!.split(' '));
     expect(host.querySelector('[data-part="recovery-code"]')!.tagName).toBe('OL');
-    // Without the tick there is no way to the type-back.
+    // Without the tick there is no way to the questions.
     expect(byPart(host, 'recovery-next')!.hasAttribute('disabled')).toBe(true);
-    expect(host.querySelector('#recovery-typeback')).toBeNull();
-
-    // The tick alone is not enough.
-    const input = toTypeBack(host);
-    expect(byPart(host, 'recovery-continue')!.hasAttribute('disabled')).toBe(true);
-
-    // Another code is not this one.
-    type(input, CODES[1]!);
-    expect(byPart(host, 'recovery-mismatch')!.textContent).toBe('Not a match yet. Check what you wrote down.');
-    expect(byPart(host, 'recovery-continue')!.hasAttribute('disabled')).toBe(true);
-
-    // Typed in lower case without dashes (or pasted as shown), it matches.
-    type(input, CODES[0]!.toLowerCase().replaceAll('-', ''));
-    expect(byPart(host, 'recovery-mismatch')).toBeNull();
-    expect(byPart(host, 'recovery-continue')!.hasAttribute('disabled')).toBe(false);
+    click(byPart(host, 'recovery-written'));
+    click(byPart(host, 'recovery-next'));
+    // One right answer is not enough.
+    answer(host, CODES[0]!);
+    expect(byPart(host, 'recovery-continue')).toBeNull();
+    answer(host, CODES[0]!);
     click(byPart(host, 'recovery-continue'));
     expect(api.update).toHaveBeenCalledWith({ backup: 'recovery-codes' });
   });
 
   it('after the code, it goes straight on to the wallet: no other backup is offered (lead call, 12 Nov 2026)', async () => {
     const { host, api } = await shown();
-    type(toTypeBack(host), CODES[0]!);
+    passQuiz(host, CODES[0]!);
     click(byPart(host, 'recovery-continue'));
     expect(host.querySelector('[data-backup]')).toBeNull();
     expect(byPart(host, 'backup-skip')).toBeNull();

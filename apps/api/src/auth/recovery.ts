@@ -1,9 +1,10 @@
 /**
  * The recovery code and the backup login (Task 9; owner, 26 Nov 2026: no passwords and no holds).
  *
- * - ONE code (`RECOVERY_CODE_COUNT`), 64 symbols since the owner's demo notes of 12 Nov 2026 ("much
- *   longer"; it was 16, and a code of the old length still works until used or replaced). Making a
- *   new one (`POST /v1/account/recovery-codes`) cancels the old one at once.
+ * - ONE code (`RECOVERY_CODE_COUNT`): a phrase of 16 BIP39 English words since the owner's proposal
+ *   of 2 Dec 2026 (it was 64 symbols, and 16 before that; neither old format is read any more,
+ *   nothing has launched). Making a new one (`POST /v1/account/recovery-codes`) cancels the old one
+ *   at once.
  * - A recovery-code login is a full session, at once (owner, 26 Nov 2026: "if you use it then you
  *   can change everything and no 24 hour hold"). In the login's transaction it logs everyone else
  *   on the account out, expires every open login approval and forgets every trusted device; the
@@ -12,8 +13,9 @@
  *   `GET /v1/account` `recoveryCodeToShow` is the reminder). An authenticator code is no backup
  *   login here (403 `method-not-allowed`): since owner 27 Nov 2026 it logs in as a normal login,
  *   `POST /v1/login/totp` (totp.ts), with approve-on-device and none of the recovery code's powers.
- * - Recovery codes come only from `newRecoveryCode()` (320 bits from `getRandomValues`, bias-free)
- *   and are stored only as `recoveryCodeHash`: HMAC-SHA-256 under the current `X2F_RECOVERY_CODE_KEYS`
+ * - Recovery codes come only from `newRecoveryCode()` (16 words, 176 bits from `getRandomValues`,
+ *   bias-free; made here on the server, as before) and are stored only as `recoveryCodeHash` of the
+ *   normalized phrase (the words in lower case joined by single spaces): HMAC-SHA-256 under the current `X2F_RECOVERY_CODE_KEYS`
  *   key, bound to the account (FU-C, ASVS 2.6.2), its key id in `key_id`. Sets made before FU-C are
  *   plain SHA-256 with `key_id` null; they cannot be converted (only the hash is kept) and keep
  *   working, one use per code, until used up or regenerated.
@@ -120,8 +122,8 @@ type Who = { id: string } | { nameTag: string };
  *
  * Owner S-109 (p11-34, 9 Nov 2026): "a correct recovery code always gets in", even when logins are
  * throttled. So the throttle's refusal is held back until the code has been looked up: a correct
- * code returns its id whatever the throttle says (a code has 320 random bits, 64 symbols of 32; one
- * of the old 16-symbol format, still accepted, has 80; so the throttle adds nothing against guessing it; it slows only the wrong ones); a wrong one gets the throttle's 429
+ * code returns its id whatever the throttle says (a code has 176 random bits, 16 words of 2048, so
+ * the throttle adds nothing against guessing it; it slows only the wrong ones); a wrong one gets the throttle's 429
  * while it waits, else `codeId` is null; either way the miss is counted (review L1). The caller spends the code and clears the streak (`throttleReset`) on
  * success. Returns the throttle key too.
  */
@@ -140,8 +142,9 @@ export async function matchRecoveryCode(
     if (!(e instanceof ApiError) || e.status !== 429) throw e;
     throttled = e;
   }
-  // The longest input normalizeRecoveryCode reads (a 64-symbol code with generous separators).
-  const normalized = normalizeRecoveryCode(code.slice(0, 200));
+  // normalizeRecoveryCode refuses an over-long input itself (no slicing, so a long paste never
+  // turns into a shorter phrase that happens to read).
+  const normalized = normalizeRecoveryCode(code);
   const { ids, hashes } = candidates(deps.config, accountId ?? '', normalized ?? '');
   const { rows } = await deps.db.query<{ id: string }>(
     `select id from recovery_codes

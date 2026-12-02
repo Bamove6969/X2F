@@ -203,19 +203,37 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 
 - **Route(s):** `/login/backup`
 
-### `apps/web/src/screens/auth/BackupLogin.tsx` (2)
+### `apps/web/src/screens/auth/BackupLogin.tsx` (5)
 
-**Marker (line 20):** Owner, 26 Nov 2026: what a recovery-code login allows. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/auth/BackupLogin.tsx:22` | `For the next hour you can add or remove any login method without confirming it's you. Set up the ways you will log in from now on in Security settings.` |
-
-**Marker (line 56):** Owner S-111 (p11-36): the code just used is burned. COPY-UNSIGNED (BURNED_CODE_COPY).
+**Marker (line 22):** Owner, 26 Nov 2026: what a recovery-code login allows. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/auth/BackupLogin.tsx:60` | `Continue` |
+| `apps/web/src/screens/auth/BackupLogin.tsx:24` | `For the next hour you can add or remove any login method without confirming it's you. Set up the ways you will log in from now on in Security settings.` |
+
+**Marker (line 59):** Owner S-111 (p11-36): the code just used is burned. COPY-UNSIGNED (BURNED_CODE_COPY).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/auth/BackupLogin.tsx:63` | `Continue` |
+
+**Marker (line 92):** COPY-UNSIGNED (owner proposal, 2 Dec 2026: the recovery code is 16 words)
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/auth/BackupLogin.tsx:93` | `Your recovery code` |
+
+**Marker (line 96):** COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/auth/BackupLogin.tsx:97` | `Type the 16 words in order, with a space between each. The first four letters of a word are enough.` |
+
+**Marker (line 113):** COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/auth/BackupLogin.tsx:114` | `${count} of ${RECOVERY_WORD_COUNT} words` |
 
 ---
 
@@ -554,67 +572,37 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 
 - **Route(s):** `/setup/backup`
 
-### `apps/web/src/screens/setup/Backup.tsx` (10)
+### `apps/web/src/screens/setup/Backup.tsx` (5)
 
-**Marker (line 54):** Owner demo note #149 (23 Nov): "EXTREMELY IMPORTANT" in big words above the heading, to show how much this screen matters and to fill the empty space. A caution sign stands in for his optional "!", which copy-lint does not allow in copy. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/setup/Backup.tsx:57` | `EXTREMELY IMPORTANT` |
-
-**Marker (line 61):** COPY-UNSIGNED (singular: owner, 12 Nov 2026; signup round 3 wording, 13 Nov 2026)
+**Marker (line 62):** Owner demo note #149 (23 Nov): "EXTREMELY IMPORTANT" in big words above the heading, to show how much this screen matters and to fill the empty space. A caution sign stands in for his optional "!", which copy-lint does not allow in copy. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/Backup.tsx:62` | `Save your recovery code` |
+| `apps/web/src/screens/setup/Backup.tsx:65` | `EXTREMELY IMPORTANT` |
 
-**Marker (line 132):** COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/setup/Backup.tsx:133` | `Could not make your recovery code. Try again.` |
-
-**Marker (line 147):** COPY-UNSIGNED
+**Marker (line 69):** COPY-UNSIGNED (singular: owner, 12 Nov 2026; signup round 3 wording, 13 Nov 2026)
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/Backup.tsx:148` | `Show my recovery code` |
+| `apps/web/src/screens/setup/Backup.tsx:70` | `Save your recovery code` |
 
-**Marker (line 158):** COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/setup/Backup.tsx:160` | `Store it offline or in a secure vault before continuing. You will be tested on this code on the very next screen to confirm you recorded it.` |
-
-**Marker (line 173):** COPY-UNSIGNED (owner's words, S-017)
+**Marker (line 142):** COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/Backup.tsx:174` | `I've written it down` |
+| `apps/web/src/screens/setup/Backup.tsx:143` | `Could not make your recovery code. Try again.` |
 
-**Marker (line 199):** COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/setup/Backup.tsx:200` | `Type your recovery code from what you wrote down` |
-
-**Marker (line 220):** COPY-UNSIGNED
+**Marker (line 157):** COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/Backup.tsx:221` | `Not a match yet. Check what you wrote down.` |
+| `apps/web/src/screens/setup/Backup.tsx:158` | `Show my recovery code` |
 
-**Marker (line 226):** COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/setup/Backup.tsx:227` | `That matches your recovery code.` |
-
-**Marker (line 237):** COPY-UNSIGNED
+**Marker (line 173):** COPY-UNSIGNED. Owner demo note #152 (23 Nov): his words, and a lot bigger, at least as big as the first paragraph.
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/Backup.tsx:238` | `Back to my code` |
+| `apps/web/src/screens/setup/Backup.tsx:174` | `Store it offline or in a secure vault before continuing. You will be tested on this code on the very next screen to confirm you recorded it.` |
 
 ---
 
@@ -1081,7 +1069,7 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 | `apps/web/src/screens/help/helpLibrary.ts:169` | `${WEB}/setup/Login.tsx:69 Log in by NFC tapping or USB inserting your YubiKey` |
 | `apps/web/src/screens/help/helpLibrary.ts:170` | `${AUTH}/webauthn.ts:63 Your key needs its PIN (or fingerprint) to log in. Set one in your key's settings` |
 | `apps/web/src/screens/help/helpLibrary.ts:176` | `What is the recovery code?` |
-| `apps/web/src/screens/help/helpLibrary.ts:177` | `It is your one backup way in if you lose your login method, and you save it while you sign up. Each code works once: after you use it, X2F gives you a new one.` |
+| `apps/web/src/screens/help/helpLibrary.ts:177` | `It is your one backup way in if you lose your login method, and you save it while you sign up. It is 16 words: write them down in order, then answer two questions about them to show you have them. It is not a wallet seed, so never type it into a wallet. Each code works once: after you use it, X2F gives you a new one.` |
 | `apps/web/src/screens/help/helpLibrary.ts:178` | `${AUTH}/recovery.ts:5 ONE code (` |
 | `apps/web/src/screens/help/helpLibrary.ts:178` | `${AUTH}/recovery.ts:10 used is replaced there by a new one` |
 | `apps/web/src/screens/help/helpLibrary.ts:178` | `${WEB}/setup/SetupFlow.tsx:11 recovery code, required` |
@@ -4094,31 +4082,25 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 | `apps/web/src/screens/settings/Methods.tsx:310` | `Copied` |
 | `apps/web/src/screens/settings/Methods.tsx:310` | `Copy message` |
 
-### `apps/web/src/screens/settings/RecoveryCodes.tsx` (4)
+### `apps/web/src/screens/settings/RecoveryCodes.tsx` (3)
 
-**Marker (line 26):** COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026)
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/settings/RecoveryCodes.tsx:27` | `Could not make your recovery code. Try again.` |
-
-**Marker (line 36):** COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026)
+**Marker (line 28):** COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026)
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/settings/RecoveryCodes.tsx:37` | `Save this now. It works once, and you will not see it again.` |
+| `apps/web/src/screens/settings/RecoveryCodes.tsx:29` | `Could not make your recovery code. Try again.` |
 
-**Marker (line 45):** COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026)
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/settings/RecoveryCodes.tsx:46` | `I have saved it` |
-
-**Marker (line 60):** COPY-UNSIGNED (owner, 26 Nov 2026: one active code; a new one cancels the old one)
+**Marker (line 44):** COPY-UNSIGNED (singular: owner demo note #28, 12 Nov 2026; 16 words, 2 Dec 2026)
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/settings/RecoveryCodes.tsx:61` | `You have one recovery code at a time. Making a new one cancels your old code at once.` |
+| `apps/web/src/screens/settings/RecoveryCodes.tsx:45` | `Write these 16 words down now, in order. They work once, and you will not see them again.` |
+
+**Marker (line 61):** COPY-UNSIGNED (owner, 26 Nov 2026: one active code; a new one cancels the old one)
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/settings/RecoveryCodes.tsx:62` | `You have one recovery code at a time. Making a new one cancels your old code at once.` |
 
 ### `apps/web/src/screens/settings/Security.tsx` (2)
 
@@ -7975,28 +7957,51 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 | `apps/web/src/screens/settings/privacyCopy.ts:44` | `Reviews stay, without the link to their trade.` |
 | `apps/web/src/screens/settings/privacyCopy.ts:45` | `Liens and fees owed stay with the account, also after the trade is deleted.` |
 
-### `apps/web/src/screens/settings/recoveryCopy.ts` (11)
+### `apps/web/src/screens/settings/recoveryCopy.ts` (24)
 
-**Marker (line 3):** no 24-hour holds; a recovery-code login may change every login method for an hour. COPY-UNSIGNED.
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/settings/recoveryCopy.ts:11` | `Your recovery code is now burned` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:12` | `The recovery code you just used will never work again. Go to Security settings for a new recovery code.` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:13` | `Go to Security` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:14` | `Done` |
-
-**Marker (line 17):** Owner, 26 Nov 2026: "use very strong language on the recovery code screen when signing up about the importance and what can be done with it if someone else were to get it". Shown on sign-up before the code is made; the tick is needed before the code is shown. COPY-UNSIGNED (owner to approve before merge).
+**Marker (line 4):** no 24-hour holds; a recovery-code login may change every login method for an hour. COPY-UNSIGNED.
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/settings/recoveryCopy.ts:24` | `Anyone who gets this code can take your account` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:26` | `Whoever has this code can log in as you. They do not need your passkey, security key, PGP key or authenticator app.` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:27` | `For one hour after they use it, they can remove every one of your login methods and replace them with their own, shutting you out of your own account. Without help from our moderators, you may not be able to get back in.` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:28` | `Once in, they can see your open trades, chat as you and change the wallets your coins are paid to.` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:29` | `X2F staff will never ask for this code. Never type it into a chat or an email, and never keep it in a screenshot, a photo or a cloud note.` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:30` | `You have one recovery code at a time. If anyone else may have seen it, make a new one in Security settings straight away. That cancels this one.` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:32` | `I understand that anyone with this code can take over my account, and I will keep it secret.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:12` | `Your recovery code is now burned` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:13` | `The recovery code you just used will never work again. Go to Security settings for a new recovery code.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:14` | `Go to Security` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:15` | `Done` |
+
+**Marker (line 18):** Owner, 26 Nov 2026: "use very strong language on the recovery code screen when signing up about the importance and what can be done with it if someone else were to get it". Shown on sign-up before the code is made; the tick is needed before the code is shown. COPY-UNSIGNED (owner to approve before merge).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/settings/recoveryCopy.ts:25` | `Anyone who gets this code can take your account` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:27` | `Whoever has this code can log in as you. They do not need your passkey, security key, PGP key or authenticator app.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:28` | `For one hour after they use it, they can remove every one of your login methods and replace them with their own, shutting you out of your own account. Without help from our moderators, you may not be able to get back in.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:29` | `Once in, they can see your open trades, chat as you and change the wallets your coins are paid to.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:30` | `X2F staff will never ask for this code. Never type it into a chat or an email, and never keep it in a screenshot, a photo or a cloud note.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:33` | `You have one recovery code at a time. If anyone else may have seen it, make a new one in Security settings straight away. That cancels this one.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:35` | `I understand that anyone with this code can take over my account, and I will keep it secret.` |
+
+**Marker (line 31):** Owner, 2 Dec 2026 (the 16-word code). COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/settings/recoveryCopy.ts:32` | `This is not a wallet seed. Never type it into a wallet.` |
+
+**Marker (line 54):** The 16 words as a numbered list, and the two-question check after "I've written it down" (owner, 2 Dec 2026: a word quiz in the pattern of Cake Wallet's and Stack Wallet's seed check: one numbered question at a time, four words to tap, then a passed screen). X2F's own wording. COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/settings/recoveryCopy.ts:61` | `Your recovery code, 16 words` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:62` | `I've written it down` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:63` | `Next` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:64` | `Check your recovery code` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:65` | `Tap the right word from what you wrote down.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:66` | `Question ${round} of ${of}` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:67` | `Which is word #${n}?` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:68` | `Choices for word #${n}` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:69` | `That was not word #${n}. Check your words against what you wrote down, then answer two new questions.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:70` | `You passed` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:71` | `You wrote your recovery code down correctly. Keep the paper somewhere safe, apart from your phone and your security keys.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:72` | `Continue` |
 
 ### `apps/web/src/screens/settings/settingsCopy.ts` (20)
 

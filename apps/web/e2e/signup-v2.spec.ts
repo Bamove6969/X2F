@@ -1,20 +1,22 @@
 // Sign-up v2 (owner demo notes, 12 Nov 2026), at the owner's demo phone (443x794) and the boards'
 // 390x844: the username heading; every login method a checkbox with the owner's labels, the ticked
-// ones set up one after another and the recovery code after all of them; one long recovery code
-// on two screens (shown with "I've written it down" and Next, then typed back unseen: red until it
-// matches, green when it does, the dashes put in by themselves, Back showing the same code); the
-// much bigger PGP key boxes on /setup/pgp-key and /login. The API is stubbed with page.route.
+// ones set up one after another and the recovery code after all of them; the recovery code is 16
+// words (owner proposal, 2 Dec 2026), shown numbered with "I've written it down" and Next, then two
+// "Which is word #N?" questions with four words to tap (a wrong one goes back to the words), then
+// "You passed"; the much bigger PGP key boxes on /setup/pgp-key and /login. The API is stubbed with
+// page.route.
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as openpgp from 'openpgp';
 import { expectPhoneLayout, setPhone } from './phone.js';
 import type { ParityViewport } from './parity.js';
 import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
+import { PHRASE, answerQuiz, listedWords } from './recoveryWords.js';
 
 const VIEWPORTS = ['443x794', '390x844'] as const satisfies readonly ParityViewport[];
 // Review of third-signup-r3 (16 Nov 2026), M5a: the mock serves the version the app's Terms text is.
 const TERMS_VERSION = TERMS_TEXT_VERSION;
-/** A 64-symbol code as the server makes them (16 groups of four). */
-const CODE = 'K7M2-9QXA-4FTR-8WPN-ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-0ABC-DEFG-HJKM-NPQR';
+/** A code as the server makes them: 16 words (owner proposal, 2 Dec 2026). */
+const CODE = PHRASE;
 const MESSAGE = '-----BEGIN PGP MESSAGE-----\nhF4DkR7c2x9mPq0SAQdA4vJ8u2Lk0aQz\nWm3n…\n-----END PGP MESSAGE-----';
 const ADDRESS = `4${'9'.repeat(90)}k3Fz`;
 const SIGNING = { fingerprint: '3f2a9c417b0ed5a261c80e4b92d71f6ac3b80d15', publicKey: '-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEsigning\n-----END PGP PUBLIC KEY BLOCK-----\n' };
@@ -131,20 +133,9 @@ async function totpStep(page: Page): Promise<void> {
 }
 
 const tick = (page: Page, id: string) => page.locator(`[data-method="${id}"] input[type="checkbox"]`);
-const colour = (page: Page, sel: string, prop: 'color' | 'borderTopColor') => page.locator(sel).evaluate((el, p) => getComputedStyle(el)[p], prop);
-const token = (page: Page, name: string) =>
-  page.evaluate((n) => {
-    // The token as a computed colour, read off a probe element.
-    const probe = document.createElement('span');
-    probe.style.color = `var(${n})`;
-    document.body.append(probe);
-    const c = getComputedStyle(probe).color;
-    probe.remove();
-    return c;
-  }, name);
 
 for (const v of VIEWPORTS) {
-  test(`${v}: PGP and authenticator app are set up one after another, then the recovery code, written down and typed back unseen`, async ({ page }) => {
+  test(`${v}: PGP and authenticator app are set up one after another, then the recovery code, written down and checked with two word questions`, async ({ page }) => {
     await setPhone(page, v);
     const s = await stubApi(page);
     const [, height] = v.split('x').map(Number) as [number, number];
@@ -216,43 +207,43 @@ for (const v of VIEWPORTS) {
     await expect(page.locator('[data-part="totp-success"]')).toHaveText('You have successfully set up your one-time password.');
     await page.click('[data-part="totp-continue"]');
 
-    // The recovery code comes after all of them. Screen A: the code, the tick, Next.
+    // The recovery code comes after all of them. The words screen: 16 numbered words, the tick, Next.
     await expect(page).toHaveURL(/\/setup\/backup\?/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Save your recovery code');
+    await expect(page.locator('[data-part="backup-warning"]')).toContainText('This is not a wallet seed. Never type it into a wallet.');
     await expect(page.locator('[data-part="recovery-make"]')).toBeDisabled();
     await page.check('[data-part="recovery-understood"]');
     await page.click('[data-part="recovery-make"]');
     const shown = page.locator('[data-part="recovery-code"]');
     await expect(shown).toBeVisible();
-    expect((await shown.innerText()).replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
-    await expect(page.locator('#recovery-typeback')).toHaveCount(0);
+    expect(await listedWords(shown)).toEqual(CODE.split(' '));
+    await expect(page.locator('[data-part="recovery-quiz"]')).toHaveCount(0);
     await expect(page.locator('[data-part="recovery-next"]')).toBeDisabled();
     await expectPhoneLayout(page);
     await page.check('[data-part="recovery-written"]');
     await page.click('[data-part="recovery-next"]');
 
-    // Screen B: the code is out of sight; red until it matches.
+    // Question 1: the words and the warning are out of sight; four words to tap.
     await expect(shown).toHaveCount(0);
-    await expect(page.locator('[data-screen="setup-backup"]')).not.toContainText(CODE.slice(20, 34));
-    const input = page.locator('#recovery-typeback');
-    await input.pressSequentially('k7m29qxa');
-    await expect(input).toHaveValue('K7M2-9QXA');
-    await expect(input).toHaveAttribute('data-match', 'no');
-    expect(await colour(page, '#recovery-typeback', 'borderTopColor')).toBe(await token(page, '--x2f-danger'));
-    await expect(page.locator('[data-part="recovery-continue"]')).toBeDisabled();
+    await expect(page.locator('[data-part="backup-warning"]')).toHaveCount(0);
+    await expect(page.locator('[data-part="quiz-progress"]')).toHaveText('Question 1 of 2');
     await expectPhoneLayout(page);
-
-    // Back shows the same code, and no new one is made.
-    await page.click('[data-part="recovery-back"]');
-    expect((await shown.innerText()).replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    // A wrong word goes back to the words with a plain message.
+    const missed = await answerQuiz(page, CODE, { wrong: true });
+    await expect(page.locator('[data-part="quiz-wrong"]')).toHaveText(
+      `That was not word #${missed}. Check your words against what you wrote down, then answer two new questions.`,
+    );
+    expect(await listedWords(shown)).toEqual(CODE.split(' '));
     await page.click('[data-part="recovery-next"]');
 
-    // Pasted without dashes: the dashes go in, it turns green, and Next goes on.
-    await input.focus();
-    await page.keyboard.insertText(CODE.replaceAll('-', '').toLowerCase());
-    await expect(input).toHaveValue(CODE);
-    await expect(input).toHaveAttribute('data-match', 'yes');
-    expect(await colour(page, '#recovery-typeback', 'borderTopColor')).toBe(await token(page, '--x2f-good'));
+    // Two right answers: "You passed", then Continue goes on.
+    await expect(page.locator('[data-part="quiz-progress"]')).toHaveText('Question 1 of 2');
+    const first = await answerQuiz(page, CODE);
+    await expect(page.locator('[data-part="quiz-progress"]')).toHaveText('Question 2 of 2');
+    const second = await answerQuiz(page, CODE);
+    expect(second).not.toBe(first);
+    await expect(page.locator('[data-part="quiz-passed"]')).toContainText('You passed');
+    await expectPhoneLayout(page);
     await page.click('[data-part="recovery-continue"]');
     // Lead call: no "Add another backup" step; straight on to the wallet.
     await expect(page).toHaveURL(/\/setup\/wallet\?/);

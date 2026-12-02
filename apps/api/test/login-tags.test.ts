@@ -152,7 +152,7 @@ describe('I-1 parity under a two-key ring', () => {
     const current = await account();
     const results = [];
     for (const name of [old.loginName, current.loginName, uniq('ghost'), 'bad name!']) {
-      results.push(await work(() => backup(name, 'ABCD-EFGH-JKMN-PQRT')));
+      results.push(await work(() => backup(name, 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme')));
     }
     expect(new Set(results.map((r) => r.sql)).size).toBe(1);
     expect(new Set(results.map((r) => r.hmacs)).size).toBe(1);
@@ -173,7 +173,7 @@ describe('rotation', () => {
     const { id, loginName } = await account(1);
     const code = await recoveryCode(id);
     deps.config.loginNameKeys = rotated();
-    expect((await backup(loginName, 'ABCD-EFGH-JKMN-PQRT')).statusCode).toBe(401);
+    expect((await backup(loginName, 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme')).statusCode).toBe(401);
     await deps.db.query('update accounts set disabled_at = now() where id = $1', [id]);
     expect((await backup(loginName, code)).statusCode).toBe(403);
     expect((await tagRow(id)).login_tag_key_id).toBe(1);
@@ -432,7 +432,7 @@ describe('no plaintext login name anywhere', () => {
     const bodies: string[] = [];
     const keep = <R extends { body: string }>(r: R): R => (bodies.push(r.body), r);
     keep(await register(b, secret, uniq('Shown.Name')));
-    keep(await backup(secret, 'ABCD-EFGH-JKMN-PQRT'));
+    keep(await backup(secret, 'amused attend cook absurd add wasp tired bamboo comic library resist hammer tube arrive must scheme'));
     keep(await new Browser(app).post('/v1/login/webauthn/start', { loginName: secret }));
     // Sign-ups that wait in a challenge (PGP code, WebAuthn ceremony) keep the login name sealed meanwhile.
     const other = uniq('Hidden.Other');

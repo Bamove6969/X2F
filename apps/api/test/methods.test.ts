@@ -313,7 +313,7 @@ describe('GET /v1/account/methods', () => {
     const pgpId = await addPgp(id, key);
     const pass = await addCredential(id, 'passkey', false);
     await addTotp(id);
-    await addRecoveryCodes(id, ['AAAA-BBBB-CCCC-DDDD', 'EEEE-FFFF-GGGG-HHHH', '0000-1111-2222-3333']);
+    await addRecoveryCodes(id, ['abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid', 'zoo zone zero youth young you yellow year wrong write wrist wreck wrap worth worry world', 'acoustic acquire across act action actor actress actual adapt add addict address adjust admit adult advance']);
     await deps.db.query(`update recovery_codes set used_at = $2 where account_id = $1 and ctid = (select min(ctid) from recovery_codes where account_id = $1)`, [id, now]);
 
     const res = await (await loggedIn(id)).get('/v1/account/methods');
@@ -442,7 +442,7 @@ describe('removing a login method', () => {
     const { id } = await account();
     const passkey = await addCredential(id, 'passkey', false);
     await addTotp(id);
-    await addRecoveryCodes(id, ['AAAA-BBBB-CCCC-DDDD']);
+    await addRecoveryCodes(id, ['abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid']);
     const b = await loggedIn(id);
     const t = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
     const res = await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t });
@@ -661,11 +661,11 @@ describe('staff and owner: no TOTP or recovery codes (R2)', () => {
 
   it('a staff recovery code gives the unknown-username answer and no session', async () => {
     const { username, id } = await account('staff');
-    await addRecoveryCodes(id, ['AAAA-BBBB-CCCC-DDDD']);
+    await addRecoveryCodes(id, ['abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid']);
     const b = new Browser();
-    const res = await b.post('/v1/login/backup', { loginName: username, kind: 'recovery-code', code: 'AAAA-BBBB-CCCC-DDDD', deviceLabel: 'x' });
+    const res = await b.post('/v1/login/backup', { loginName: username, kind: 'recovery-code', code: 'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid', deviceLabel: 'x' });
     const unknown = await new Browser().post('/v1/login/backup', {
-      loginName: uniqueName('ghost'), kind: 'recovery-code', code: 'AAAA-BBBB-CCCC-DDDD', deviceLabel: 'x',
+      loginName: uniqueName('ghost'), kind: 'recovery-code', code: 'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid', deviceLabel: 'x',
     });
     expect(res.statusCode).toBe(unknown.statusCode);
     expect(res.json()).toEqual(unknown.json());
