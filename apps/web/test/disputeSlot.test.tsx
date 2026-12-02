@@ -349,7 +349,7 @@ describe('RefundedSlot (the buyer, spec 2.3 dispute after refund)', () => {
       );
       expect(host.querySelector('h1')?.textContent, JSON.stringify(over)).toBe(title);
       expect(host.textContent).toContain(text);
-      // The 48-hour line only while a dispute can still be opened: never after a cancel (owner 2026-10-29, question 4).
+      // The 72-hour line only while a dispute can still be opened: never after a cancel (owner 2026-10-29, question 4).
       const cancel = over.dispute === undefined && (over.settling === 'buyer-cancel' || over.settling === 'mutual-cancel');
       expect(host.querySelector('[data-dispute-window]') !== null).toBe(over.dispute === undefined && !cancel);
     }
