@@ -77,10 +77,20 @@ describe('staff.css', () => {
     const KNOWN_UNDEFINED = ['--x2f-title-family', '--x2f-title-line', '--x2f-title-size', '--x2f-title-weight'];
     for (const k of KNOWN_UNDEFINED) expect(defined.has(k), `${k} is defined now: take it off KNOWN_UNDEFINED`).toBe(false);
     const undefinedUses: string[] = [];
+    const used = new Set<string>();
+    let scanned = 0;
     for (const f of (readdirSync(staffSrc, { recursive: true }) as string[]).filter((x) => x.endsWith('.css'))) {
       const text = readFileSync(new URL(f, staffSrc), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-      for (const m of text.matchAll(/var\(\s*(--x2f-[\w-]+)/g)) if (!defined.has(m[1]!) && !KNOWN_UNDEFINED.includes(m[1]!)) undefinedUses.push(`${f}: ${m[1]}`);
+      for (const m of text.matchAll(/var\(\s*(--x2f-[\w-]+)/g)) {
+        scanned += 1;
+        used.add(m[1]!);
+        if (!defined.has(m[1]!) && !KNOWN_UNDEFINED.includes(m[1]!)) undefinedUses.push(`${f}: ${m[1]}`);
+      }
     }
+    // The scan saw the stylesheet (a broken path or pattern would pass vacuously).
+    expect(scanned).toBeGreaterThan(0);
+    // A known gap no stylesheet reads any more is stale: take it off the list.
+    for (const k of KNOWN_UNDEFINED) expect(used.has(k), `${k} is no longer used: take it off KNOWN_UNDEFINED`).toBe(true);
     expect(undefinedUses).toEqual([]);
     expect(defined.has('--x2f-mod')).toBe(true);
   });
