@@ -392,6 +392,8 @@ export async function startStack(o: { logDir: string; staff?: boolean }): Promis
         VITE_MOD_SIGNING_PUBLIC: s.modSigningPublic,
         VITE_FEE_WALLET: s.feeWallet.address,
         VITE_PAYROLL_WALLET: s.payrollWallet.address,
+        // The API's PGP signing key (primary key fingerprint), pinned for /verify.
+        VITE_X2F_PGP_FINGERPRINT: s.pgpFingerprint,
         VITE_RELAY_URL: relayUrl,
         VITE_NODE_PROXY_URL: proxyUrl,
         // The payment proof screens (Plan 5 Task 15), which Plan 5 Task 17's specs use. Off in a

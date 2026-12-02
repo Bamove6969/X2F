@@ -8,7 +8,8 @@
  * question 4), the board's dispute card. The frame is the trade room's own (.x2f-pay).
  *
  * The rules are Task 27's, unchanged: `disputeEntry` decides whether a dispute can still be opened,
- * the reasons are `refundReason`'s (dispute/rules.ts, the dispute page keeps using it), and a
+ * the reason is `refundReasonOf`'s (dispute/rules.ts: the API's recorded `refundReason`, else the
+ * old inference from `settling` and the dispute), and a
  * buyer's cancel reads "Cancelling" until the seller confirms the XMR is back (Task 39). The seller
  * is "the seller", never named, on refund and cancel results (owner 2026-10-29; lead 8 Nov: the
  * owner's rule beats the design session of 2 Nov). Lines not on the board are COPY-UNSIGNED.
@@ -27,7 +28,7 @@ import { When } from '../../ui/When.js';
 import type { IconName } from '../../ui/icons.js';
 import { tradeFromView } from '../dispute/api.js';
 import { TradeTitle } from '../dispute/DisputeOpen.js';
-import { disputeEntry } from '../dispute/rules.js';
+import { disputeEntry, refundReasonOf } from '../dispute/rules.js';
 import './pay.css';
 import { registerTradeScreen, type TradeScreenProps } from './TradeRoom.js';
 
@@ -50,10 +51,12 @@ const N = 'the seller';
  */
 export function refundStory(view: TradeView, disputeOpen: boolean): Story {
   const trade = tradeFromView(view);
+  // The API's recorded reason; a trade refunded before it was recorded falls back to the inference.
+  const reason = refundReasonOf(view);
   // A buyer's cancel is official only once the seller confirms the XMR is back (owner 2026-10-29).
-  const cancelling = view.settling === 'buyer-cancel' && trade.dispute === null && view.cancelConfirmedAt === null && view.paidAt === null;
+  const cancelling = reason === 'buyer-cancel' && trade.dispute === null && view.cancelConfirmedAt === null && view.paidAt === null;
   // A cancel's refund that landed after "I've paid" is not "You cancelled": the buyer paid and keeps the dispute (review I1).
-  const paidThenRefunded = trade.dispute === null && view.paidAt !== null && (view.settling === 'buyer-cancel' || view.settling === 'mutual-cancel');
+  const paidThenRefunded = trade.dispute === null && view.paidAt !== null && (reason === 'buyer-cancel' || reason === 'mutual-cancel');
   const paidQuestion = 'Did you pay and not get your XMR?'; // COPY-UNSIGNED
   // The kit's neutral chip (handoff 4.2: Refunded, Cancelled): ink words on a 16% ink-muted wash.
   const muted = (label: string): Story['chip'] => ({ tone: 'neutral', icon: 'undo', label });
@@ -75,7 +78,7 @@ export function refundStory(view: TradeView, disputeOpen: boolean): Story {
       disputeTitle: paidQuestion,
     };
   }
-  if (trade.dispute !== null) {
+  if (reason === 'ruling') {
     return {
       chip: muted('Dispute decided'),
       title: 'Refunded by the dispute decision',
@@ -83,8 +86,8 @@ export function refundStory(view: TradeView, disputeOpen: boolean): Story {
       disputeTitle: paidQuestion,
     };
   }
-  switch (view.settling) {
-    case 'auto-refund':
+  switch (reason) {
+    case 'no-show':
       return {
         chip: muted('Payment time ran out'),
         title: 'Payment time ran out',
@@ -110,7 +113,7 @@ export function refundStory(view: TradeView, disputeOpen: boolean): Story {
       };
     case 'mutual-cancel':
       return { chip: muted('Cancelled together'), title: 'You both cancelled this trade', lead: <>You and {N} agreed to cancel, so all the XMR went back to {N}.</>, disputeTitle: paidQuestion };
-    case 'lapse-refund':
+    case 'lapse':
       // COPY-UNSIGNED
       return { chip: muted('Funding time ran out'), title: 'The funding time ran out', lead: <>The escrow wasn't fully funded in time, so all the XMR went back to {N}.</>, disputeTitle: paidQuestion };
     default:

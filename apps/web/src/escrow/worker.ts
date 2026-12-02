@@ -12,6 +12,7 @@ import { generateBoxKeyPair, generateIdentity } from '@x2f/protocol';
 import { httpEscrowApi } from './adapters.js';
 import { installMoneroWorker } from './moneroWorker.js';
 import { createEscrowRuntime, type ConfirmedTrade, type EscrowAction, type EscrowRuntime, type EscrowStatus, type RuntimeDeps } from './runtime.js';
+import { openPayoutPins } from './payoutPins.js';
 import { openEscrowStore } from './store.js';
 import type { RecoveryAddressStatement } from '@x2f/trade';
 import { createAckKeeper } from '../chat/ack.js';
@@ -43,7 +44,7 @@ export interface Port {
   addEventListener(type: 'message', cb: (e: { data: unknown }) => void): void;
 }
 
-const ACTIONS = new Set(['release', 'build-refund', 'buyer-cancel', 'propose-cancel-sign', 'paid', 'signal']);
+const ACTIONS = new Set(['release', 'build-refund', 'buyer-cancel', 'propose-cancel-sign', 'paid', 'signal', 'confirm-payout']);
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -205,6 +206,8 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       api: httpEscrowApi(),
       // Added or deleted, the page re-reads the same way, so only the code crosses (store.ts EscrowChange).
       store: await openEscrowStore({ onChange }),
+      // Plan 6 Task 17: the buyer's payout is co-signed only to an address pinned on this device.
+      pins: openPayoutPins(),
       config,
       engine: new MoneroMultisigEngine({ network }),
       newIdentity: generateIdentity,

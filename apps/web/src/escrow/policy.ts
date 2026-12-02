@@ -105,6 +105,8 @@ export interface PolicyContext {
    * committing (absent: none); a seller co-signs nothing whose signed terms carry any other figure.
    */
   own: { payout?: string; refund?: string; lienRecoveryAtomic?: bigint; sellerLienRecoveryAtomic?: bigint };
+  // Plan 6 Task 17: `own.payout` is set only from an address this device pinned (payoutPins.ts); a
+  // buyer co-signs nothing that pays its payout unless it equals the signed payout address.
   /** From this device's own funds(), only when balance == unlocked. */
   balance: bigint;
   trade: PolicyTrade;
@@ -213,13 +215,20 @@ function check(c: PolicyContext, o: Outcome): boolean {
   const route = (kind: SettleKind): boolean => is(kind, ROUTE[kind].builder, ROUTE[kind].cosigner);
 
   if (c.role === 'buyer') {
-    if (route('release')) return true;
+    // Plan 6 Task 17: an outcome that pays the buyer's own payout (the release, a ruling for the
+    // buyer) is co-signed only when this device pinned that address: the runtime sets `own.payout`
+    // only from a pinned address (payoutPins.ts), so an address the API chose and the user never
+    // confirmed on this device gets no co-signature. Outcomes that pay the seller's refund (the
+    // lapse refund, every cancel, a ruling for the seller) never depend on it.
+    // (`mine`, the signed payout, is a non-empty string: checked above.)
+    const payoutPinned = c.own.payout === c.signedTerms.payout;
+    if (route('release')) return payoutPinned;
     if (route('lapse-refund')) return state === 'lapsed' && c.balance < sellerFundsAtomic;
     // Owner g67 (7 Nov): the buyer may cancel after escrow until "I've paid"; after it only a dispute.
     if (route('buyer-cancel')) return BUYER_CANCEL_STATES.includes(state) && c.trade.paidAt === null;
     // No cancel of any kind after "I've paid" (option B, Task 39 review I2 and round 2 N4).
     if (route('mutual-cancel')) return state !== 'paid' && c.trade.paidAt === null;
-    if (state === 'disputed' && is('dispute-buyer', 'mod', 'buyer') && ruled(c, o, 'buyer')) return true;
+    if (state === 'disputed' && is('dispute-buyer', 'mod', 'buyer') && ruled(c, o, 'buyer')) return payoutPinned;
     // Owner 26 Nov: the losing side's app may co-sign too, but only the exact set the ruling fixed.
     return state === 'disputed' && is('dispute-seller', 'mod', 'buyer') && ruled(c, o, 'seller');
   }

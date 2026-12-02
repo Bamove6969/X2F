@@ -355,6 +355,30 @@ describe('RefundedSlot (the buyer, spec 2.3 dispute after refund)', () => {
     }
   });
 
+  it("reads the API's recorded refundReason (migration 990) before inferring from settling and the dispute", () => {
+    const story = (over: Partial<TradeView>) => {
+      const { host } = render(
+        <MemoryRouter>
+          <RefundedSlot {...props(refunded(over))} />
+        </MemoryRouter>,
+      );
+      return host.querySelector('h1')?.textContent;
+    };
+    const disputed = { dispute: { by: 'system' as const, at: at(-20 * DAY) } };
+    // A no-show refund that landed on a trade with a dispute is not a dispute decision once recorded.
+    expect(story({ settling: 'auto-refund', ...disputed, refundReason: 'no-show' })).toBe('Payment time ran out');
+    // A recorded ruling is the decision whatever `settling` says.
+    expect(story({ settling: 'mutual-cancel', refundReason: 'ruling' })).toBe('Refunded by the dispute decision');
+    expect(story({ settling: 'auto-refund', refundReason: 'lapse' })).toBe('The funding time ran out');
+    expect(story({ settling: 'lapse-refund', refundReason: 'mutual-cancel' })).toBe('You both cancelled this trade');
+    expect(story({ settling: 'auto-refund', refundReason: 'buyer-cancel', cancelConfirmedAt: at(-9 * DAY) })).toBe('You cancelled this trade');
+    // Null (refunded before 990), absent or unknown: the old inference.
+    for (const recorded of [{ refundReason: null }, {}, { refundReason: 'other' as never }]) {
+      expect(story({ settling: 'auto-refund', ...disputed, ...recorded })).toBe('Refunded by the dispute decision');
+      expect(story({ settling: 'lapse-refund', ...recorded })).toBe('The funding time ran out');
+    }
+  });
+
   it('the Refunded board (design review 48): the chip, What happened with UTC times, the amount, Charged to you, the outlined dispute, Find another offer', () => {
     const v = refunded({ settling: 'auto-refund' });
     const { host } = render(

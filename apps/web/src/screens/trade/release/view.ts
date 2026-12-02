@@ -98,6 +98,9 @@ export function refusalCopy(r: NonNullable<ReleaseEscrow['refusal']>, other: str
       return 'This device tried to sign several times and stopped. Open a dispute.';
     case 'view-mismatch':
       return 'The trade details from X2F don’t match what you confirmed on this device. Nothing is signed while they differ.';
+    case 'payout-not-confirmed':
+      // Plan 6 Task 17 (buyer only). COPY-UNSIGNED
+      return 'Your payout wallet isn’t confirmed on this device yet. Nothing is paid to it until you confirm it.';
   }
 }
 

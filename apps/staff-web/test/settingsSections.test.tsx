@@ -39,9 +39,9 @@ function api(extra: Record<string, Parameters<typeof fakeApi>[0][string]> = {}) 
   });
 }
 
-async function open() {
+async function open(path = '/settings') {
   render(
-    <MemoryRouter initialEntries={['/settings']}>
+    <MemoryRouter initialEntries={[path]}>
       <App />
     </MemoryRouter>,
   );
@@ -60,7 +60,7 @@ describe('Settings sections', () => {
   it('every section is on the page, the page keeps its one primary action, and each Save starts disabled', async () => {
     api();
     await open();
-    for (const name of ['Rulings', 'Staff pay', 'Starter limits', 'Contact and community links', 'Payroll wallet', 'Staff pay owed']) expect(region(name), name).not.toBeNull();
+    for (const name of ['Rulings', 'Staff pay', 'Starter limits', 'Contact and community links', 'Payroll wallet']) expect(region(name), name).not.toBeNull();
     expect(document.querySelectorAll('[data-screen="staff-settings"] [data-primary]')).toHaveLength(1);
     for (const label of ['Save starter limits', 'Save links', 'Save payroll wallet']) expect(button(label)!.disabled, label).toBe(true);
   });
@@ -213,7 +213,7 @@ describe('Payroll wallet', () => {
   });
 });
 
-describe('Staff pay owed', () => {
+describe('Who is owed (board StaffPaySetup, at /settings/pay)', () => {
   it('lists each member with what is unpaid and who owes', async () => {
     api({
       'GET /staff/v1/pay/staff': {
@@ -226,13 +226,14 @@ describe('Staff pay owed', () => {
         },
       },
     });
-    await open();
+    await open('/settings/pay');
     const rows = [...document.querySelectorAll('table[aria-label="Pay owed per person"] tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
     expect(rows).toEqual([
       ['sarah.v', 'Senior moderator', 'Active', '75%', '$2,500.00', '1.50', 'Due at clock-out', 'Work and hours'],
       ['dmitri_k', 'Moderator', 'Switched off', '40% (role default)', '-$12.50', '0.00', 'Owes X2F', 'Work and hours'],
       ['tobi.w', 'Helper', 'Active', '', '$0.00', '0.00', 'Nothing due', 'Work and hours'],
     ]);
+    expect(document.querySelector('[data-part="owes-note"]')?.textContent).toContain('"Owes X2F"');
     expect(centsText('5')).toBe('$0.05');
   });
 
@@ -242,7 +243,7 @@ describe('Staff pay owed', () => {
       'GET /staff/v1/pay/staff': { body: { members: [member] } },
       [`PUT /staff/v1/pay/staff/${member.staffId}`]: (b) => ({ body: { feeBp: (b as { feeBp: number | null }).feeBp } }),
     });
-    await open();
+    await open('/settings/pay');
     await click(button('Change: sarah.v'));
     const s = document.querySelector(`[data-share-of="${member.staffId}"]`)!;
     const input = s.querySelector('[data-part="share-input"]') as HTMLInputElement;

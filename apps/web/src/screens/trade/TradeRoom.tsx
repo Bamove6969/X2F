@@ -111,6 +111,7 @@ import './trade.css';
 import { Sheet } from '../../ui/Sheet.js';
 import { useTradeChat } from './paySeams.js';
 import { SettleWait } from './settleWait.js';
+import { PayoutConfirm } from './PayoutConfirm.js';
 import { integrityFailed, POLL_MS, useTradeEscrow, useTradeLive, type ConfirmedTrade, type TradeEscrow } from './seams.js';
 import { SelfDestructed, SelfDestructNotice, useSelfDestruct } from './SelfDestruct.js';
 import { TradeGlance } from './TradeGlance.js';
@@ -422,6 +423,8 @@ function ReadyRoom({ code, ownCode, view: apiView, refresh, navState, hash }: { 
         glanceLabel="Trade at a glance"
         main={
           <>
+            {/* Plan 6 Task 17: the buyer confirms its payout wallet on this device before anything pays it. */}
+            {broken ? null : <PayoutConfirm escrow={escrow} />}
             {Screen ? (
               <Screen {...props} />
             ) : broken ? (

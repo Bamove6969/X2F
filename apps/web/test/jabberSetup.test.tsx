@@ -67,6 +67,40 @@ describe('JabberSetup', () => {
     expect(host.textContent).toContain('X2F alerts');
   });
 
+  it('an address refused at the code (jabber-address-unavailable) goes back to the address step, saying so', async () => {
+    api.getJabber.mockResolvedValue(OFF);
+    api.sendJabberTest.mockResolvedValue({ pendingAddress: 'mira…@xmpp.example.org', resendAfterSeconds: 60 });
+    api.verifyJabber.mockRejectedValue(new AuthApiError(409, 'jabber-address-unavailable', {}));
+    const { host } = render(<MemoryRouter><JabberSetup /></MemoryRouter>);
+    await flush();
+    type(host.querySelector('#js-jid') as HTMLInputElement, 'mira.lee@xmpp.example.org');
+    click(part(host, 'jabber-send-test')!);
+    await flush();
+    type(host.querySelector('#js-code') as HTMLInputElement, '123456');
+    click(part(host, 'jabber-turn-on')!);
+    await flush();
+    expect(host.querySelector('[data-step]')!.getAttribute('data-step')).toBe('address');
+    expect(host.textContent).toContain('That Jabber address is not accepted on X2F. Use a different address.');
+  });
+
+  it('refused while an address proven before is on: refreshes and stays on "done" with that address', async () => {
+    api.getJabber.mockResolvedValueOnce(OFF).mockResolvedValue(ON);
+    api.sendJabberTest.mockResolvedValue({ pendingAddress: 'newa…@xmpp.example.org', resendAfterSeconds: 60 });
+    api.verifyJabber.mockRejectedValue(new AuthApiError(409, 'jabber-address-unavailable', {}));
+    const { host } = render(<MemoryRouter><JabberSetup /></MemoryRouter>);
+    await flush();
+    type(host.querySelector('#js-jid') as HTMLInputElement, 'new.address@xmpp.example.org');
+    click(part(host, 'jabber-send-test')!);
+    await flush();
+    type(host.querySelector('#js-code') as HTMLInputElement, '123456');
+    click(part(host, 'jabber-turn-on')!);
+    await flush();
+    expect(api.getJabber).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-step]')!.getAttribute('data-step')).toBe('done');
+    expect(host.textContent).toContain('mira…@xmpp.example.org');
+    expect(host.textContent).toContain('That Jabber address is not accepted on X2F. Use a different address.');
+  });
+
   it('Turn off goes back to the address step', async () => {
     api.getJabber.mockResolvedValue(ON);
     api.turnOffJabber.mockResolvedValue(undefined);
@@ -82,6 +116,7 @@ describe('JabberSetup', () => {
   it('says why: a bad address, a wrong or ended code, a short wait, no sending account', () => {
     const e = (code: string, extra: Record<string, unknown> = {}) => new AuthApiError(400, code as never, extra);
     expect(jabberErrorText(e('jabber-address-invalid'))).toMatch(/isn't a Jabber address/);
+    expect(jabberErrorText(e('jabber-address-unavailable'))).toBe('That Jabber address is not accepted on X2F. Use a different address.');
     expect(jabberErrorText(e('code-invalid'))).toMatch(/code isn't right/);
     expect(jabberErrorText(e('challenge-expired'))).toMatch(/Send a new test message/);
     expect(jabberErrorText(e('slow-down', { retryAfterSeconds: 42 }))).toBe('You can send another test message in 42 seconds.');

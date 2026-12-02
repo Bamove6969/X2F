@@ -41,6 +41,10 @@ describe('copy-inventory (owner p5-1)', () => {
     expect(screenForFile('apps/web/src/screens/setup/Backup.tsx').route).toContain('/setup/backup');
     expect(screenForFile('apps/web/src/screens/trade/BuyerPay.tsx').route).toContain('/trade/:id');
     expect(screenForFile('apps/staff-web/src/screens/Login.tsx').id).toBe('staff-web');
+    // /verify is its own Profile screen; the rest of screens/profile stays with the trade room.
+    expect(screenForFile('apps/web/src/screens/profile/verifyCopy.ts')).toMatchObject({ id: 'profile-verify', route: '`/verify`' });
+    expect(screenForFile('apps/web/src/screens/profile/VerifyRecord.tsx').id).toBe('profile-verify');
+    expect(screenForFile('apps/web/src/screens/profile/profileCopy.ts').id).toBe('trade-room');
   });
 
   it('finds known COPY-UNSIGNED lines in the repository across different screens', () => {

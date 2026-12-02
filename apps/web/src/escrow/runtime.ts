@@ -99,8 +99,11 @@ export interface ConfirmedTrade {
  * or drifting API never stops the device's key share for good). It is also `view-mismatch` when the
  * view's method or payment instructions are not the attested ones (`instructionsMismatch`, Task 34
  * review I1): the API may be showing the buyer someone else's payment details.
+ * `payout-not-confirmed` (buyer, Plan 6 Task 17): this trade's payout address is not pinned on this
+ * device (payoutPins.ts), so nothing that pays the buyer is co-signed until the user confirms it
+ * (`EscrowStatus.payoutToConfirm`, the `confirm-payout` action). Refunds and cancels are unaffected.
  */
-export type EscrowRefusal = 'amount-out-of-range' | 'amount-changed' | 'paid-amount-refused' | 'paid-amount-waiting' | 'amount-unknown' | 'attempts-exhausted' | 'view-mismatch';
+export type EscrowRefusal = 'amount-out-of-range' | 'amount-changed' | 'paid-amount-refused' | 'paid-amount-waiting' | 'amount-unknown' | 'attempts-exhausted' | 'view-mismatch' | 'payout-not-confirmed';
 
 export interface EscrowStatus {
   phase: EscrowPhase;
@@ -203,6 +206,12 @@ export interface EscrowStatus {
    * must carry exactly. Null for the buyer (never shown the seller's lien) and when there is none.
    */
   sellerLienRecoveryAtomic?: bigint | null;
+  /**
+   * Plan 6 Task 17, buyer only: this trade's payout address while it is not pinned on this device
+   * (the trade still open), for the prompt "Is this your wallet ending …?". Null (or absent) once it
+   * is pinned, for the seller, and for a closed trade. The page confirms it with `confirm-payout`.
+   */
+  payoutToConfirm?: string | null;
 }
 
 export type EscrowAction =
@@ -212,7 +221,12 @@ export type EscrowAction =
   | { type: 'propose-cancel-sign' }
   /** The buyer's "I've paid", with the fiat total the buyer confirmed (the device checks it). */
   | { type: 'paid'; fiatCents: bigint }
-  | { type: 'signal'; signal: Exclude<UserSignal, 'trade.paid'> };
+  | { type: 'signal'; signal: Exclude<UserSignal, 'trade.paid'> }
+  /**
+   * Plan 6 Task 17: the buyer confirmed on this device that `address` (this trade's payout address,
+   * as `EscrowStatus.payoutToConfirm` showed it) is its own wallet: it is pinned (payoutPins.ts).
+   */
+  | { type: 'confirm-payout'; address: string };
 
 /** The API calls the runtime makes (Tasks 6 and 8 routes). */
 export interface EscrowApi {
@@ -252,9 +266,17 @@ export interface RuntimeConfig {
   daemonUri: string;
 }
 
+/** Plan 6 Task 17: the device's pinned payout addresses (payoutPins.ts; the worker passes the IndexedDB one). */
+export interface PayoutPinsDep {
+  isPinned(address: string): Promise<boolean>;
+  pin(address: string, label?: string): Promise<void>;
+}
+
 export interface RuntimeDeps {
   api: EscrowApi;
   store: EscrowStore;
+  /** Plan 6 Task 17: the buyer's payout is co-signed only to an address pinned here. */
+  pins: PayoutPinsDep;
   config: RuntimeConfig;
   engine: EscrowEngine;
   /** Makes a fresh trade identity (the worker passes the protocol's; only the worker may name it). */
@@ -460,6 +482,13 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     /** The view's payment instructions as last checked against the attested hash (review I1); null while the view has none. */
     private instructions: { text: string | null; ok: boolean } | null = null;
     private isReady = false;
+    /**
+     * Plan 6 Task 17: this run found the buyer's payout address pinned on this device (a positive
+     * answer is kept: pins are never removed). False for the seller, and until a check said so.
+     */
+    private payoutPinned = false;
+    /** Plan 6 Task 17: a pin check has answered in this run (the prompt shows only after one did). */
+    private pinChecked = false;
     private words: string[] | null = null;
     /** The address `party.ready()` resolved with (EscrowStatus.escrowAddress). */
     private address: string | null = null;
@@ -512,7 +541,8 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         phase: this.error ? 'error' : this.phase,
         error: this.error,
         retryable: this.error ? this.retryable : false,
-        refusal: this.error ? null : this.refusal,
+        // Plan 6 Task 17: the pin refusal lasts only while the prompt does (confirmed, or the trade closed).
+        refusal: this.error || (this.refusal === 'payout-not-confirmed' && !this.payoutUnconfirmed()) ? null : this.refusal,
         checkWords: this.words,
         keepOpen: ['registering', 'verifying', 'setting-up', 'signing'].includes(this.phase) && !this.error,
         role: this.rec?.role ?? null,
@@ -546,6 +576,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
             ? { address: this.attested.buyerPayout, amountAtomic }
             : null,
         sellerLienRecoveryAtomic: this.rec?.role === 'seller' ? (this.rec.sellerLienRecoveryAtomic ?? null) : null,
+        payoutToConfirm: this.payoutUnconfirmed() ? this.rec.ownAddress : null,
       };
       const j = JSON.stringify(s, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
       if (j !== this.last) {
@@ -913,6 +944,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       // A stored outcome goes back to the party first (through the policy, over its own sum),
       // so a resumed party carries on with exactly the outcome it was settling.
       await this.loadView();
+      await this.checkPin();
       const intent = this.rec.intent;
       if (intent?.outcome && !intent.done) this.settle(this.fromStored(intent.outcome));
 
@@ -969,7 +1001,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       return {
         role: r.role,
         own: r.role === 'buyer'
-          ? { payout: r.ownAddress, ...(r.lienRecoveryAtomic !== undefined ? { lienRecoveryAtomic: r.lienRecoveryAtomic } : {}) }
+          ? { ...(this.payoutPinned ? { payout: r.ownAddress } : {}), ...(r.lienRecoveryAtomic !== undefined ? { lienRecoveryAtomic: r.lienRecoveryAtomic } : {}) }
           : { refund: r.ownAddress, ...(r.sellerLienRecoveryAtomic !== undefined ? { sellerLienRecoveryAtomic: r.sellerLienRecoveryAtomic } : {}) },
         balance,
         trade: { state: v.state, poster: v.poster, amountAtomic: refundOnly ? size : v.amountAtomic, feeWallet: deps.config.feeWallet, payrollWallet: deps.config.payrollWallet, paidAt: v.paidAt, settling: v.settling },
@@ -1186,6 +1218,26 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       return true;
     }
 
+    /**
+     * Plan 6 Task 17: asks the device's pins whether the buyer's payout address is pinned (once
+     * it is, never again this run). A failed read counts as not pinned (fail closed: the user is asked).
+     */
+    private async checkPin(): Promise<void> {
+      const r = this.rec;
+      if (this.payoutPinned || r.role !== 'buyer' || r.ownAddress === null || r.ownAddress === '') return;
+      const pinned = await deps.pins.isPinned(r.ownAddress).catch(() => false);
+      if (pinned === true) this.payoutPinned = true;
+      this.pinChecked = true;
+    }
+
+    /** Buyer: the payout address is not pinned on this device and the trade is still open (the prompt shows). */
+    private payoutUnconfirmed(): boolean {
+      const r = this.rec as EscrowRecord | undefined;
+      if (!r || r.role !== 'buyer' || this.payoutPinned || !this.pinChecked || r.ownAddress === null || r.ownAddress === '') return false;
+      const state = this.view?.state;
+      return state !== undefined && !CLOSED.includes(state) && state !== 'lapsed';
+    }
+
     private refusalFor(v: EscrowTradeView): EscrowRefusal | null {
       if (this.acceptedAmount(v) !== null) return null;
       const r = this.rec;
@@ -1364,6 +1416,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
 
     private async tick(): Promise<void> {
       if (this.stopped || !this.party) return;
+      // Plan 6 Task 17: whether the buyer's payout is pinned, asked before the view is read, so this
+      // await never widens the window between the view this tick acts on and a fresh tap.
+      await this.checkPin();
       await this.loadView();
       const v = this.view;
       if (!v) return;
@@ -1451,7 +1506,8 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       if (this.priorTaken()) changed = true;
       this.resumePrior();
       // An amount this device does not accept is refused visibly (never silently) until it fits.
-      this.refusal = this.refusalFor(v) ?? (r.intent?.outcome && this.exhausted.has(key(r.intent.outcome)) ? 'attempts-exhausted' : null);
+      // Plan 6 Task 17: the buyer's payout must be pinned on this device before anything pays it.
+      this.refusal = this.refusalFor(v) ?? (this.payoutUnconfirmed() ? 'payout-not-confirmed' : null) ?? (r.intent?.outcome && this.exhausted.has(key(r.intent.outcome)) ? 'attempts-exhausted' : null);
       // Plan 4 rulings: while disputed, a verified ruling for this side is the one outcome this
       // device works toward; once saved as the `ruling` intent nothing else replaces it.
       if (v.state === 'disputed' && (await this.rulingTick(f, changed))) return this.refresh();
@@ -1981,6 +2037,18 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         r.intent = { kind, outcome: null, done: false, auto: false };
       };
       switch (a.type) {
+        case 'confirm-payout': {
+          // Plan 6 Task 17: only this trade's own payout address, exactly as the prompt showed it.
+          if (r.role !== 'buyer') throw new Error('only the buyer confirms a payout address');
+          if (typeof a.address !== 'string' || r.ownAddress === null || a.address !== r.ownAddress) throw new Error('escrow: not this trade\'s payout address');
+          await deps.pins.pin(r.ownAddress);
+          // Read back: shown as confirmed only once the pin is stored.
+          await this.checkPin();
+          if (!this.payoutPinned) throw new Error('escrow: the payout address could not be pinned');
+          this.poke();
+          this.emit();
+          return;
+        }
         case 'release':
           if (r.role !== 'seller') throw new Error('only the seller releases');
           await fresh('release');

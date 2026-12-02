@@ -369,7 +369,42 @@ const itemView = (r: ItemRow) => ({
   kind: r.kind, code: r.trade_code, seq: r.seq, usdCents: r.usd_cents, atomic: r.atomic, earnedAt: r.earned_at.toISOString(),
 });
 
-/** One member's pay page (`MyPay`): what is unpaid, recent payouts and shifts, and their addresses. */
+/**
+ * One's own pay rate, as the dispute accrual (`payAccrual.ts`) would apply it to a case completed
+ * now: the share of X2F's 1% fee (their own, else their role's default) with whether it is their
+ * own, the flat amount and the minimum per case (US cents), and, for a senior moderator only, the
+ * large-trade share and its threshold. Null for a role that earns no dispute pay (the owner, a
+ * helper). Each part is null while the owner has not set it. The rates are the owner's settings;
+ * a member sees only those that apply to themselves.
+ */
+export interface MyPayRate {
+  feeBp: number | null;
+  ownFeeBp: boolean;
+  flatUsdCents: number | null;
+  minUsdCents: number | null;
+  largeTradeBp: number | null;
+  largeTradeThresholdUsd: number | null;
+}
+
+export async function myPayRate(q: Queryable, staffId: string): Promise<MyPayRate | null> {
+  const m = (await q.query<{ role: string; pay_fee_bp: number | null }>(
+    'select role, pay_fee_bp from staff_members where account_id = $1',
+    [staffId],
+  )).rows[0];
+  if (m === undefined || (m.role !== 'mod' && m.role !== 'senior')) return null;
+  const s = await getPaySettings(q);
+  const senior = m.role === 'senior';
+  return {
+    feeBp: m.pay_fee_bp ?? (senior ? s.seniorFeeBp : s.modFeeBp),
+    ownFeeBp: m.pay_fee_bp !== null,
+    flatUsdCents: senior ? s.seniorFlatUsdCents : s.modFlatUsdCents,
+    minUsdCents: senior ? s.seniorDisputeUsdCents : s.modDisputeUsdCents,
+    largeTradeBp: senior ? s.seniorLargeTradeBp : null,
+    largeTradeThresholdUsd: senior ? s.largeTradeThresholdUsd : null,
+  };
+}
+
+/** One member's pay page (`MyPay`): what is unpaid, recent payouts and shifts, their addresses and their rate. */
 async function myPayView(q: Queryable, staffId: string, now: Date) {
   const items = await unpaidItems(q, staffId);
   const payouts = await q.query<{ id: string; at: Date; amount_atomic: string; usd_cents: string; atomic: string; usd_cents_per_xmr: string | null; status: string; address_id: string }>(
@@ -394,6 +429,7 @@ async function myPayView(q: Queryable, staffId: string, now: Date) {
     })),
     shifts: shifts.rows.map((s) => ({ clockedInAt: s.clocked_in_at.toISOString(), endedAt: s.ended_at?.toISOString() ?? null, ended: s.ended })),
     addresses: (await liveAddresses(q, staffId)).map(addressView),
+    rate: await myPayRate(q, staffId),
   };
 }
 
@@ -570,7 +606,8 @@ function parseAddressAdd(body: unknown): { address: string; tapId: string } {
 
 /**
  * The pay routes of the staff app:
- * - `GET /staff/v1/pay` (self): one's own pay page (unpaid items, payouts, shifts, addresses);
+ * - `GET /staff/v1/pay` (self): one's own pay page (unpaid items, payouts, shifts, addresses, and
+ *   their own rate: `myPayRate`);
  * - `GET /staff/v1/pay/clock-out` (self): the clock-out sheet's figures;
  * - `POST /staff/v1/pay/clock-out` `{ addressId? }` (self): the correct clock-out (logs out);
  * - `POST /staff/v1/pay/addresses` `{ address, tapId }` (self, tap `payout-address` bound to the

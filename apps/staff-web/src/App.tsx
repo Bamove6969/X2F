@@ -19,6 +19,7 @@ import { StaffOverview } from './screens/StaffOverview.js';
 import { StaffPerformance } from './screens/StaffPerformance.js';
 import { StaffWork } from './screens/StaffWork.js';
 import { TradeStatus } from './screens/TradeStatus.js';
+import { StaffPaySetup } from './screens/StaffPaySetup.js';
 import { StaffSettings } from './screens/StaffSettings.js';
 import { StaffLog } from './screens/StaffLog.js';
 import { Training } from './screens/Training.js';
@@ -42,7 +43,7 @@ export function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/invite/:token" element={<Invite />} />
       <Route path="/setup" element={<OwnerSetup />} />
-      <Route path="/*" element={<StaffShell pages={{ overview: <Overview />, disputes: <Disputes />, 'past-reputation': <PastRep />, accounts: <AccountsPages />, staff: <StaffList />, performance: <Performance />, settings: <StaffSettings />, prices: <Prices />, feedback: <Feedback />, tickets: <Tickets />, training: <Training />, log: <StaffLog /> }} notifications={<OwnerAlerts />} security={<MySecurity />} myPay={<MyPay />} />} />
+      <Route path="/*" element={<StaffShell pages={{ overview: <Overview />, disputes: <Disputes />, 'past-reputation': <PastRep />, accounts: <AccountsPages />, staff: <StaffList />, performance: <Performance />, settings: <Settings />, prices: <Prices />, feedback: <Feedback />, tickets: <Tickets />, training: <Training />, log: <StaffLog /> }} notifications={<OwnerAlerts />} security={<MySecurity />} myPay={<MyPay />} />} />
     </Routes>
   );
 }
@@ -78,6 +79,16 @@ function AccountsPages() {
 }
 
 /** Performance (Task 20) and, under it, one person's work and hours (owner 26 Nov 2026, the owner's audit). */
+/** Settings and, opened from it, the owner's Staff pay (board StaffPaySetup); the rail keeps Settings selected. */
+function Settings() {
+  return (
+    <Routes>
+      <Route index element={<StaffSettings />} />
+      <Route path="pay" element={<StaffPaySetup />} />
+    </Routes>
+  );
+}
+
 function Performance() {
   return (
     <Routes>

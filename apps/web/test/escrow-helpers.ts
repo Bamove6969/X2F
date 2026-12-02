@@ -6,6 +6,7 @@ import { attestationBytes, channelFor, escrowPlan, instructionsSha256, signAfter
 import { IDBFactory } from 'fake-indexeddb';
 import sodium from 'libsodium-wrappers';
 import { createEscrowRuntime, type ConfirmedTrade, type EscrowRuntime, type EscrowStatus } from '../src/escrow/runtime.js';
+import { openPayoutPins, type PayoutPins } from '../src/escrow/payoutPins.js';
 import { openEscrowStore, type EscrowStore } from '../src/escrow/store.js';
 
 export const CODE = 'K7Q2-M9XA-3PRT-W8DN';
@@ -395,6 +396,8 @@ export interface Device {
   rawStart: EscrowRuntime['start'];
   store: EscrowStore;
   idb: IDBFactory;
+  /** Plan 6 Task 17: this device's payout pins. */
+  pins: PayoutPins;
   runtime: EscrowRuntime;
   statuses: EscrowStatus[];
   last(): EscrowStatus | undefined;
@@ -418,10 +421,18 @@ export async function device(
     prepareChat?: (code: string) => Promise<void>;
     /** How often the ruling statement may be asked for (default here 0: every tick; the runtime's own default is 30 s). */
     rulingPollMs?: number;
+    /**
+     * Plan 6 Task 17: the device's payout pins (default: the IndexedDB ones on `idb`). A buyer device
+     * starts with ADDR.buyer pinned (as if the wallet was added on it) unless `pinBuyer` is false.
+     */
+    pins?: PayoutPins;
+    pinBuyer?: boolean;
   },
 ): Promise<Device> {
   const idb = o.idb ?? new IDBFactory();
   const store = await openEscrowStore({ indexedDB: idb });
+  const pins = o.pins ?? openPayoutPins({ indexedDB: idb });
+  if (role === 'buyer' && o.pinBuyer !== false) await pins.pin(ADDR.buyer);
   const statuses: EscrowStatus[] = [];
   const waiters: { pred: (s: EscrowStatus) => boolean; resolve: (s: EscrowStatus) => void }[] = [];
   const onStatus = (s: EscrowStatus): void => {
@@ -447,6 +458,7 @@ export async function device(
   const runtime = createEscrowRuntime({
     api,
     store,
+    pins,
     config: { modSigningPublic: o.modPublic, feeWallet: FEE_WALLET, payrollWallet: PAYROLL_WALLET, relayUrl: 'ws://relay.test', daemonUri: 'http://node.test' },
     engine,
     newIdentity: testIdentity,
@@ -462,7 +474,7 @@ export async function device(
   });
   const rawStart = runtime.start.bind(runtime);
   runtime.start = (code, confirmed) => rawStart(code, confirmed ?? confirmedFor(role));
-  return { role, rawStart, store, idb, runtime, statuses, last: () => statuses.at(-1), status };
+  return { role, rawStart, store, idb, pins, runtime, statuses, last: () => statuses.at(-1), status };
 }
 
 export async function until(cond: () => boolean | Promise<boolean>, ms = 3000): Promise<void> {
