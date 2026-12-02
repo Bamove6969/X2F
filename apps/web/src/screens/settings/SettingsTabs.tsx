@@ -22,6 +22,7 @@ import { BLOCK_COPY } from './blockCopy.js';
 import { TEAM_COPY, TEAM_PATH } from './teamCopy.js';
 import { ACCOUNT_TYPE_COPY, ACCOUNT_TYPE_PATH } from './accountTypeCopy.js';
 import { DELETE_ACCOUNT_COPY, DELETE_ACCOUNT_PATH } from './deleteAccountCopy.js';
+import { PROFILE_VISIBILITY_COPY, PROFILE_VISIBILITY_PATH } from './profileVisibilityCopy.js';
 import { Alerts } from './Alerts.js';
 import { AwayCard } from './Away.js';
 import { OwnerOnly } from './OwnerOnly.js';
@@ -173,6 +174,10 @@ export function AccountSettings() {
             {/* Owner 2 Nov 2026: Settings > Account type (Trader or Vendor). */}
             <SettingsRow to={ACCOUNT_TYPE_PATH} part="account-type-link">
               {ACCOUNT_TYPE_COPY.title}
+            </SettingsRow>
+            {/* Settings board: Account › Profile visibility (ProfileVisibility board). The board's meta line is not drawn: the list rows have no meta style yet. */}
+            <SettingsRow to={PROFILE_VISIBILITY_PATH} part="profile-visibility-link">
+              {PROFILE_VISIBILITY_COPY.title}
             </SettingsRow>
             {/* Plan 2 Task 18: the Team screen. */}
             <SettingsRow to={TEAM_PATH} part="team-link">

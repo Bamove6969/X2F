@@ -60,6 +60,7 @@ import { Privacy, PRIVACY_PATH } from './screens/settings/Privacy.js';
 import { TeamLog } from './screens/settings/TeamLog.js';
 import { AccountType } from './screens/settings/AccountType.js';
 import { DeleteAccount, DELETE_ACCOUNT_PATH } from './screens/settings/DeleteAccount.js';
+import { ProfileVisibility, PROFILE_VISIBILITY_PATH } from './screens/settings/ProfileVisibility.js';
 import { MEMBER_TRADE_COPY } from './screens/settings/teamCopy.js';
 import { SetupFlow } from './screens/setup/SetupFlow.js';
 import { backupRedirect } from './screens/setup/signupPending.js';
@@ -352,6 +353,8 @@ export function App() {
             <Route path={DELETE_ACCOUNT_PATH} element={<DeleteAccount />} />
             {/* Plan 5 Task 12: badge visibility and the signed reputation record. */}
             <Route path="/settings/badges" element={<BadgeSettings />} />
+            {/* ProfileVisibility board: Settings › Account › Profile visibility (the opt-in trade volume line). */}
+            <Route path={PROFILE_VISIBILITY_PATH} element={<ProfileVisibility />} />
             {/* Plan 5 Task 19: dispute a review of me (from my own profile). */}
             <Route path="/profile/reviews/:id/dispute" element={<DisputeReview />} />
             <Route path="/settings/record" element={<RecordExport />} />
