@@ -422,10 +422,16 @@ describe('the help library content', () => {
     expect(on.find((q) => q.id === 'moderator-sees')!.a).toMatch(/request unblurred proof/i);
     // Re-review m2: the staff case cannot open that copy yet (ModCase.tsx), and the answer says so.
     expect(on.find((q) => q.id === 'moderator-sees')!.a).toMatch(/screens do not open it yet/);
-    // Owner 30 Nov 2026: video evidence is added on the dispute screen, and the privacy tools are pictures only.
+    // Owner 30 Nov 2026: video evidence is added on the dispute screen; videos are sent as-is and the trader removes location and edits first.
     expect(off.find((q) => q.id === 'dispute-evidence')!.a).not.toMatch(/not in the app/);
-    expect(on.find((q) => q.id === 'dispute-evidence')!.a).toMatch(/add the recording under Evidence/);
-    expect(on.find((q) => q.id === 'dispute-evidence')!.a).toMatch(/privacy tools work on pictures only/);
+    const disputeEvidenceOn = on.find((q) => q.id === 'dispute-evidence')!.a;
+    expect(disputeEvidenceOn).toMatch(/add the recording under Evidence/);
+    expect(disputeEvidenceOn).toMatch(/X2F doesn't blur or remove anything from videos/);
+    expect(disputeEvidenceOn).toMatch(/sent exactly as it is/);
+    expect(disputeEvidenceOn).toMatch(/remove location with your video editor or share sheet/);
+    expect(disputeEvidenceOn).toMatch(/crop or cover anything you don't want seen/);
+    expect(disputeEvidenceOn).not.toMatch(/privacy tools work on pictures only/);
+    expect(disputeEvidenceOn).not.toMatch(/\u2014/);
     // And the moderator plays that video in the full chat (staff-web EvidenceVideo); not before uploads are on.
     expect(on.find((q) => q.id === 'moderator-sees')!.a).toMatch(/play any video you added as evidence/);
     expect(off.find((q) => q.id === 'moderator-sees')!.a).not.toMatch(/video/);
