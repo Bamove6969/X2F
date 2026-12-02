@@ -132,7 +132,7 @@ export async function collectDailyStats(db: pg.Pool, now: Date): Promise<number>
     await client.query('begin');
     const locked = (await client.query<{ ok: boolean }>('select pg_try_advisory_xact_lock($1) as ok', [STATS_LOCK])).rows[0]?.ok === true;
     if (!locked) {
-      // Another collector is at work; it will write these days. Nothing to do on this tick.
+      // Another collector or a trade purge holds STATS_LOCK; step aside and retry on the next tick.
       await client.query('rollback');
       return 0;
     }
