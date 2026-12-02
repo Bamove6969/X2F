@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { checkedWorker, failedReplies, importMapIntegrity, type WorkerPort } from '../src/escrow/checkedWorker.js';
+import { checkedWorker, escrowWorkerPort, failedReplies, importMapIntegrity, type WorkerPort } from '../src/escrow/checkedWorker.js';
 import { RUNTIME_FAILED } from '../src/escrow/failed.js';
 
 const GOOD = `sha384-${'A'.repeat(64)}`;
@@ -75,6 +75,62 @@ describe('checkedWorker', () => {
       { t: 'chat', id: 8, ok: false, error: 'unavailable' },
     ]);
     expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe('checkedWorker when the worker cannot be made', () => {
+  it('a start() that throws after a good check fails like a bad check: no unhandled rejection, the trade is told', async () => {
+    const onFailed = vi.fn();
+    const boom = new Error('SecurityError: refused');
+    const w = checkedWorker({ url: URL_, integrity: GOOD, fetch: vi.fn(async () => new Response('ok')), start: () => { throw boom; }, onFailed });
+    const got: unknown[] = [];
+    w.addEventListener('message', (e) => got.push(e.data));
+    w.postMessage({ t: 'start', code: 'A' });
+    await vi.waitFor(() => expect(onFailed).toHaveBeenCalledWith(boom));
+    w.postMessage({ t: 'act', id: 3, code: 'A', action: { type: 'release' } });
+    await vi.waitFor(() => expect(got).toHaveLength(2));
+    expect(got).toEqual([{ t: 'status', code: 'A', status: RUNTIME_FAILED }, { t: 'acted', id: 3, ok: false }]);
+  });
+});
+
+describe('escrowWorkerPort (which pages skip the check)', () => {
+  const map = { textContent: JSON.stringify({ integrity: { [URL_]: GOOD } }) };
+  const args = (dev: boolean, maps: { textContent: string | null }[], fetchImpl: () => Promise<Response>) => {
+    const real = fakeWorker();
+    const start = vi.fn(() => real.w);
+    const fetch = vi.fn(fetchImpl);
+    return { a: { dev, maps, base: BASE, url: URL_, fetch, start }, start, fetch };
+  };
+
+  it('the dev server (dev, no import map) starts the worker at once, unchecked', () => {
+    const { a, start, fetch } = args(true, [], async () => new Response('ok'));
+    escrowWorkerPort(a);
+    expect(start).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('a development-mode build (dev, but with an import map) is checked: a mismatch never starts it', async () => {
+    const { a, start, fetch } = args(true, [map], async () => Promise.reject(new TypeError('integrity')));
+    const onFailed = vi.fn();
+    escrowWorkerPort({ ...a, onFailed });
+    await vi.waitFor(() => expect(onFailed).toHaveBeenCalledOnce());
+    expect(fetch).toHaveBeenCalledWith(URL_, expect.objectContaining({ integrity: GOOD }));
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('a production page with no import map fails closed', async () => {
+    const { a, start, fetch } = args(false, [], async () => new Response('ok'));
+    const onFailed = vi.fn();
+    escrowWorkerPort({ ...a, onFailed });
+    await vi.waitFor(() => expect(onFailed).toHaveBeenCalledOnce());
+    expect(fetch).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('a production page with the map starts the worker once the bytes match', async () => {
+    const { a, start } = args(false, [map], async () => new Response('ok'));
+    escrowWorkerPort(a);
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
   });
 });
 

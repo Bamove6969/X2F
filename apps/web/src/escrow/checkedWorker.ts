@@ -62,7 +62,7 @@ export interface CheckedWorkerArgs {
   /** The expected `sha384-…`; null fails closed (the page names no hash for the worker). */
   integrity: string | null;
   fetch: (url: string, init: RequestInit) => Promise<Response>;
-  /** Starts the real worker from `url`; called at most once, and only after the check passed. */
+  /** Starts the real worker from `url`; called at most once, and only after the check passed. If it throws, the check counts as failed. */
   start: () => WorkerPort;
   /** Told once when the check fails (for a console line); the worker is then never started. */
   onFailed?: (err: unknown) => void;
@@ -88,23 +88,28 @@ export function checkedWorker(a: CheckedWorkerArgs): WorkerPort {
     // The body is read in full, so a mismatch surfaces here whatever the browser's timing.
     await res.arrayBuffer();
   };
-  check().then(
-    () => {
-      const w = a.start();
-      w.addEventListener('message', dispatch);
-      real = w;
-      const waiting = queue ?? [];
-      queue = null;
-      for (const m of waiting) w.postMessage(m);
-    },
-    (err: unknown) => {
-      failed = true;
-      const waiting = queue ?? [];
-      queue = null;
-      a.onFailed?.(err);
-      for (const m of waiting) answer(m);
-    },
-  );
+  const fail = (err: unknown): void => {
+    failed = true;
+    const waiting = queue ?? [];
+    queue = null;
+    a.onFailed?.(err);
+    for (const m of waiting) answer(m);
+  };
+  check().then(() => {
+    let w: WorkerPort;
+    try {
+      w = a.start();
+    } catch (err) {
+      // A worker that cannot be made (a refused URL, no module workers) is a failure too, not a
+      // trade screen that waits for ever.
+      return fail(err);
+    }
+    w.addEventListener('message', dispatch);
+    real = w;
+    const waiting = queue ?? [];
+    queue = null;
+    for (const m of waiting) w.postMessage(m);
+  }, fail);
 
   return {
     postMessage(m) {
@@ -116,4 +121,23 @@ export function checkedWorker(a: CheckedWorkerArgs): WorkerPort {
       listeners.add(cb);
     },
   };
+}
+
+export interface EscrowWorkerArgs extends Omit<CheckedWorkerArgs, 'integrity'> {
+  /** `import.meta.env.DEV`: true for the dev server, and for any build made with NODE_ENV=development. */
+  dev: boolean;
+  /** The page's `<script type="importmap">` elements. */
+  maps: ArrayLike<{ textContent: string | null }>;
+  /** The page's URL, against which the map's keys resolve. */
+  base: string;
+}
+
+/**
+ * The escrow worker, checked unless this is the dev server: only a dev page with no import map at all
+ * (Vite's dev server writes none) starts it unchecked. A development-mode build has the import map,
+ * so it is checked like production; a production page with no map fails closed.
+ */
+export function escrowWorkerPort(a: EscrowWorkerArgs): WorkerPort {
+  if (a.dev && a.maps.length === 0) return a.start();
+  return checkedWorker({ ...a, integrity: importMapIntegrity(Array.from(a.maps), a.url, a.base) });
 }

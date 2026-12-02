@@ -407,6 +407,9 @@ export async function serveWeb(app: FastifyInstance, o: WebOptions): Promise<voi
   const moneroCsp = moneroWorkerCspFor(o);
   const escrowCsp = escrowWorkerCspFor(o);
   await checkEscrowWorker(o.root);
+  // Read once, at start-up (like the escrow worker check above): index.html is read from disk on
+  // every request, but its import map's hash is not. A new build swapped into X2F_WEB_ROOT needs an
+  // API restart, or its import map is refused by the old hash (the demo's web-redeploy restarts it).
   const csp = cspFor(o, await scriptHashesOf(o.root));
   const ocrDir = join(resolve(o.root), 'ocr') + sep;
   const moneroDir = join(resolve(o.root), 'monero') + sep;

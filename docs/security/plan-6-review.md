@@ -23,7 +23,9 @@ What was built instead, in `apps/web/src/escrow/checkedWorker.ts`:
 - The page reads the worker's sha384 from its own integrity import map. The map is in `index.html`, the same root of trust as every other SRI value.
 - The page then fetches the worker's URL with `fetch(url, { integrity })`. Only if the response matches does it start `new Worker(url, { type: 'module' })` from the same URL. The worker keeps its own response CSP.
 - If the check fails (no hash, a different file, a network error), the worker is never started. Every message the page sends is answered as the worker answers when its runtime cannot be made: each trade gets `RUNTIME_FAILED`, and the trade screen shows "The escrow can't be set up on this device." Actions are refused, and chat requests fail as `unavailable`.
-- The dev server has no import map and starts the worker directly (`import.meta.env.DEV`).
+- If starting the worker throws after a good check, that counts as a failed check too.
+- Only a dev page (`import.meta.env.DEV`) that has no import map at all, which is what Vite's dev server serves, starts the worker unchecked. A development-mode build has the import map and is checked; a production page without one fails closed.
+- `serveWeb` reads `csp-hashes.json` once, at start-up. A new build swapped into `X2F_WEB_ROOT` needs an API restart, or the old hash refuses the new import map.
 - The worker is one self-contained file. It imports no chunk, and its CSP has no `'self'` in `script-src`, so it could not load one.
 
 **Why this is equivalent for the threat SRI addresses:**

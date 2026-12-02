@@ -1,5 +1,6 @@
 // `tsx tools/copy-inventory.ts` (owner p5-1, Job 7): scans `apps/web/src`, `apps/staff-web/src`,
-// and `packages/<pkg>/src` for every user-facing string marked `COPY-UNSIGNED` (plus the payment
+// `packages/<pkg>/src` and the app page apps/web/index.html (its `<noscript>` notice, Plan 6 Task 13)
+// for every user-facing string marked `COPY-UNSIGNED` (plus the payment
 // method profiles' `checkPlace`/`checkPlaceMine` in data/payment-method-profiles.json while its
 // note marks them COPY-UNSIGNED), groups them by
 // screen/route in user-journey order, and writes `docs/copy-unsigned-by-screen.md` so the owner
@@ -153,7 +154,8 @@ const SCREEN_GROUPS: readonly { test: RegExp; group: ScreenGroup }[] = [
     group: { id: 'cant-do-that', order: 26, title: 'Shared Refusal Popups (`CantDoThat` Messages Across Screens)', route: 'All trader screens (`CantDoThat` dialog)' },
   },
   {
-    test: /^apps\/web\/src\/(?:ui|alerts|session)\//,
+    // The app page itself (apps/web/index.html): text shown before, or without, the app's JavaScript.
+    test: /^apps\/web\/(?:src\/(?:ui|alerts|session)\/|index\.html$)/,
     group: { id: 'shared-shell', order: 27, title: 'Shared Trader Shell, Headers, Navigation & Banners', route: 'App shell (all trader screens)' },
   },
   {
@@ -743,12 +745,53 @@ export function scanPaymentProfiles(src: string, relFile = PAYMENT_PROFILES): Un
   return out;
 }
 
+/** HTML pages whose user-facing text is outside the app's code: the app page (its `<noscript>` notice). */
+export const HTML_PAGES: readonly string[] = ['apps/web/index.html'];
+
+const HTML_MARK = /<!--([^]*?)-->/g;
+
+/**
+ * The text an HTML comment holding `COPY-UNSIGNED` marks: everything after the comment up to the next
+ * comment (or the end of `<body>`), tags dropped and whitespace collapsed. The note is the comment's
+ * own wording. A marker that marks no text throws, so the marker cannot drift from its copy.
+ */
+export function scanHtmlPage(src: string, relFile: string): UnsignedCopyItem[] {
+  const lineStarts = buildLineStarts(src);
+  const screen = screenForFile(relFile);
+  const out: UnsignedCopyItem[] = [];
+  const marks = [...src.matchAll(HTML_MARK)];
+  marks.forEach((m, i) => {
+    if (!m[1]!.includes('COPY-UNSIGNED')) return;
+    const from = m.index + m[0].length;
+    const bodyEnd = src.indexOf('</body>', from);
+    const to = Math.min(marks[i + 1]?.index ?? src.length, bodyEnd === -1 ? src.length : bodyEnd);
+    const chunk = src.slice(from, to);
+    const text = chunk.replace(/<script\b[^]*?<\/script>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (text === '') throw new Error(`${relFile}: a COPY-UNSIGNED comment marks no text`);
+    // The line of the first visible character: the first non-space outside a tag.
+    const first = /(?:^|>)\s*([^<\s])/.exec(chunk)!;
+    const textAt = from + first.index + first[0].length - 1;
+    out.push({ file: relFile, line: lineAt(lineStarts, textAt), commentLine: lineAt(lineStarts, m.index), text, note: cleanCommentNote(m[1]!), screen });
+  });
+  return out;
+}
+
 export function collectUnsignedCopy(repoRoot = REPO_ROOT): UnsignedCopyItem[] {
   const items: UnsignedCopyItem[] = [];
   try {
     items.push(...scanPaymentProfiles(readFileSync(join(repoRoot, PAYMENT_PROFILES), 'utf8')));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
+  for (const relFile of HTML_PAGES) {
+    let src: string;
+    try {
+      src = readFileSync(join(repoRoot, relFile), 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw e;
+    }
+    items.push(...scanHtmlPage(src, relFile));
   }
   for (const relDir of DEFAULT_DIRS) {
     const absDir = join(repoRoot, relDir);

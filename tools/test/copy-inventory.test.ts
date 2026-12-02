@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PARTLY_MARK, PAYMENT_PROFILES, REPO_ROOT, collectUnsignedCopy, renderUnsignedMarkdown, scanPaymentProfiles, scanUnsignedSource, screenForFile } from '../copy-inventory.js';
+import { PARTLY_MARK, PAYMENT_PROFILES, REPO_ROOT, collectUnsignedCopy, renderUnsignedMarkdown, scanHtmlPage, scanPaymentProfiles, scanUnsignedSource, screenForFile } from '../copy-inventory.js';
 
 describe('copy-inventory (owner p5-1)', () => {
   it('extracts COPY-UNSIGNED strings from declarations, JSX, same-line comments, and across intermediate pragmas', () => {
@@ -105,6 +105,23 @@ describe('copy-inventory (owner p5-1)', () => {
       expect(t).not.toContain('en-US');
       expect(t).not.toMatch(/https?:|^research /);
     }
+  });
+
+  // Plan 6 Task 13: the app page's <noscript> notice is copy too, outside apps/web/src.
+  it('lists the COPY-UNSIGNED text of apps/web/index.html (the noscript notice), with its line and note', () => {
+    const items = collectUnsignedCopy().filter((i) => i.file === 'apps/web/index.html');
+    expect(items.map((i) => i.text)).toEqual(['X2F needs JavaScript. In Tor Browser, choose the Safer security level, not Safest.']);
+    const lines = readFileSync(join(REPO_ROOT, 'apps/web/index.html'), 'utf8').split('\n');
+    expect(lines[items[0]!.line - 1]).toContain('<noscript>');
+    expect(lines[items[0]!.commentLine - 1]).toContain('COPY-UNSIGNED');
+    expect(items[0]!.screen.id).toBe('shared-shell');
+  });
+
+  it('scanHtmlPage: a marker covers the text up to the next comment, never other markup, and must mark something', () => {
+    const page = ['<body>', '<!-- Shown first. COPY-UNSIGNED -->', '<p>One <b>bold</b>', 'line.</p>', '<!-- not copy -->', '<p>Signed text</p>', '<script type="module" src="/x.js"></script>', '</body>'].join('\n');
+    expect(scanHtmlPage(page, 'apps/web/index.html').map((i) => [i.text, i.line, i.commentLine, i.note])).toEqual([['One bold line.', 3, 2, 'Shown first. COPY-UNSIGNED']]);
+    expect(scanHtmlPage(page.replace('COPY-UNSIGNED', 'signed'), 'apps/web/index.html')).toEqual([]);
+    expect(() => scanHtmlPage('<body><!-- COPY-UNSIGNED --><script src="/x.js"></script></body>', 'a.html')).toThrow(/marks no text/);
   });
 
   it('prints each marker note once and flags notes that sign only part of their scope', () => {
