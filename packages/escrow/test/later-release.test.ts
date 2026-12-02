@@ -267,6 +267,35 @@ describe('a later release from a paid-out escrow, on regtest', () => {
     const refund = await wallet();
     const seller = await wallet();
     const first = await firstRelease(t, { kind: 'release', to: [{ address: refund.address, amountAtomic: amount }], builder: 'buyer', cosigner: 'mod' });
+    // Settled-without-device proof, phase 2: the seller took no part in that sweep. Its own wallet
+    // never sees the escrow spent (no key images), so its balance is no proof; with the tx key the
+    // moderator signs into the settled statement, its own daemon proves where the tx paid (check_tx_key).
+    await mine(node.rpcUri, 2, funderAddress);
+    expect((await t.parties.seller.funds()).balance).toBe(amount);
+    const statedKey = await t.parties.mod.txKeyOf!(first);
+    expect(await t.parties.seller.keyPays!(first, statedKey!, [{ address: refund.address, amountAtomic: amount }])).toBe(true);
+    expect(await t.parties.seller.keyPays!(first, statedKey!, [{ address: refund.address, amountAtomic: amount + MAX_NET_FEE }])).toBe(false); // more than it paid
+    expect(await t.parties.seller.keyPays!(first, statedKey!, [{ address: seller.address, amountAtomic: amount }])).toBe(false); // another address
+    expect(await t.parties.seller.keyPays!(first, '1'.repeat(64), [{ address: refund.address, amountAtomic: amount }])).toBe(false); // another key
+    // Round 2 (Q4/Q6): the sweep's own block, after every deposit's; and what each address received, with the fee.
+    const sweptAt = await t.parties.seller.txHeight!(first);
+    expect(typeof sweptAt).toBe('number');
+    const read = await t.parties.seller.funds();
+    const deposits = read.incoming;
+    expect(deposits.length).toBeGreaterThan(0);
+    // Review (b): the wallet's scanned height is past the sweep's block once mined over (the web proof's sync guard).
+    expect(read.chainHeight!).toBeGreaterThan(sweptAt!);
+    for (const d of deposits) expect(d.height ?? Infinity).toBeLessThan(sweptAt!);
+    expect(await t.parties.seller.txHeight!('f'.repeat(64))).toBeNull();
+    const got = await t.parties.seller.keyReceived!(first, statedKey!, [refund.address, seller.address]);
+    expect(got).not.toBeNull();
+    expect(got).not.toBe('unavailable');
+    const { received, feeAtomic } = got as { received: bigint[]; feeAtomic: bigint };
+    expect(received[0]! + feeAtomic).toBe(amount); // a sweep: the whole escrow, less the fee it paid
+    expect(received[1]).toBe(0n);
+    expect(feeAtomic > 0n && feeAtomic <= MAX_NET_FEE).toBe(true);
+    const bad = await t.parties.seller.keyReceived!(first, '1'.repeat(64), [refund.address]); // another key proves nothing
+    expect(bad === null || (bad !== 'unavailable' && bad.received[0] === 0n)).toBe(true);
     const lateAmount = 350_000_000_000n;
     // The seller never saw the first spend; the moderator signed it and reads the late coins exactly.
     await late(t, escrow, lateAmount, ['mod']);

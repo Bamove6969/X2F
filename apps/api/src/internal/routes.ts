@@ -327,6 +327,17 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
     }
   };
 
+  /**
+   * Settled-without-device proof, phase 2 (migration 970): a `settled` report recorded now means the
+   * moderation service owes a signed settled statement for the sweep (it signs one for every sweep its
+   * watcher counted and the API accepted). In the report's own transaction, so the trade view never
+   * shows the close without it. Never cleared.
+   */
+  const markStatementOwed = async (c: { query: (sql: string, params: unknown[]) => Promise<unknown> }, code: string, next: { settledStatementExpected?: boolean }): Promise<void> => {
+    await c.query('update trades set settled_statement_expected = true where code = $1', [code]);
+    next.settledStatementExpected = true; // the live event built from `next` says so too
+  };
+
   const watcherReport = async (body: Record<string, unknown>, reply: { code(n: number): { send(b: unknown): unknown } }): Promise<unknown> => {
     const code = typeof body.trade === 'string' ? normalizeTradeCode(body.trade) : null;
     if (code === null) throw new Refused(400, 'bad-body');
@@ -411,6 +422,7 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
       within = async (c, _prev, next, at) => {
         const r = await recordRulingExecution(c, code, kind, txHash, at);
         if (r !== 'ok') throw new Refused(409, r);
+        await markStatementOwed(c, code, next);
         // C1 / NF-1 (lead 18 Nov): a buyer ruling's payout has X2F's fee output as a release's does
         // (payoutsFor), so its share of the network fee is booked with the 1% the store booked in this
         // same transaction, as on the release path. A seller ruling (full reversal) has no fee output.
@@ -427,6 +439,7 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
       const fee = networkFee;
       within = async (c, prev, next, at) => {
         if (settleKindFor(prev) !== claimed) throw new Refused(409, 'settle-kind-changed');
+        await markStatementOwed(c, code, next);
         // Owner 16 Nov: X2F's fee output paid its share of the payout's network fee; the books
         // record it with the 1% the store booked in this same transaction (staff/revenue.ts).
         if (fee !== null && next.state === 'released') await bookSettlementNetworkFee(c, code, fee);

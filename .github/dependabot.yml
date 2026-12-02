@@ -26,6 +26,10 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      # Hold rolldown below 1.3 until vite's ~1.2.x range moves.
+      - dependency-name: "rolldown"
+        versions: [">= 1.3.0"]
     labels:
       - dependencies
     commit-message:

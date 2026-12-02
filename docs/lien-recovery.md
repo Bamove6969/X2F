@@ -4,7 +4,7 @@ Status: built on `wip/third-lien-recovery` (on the lead's dispute stack), merged
 `merge/lien` (26 Nov 2026; see "Merged onto main" at the end), except where marked NEEDS_*.
 
 **Switched on (owner, 2 Dec 2026: "Switch liens on").** Recovery needs two switches, and both are now
-on: the API's `site_flags.liens_enabled` (migration 970; a database row, so a compromised API holds
+on: the API's `site_flags.liens_enabled` (migration 980; a database row, so a compromised API holds
 it) and the moderation service's own `MOD_LIEN_RECOVERY` (on unless set to `off`; re-review N1,
 below). Either can be turned off on its own: `update site_flags set liens_enabled = false` stops new
 liens and new reserves; `MOD_LIEN_RECOVERY=off` stops the moderation service signing any recovery.
@@ -396,7 +396,7 @@ design draws it; a link to the screen from Settings is still missing).
    (account ids are its word). See Security.
 5. ~~OQ1 (re-review 17 Nov): the highest rate.~~ Answered by the owner, 26 Nov 2026: 100%, as the
    default and the ceiling (Q1 below; migration 890).
-6. ~~Moderation switch (re-review OQ3).~~ Owner, 2 Dec 2026: "Switch liens on" (migration 970,
+6. ~~Moderation switch (re-review OQ3).~~ Owner, 2 Dec 2026: "Switch liens on" (migration 980,
    `MOD_LIEN_RECOVERY` on by default). Copy and design items stay open as NEEDS_*.
 7. Grace (26 Nov 2026, as built on the lead's reading; see "Grace"): (a) a lapse alone does not
    start collecting (`LIEN_LAPSE_STARTS_COLLECTING`); (b) the plan is not in the ruling's signed

@@ -34,6 +34,23 @@ export interface SettledStatement {
   txKey: string;
 }
 
+/**
+ * Settled-without-device proof, phase 2 (the device side): a trade whose moderator-signed attestation
+ * was issued at or after this time settled after the sending side (phase 1: the moderation service
+ * signs, the API stores and serves) was in production, so a settled statement is due for it whatever
+ * the API says. A device then never treats it as a trade from before the statement (no statement will
+ * ever come, so the API's closed kind decides): only the API's own `settledStatementExpected` can add
+ * the expectation for an older trade, and nothing the API says removes it from a newer one.
+ *
+ * Why the attestation's `issuedAt`: the moderation key is the root of trust (the API is honest but may
+ * be compromised), and the attestation is signed by it and checked on the device against its own
+ * clock (never in the device's future, never before this device made its trade identity). It must be
+ * no earlier than when phase 1 was live in production: too early, and a trade attested before then
+ * but closed with no statement shows escrow-failed; later only narrows the device's own expectation
+ * (the API's field still carries every trade it settled after migration 970).
+ */
+export const SETTLED_STATEMENT_REQUIRED_FROM = '2026-12-16T00:00:00.000Z';
+
 /** Why a statement is not one to rely on. Every malformed input is `bad-signature`. */
 export type SettledStatementRefusal = 'bad-signature' | 'wrong-trade' | 'wrong-escrow' | 'wrong-kind';
 export type SettledStatementCheck = { ok: true; statement: SettledStatement } | { ok: false; reason: SettledStatementRefusal };
