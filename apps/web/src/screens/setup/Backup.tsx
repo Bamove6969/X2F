@@ -69,7 +69,8 @@ export function Backup() {
         {/* Owner, 26 Nov 2026: very strong words on what someone else could do with the code. COPY-UNSIGNED */}
         <section className="x2f-start__panel" data-part="backup-warning" role="note" aria-labelledby="backup-warning-h">
           <h2 className="x2f-start__panel-title" id="backup-warning-h">
-            <Icon name="alert" size={20} stroke={2.25} /> {WARN.title}
+            {/* Owner, 2 Dec 2026: no warning sign before this title. */}
+            {WARN.title}
           </h2>
           <ul className="x2f-start__warn-list">
             {WARN.points.map((p) => (
