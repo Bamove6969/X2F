@@ -163,8 +163,8 @@ export function rulingExecutor(o: RulingExecutorOptions): RulingExecutor {
   const announced = new Map<string, string>();
   /** The wait reason the API took in this process, per trade code (absent: none reported yet). */
   const waitReported = new Map<string, RulingWait | null>();
-  /** In-flight reportWait calls per trade code, so a rejection handler and an immediate step() never double-send. */
-  const waitInFlight = new Map<string, { why: RulingWait | null; done: Promise<void> }>();
+  /** Per-trade serial queue for reportWait calls, so two reports for the same trade never race or finish out of order. */
+  const waitQueue = new Map<string, Promise<void>>();
   /** Review p4t22 M1 (d): the gate refusal the API took in this process, per trade code (`rulingId:reason`, or `rulingId:` for a clear). */
   const refusalReported = new Map<string, string>();
   const waitMs = o.winnerWaitMs ?? RULING_WINNER_WAIT_MS;
@@ -190,17 +190,13 @@ export function rulingExecutor(o: RulingExecutorOptions): RulingExecutor {
     return view.elsewhere?.txSet === true ? 'winner-committed' : 'winner-offline';
   };
 
-  /** Sends one wait-reason change to the API (bounded, deduplicated while in flight); a refused report is tried again. */
-  const sendWait = async (s: RulingStepInput, why: RulingWait | null, logChange: boolean): Promise<void> => {
-    if (!s.reportWait) return;
-    const was = waitReported.get(s.code);
-    if (was === why) return;
-    const active = waitInFlight.get(s.code);
-    if (active?.why === why) {
-      await active.done;
-      return;
-    }
-    const done = (async () => {
+  /** Sends one wait-reason change to the API (bounded, serialised per trade); a refused report is tried again. */
+  const sendWait = (s: RulingStepInput, why: RulingWait | null, logChange: boolean): Promise<void> => {
+    if (!s.reportWait) return Promise.resolve();
+    const prev = waitQueue.get(s.code) ?? Promise.resolve();
+    const next = prev.then(async () => {
+      const was = waitReported.get(s.code);
+      if (was === why) return;
       if (was === undefined && why === null) {
         // Nothing was said in this process: one clear, in case an earlier process reported a reason.
         const took = await bounded(() => s.reportWait!(null));
@@ -211,13 +207,12 @@ export function rulingExecutor(o: RulingExecutorOptions): RulingExecutor {
       if (!took) return;
       waitReported.set(s.code, why);
       if (logChange) o.log({ reason: why === null ? 'ruling-winner-joined' : `ruling-${why}` });
-    })();
-    waitInFlight.set(s.code, { why, done });
-    try {
-      await done;
-    } finally {
-      if (waitInFlight.get(s.code)?.done === done) waitInFlight.delete(s.code);
-    }
+    });
+    const tail = next.finally(() => {
+      if (waitQueue.get(s.code) === tail) waitQueue.delete(s.code);
+    });
+    waitQueue.set(s.code, tail);
+    return next;
   };
 
   /** Logs and reports a change of the wait reason (never anything else); a refused report is tried again. */

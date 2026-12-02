@@ -960,5 +960,29 @@ describe('Item 34: unbuildable ruling payouts stop retrying, log once, and repor
     expect(await exec.step(step(s, p.handle))).toBe('handed');
     expect(p.settles).toHaveLength(2);
   });
+
+  it('a different ruling key on the same trade still gets signed after an earlier key was unbuildable', async () => {
+    const s = await setup({ outcome: 'release-to-buyer' });
+    const p = rejectableParty();
+    const logs: string[] = [];
+    const exec = executor(s, s.store, logs);
+
+    expect(await exec.step(step(s, p.handle))).toBe('handed');
+    p.reject(new PartyError('unbuildable', 'destination amount is zero'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await exec.step(step(s, p.handle))).toBe('unbuildable');
+    expect(p.settles).toHaveLength(1);
+
+    // Replace with a different ruling key for the same trade code (e.g. a round-2 appeal overturning to refund-to-seller).
+    const senior = s.w.hire('senior');
+    const r2 = ruling(senior, { round: 2, round1Id: s.c.ruling.id, code: s.c.ruling.code, outcome: 'refund-to-seller' });
+    s.w.api.taps.push(tapBy(senior, r2.intent('propose')));
+    s.w.api.rulings.set(s.c.ruling.code, { current: r2.ruling, round1: s.c.ruling, involved: [] });
+    delete s.store.state.executions[s.c.ruling.code];
+
+    expect(await exec.step(step(s, p.handle))).toBe('handed');
+    expect(p.settles).toHaveLength(2);
+    expect(p.settles[1]).toMatchObject({ builder: 'mod', cosigner: 'seller' });
+  });
 });
 
