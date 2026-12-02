@@ -1,6 +1,6 @@
 # Build vs boards: the gaps (8 Nov 2026)
 
-Main @ cbf8e50e against canvas v131. Three reviewers, one per area; their full lists with file:line are in `account.md`, `browse.md` and `trade.md` (about 330 one-line gaps, P1–P4). This page is the order design recommends the build team takes them in. Wording gaps (P4) are listed for the owner, not for the build to decide.
+Main @ cbf8e50e against canvas v131. Three reviewers, one per area; their full lists with file:line are in `account.md`, `browse.md` and `trade.md` (about 330 one-line gaps, P1–P4); shared-kit gaps are in [`kit.md`](kit.md). This page is the order design recommends the build team takes them in. Wording gaps (P4) are listed for the owner, not for the build to decide.
 
 ## Status in one line
 
