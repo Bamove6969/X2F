@@ -498,12 +498,12 @@ test.describe("the offer's bands on the quote", () => {
     await expect(withMarkup).toHaveAttribute('aria-checked', 'true');
     await expect(bands(page).locator('[data-part="band-markup"]')).toHaveText(['2.5% above market']);
     await expect(bands(page).locator('[data-part="band-rate"]')).toHaveText(['$338.25']);
-    await expect(xmr).toHaveText(['≈ 0.147819 – 4.434589']);
+    await expect(xmr).toHaveText(['≈ 0.147820 – 4.434589']);
     await expect(bands(page).locator('[data-part="band-updated"]')).toHaveCount(0);
     await bands(page).getByRole('radio', { name: 'Without' }).click();
     await expect(withMarkup).toHaveAttribute('aria-checked', 'false');
     await expect(bands(page).locator('[data-part="band-rate"]')).toHaveText(['$330.00']);
-    await expect(xmr).toHaveText(['≈ 0.151515 – 4.545454']);
+    await expect(xmr).toHaveText(['≈ 0.151516 – 4.545454']);
     await expect(bands(page).locator('[data-part="band-updated"]')).toContainText(/Market rate · updated \d\d:\d\d UTC/);
     await expect(bands(page).locator('[data-part="band-range"]')).toHaveText(['$50 – $1,500']);
   });

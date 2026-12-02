@@ -59,6 +59,21 @@ describe('escrowStore', () => {
     expect(await store.load(CODE_B)).toBeNull();
   });
 
+  it("tells onChange when a trade's record is added (its first save only) and when it is deleted (x2f:escrow-changed)", async () => {
+    const changes: string[] = [];
+    const store = await openEscrowStore({ indexedDB: new IDBFactory(), onChange: (code, change) => changes.push(`${change} ${code}`) });
+    await store.save(record(CODE_A, 1));
+    await store.save({ ...record(CODE_A, 1), signalSeq: 5 });
+    await store.createPassword(CODE_A);
+    await store.save(record(CODE_B, 2));
+    expect(changes).toEqual([`added ${CODE_A}`, `added ${CODE_B}`]);
+    await store.delete(CODE_A);
+    await store.delete(CODE_A);
+    await store.delete('NONE-NONE-NONE-NONE');
+    expect(changes).toEqual([`added ${CODE_A}`, `added ${CODE_B}`, `deleted ${CODE_A}`]);
+    store.close();
+  });
+
   it('no stored value contains the plaintext secret, password or party state', async () => {
     const idb = new IDBFactory();
     const store = await openEscrowStore({ indexedDB: idb });

@@ -15,7 +15,7 @@ import type { DisputeTrade, DisputeView } from './api.js';
 import { TradeTitle, VideoEvidenceNotice } from './DisputeOpen.js';
 import { DisputeIcon } from './icons.js';
 import { HOURGLASS_LINE, repliedIn, rulingFinal } from './rules.js';
-import { DisputeSystemCards, systemCardsFor, tradeProofs, UnblurredRequest } from './seams.js';
+import { DisputeSystemCards, systemCardsFor, UnblurredRequest, useTradeProofs } from './seams.js';
 import { useUnblurredStatus } from '../proof/SendUnblurred.js';
 import { AddVideo } from '../proof/AddVideo.js';
 import { proofUploadOn } from '../../proof/flag.js';
@@ -145,7 +145,7 @@ export function DisputeRoom({
   unblurredReceipts?: (code: string) => Promise<string[]>;
 }) {
   const now = serverClock();
-  const proofs = tradeProofs(trade);
+  const proofs = useTradeProofs(trade, methodName);
   // Review I2: the chip and the system card say the copy was sent only once its key reached the moderator.
   const unblurredSent = useUnblurredStatus(trade.code, dispute.proofRequest ?? null, unblurredReceipts).s === 'sent';
   const ruling = `/trade/${encodeURIComponent(trade.code)}/dispute`;
@@ -201,7 +201,7 @@ export function DisputeRoom({
           {proofUploadOn() && videoEvidenceShows(dispute, now) ? <AddVideo code={trade.code} /> : null}
           <div className="dispute-evidence-chips">
             {proofs.map((p) => (
-              <span key={p.label} className="dispute-evidence-chip">
+              <span key={p.id} className="dispute-evidence-chip">
                 <DisputeIcon name="doc" size={14} />
                 Your {p.label}
               </span>

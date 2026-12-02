@@ -13,7 +13,7 @@ import { proofUploadOn } from '../../proof/flag.js';
 import type { DisputeTrade, Reason } from './api.js';
 import { DisputeIcon } from './icons.js';
 import { disputeEntry, HOURGLASS_LINE, NOTE_MAX, reasonsFor, VIDEO_EVIDENCE, xmrInText } from './rules.js';
-import { EvidenceUpload, tradeProofs } from './seams.js';
+import { EvidenceUpload, useTradeProofs } from './seams.js';
 import './dispute.css';
 
 export function TradeTitle({ trade }: { trade: DisputeTrade }) {
@@ -80,7 +80,7 @@ export function DisputeOpen({
   const timedOut =
     trade.state === 'paid' && trade.role === 'buyer' && entry.kind === 'open' && trade.confirmBy !== null && at.getTime() >= Date.parse(trade.confirmBy);
   const afterRefund = trade.state === 'refunded';
-  const proofs = tradeProofs(trade);
+  const proofs = useTradeProofs(trade, methodName);
 
   const submit = async () => {
     if (!allowed || busy) return;
@@ -180,11 +180,12 @@ export function DisputeOpen({
           {/* Owner rule 28 Nov: video, not only photos (rules.ts VIDEO_EVIDENCE). COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}
           <VideoEvidenceNotice />
           {proofs.map((p) => (
-            <div key={p.label} className="dispute-proof">
+            <div key={p.id} className="dispute-proof">
               <span className="dispute-proof__thumb" aria-hidden="true" />
               <span className="dispute-stack grow">
                 <span className="dispute-strong">{p.label}</span>
-                <span className="dispute-muted-sm">Already in this trade, blurred</span>
+                {/* Only when the blur hid something; the board has no line for a screenshot it left whole (lead, 2 Dec 2026). */}
+                {p.blurred ? <span className="dispute-muted-sm">Already in this trade, blurred</span> : null}
               </span>
               <span className="dispute-included">
                 <Icon name="check" size={14} stroke={2} />

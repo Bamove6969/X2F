@@ -1,12 +1,12 @@
 // The offer's size bands (owner 2026-11-08, quote screen): one model the offers card and the quote
 // both read, so the range and price words on the two screens never disagree.
 import { describe, expect, it } from 'vitest';
-import { atomicForFiat, formatXmr, offerRate } from '@x2f/trade';
+import { displayRate, offerRate } from '@x2f/trade';
 import { formatMinor } from '../src/screens/browse/api.js';
 import { bandAt, bandFiat, bandOther, bandRange, bandRate, bandXmr, clipLines, money, offerBands, rangeText, type Band } from '../src/screens/browse/bands.js';
 import { markupOf } from '../src/screens/browse/OfferCard.js';
 import { marginParts } from '../src/ui/margin.js';
-import { fiatRangeText, xmrRangeText } from '../src/screens/browse/offerAmounts.js';
+import { fiatRangeText, rowsAt, xmrRangeText } from '../src/screens/browse/offerAmounts.js';
 
 /** An offer set in fiat (owner 8 Nov: the poster sets the range in XMR or in fiat). */
 const FIAT_SET = { amountUnit: 'fiat', minAtomic: null, maxAtomic: null } as const;
@@ -118,18 +118,45 @@ const usd = (rate: bigint) => ({ currency: 'USD', centsPerXmr: rate });
 describe('bandRate and bandXmr: each band in XMR, with or without the markup (owner 2026-11-08)', () => {
   const up: Band = { unit: 'fiat', from: 5_000n, to: 150_000n, pricing: { mode: 'market', marginBps: 250 }, minTrades: 0 };
 
-  it("with the markup: the band's own price (offerRate), the fiat edges converted exactly (atomicForFiat, 6 places)", () => {
+  it("with the markup: the band's own price (offerRate), the fiat edges converted as the card converts them (rangeInBoth, 6 places)", () => {
     const rate = bandRate(up, 'USD', MARKET, true)!;
     expect(rate).toEqual(offerRate(up.pricing, 'USD', usd(MARKET)));
     expect(rate.centsPerXmr).toBe(33_825n);
-    expect(bandXmr(up, rate)).toBe(`${formatXmr(atomicForFiat(5_000n, rate), 6)} – ${formatXmr(atomicForFiat(150_000n, rate), 6)}`);
-    expect(bandXmr(up, rate)).toBe('0.147819 – 4.434589');
+    // 5,000¢ at $338.25 is 0.147819660014 XMR: the card's minimum rounds up, its maximum down.
+    expect(bandXmr(up, rate)).toBe('0.147820 – 4.434589');
   });
 
   it('without it: the market price', () => {
     const rate = bandRate(up, 'USD', MARKET, false)!;
     expect(rate.centsPerXmr).toBe(MARKET);
-    expect(bandXmr(up, rate)).toBe('0.151515 – 4.545454');
+    expect(bandXmr(up, rate)).toBe('0.151516 – 4.545454');
+  });
+
+  it("at the same rate, is the offer card's converted row exactly (@x2f/trade displayRate and rangeInBoth, offerAmounts rowsAt), not a copy of it", () => {
+    // Before the offer-units helpers were used here, the quote truncated the minimum (0.147819) where
+    // the card rounds it up (0.147820), and dropped the thousands separator of a 1,000+ XMR edge.
+    const market = { currency: 'USD', centsPerXmr: MARKET };
+    const edges: [bigint, bigint][] = [
+      [5_000n, 150_000n],
+      [1n, 1n],
+      [3_300n, 3_300n],
+      [5_001n, 99_999_999n],
+      [50_000_000n, 9_000_000_000n],
+    ];
+    for (const bps of [-5_000, -20, 0, 1, 250, 5_000]) {
+      for (const withMarkup of [true, false]) {
+        for (const [from, to] of edges) {
+          const band: Band = { unit: 'fiat', from, to, pricing: { mode: 'market', marginBps: bps }, minTrades: 0 };
+          const rate = bandRate(band, 'USD', MARKET, withMarkup);
+          expect(rate).toEqual(displayRate(band.pricing, 'USD', market, withMarkup));
+          const card = rowsAt({ unit: 'fiat', min: from, max: to }, 'USD', rate);
+          expect(bandOther(band, rate!, 'USD')).toEqual({ text: card.xmr, unit: 'XMR' });
+        }
+      }
+    }
+    expect(bandXmr({ unit: 'fiat', from: 50_000_000n, to: 9_000_000_000n, pricing: { mode: 'market', marginBps: 0 }, minTrades: 0 }, usd(MARKET))).toBe(
+      '1,515.151516 – 272,727.272727',
+    );
   });
 
   it('no market price: a band has no rate either way (every band is market ± %, owner Q1)', () => {
