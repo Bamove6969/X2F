@@ -6,6 +6,7 @@ import type { MoneroWalletFull } from 'monero-ts';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   MoneroMultisigEngine,
+  PartyError,
   runParty,
   wsTransport,
   type Outcome,
@@ -281,10 +282,12 @@ describe('party runner over the relay on regtest', () => {
       const release: Outcome = { kind: 'release', to, builder: 'seller', cosigner: 'buyer' };
       void t.parties.buyer.settle(release).catch(() => undefined); // the co-signer never gets a set
       const refused = await t.parties.seller.settle(release).then(() => null, (e: unknown) => e as Error);
-      expect(refused?.message).toMatch(/used up/); // the app's attempts-exhausted refusal
+      expect(refused).toBeInstanceOf(PartyError);
+      expect((refused as PartyError).code).toBe('unbuildable');
       expect(refused?.message).toMatch(/destination amount is zero/);
+      expect(refused?.message).not.toMatch(/used up/);
       expect(ignoredBy.seller.filter((r) => r.startsWith('build-'))).toEqual([]); // no silent retries
-      expect(t.stores.seller.current()?.release).toMatchObject({ phase: 'exhausted', attempt: 1 });
+      expect(t.stores.seller.current()?.release).toMatchObject({ phase: 'unbuildable', attempt: 1 });
 
       // Still alive: the full reversal to the seller (the seller-win ruling's one output) builds and lands.
       const refund: Outcome = { kind: 'release', to: [{ address: await sellerW.getPrimaryAddress(), amountAtomic: amount }], builder: 'mod', cosigner: 'seller' };

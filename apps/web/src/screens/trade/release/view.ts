@@ -96,6 +96,9 @@ export function refusalCopy(r: NonNullable<ReleaseEscrow['refusal']>, other: str
       return 'This device doesn’t know the trade amount, so it won’t sign a release. Open a dispute.';
     case 'attempts-exhausted':
       return 'This device tried to sign several times and stopped. Open a dispute.';
+    case 'release-unbuildable':
+      // Item 29 (UNBUILDABLE: an output is below its network fee share). COPY-UNSIGNED
+      return 'This trade is too small to pay out after network fees. Contact support.';
     case 'view-mismatch':
       return 'The trade details from X2F don’t match what you confirmed on this device. Nothing is signed while they differ.';
     case 'payout-not-confirmed':

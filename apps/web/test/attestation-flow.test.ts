@@ -2486,6 +2486,17 @@ describe('after the trade closes: the escrow store is kept for 30 days or until 
     expect(t.parties.settles.filter((x) => x.role === 'seller').length).toBe(before);
   });
 
+  it('the party reports an unbuildable release set: refused visibly as release-unbuildable (not attempts-exhausted), not retried in a silent loop', async () => {
+    const t = await released({ settle: false });
+    const p = t.parties.pending.find((x) => x.role === 'seller')!;
+    const before = t.parties.settles.filter((x) => x.role === 'seller').length;
+    p.reject(new PartyError('unbuildable', 'could not build: destination amount is zero'));
+    expect(await t.seller.status((s) => s.refusal === 'release-unbuildable')).toMatchObject({ error: null, refusal: 'release-unbuildable' });
+    await t.parties.ticks('seller', 3);
+    expect(t.parties.settles.filter((x) => x.role === 'seller').length).toBe(before);
+    expect(t.seller.last()?.refusal).toBe('release-unbuildable');
+  });
+
   it('a transient failure is not kept: status says retryable, retry() runs it again, and a reload recovers', async () => {
     const t = await setup();
     t.parties.readyError = { seller: new Error('daemon unreachable') };
