@@ -166,6 +166,7 @@ export const LOG_ACTIONS = {
   'lien.rate-proposed': { lienId: 'id', requestId: 'id', rateBps: 'number' },
   'lien.rate-approved': { lienId: 'id', requestId: 'id', rateBps: 'number' },
   'lien.rate-rejected': { lienId: 'id', requestId: 'id' },
+  'lien.rate-expired': { lienId: 'id', requestId: 'id' },
   // Owner 26 Nov 2026 (5:43 PM; docs/lien-recovery.md "Grace"): 7 days to pay the agreed way. The
   // agreed method stays on the lien (staff and the two traders), never in the log.
   'lien.grace-started': { lienId: 'id', graceUntil: 'iso' },

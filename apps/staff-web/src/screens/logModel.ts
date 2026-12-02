@@ -204,6 +204,7 @@ function sentence(
     case 'lien.collect-started': return 'Started collecting a lien from the later trades of the person at fault';
     case 'lien.repaid-off-platform': return 'The person owed confirmed they were paid the agreed way';
     case 'lien.rate-review-opened': return 'Opened a request for a lower lien rate to review the case';
+    case 'lien.rate-expired': return 'A pending request for a lower lien rate expired when the lien ended';
     case 'fee.owed': return `An account owes the 1% fee: ${xmr(d.amountAtomic) || 'the fee'}`;
     case 'limits.recommended': return `Recommended account limits${typeof d.capUsd === 'number' ? ` of ${num(d.capUsd)} USD` : ''}`;
     case 'limits.decided': return d.approved === true ? 'Approved the recommended limits' : 'Turned down the recommended limits';
