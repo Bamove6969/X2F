@@ -38,6 +38,14 @@ export const RESET_COPY = {
   done: 'Your login is set up again',
 } as const;
 
+/**
+ * A passkey the moderation gate will not pin (no key check code: its device answered with an
+ * attestation the gate refuses). It still logs in, but a ruling tap with it is refused. COPY-UNSIGNED
+ */
+export const PASSKEY_NOT_FOR_RULINGS =
+  // not-a-refusal: the passkey was added; a note on what it can be used for, not a rule stopping the person
+  'That passkey was added, and you can log in with it, but X2F cannot check it for rulings. Add a hardware security key, or a passkey on another device, to rule.';
+
 /** The plan's result line (A8). */
 export const keyCheckLine = (code: string) => `Your key check code: ${code}. Read it to the owner.`;
 
@@ -93,6 +101,7 @@ export function Invite() {
   const [termsChanged, setTermsChanged] = useState(false);
   const [added, setAdded] = useState<Added>({ keys: 0, passkeys: 0, pgp: 0 });
   const [checkCode, setCheckCode] = useState<string | null>(null);
+  const [passkeyNotPinned, setPasskeyNotPinned] = useState(false);
   const [addingPgp, setAddingPgp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState<string | null>(null);
@@ -193,7 +202,8 @@ export function Invite() {
       const r = await inviteKeyFinish(token, { kind, response });
       if (kind === 'passkey') {
         setAdded((a) => ({ ...a, passkeys: a.passkeys + 1 }));
-        setCheckCode((c) => c ?? r.keyCheckCode);
+        if (r.keyCheckCode === null) setPasskeyNotPinned(true);
+        else setCheckCode((c) => c ?? r.keyCheckCode);
       } else if (r.keyCheckCode === null) setFault('X2F could not check who made that key, so it cannot be used for staff work. Use a hardware security key such as a YubiKey.');
       else {
         setAdded((a) => ({ ...a, keys: a.keys + 1 }));
@@ -342,6 +352,11 @@ export function Invite() {
                 setAddingPgp(false);
               }}
             />
+          ) : null}
+          {passkeyNotPinned ? (
+            <Notice tone="caution" data-part="passkey-not-pinned">
+              {PASSKEY_NOT_FOR_RULINGS}
+            </Notice>
           ) : null}
           {checkCode !== null ? (
             <p className="x2f-staff-hint" data-part="key-check">

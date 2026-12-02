@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
 import { StaffApiError } from '../src/api.js';
 import { STAFF_REFUSALS, refusalOf } from '../src/refusals.js';
-import { canFinish, INVITE_GONE, keyCheckLine, STAFF_KEYS_LINE } from '../src/screens/Invite.js';
+import { canFinish, INVITE_GONE, keyCheckLine, PASSKEY_NOT_FOR_RULINGS, STAFF_KEYS_LINE } from '../src/screens/Invite.js';
 import { LOCKED_TITLE } from '../src/screens/OwnerSetup.js';
 import { TERMS_TEXT_VERSION } from '../src/ui/kit.js';
 import { button, cleanup, click, fakeApi, field, honestTapStart, refused, render, settle, tick, typeInto } from './helpers.js';
@@ -290,6 +290,21 @@ describe('Invite', () => {
     await open('/invite/tok_4');
     expect(row('Passkey')).toBeDefined();
     expect(document.body.textContent).toContain(STAFF_KEYS_LINE);
+  });
+
+  it('a passkey the gate will not pin (no key check code) is added for login, with a note that it cannot be used for rulings', async () => {
+    fakeApi({
+      'GET /staff/v1/invites/accept/:token': { body: { ...view, resume: { keys: 0, passkeys: 0, pgp: 0, keyCheckCode: null } } },
+      'POST /staff/v1/invites/accept/:token/key/start': { body: { options: { challenge: 'r' } } },
+      'POST /staff/v1/invites/accept/:token/key/finish': { status: 201, body: { kind: 'passkey', keyCheckCode: null } },
+    });
+    await open('/invite/tok_7');
+    expect(document.querySelector('[data-part="passkey-not-pinned"]')).toBeNull();
+    await click(button('Tap key to register', row('Passkey')));
+    expect(document.querySelector('[data-part="passkey-not-pinned"]')?.textContent).toBe(PASSKEY_NOT_FOR_RULINGS);
+    expect(document.querySelector('[data-part="key-check"]')).toBeNull();
+    await click(button('Tap key to register', row('Passkey')));
+    expect(button('Finish')!.disabled).toBe(false);
   });
 
   it('owner Jess, 2 Dec 2026: a moderator may finish with two passkeys and nothing else', async () => {

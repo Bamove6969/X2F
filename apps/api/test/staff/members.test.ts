@@ -277,6 +277,8 @@ describe('invites', () => {
     expect([k1.statusCode, k1.json()]).toEqual([201, { kind: 'passkey', keyCheckCode: keyCheckCode(new Uint8Array(pk1.cosePublicKey)) }]);
     const one = await b.post(acceptUrl(pk.token, '/finish'), {});
     expect([one.statusCode, errorOf(one)]).toEqual([409, 'two-factors-required']);
+    // A second later, so "the first passkey" is the first by time, not by a tie-break.
+    t.setNow(new Date(t.deps.clock().getTime() + 1000));
     const pk2 = t.newKey({ passkey: true });
     const k2 = await addInviteKey(b, pk.token, pk2, 'passkey');
     expect([k2.statusCode, k2.json()]).toEqual([201, { kind: 'passkey', keyCheckCode: keyCheckCode(new Uint8Array(pk2.cosePublicKey)) }]);

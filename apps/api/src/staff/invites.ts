@@ -63,14 +63,15 @@ import { pushOwnerAlert } from '../push/ownerAlert.js';
 /**
  * The public key behind the invitee's key check code: their first credential the moderation gate
  * pins, an attested security key or (owner Jess, 2 Dec 2026) a passkey, each registered through
- * this kind of link (a `staff_key_registrations` row); the earliest, a security key first on a tie.
- * `$1` is the account.
+ * this kind of link (a `staff_key_registrations` row); the earliest. Ties (one transaction's clock)
+ * go to a security key, then the lower credential ID, so the answer never changes between calls
+ * (never the random row id). `$1` is the account.
  */
 const FIRST_PINNED_KEY = `select w.public_key from webauthn_credentials w
   where w.account_id = $1
     and ((w.kind = 'security-key' and w.attested)
       or (w.kind = 'passkey' and exists (select 1 from staff_key_registrations r where r.credential_id = w.credential_id)))
-  order by w.created_at, w.kind = 'passkey', w.id limit 1`;
+  order by w.created_at, w.kind = 'passkey', w.credential_id limit 1`;
 
 /**
  * Whether the moderation gate pins this registration: the API's copy of the gate's rule
