@@ -30,7 +30,7 @@
 .x2f-staff__brand-tag {
   font-size: 13px;
   font-weight: 600;
-  color: var(--x2f-moderator);
+  color: var(--x2f-mod);
 }
 
 .x2f-staff__nav {
@@ -177,7 +177,7 @@
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--x2f-moderator);
+  color: var(--x2f-mod);
 }
 
 /* Board StaffInvite (backlog 12 Nov section 3): the screen name beside the logo, e.g. "Reset your login". */
