@@ -1,11 +1,15 @@
 # Lien recovery (owner rules, 16 Nov 2026)
 
 Status: built on `wip/third-lien-recovery` (on the lead's dispute stack), merged onto main on
-`merge/lien` (26 Nov 2026; see "Merged onto main" at the end), except where marked NEEDS_*. Lead security review needed before liens are switched on. Recovery needs two switches, and
-both are off by default: the API's `site_flags.liens_enabled` (a database row, so a compromised API
-holds it) and the moderation service's own `MOD_LIEN_RECOVERY=on` (re-review N1, below). Keep the
-moderation switch off until the owner has confirmed Q2-Q6, the copy and the design (Q1 answered
-26 Nov 2026).
+`merge/lien` (26 Nov 2026; see "Merged onto main" at the end), except where marked NEEDS_*.
+
+**Switched on (owner, 2 Dec 2026: "Switch liens on").** Recovery needs two switches, and both are now
+on: the API's `site_flags.liens_enabled` (migration 970; a database row, so a compromised API holds
+it) and the moderation service's own `MOD_LIEN_RECOVERY` (on unless set to `off`; re-review N1,
+below). Either can be turned off on its own: `update site_flags set liens_enabled = false` stops new
+liens and new reserves; `MOD_LIEN_RECOVERY=off` stops the moderation service signing any recovery.
+The NEEDS_* items below were still open when the owner switched liens on; they are known gaps, not
+blockers the owner kept.
 
 Built: `@x2f/staff` lienRecovery.ts (rate request rules); `@x2f/trade` optional `lienRecovery` in
 the attested terms, `expectedRecovery`, the limits, `payoutsFor`/`sweepMinimums`, the signed
@@ -392,8 +396,8 @@ design draws it; a link to the screen from Settings is still missing).
    (account ids are its word). See Security.
 5. ~~OQ1 (re-review 17 Nov): the highest rate.~~ Answered by the owner, 26 Nov 2026: 100%, as the
    default and the ceiling (Q1 below; migration 890).
-6. Moderation switch (re-review OQ3): keep `MOD_LIEN_RECOVERY` off until the owner signs the copy,
-   the design and Q2-Q6 (Q1 answered 26 Nov 2026).
+6. ~~Moderation switch (re-review OQ3).~~ Owner, 2 Dec 2026: "Switch liens on" (migration 970,
+   `MOD_LIEN_RECOVERY` on by default). Copy and design items stay open as NEEDS_*.
 7. Grace (26 Nov 2026, as built on the lead's reading; see "Grace"): (a) a lapse alone does not
    start collecting (`LIEN_LAPSE_STARTS_COLLECTING`); (b) the plan is not in the ruling's signed
    intent, only in the tapped request; (c) the person owed may sign off after the lapse but not once
@@ -483,10 +487,10 @@ Threat model of the review: the API and its database compromised; gate.bin, the 
 honest staff keys not. What now holds:
 
 - **The moderation service has its own switch** (re-review N1): `MOD_LIEN_RECOVERY` (apps/moderation
-  `lienRecoveryFromEnv`, docs/dev-setup.md). Unset, empty or `off` (the default): every work item
-  whose terms carry a `lienRecovery` is refused (`lien-refused-off`, the trade waits unsigned, as any
-  refusal) and no lien statement is signed. `on`: the checks below. Any other value refuses the
-  start. The API's `site_flags.liens_enabled` alone can no longer turn recovery on.
+  `lienRecoveryFromEnv`, docs/dev-setup.md). `off`: every work item whose terms carry a
+  `lienRecovery` is refused (`lien-refused-off`, the trade waits unsigned, as any refusal) and no lien
+  statement is signed. Unset, empty or `on` (the default since the owner's 2 Dec 2026 "Switch liens
+  on"): the checks below. Any other value refuses the start. The API's `site_flags.liens_enabled` alone can no longer turn recovery on.
   Off is not an emergency stop: it stops new recoveries from being signed, but a trade already
   attested with a `lienRecovery` keeps its signed terms and pays it at release. Every start logs
   `lien-recovery-on` or `lien-recovery-off`.
