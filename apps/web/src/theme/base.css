@@ -64,3 +64,9 @@ textarea::placeholder {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Plan 6 Task 13: the <noscript> notice in index.html (JavaScript off, e.g. Tor Browser at Safest). */
+.x2f-noscript {
+  margin: 0;
+  padding: 24px 16px;
+}

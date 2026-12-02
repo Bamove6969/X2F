@@ -4,6 +4,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { copyMoneroWorker } from '../../tools/copy-monero-worker.js';
 import { copyOcrAssets } from '../../tools/copy-ocr-assets.js';
 import { moneroGlue } from './vite-monero-glue.js';
+import { sriPlugin } from './build/sri.js';
 
 const empty = fileURLToPath(new URL('./src/empty.ts', import.meta.url));
 const assertShim = fileURLToPath(new URL('./src/assertShim.ts', import.meta.url));
@@ -95,10 +96,13 @@ export default defineConfig(({ command, mode }) => {
   const env = { ...loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_'), ...process.env };
   const fixtures = fixturesOn(command, mode, env.VITE_FIXTURES);
   return {
-    plugins: [react(), moneroGlue(), moneroWorker(), ocrAssets(), tesseractNoCdn()],
+    // Plan 6 Task 13: SRI, the integrity import map and dist/csp-hashes.json (build/sri.ts), last.
+    plugins: [react(), moneroGlue(), moneroWorker(), ocrAssets(), tesseractNoCdn(), sriPlugin()],
     // The escrow worker (where the wallets run) is bundled with its own plugin list, under the one
     // file name the API gives the escrow worker's CSP (lead call 20 Nov, ESCROW_WORKER_FILE_NAMES).
-    worker: { plugins: () => [moneroGlue()], rolldownOptions: { output: { entryFileNames: workerFileNames } } },
+    // `format: 'es'`: the page starts it as a module worker from its `?worker&url` URL, once the bytes
+    // matched the import map's hash (src/escrow/checkedWorker.ts, Plan 6 Task 13).
+    worker: { format: 'es', plugins: () => [moneroGlue()], rolldownOptions: { output: { entryFileNames: workerFileNames } } },
     resolve: {
       // monero-ts pulls in Node's net and tls; the browser build gets an empty module (research §3, P3-M8).
       // and Node's `assert`, which monero-ts calls for its own checks: a working stand-in (src/assertShim.ts).
@@ -113,6 +117,9 @@ export default defineConfig(({ command, mode }) => {
       // font-src and img-src allow 'self' only for fonts: never inline assets as data: URIs.
       assetsInlineLimit: 0,
       sourcemap: false,
+      // Plan 6 Task 13: one stylesheet, linked (with SRI) from index.html. A split-off CSS file of a
+      // lazy chunk would be added later by Vite's preload helper as a <link> without integrity.
+      cssCodeSplit: false,
     },
   };
 });

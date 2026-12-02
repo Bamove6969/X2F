@@ -5,6 +5,7 @@
 import type { ProofAttachedPayload, ProofUnblurredPayload } from '@x2f/proof';
 import type { PayDetailsPayload } from '@x2f/trade';
 import { api } from '../api/client.js';
+import type { WorkerPort } from '../escrow/checkedWorker.js';
 import { escrowWorker } from '../escrow/useEscrow.js';
 import type { ChatSnapshot } from './engine.js';
 import type { ChatNoticeId } from './notices.js';
@@ -41,7 +42,7 @@ export interface ChatClient {
 }
 
 /** A ChatClient over a worker speaking serve.ts's protocol. */
-export function workerChatClient(w: Pick<Worker, 'postMessage' | 'addEventListener'>): ChatClient {
+export function workerChatClient(w: WorkerPort): ChatClient {
   const waiting = new Map<number, { resolve: (s: never) => void; reject: (e: Error) => void }>();
   let nextId = 1;
   w.addEventListener('message', (e: MessageEvent) => {

@@ -8,6 +8,7 @@
 // phone size (390x844) and at a small Android size (360x800) (owner 2026-10-25: mobile ready at
 // launch). The API is stubbed per test with page.route, in FU-A's shapes (Trade Tag + private
 // login name), as FU-A's API defines them (on the main line since 2026-10-28).
+import { createHash } from 'node:crypto';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as openpgp from 'openpgp';
 import { BOARD_BUY_QUOTE as B } from '../src/fixtures/quoteBoard.js';
@@ -1314,13 +1315,31 @@ test.describe('review fix round', () => {
     // has moved, the page's scripts are served as that new build (the constant rewritten).
     let newBuild = false;
     const posts: { version?: string }[] = [];
+    // The minifier writes the constant in any of the three quote styles.
+    const rewrite = (body: string): string => {
+      for (const q of ['"', "'", '`']) body = body.replaceAll(`${q}${TERMS_VERSION}${q}`, `${q}${NEW}${q}`);
+      return body;
+    };
     await page.route('**/assets/*.js', async (r) => {
       if (!newBuild) return r.continue();
       const res = await r.fetch();
-      let body = await res.text();
-      // The minifier writes the constant in any of the three quote styles.
-      for (const q of ['"', "'", '`']) body = body.replaceAll(`${q}${TERMS_VERSION}${q}`, `${q}${NEW}${q}`);
-      return r.fulfill({ response: res, body });
+      return r.fulfill({ response: res, body: rewrite(await res.text()) });
+    });
+    // Plan 6 Task 13: a new build also ships a new index.html, whose SRI hashes, integrity import
+    // map and CSP hash name the new scripts; without it SRI (rightly) refuses the changed scripts.
+    await page.route(/\/terms(\?|$)/, async (r) => {
+      if (!newBuild || r.request().resourceType() !== 'document') return r.continue();
+      const res = await r.fetch();
+      const sha = (alg: 'sha256' | 'sha384', text: string) => `${alg}-${createHash(alg).update(text).digest('base64')}`;
+      let html = await res.text();
+      for (const path of new Set([...html.matchAll(/"(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]!))) {
+        const old = await (await r.fetch({ url: new URL(path, r.request().url()).href })).text();
+        html = html.replaceAll(sha('sha384', old), sha('sha384', rewrite(old)));
+      }
+      const csp = res.headers()['content-security-policy']!;
+      const map = /<script type="importmap">([^<]*)<\/script>/.exec(html)![1]!;
+      const headers = { ...res.headers(), 'content-security-policy': csp.replace(/'sha256-[^']+'/, `'${sha('sha256', map)}'`) };
+      return r.fulfill({ response: res, body: html, headers });
     });
     await page.route('**/v1/terms', (r) => json({ version: serverVersion })(r));
     await page.route('**/v1/account/me', json({ tradeTag: 'nightowl', kind: 'trader', level: 'full', methods: ['pgp'], termsCurrent: true }));

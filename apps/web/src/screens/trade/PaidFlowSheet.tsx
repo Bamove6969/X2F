@@ -23,7 +23,7 @@ import { useMemberActs } from './memberActs.js';
 import { isCantDoCode } from '../../ui/cantDoCodes.js';
 
 /** The parts of the room's escrow handle the paid step reads. */
-export type PaidFlowEscrow = Pick<TradeEscrow, 'phase' | 'error' | 'retryable' | 'refusal' | 'fiatCents' | 'amountAtomic' | 'deal' | 'markPaid'>;
+export type PaidFlowEscrow = Pick<TradeEscrow, 'phase' | 'error' | 'retryable' | 'refusal' | 'fiatCents' | 'amountAtomic' | 'deal' | 'markPaid' | 'payoutToConfirm'>;
 
 /** The sum to pay as THIS device works it out (Task 12's `escrow.fiatCents`); null when the device has none. */
 export interface DeviceTotal {
@@ -80,6 +80,9 @@ export function payBlockText(b: PayBlock, escrow: Pick<TradeEscrow, 'error' | 'r
       return stoppedText(escrow);
     case 'escrow-refused':
       return refusalText(escrow.refusal) ?? "Your device can't settle this trade as the server shows it. Don't send any money.";
+    case 'payout-not-confirmed':
+      // Plan 6 Task 17: the same words as refusalText('payout-not-confirmed') above (marked there).
+      return refusalText('payout-not-confirmed')!;
     case 'not-secured':
       // Board BuyerPay (escrow=securing), owner Q12.
       return 'Opens once the escrow is secured.';

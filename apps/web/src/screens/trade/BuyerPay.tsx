@@ -463,6 +463,9 @@ function focusAsideChat(from: HTMLElement): void {
 }
 
 
+// Plan 6 Task 17 (security review): Finish waits for the payout wallet confirm (payModel finishBlock). COPY-UNSIGNED
+export const FINISH_PAYOUT_UNCONFIRMED = " Confirm your payout wallet on this device first. Don't pay again.";
+
 export function BuyerPay(p: TradeScreenProps) {
   const { view, escrow, serverClock, wide } = p;
   const method = payMethodOf(view);
@@ -588,7 +591,9 @@ export function BuyerPay(p: TradeScreenProps) {
           Your device hasn't recorded your payment. Tap to finish.
           {finishOk
             ? null
-            : finishBlocked === 'escrow-refused'
+            : finishBlocked === 'payout-not-confirmed'
+              ? FINISH_PAYOUT_UNCONFIRMED
+              : finishBlocked === 'escrow-refused'
               // not-a-refusal: an escrow safety check on this device (view-mismatch)
               ? " The trade's details on the server don't match what you agreed to, so your device can't record it yet. Don't pay again. Open a dispute if this doesn't clear."
               : " Your device can't confirm the total the trade shows. Don't pay again. Ask in the chat, or open a dispute if it doesn't clear."}

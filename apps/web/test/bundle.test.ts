@@ -142,23 +142,59 @@ describe('production bundle', () => {
     expect(workers).toHaveLength(1);
     expect(workers[0]).toMatch(/^escrow-worker-[A-Za-z0-9_-]{8}\.js$/);
     expect(assets.filter((f) => /worker/.test(f) && f !== workers[0])).toEqual([]);
-    // Every bundled worker the app starts (Vite's `new Worker(new URL(...))`) is that file, and its
-    // source is src/escrow/worker.ts (it serves the escrow, the chat and the chat keys).
-    const started: string[] = [];
+    // Every bundled worker the page names (Plan 6 Task 13: by its `?worker&url` URL, started only
+    // after checkedWorker.ts matched its hash) is that file, and its source is src/escrow/worker.ts
+    // (it serves the escrow, the chat and the chat keys). No bundled worker starts by Vite's
+    // unchecked `new Worker(new URL(...))` any more.
+    const named: string[] = [];
     for (const f of assets.filter((x) => x.endsWith('.js') && x !== workers[0])) {
-      for (const m of (await readFile(join(dir, 'assets', f), 'utf8')).matchAll(/new Worker\(new URL\(["'`]([^"'`]+)["'`]/g)) started.push(m[1]!);
+      const text = await readFile(join(dir, 'assets', f), 'utf8');
+      expect(text, f).not.toMatch(/new Worker\(new URL\(/);
+      for (const m of text.matchAll(/["'`](\/assets\/[^"'`]*worker[^"'`]*\.js)["'`]/g)) named.push(m[1]!);
     }
-    expect(started).toEqual([`/assets/${workers[0]}`]);
+    expect(named).toEqual([`/assets/${workers[0]}`]);
     const text = await readFile(join(dir, 'assets', workers[0]!), 'utf8');
     expect(text).toContain('escrow worker: bad VITE_MONERO_NETWORK');
   });
 
-  it('inlines nothing the CSP would block: no inline scripts or styles, no data: fonts', { timeout: 200_000 }, async () => {
+  it('inlines nothing the CSP would block: no inline scripts but the hashed import map, no inline styles, no data: fonts', { timeout: 200_000 }, async () => {
     const dir = await build('production');
     const html = await readFile(join(dir, 'index.html'), 'utf8');
-    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+    // Plan 6 Task 13: the one inline script is the integrity import map, and the CSP allows it by the
+    // sha256 that csp-hashes.json gives the API.
+    const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([^]*?)<\/script>/g)];
+    expect(inline.map((m) => m[0].slice(0, m[0].indexOf('>') + 1))).toEqual(['<script type="importmap">']);
+    const { scriptHashes } = JSON.parse(await readFile(join(dir, 'csp-hashes.json'), 'utf8')) as { scriptHashes: string[] };
+    expect(scriptHashes).toEqual([`sha256-${createHash('sha256').update(inline[0]![1]!).digest('base64')}`]);
     expect(html).not.toMatch(/<style|\sstyle=/);
     expect(await bundleText(dir)).not.toMatch(/url\(\s*["']?data:font|data:font\/woff/);
+  });
+
+  // Plan 6 Task 13: what the browser checks is exactly what was built. Every script, module preload
+  // and stylesheet index.html loads carries the sha384 of the file on disk, the import map names
+  // every emitted JS chunk (lazy ones and the escrow worker included) with its sha384, and nothing
+  // the page loads lives outside assets/.
+  it('SRI: every tag and every JS chunk carries the sha384 of the built file; one stylesheet; the noscript notice', { timeout: 200_000 }, async () => {
+    const dir = await build('production');
+    const html = await readFile(join(dir, 'index.html'), 'utf8');
+    const sha384 = async (path: string) => `sha384-${createHash('sha384').update(await readFile(join(dir, path))).digest('base64')}`;
+    const tags = [...html.matchAll(/<(?:script[^>]*\bsrc|link[^>]*\brel="(?:modulepreload|stylesheet)"[^>]*\bhref)="\/([^"]+)"[^>]*>/g)];
+    expect(tags.length).toBeGreaterThanOrEqual(3);
+    for (const [tag, path] of tags) {
+      expect(tag, path).toContain(`integrity="${await sha384(path!)}"`);
+      expect(tag, path).toMatch(/\scrossorigin[\s>=]/);
+    }
+    const map = JSON.parse(/<script type="importmap">([^<]*)<\/script>/.exec(html)![1]!) as { integrity: Record<string, string> };
+    const chunks = (await readdir(join(dir, 'assets'))).filter((f) => f.endsWith('.js')).sort();
+    expect(Object.keys(map.integrity).sort()).toEqual(chunks.map((f) => `/assets/${f}`));
+    for (const f of chunks) expect(map.integrity[`/assets/${f}`], f).toBe(await sha384(`assets/${f}`));
+    expect(chunks.filter((f) => ESCROW_WORKER_FILE.test(`/assets/${f}`))).toHaveLength(1);
+    // The import map comes before the first module script or preload, as browsers require.
+    expect(html.indexOf('type="importmap"')).toBeLessThan(html.search(/type="module"|rel="modulepreload"/));
+    // One stylesheet (cssCodeSplit off): a lazy chunk's CSS would be linked later without integrity.
+    expect((await readdir(join(dir, 'assets'))).filter((f) => f.endsWith('.css'))).toHaveLength(1);
+    // Review Focus 5: with JavaScript off (Tor Browser at Safest) the page says why it is empty.
+    expect(html).toContain('<noscript><p class="x2f-noscript">X2F needs JavaScript. In Tor Browser, choose the Safer security level, not Safest.</p></noscript>');
   });
 
   // Regression guard: rolldown/vite version mismatches can corrupt __vite__mapDeps preload markers

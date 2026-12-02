@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import { join, resolve, sep } from 'node:path';
 import { SITE_SCHEMES, clearTextAllowed, plainOrigin } from '../origins.js';
@@ -11,6 +11,8 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'cross-origin-opener-policy': 'same-origin',
   'strict-transport-security': 'max-age=63072000; includeSubDomains',
   'x-content-type-options': 'nosniff',
+  // Plan 6 Task 13: no other site may load any response of this origin as a subresource.
+  'cross-origin-resource-policy': 'same-origin',
 };
 
 /**
@@ -123,14 +125,21 @@ function siteOriginsOf(o: Pick<WebOptions, 'siteOrigins' | 'allowInsecureOrigins
   return o.siteOrigins.map((v) => exactOrigin(v, 'a site origin (X2F_ORIGINS)', 'site', o.allowInsecureOrigins === true));
 }
 
-/** The Content-Security-Policy for HTML responses (Global Constraints). */
-export function cspFor(o: ConnectOrigins): string {
+/** A CSP hash source as the build writes it to csp-hashes.json (apps/web/build/sri.ts): sha256, base64. */
+const SCRIPT_HASH = /^sha256-[A-Za-z0-9+/]{43}=$/;
+
+/**
+ * The Content-Security-Policy for HTML responses (Global Constraints). Plan 6 Task 13: `scriptHashes`
+ * (the build's csp-hashes.json) are the inline scripts the page may run: its integrity import map.
+ */
+export function cspFor(o: ConnectOrigins, scriptHashes: readonly string[] = []): string {
   const insecure = o.allowInsecureOrigins === true;
   const relay = origin(o.relayOrigin, 'relay origin', insecure);
   const node = origin(o.nodeProxyOrigin, 'node proxy origin', insecure);
+  for (const h of scriptHashes) if (typeof h !== 'string' || !SCRIPT_HASH.test(h)) throw new Error('web: a script hash must be sha256-<base64>');
   const csp = [
     "default-src 'none'",
-    "script-src 'self' 'wasm-unsafe-eval'",
+    ["script-src 'self'", ...scriptHashes.map((h) => `'${h}'`), "'wasm-unsafe-eval'"].join(' '),
     "worker-src 'self'",
     `connect-src 'self' ${relay} ${node}`,
     "img-src 'self' data:",
@@ -264,6 +273,31 @@ async function checkEscrowWorker(root: string): Promise<void> {
   }
 }
 
+/** Where the web build writes the page's script hashes (apps/web/build/sri.ts `CSP_HASHES_FILE`). */
+export const CSP_HASHES_FILE = 'csp-hashes.json';
+
+/**
+ * Plan 6 Task 13: the page's script hashes from `<root>/csp-hashes.json` (`{"scriptHashes":[…]}`).
+ * A root with the app page must have the file, or serveWeb refuses to start: without it the page's
+ * CSP would block the integrity import map. A root with no app page needs none.
+ */
+async function scriptHashesOf(root: string): Promise<string[]> {
+  const file = join(resolve(root), CSP_HASHES_FILE);
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    if (await exists(join(resolve(root), 'index.html'))) throw new Error(`web: ${root} has index.html but no ${CSP_HASHES_FILE} (build the web app with its SRI step)`);
+    return [];
+  }
+  const hashes = (JSON.parse(text) as { scriptHashes?: unknown } | null)?.scriptHashes;
+  if (!Array.isArray(hashes) || hashes.length === 0 || !hashes.every((h) => typeof h === 'string' && SCRIPT_HASH.test(h))) {
+    throw new Error(`web: ${file} must be {"scriptHashes":["sha256-…"]}`);
+  }
+  return hashes as string[];
+}
+
 async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
@@ -368,11 +402,15 @@ export function badOcrPath(rawUrl: string): boolean {
  * response carries SECURITY_HEADERS.
  */
 export async function serveWeb(app: FastifyInstance, o: WebOptions): Promise<void> {
-  const csp = cspFor(o);
+  cspFor(o);
   const ocrCsp = ocrWorkerCspFor(o);
   const moneroCsp = moneroWorkerCspFor(o);
   const escrowCsp = escrowWorkerCspFor(o);
   await checkEscrowWorker(o.root);
+  // Read once, at start-up (like the escrow worker check above): index.html is read from disk on
+  // every request, but its import map's hash is not. A new build swapped into X2F_WEB_ROOT needs an
+  // API restart, or its import map is refused by the old hash (the demo's web-redeploy restarts it).
+  const csp = cspFor(o, await scriptHashesOf(o.root));
   const ocrDir = join(resolve(o.root), 'ocr') + sep;
   const moneroDir = join(resolve(o.root), 'monero') + sep;
   await app.register(async (scope) => {
