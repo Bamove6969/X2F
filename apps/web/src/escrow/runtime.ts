@@ -1259,12 +1259,19 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       this.pinChecked = true;
     }
 
-    /** Buyer: the payout address is not pinned on this device and the trade is still open (the prompt shows). */
+    /**
+     * Buyer: the payout address is not pinned on this device and a payout to it is still ahead (the
+     * prompt shows). Not while the trade settles anything but the release (a cancel or refund pays
+     * the seller, and "I've paid" can no longer come): nothing then pays the buyer, so nothing asks.
+     * A settle of no known kind still asks (fail closed). "I've paid" and the release co-sign keep
+     * their own checks (the `paid` action, policy.ts `payoutPinned`).
+     */
     private payoutUnconfirmed(): boolean {
       const r = this.rec as EscrowRecord | undefined;
       if (!r || r.role !== 'buyer' || this.payoutPinned || !this.pinChecked || r.ownAddress === null || r.ownAddress === '') return false;
-      const state = this.view?.state;
-      return state !== undefined && !CLOSED.includes(state) && state !== 'lapsed';
+      const v = this.view;
+      if (!v || CLOSED.includes(v.state) || v.state === 'lapsed') return false;
+      return !(v.state === 'settling' && v.settling !== null && v.settling !== 'release');
     }
 
     private refusalFor(v: EscrowTradeView): EscrowRefusal | null {
