@@ -965,5 +965,36 @@ describe('GET /staff/v1/pay: per-staff isolation, empty addresses, and clawback 
   });
 });
 
+describe("GET /staff/v1/pay: one's own rate (the My pay rate tile)", () => {
+  interface Rate { feeBp: number | null; ownFeeBp: boolean; flatUsdCents: number | null; minUsdCents: number | null; largeTradeBp: number | null; largeTradeThresholdUsd: number | null }
+  const rateOf = async (m: Member) => ((await myPay(m)) as PayView & { rate: Rate | null }).rate;
+  const NONE: Rate = { feeBp: null, ownFeeBp: false, flatUsdCents: null, minUsdCents: null, largeTradeBp: null, largeTradeThresholdUsd: null };
+
+  it("shows a moderator or senior their role's rate, or their own share; a senior also the large-trade share; a helper or the owner none", async () => {
+    const mod = await member('mod');
+    const senior = await member('senior');
+    const own = await member('senior');
+    const helper = await member('helper');
+    expect(await rateOf(mod)).toEqual(NONE);
+    expect(await rateOf(helper)).toBeNull();
+    expect((await owner.get('/staff/v1/pay')).json()).toMatchObject({ rate: null });
+
+    await setPay({ modDisputeUsdCents: 100, seniorDisputeUsdCents: 250, seniorLargeTradeBp: 1000, largeTradeThresholdUsd: 4000, modFeeBp: 4000, seniorFeeBp: 6000, modFlatUsdCents: 150, seniorFlatUsdCents: null });
+    try {
+      await ownerLogin();
+      const tapId = await seedTap(deps, ownerId, { kind: 'staff-pay', accountId: own.id, feeBp: 7500 });
+      expect((await owner.send('PUT', `/staff/v1/pay/staff/${own.id}`, { feeBp: 7500, tapId })).statusCode).toBe(200);
+      for (const m of [mod, senior, own, helper]) await m.login();
+      // A moderator sees neither the senior's rates nor the large-trade share.
+      expect(await rateOf(mod)).toEqual({ feeBp: 4000, ownFeeBp: false, flatUsdCents: 150, minUsdCents: 100, largeTradeBp: null, largeTradeThresholdUsd: null });
+      expect(await rateOf(senior)).toEqual({ feeBp: 6000, ownFeeBp: false, flatUsdCents: null, minUsdCents: 250, largeTradeBp: 1000, largeTradeThresholdUsd: 4000 });
+      expect(await rateOf(own)).toEqual({ feeBp: 7500, ownFeeBp: true, flatUsdCents: null, minUsdCents: 250, largeTradeBp: 1000, largeTradeThresholdUsd: 4000 });
+      expect(await rateOf(helper)).toBeNull();
+    } finally {
+      await setPay(UNSET);
+    }
+  });
+});
+
 // Keep the type import used (the intent shapes the taps above are bound to).
 export type { KeyTapIntent };

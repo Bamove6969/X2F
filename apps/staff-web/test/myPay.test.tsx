@@ -7,7 +7,7 @@ import { NAV } from '@x2f/staff';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
-import { dayTime, itemAmount, paidThisMonth, shiftHow, unpaidTile } from '../src/screens/MyPay.js';
+import { dayTime, itemAmount, paidThisMonth, rateTile, shiftHow, unpaidTile } from '../src/screens/MyPay.js';
 import { shiftStart } from '../src/ui/StaffShell.js';
 import { button, click, fakeApi, honestTapStart, render, settle, typeInto } from './helpers.js';
 
@@ -118,7 +118,7 @@ describe('My pay', () => {
     expect(page().querySelector('h1')?.textContent).toBe('My pay');
     expect(page().textContent).toContain("You're paid in XMR when you clock out. Closing the app doesn't clock you out.");
 
-    // Tiles: no "Your rate" (the API does not return the rates to a member: lead call on question 2).
+    // Tiles: no "Your rate" when the answer carries no rate (an older API; see the rate tests below).
     expect(part('tile-unpaid')?.textContent).toBe('Not paid yet$8.003 cases, less 1 taken back');
     const month = now.toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
     // Only what was sent, and only this month: 0.036300 (p2), not the waiting p3 or last year's p1.
@@ -279,6 +279,36 @@ describe('My pay', () => {
     fakeApi({ 'GET /staff/v1/me': { body: me('mod') }, 'GET /staff/v1/pay': { body: pay({ addresses: five }) } });
     await open('/pay');
     expect(part('add-address')).toBeNull();
+  });
+
+  it('"Your rate": the member\'s own share of the fee from the API, with the flat amount, the minimum and a senior\'s large-trade share', async () => {
+    const rate = { feeBp: 4000, ownFeeBp: false, flatUsdCents: 150, minUsdCents: 100, largeTradeBp: null, largeTradeThresholdUsd: null };
+    fakeApi({ 'GET /staff/v1/me': { body: me('mod') }, 'GET /staff/v1/pay': { body: pay({ rate }) } });
+    await open('/pay');
+    expect(part('tile-rate')?.textContent).toBe("Your rate40%of X2F's 1% fee on each case you rule, plus $1.50At least $1.00 a case.");
+    // The tiles list keeps its one primary elsewhere: the rate tile has no action.
+    expect(part('tile-rate')?.querySelector('button')).toBeNull();
+
+    expect(rateTile({ feeBp: 7500, ownFeeBp: true, flatUsdCents: null, minUsdCents: null, largeTradeBp: 1000, largeTradeThresholdUsd: 4000 })).toEqual({
+      figure: '75%', note: "of X2F's 1% fee on each case you rule", more: ['Plus 10% of the fee on trades from $4,000.'],
+    });
+    // No share: what a case pays in dollars, in the board's words (the minimum when it is more than the flat amount).
+    expect(rateTile({ feeBp: null, ownFeeBp: false, flatUsdCents: 150, minUsdCents: 400, largeTradeBp: null, largeTradeThresholdUsd: null })).toEqual({
+      figure: '$4.00', note: 'in XMR for each case you complete', more: [],
+    });
+    expect(rateTile({ feeBp: null, ownFeeBp: false, flatUsdCents: null, minUsdCents: null, largeTradeBp: null, largeTradeThresholdUsd: null })).toEqual({
+      figure: 'Not set', note: "The owner hasn't set your rate yet.", more: [],
+    });
+    expect(rateTile({ feeBp: 1250, ownFeeBp: false, flatUsdCents: 0, minUsdCents: 0, largeTradeBp: null, largeTradeThresholdUsd: null })?.figure).toBe('12.5%');
+    expect(rateTile(null)).toBeNull();
+    expect(rateTile(undefined)).toBeNull();
+  });
+
+  it('a role with no dispute pay (rate null) shows no rate tile', async () => {
+    fakeApi({ 'GET /staff/v1/me': { body: me('helper') }, 'GET /staff/v1/pay': { body: pay({ rate: null }) } });
+    await open('/pay');
+    expect(part('tile-unpaid')).not.toBeNull();
+    expect(part('tile-rate')).toBeNull();
   });
 
   it('a page that cannot load says so with its reload', async () => {
