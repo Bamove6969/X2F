@@ -31,9 +31,11 @@ const buyerSecured = (over: Partial<TradeView> = {}): TradeView =>
 let tradeView: TradeView;
 let calls: string[];
 let start: ReturnType<typeof vi.fn<EscrowClient['start']>>;
+let mountedRooms: Set<() => void>;
 
 beforeEach(() => {
   calls = [];
+  mountedRooms = new Set();
   start = vi.fn<EscrowClient['start']>();
   setEscrowClient({ start, act: vi.fn(async () => {}), retry: vi.fn(), subscribe: () => () => undefined });
   vi.stubGlobal(
@@ -56,6 +58,7 @@ beforeEach(() => {
   refreshSession();
 });
 afterEach(() => {
+  for (const u of [...mountedRooms]) u();
   vi.unstubAllGlobals();
   setEscrowClient(null);
   refreshSession();
@@ -76,8 +79,13 @@ async function room(v: TradeView) {
       </Routes>
     </MemoryRouter>,
   );
+  const unmount = () => {
+    if (!mountedRooms.delete(unmount)) return;
+    r.unmount();
+  };
+  mountedRooms.add(unmount);
   await flush();
-  return r;
+  return { ...r, unmount };
 }
 
 const button = (host: HTMLElement, name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name) as HTMLButtonElement | undefined;
