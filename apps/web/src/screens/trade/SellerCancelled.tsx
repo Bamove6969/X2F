@@ -8,7 +8,7 @@
  * and a refund already handed out still lands, so the case goes on as an after-refund dispute (the
  * seller is asked to send the XMR as agreed; review I1, 8 Nov). Only a dispute opened before the
  * moderator's pass keeps the coins in escrow. With no dispute, once the refund lands the trade is
- * `refunded` and Task 27's RefundedSlot takes over (its 48-hour dispute window).
+ * `refunded` and Task 27's RefundedSlot takes over (its 72-hour dispute window).
  *
  * COPY-UNSIGNED: no board draws this screen yet.
  */

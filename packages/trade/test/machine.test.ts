@@ -130,7 +130,7 @@ describe('the time to pay is the payment method\'s, fixed at take (owner p9-6)',
 describe('constants', () => {
   test('TIMERS', () => {
     // Owner Q11 (6 Nov): the poster has 60 minutes to answer a trade request before it closes by itself.
-    expect(TIMERS).toEqual({ setupMin: 60, fundMin: 30, payMin: 90, extendMin: 30, maxExtensions: 2, settleMin: 15, lapseCosignMin: 30, disputeAfterRefundHours: 48 });
+    expect(TIMERS).toEqual({ setupMin: 60, fundMin: 30, payMin: 90, extendMin: 30, maxExtensions: 2, settleMin: 15, lapseCosignMin: 30, disputeAfterRefundHours: 72 });
   });
 
   test('every event type is exactly one of system or client', () => {
@@ -950,16 +950,22 @@ describe('open-dispute', () => {
     expect(rule(() => apply(waiting, { type: 'open-dispute' }, 'buyer', at(500)))).toBe('too-early');
   });
 
-  test('buyer in refunded within 48 hours (owner 2026-10-29; a no-show refund; a cancel itself can\'t be disputed)', () => {
+  test('buyer in refunded within 72 hours (owner 2 Dec 2026, was 48; a no-show refund; a cancel itself can\'t be disputed)', () => {
     // The no-show refund: request-refund at 121, the auto-refund lands at 140; the window counts from it.
     const f = run([[{ type: 'request-refund' }, 'seller', 121], [{ type: 'settled', kind: 'auto-refund', txHash: 'dd'.repeat(32) }, 'system', 140]], secured());
     expect(f.state).toBe('refunded');
     expect(rule(() => apply(f, { type: 'open-dispute' }, 'seller', at(141)))).toBe('wrong-party');
-    const hours48 = 48 * 60;
-    const d = apply(f, { type: 'open-dispute' }, 'buyer', at(140 + hours48));
+    const hours72 = 72 * 60;
+    // Past the old 48 hours, and 71 h 59 min in: still open.
+    expect(apply(f, { type: 'open-dispute' }, 'buyer', at(140 + 48 * 60, 1)).state).toBe('disputed');
+    expect(apply(f, { type: 'open-dispute' }, 'buyer', at(140 + hours72 - 1)).state).toBe('disputed');
+    // The last instant of the window is inside it.
+    const d = apply(f, { type: 'open-dispute' }, 'buyer', at(140 + hours72));
     expect(d.state).toBe('disputed');
     expect(d.closedAt).toBeNull();
-    expect(rule(() => apply(f, { type: 'open-dispute' }, 'buyer', at(140 + hours48, 1)))).toBe('too-late');
+    expect(rule(() => apply(f, { type: 'open-dispute' }, 'buyer', at(140 + hours72, 1)))).toBe('too-late');
+    // 72 h 1 min: refused.
+    expect(rule(() => apply(f, { type: 'open-dispute' }, 'buyer', at(140 + hours72 + 1)))).toBe('too-late');
     // A buyer's cancel, or one both agreed to: no dispute (owner 2026-10-29, question 4).
     expect(rule(() => apply(refunded(), { type: 'open-dispute' }, 'buyer', at(62)))).toBe('wrong-state');
     const mutual = run(

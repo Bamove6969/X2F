@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Task 27's trade-room slots (Task 22's registerTradeScreen): both traders in `disputed` get
 // DisputeSlot (room or ruling, from GET …/dispute only), the buyer in `refunded` gets RefundedSlot
-// with the 48-hour "Open a dispute" (TIMERS.disputeAfterRefundHours, lead 2026-10-29). The slots never fetch the trade itself.
+// with the 72-hour "Open a dispute" (TIMERS.disputeAfterRefundHours, owner 2 Dec 2026; was 48). The slots never fetch the trade itself.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -301,10 +301,11 @@ describe('RefundedSlot (the buyer, spec 2.3 dispute after refund)', () => {
   // "the seller", never the name, on refund and cancel results (owner 2026-10-29; lead 8 Nov).
   const S = 'the seller';
 
-  it('offers "Open dispute" within 48 hours of the refund (owner 2026-10-29), linking to the dispute page', () => {
+  it('offers "Open dispute" within 72 hours of the refund (owner 2 Dec 2026; was 48), linking to the dispute page', () => {
+    // 71 h 59 min after the refund: still offered.
     const { host } = render(
       <MemoryRouter>
-        <RefundedSlot {...props(refunded())} />
+        <RefundedSlot {...props(refunded({ closedAt: at(-(72 * 60 - 1) * MIN) }))} />
       </MemoryRouter>,
     );
     const link = [...host.querySelectorAll('a')].find((a) => a.textContent === 'Open dispute');
@@ -312,10 +313,11 @@ describe('RefundedSlot (the buyer, spec 2.3 dispute after refund)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('offers nothing after 48 hours, and the way to the dispute once one was opened', () => {
+  it('offers nothing after 72 hours, and the way to the dispute once one was opened', () => {
+    // 72 h 1 min after the refund: gone.
     const late = render(
       <MemoryRouter>
-        <RefundedSlot {...props(refunded({ closedAt: at(-48 * 60 * MIN - 1) }))} />
+        <RefundedSlot {...props(refunded({ closedAt: at(-(72 * 60 + 1) * MIN) }))} />
       </MemoryRouter>,
     );
     expect(late.host.textContent).not.toContain('Open dispute');
@@ -473,13 +475,13 @@ describe('RefundedSlot (the buyer, spec 2.3 dispute after refund)', () => {
     }
   });
 
-  it('the dispute window line names its end (48 hours after the refund)', () => {
+  it('the dispute window line names its end (72 hours after the refund)', () => {
     const { host } = render(
       <MemoryRouter>
         <RefundedSlot {...props(refunded({ settling: 'auto-refund' }))} />
       </MemoryRouter>,
     );
-    expect(host.querySelector('[data-dispute-window]')?.textContent).toContain('for 48 hours after the refund, until');
+    expect(host.querySelector('[data-dispute-window]')?.textContent).toContain('for 72 hours after the refund, until');
   });
 
   it("a cancel itself can't be disputed (owner 2026-10-29, question 4): no Open a dispute after a cancel's refund; a no-show refund keeps it", () => {
