@@ -4,8 +4,9 @@
  *
  * Staff side (owner 26 Nov 2026: `accounts.ban` to place, `accounts.unban` to lift, the owner or a
  * senior moderator ticked for each; the history with `accounts.freeze`; a moderator cannot ban):
- * - `GET /staff/v1/accounts/:id/bans` → `{ priorOffences, bans }`: every ban of the account, newest
- *   first, the staff note included.
+ * - `GET /staff/v1/accounts/:id/bans` → `{ traderSince, priorOffences, bans, rules }`: when the
+ *   account was made, and every ban of the account, newest first, the staff note and who placed and
+ *   lifted it (`placedBy`, `liftedBy`: staff display names) included.
  * - `POST /staff/v1/accounts/:id/bans { banId, kind, ruleId, until, note?, tapId }` → 201 the ban.
  *   `kind` 'trade' | 'site'; `ruleId` one of BAN_RULES; `until` an exact ISO instant after now, or
  *   null for a lifetime ban; `note` staff-only (≤ 500 characters, never logged, never shown to the
@@ -65,9 +66,18 @@ interface BanRow {
   created_at: Date;
   ended_at: Date | null;
   lifted_at: Date | null;
+  placed_by_name: string | null;
+  lifted_by_name: string | null;
 }
 
-const COLUMNS = 'id, kind, rule_id, reason_code, until, note, created_at, ended_at, lifted_at';
+/**
+ * The staff member who placed and who lifted each ban, by display name (board StaffBan, backlog
+ * 12 Nov §6: "Placed by elena.t", "Lifted by elena.t"). Sub-selects so the same list serves a
+ * select and an insert's or update's `returning`.
+ */
+const COLUMNS = `id, kind, rule_id, reason_code, until, note, created_at, ended_at, lifted_at,
+  (select p.display_name from accounts p where p.id = account_bans.placed_by) as placed_by_name,
+  (select l.display_name from accounts l where l.id = account_bans.lifted_by) as lifted_by_name`;
 
 function staffView(r: BanRow, now: Date) {
   return {
@@ -81,6 +91,8 @@ function staffView(r: BanRow, now: Date) {
     createdAt: r.created_at.toISOString(),
     endedAt: r.ended_at?.toISOString() ?? null,
     liftedAt: r.lifted_at?.toISOString() ?? null,
+    placedBy: r.placed_by_name,
+    liftedBy: r.lifted_by_name,
     active: r.ended_at === null && r.lifted_at === null && (r.until === null || r.until.getTime() > now.getTime()),
   };
 }
@@ -124,10 +136,11 @@ export function staffBanRoutes(app: FastifyInstance, o: StaffBanOptions = {}): v
   app.get('/staff/v1/accounts/:id/bans', readOpts, async (req) => {
     const accountId = uuidParam(req, 'id');
     const { db, clock } = req.server.deps;
-    const { rows: kind } = await db.query<{ kind: string }>('select kind from accounts where id = $1', [accountId]);
+    const { rows: kind } = await db.query<{ kind: string; created_at: Date }>('select kind, created_at from accounts where id = $1', [accountId]);
     if (kind[0]?.kind !== 'trader') throw new ApiError(404, 'not-found');
     const { rows } = await db.query<BanRow>(`select ${COLUMNS} from account_bans where account_id = $1 order by created_at desc, id`, [accountId]);
-    return { priorOffences: rows.length, bans: rows.map((r) => staffView(r, clock())), rules: BAN_RULES };
+    // Board StaffBan's header: "Trader since Mar 2026" (when the account was made).
+    return { traderSince: kind[0].created_at.toISOString(), priorOffences: rows.length, bans: rows.map((r) => staffView(r, clock())), rules: BAN_RULES };
   });
 
   app.post('/staff/v1/accounts/:id/bans', opts, async (req, reply) => {

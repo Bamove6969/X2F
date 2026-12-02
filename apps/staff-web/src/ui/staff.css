@@ -1425,3 +1425,64 @@
   padding: 0;
   list-style: none;
 }
+
+/* Board StaffBan (backlog 12 Nov §6): the "How long" chips, 44 px pills in a wrapping row, and the
+   end time in mono. Scoped so the kit's ChoiceGroup is never restyled bare. */
+.x2f-staff-ban-lengths .x2f-choices[data-look='tile'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.x2f-staff-ban-lengths .x2f-choice[data-look='tile'] {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+[data-part='ban-term-end'] [data-mono],
+.x2f-staff-ban-rows [data-mono] {
+  font-family: var(--x2f-font-mono);
+}
+
+/* Board StaffBan's "Earlier bans" rows: tier, rule, dates, how it ended; the staff note under them. */
+.x2f-staff-ban-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.x2f-staff-ban-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 120px) minmax(0, 1fr) auto auto;
+  column-gap: var(--x2f-space-4);
+  align-items: center;
+  min-height: 52px;
+  border-top: 1px solid var(--x2f-surface-raised);
+}
+
+.x2f-staff-ban-rows__tier {
+  font-weight: 600;
+}
+
+.x2f-staff-ban-rows__note {
+  grid-column: 1 / -1;
+  padding-bottom: 8px;
+}
+
+@media (max-width: 640px) {
+  .x2f-staff-ban-rows > li {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 8px 0;
+  }
+}
+
+/* Board StaffBan, state placed: the ban in force, on a danger tint. */
+.x2f-staff-ban-now {
+  border: 1px solid color-mix(in srgb, var(--x2f-danger) 40%, transparent);
+  background: color-mix(in srgb, var(--x2f-danger) 8%, var(--x2f-surface));
+}

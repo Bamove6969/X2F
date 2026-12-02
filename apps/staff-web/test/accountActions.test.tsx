@@ -10,7 +10,7 @@ import { BAN_REASON_TEXT, BAN_TIER_COPY, banEndText } from '@x2f/trade';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
-import { BAN_TAP_LABEL, KIND_WORDS, LIFT_TAP_LABEL, REASON_WORDS, banBody, banPreview, banTierWords, banUntil, holdExtendUntil, statusLines, traderSeesText } from '../src/screens/AccountActions.js';
+import { BAN_TAP_LABEL, KIND_WORDS, LIFT_TAP_LABEL, REASON_WORDS, banBody, banOutcomeText, banPreview, banSpanText, banSubLine, banTierWords, banUntil, holdExtendUntil, pickedUntil, statusLines, traderSeesText } from '../src/screens/AccountActions.js';
 import { describeLog } from '../src/screens/logModel.js';
 import { button, cleanup, click, fakeApi, field, honestTapStart, refused, render, settle, tick, typeInto } from './helpers.js';
 
@@ -32,7 +32,7 @@ const account = (o: Record<string, unknown> = {}) => ({
   accountId: ACCT, displayName: 'harbor_lin', matchedBy: 'name', side: null, completedTrades: 30, positivePct: 97,
   disputes: { won: 1, lost: 2 }, stage: 'graduated', status: { bans: [], hold: null, frozen: false, lien: false }, ...o,
 });
-const bans = (o: Record<string, unknown> = {}) => ({ priorOffences: 0, bans: [], rules: BAN_RULES, ...o });
+const bans = (o: Record<string, unknown> = {}) => ({ traderSince: '2026-03-02T10:00:00.000Z', priorOffences: 0, bans: [], rules: BAN_RULES, ...o });
 const TAPS = { 'POST /staff/v1/taps/start': honestTapStart('tap-1'), 'POST /staff/v1/taps/:id/finish': { body: { tapId: 'tap-1' } } };
 const tapIntents = (calls: { path: string; body: unknown }[]) => calls.filter((c) => c.path === '/staff/v1/taps/start').map((c) => c.body as Record<string, unknown>);
 const part = (p: string) => document.querySelector(`[data-part="${p}"]`);
@@ -181,6 +181,122 @@ describe('StaffBan (backlog 12 Nov §6): the trader-sees lines, the preview and 
   });
 });
 
+describe('board StaffBan: header line, earlier bans, length chips, the "For life" box and the placed state', () => {
+  const ended = { id: SELLER, kind: 'trade', ruleId: 'trade-problems', reasonCode: 'trade-problems', until: '2026-09-10T08:00:00.000Z', permanent: false, note: null, createdAt: '2026-09-03T08:00:00.000Z', endedAt: '2026-09-10T08:00:00.000Z', liftedAt: null, placedBy: 'sarah.v', liftedBy: null, active: false };
+  const lifted = { ...ended, id: BAN, ruleId: 'abuse', reasonCode: 'abuse', until: '2026-10-29T08:00:00.000Z', createdAt: '2026-10-01T08:00:00.000Z', endedAt: null, liftedAt: '2026-10-15T08:00:00.000Z', liftedBy: 'elena.t' };
+
+  it('helpers: the header line, an earlier ban\'s dates and outcome, and a picked date read as UTC', () => {
+    expect(banSubLine('2026-03-02T10:00:00.000Z', 212, 1)).toBe('Trader since Mar 2026 · 212 trades · 1 earlier ban');
+    expect(banSubLine('2026-03-02T10:00:00.000Z', 1, 0)).toBe('Trader since Mar 2026 · 1 trade · no earlier bans');
+    expect(banSubLine('2026-03-02T10:00:00.000Z', 5, 2)).toBe('Trader since Mar 2026 · 5 trades · 2 earlier bans');
+    expect(banSpanText(ended as never)).toBe('3 Sep – 10 Sep 2026');
+    expect(banSpanText(lifted as never)).toBe('1 Oct – 15 Oct 2026');
+    expect(banSpanText({ createdAt: '2025-12-20T08:00:00.000Z', until: '2026-01-03T08:00:00.000Z', endedAt: null, liftedAt: null })).toBe('20 Dec 2025 – 3 Jan 2026');
+    expect(banSpanText({ createdAt: '2026-11-20T08:00:00.000Z', until: null, endedAt: null, liftedAt: null })).toBe('20 Nov 2026 – Permanent');
+    expect(banOutcomeText(ended as never)).toBe('Ended');
+    expect(banOutcomeText(lifted as never)).toBe('Lifted by elena.t');
+    expect(banOutcomeText({ active: true, liftedAt: null, liftedBy: null })).toBe('In force');
+    const now = new Date('2026-11-12T14:05:00.000Z');
+    expect(pickedUntil('2026-12-01T09:00', now)).toBe('2026-12-01T09:00:00.000Z');
+    expect(pickedUntil('2026-11-12T14:05', now)).toBeNull();
+    expect(pickedUntil('2026-02-30T09:00', now)).toBeNull();
+    expect(pickedUntil('', now)).toBeNull();
+  });
+
+  it('the form: the header line, the earlier bans card, the chips with their end, and "Pick a date" binds the exact end', async () => {
+    const api = fakeApi({
+      'GET /staff/v1/me': { body: SENIOR },
+      'GET /staff/v1/accounts/lookup': { body: { accounts: [account({ completedTrades: 212 })] } },
+      'GET /staff/v1/accounts/:id/bans': { body: bans({ priorOffences: 1, bans: [ended] }) },
+      ...TAPS,
+      'POST /staff/v1/accounts/:id/bans': (b) => ({ status: 201, body: { id: (b as { banId: string }).banId } }),
+    });
+    await open('/accounts');
+    await lookUp('harbor_lin');
+    await click(button('Ban harbor_lin'));
+    const form = part('ban-form')!;
+    expect(part('ban-sub')?.textContent).toBe('Trader since Mar 2026 · 212 trades · 1 earlier ban');
+    const earlier = form.querySelector('[data-part="earlier-bans"]')!;
+    expect(earlier.textContent).toContain('Each one counts as an offence. The third is a ban for life.');
+    expect(earlier.querySelector('li')?.textContent).toBe('Trade banProblems in trades3 Sep – 10 Sep 2026Ended');
+    await pick('ban-kind', 'trade');
+    await pick('ban-rule', 'abuse');
+    const chips = [...document.querySelectorAll('[data-part="ban-term"]')].map((e) => e.textContent);
+    expect(chips).toEqual(['24 h', '7 days', '30 days', 'Pick a date']);
+    expect(part('ban-life-hint')).toBeNull();
+    await pick('ban-term', '1');
+    expect(part('ban-term-end')?.textContent).toMatch(/^Ends at about \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC; the exact time is fixed when you tap\.$/);
+    await pick('ban-term', 'pick');
+    expect(button('Review the ban')?.disabled).toBe(true);
+    typeInto(field('End (UTC)'), '2020-01-01T09:00');
+    expect(part('ban-date-hint')?.textContent).toBe('Pick a time after now.');
+    expect(button('Review the ban')?.disabled).toBe(true);
+    const later = new Date(Date.now() + 10 * DAY);
+    const value = later.toISOString().slice(0, 16);
+    typeInto(field('End (UTC)'), value);
+    expect(part('ban-date-hint')).toBeNull();
+    const exact = `${value}:00.000Z`;
+    expect(part('ban-term-end')?.textContent).toMatch(/^Ends \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC$/);
+    expect(part('ban-preview')).not.toBeNull();
+    await click(button('Review the ban'));
+    await click(button('Tap key and ban'));
+    const [intent] = tapIntents(api.calls);
+    expect(intent).toMatchObject({ kind: 'ban-account', banKind: 'trade', ruleId: 'abuse', until: exact });
+    expect(api.calls.find((c) => c.method === 'POST' && c.path === `/staff/v1/accounts/${ACCT}/bans`)?.body).toMatchObject({ until: exact });
+  });
+
+  it('scamming adds "For life" to the chips, with its hint; no earlier bans says it would be the first offence', async () => {
+    fakeApi({
+      'GET /staff/v1/me': { body: OWNER },
+      'GET /staff/v1/accounts/lookup': { body: { accounts: [account()] } },
+      'GET /staff/v1/accounts/:id/bans': { body: bans() },
+    });
+    await open('/accounts');
+    await lookUp('harbor_lin');
+    await click(button('Ban harbor_lin'));
+    expect(part('ban-sub')?.textContent).toBe('Trader since Mar 2026 · 30 trades · no earlier bans');
+    expect(part('ban-form')?.querySelector('[data-part="ban-history-empty"]')?.textContent).toBe('No earlier bans. This would be their first offence.');
+    await pick('ban-kind', 'site');
+    await pick('ban-rule', 'scamming');
+    expect([...document.querySelectorAll('[data-part="ban-term"]')].map((e) => e.textContent)).toEqual(['24 h', '7 days', '30 days', 'Pick a date', 'For life']);
+    expect(part('ban-life-hint')?.textContent).toBe('Scamming can be a ban for life from the first time. "For life" is one of the choices above.');
+    await pick('ban-term', 'permanent');
+    expect(part('ban-term-end')?.textContent).toBe('Ends never (for life)');
+  });
+
+  it('placed: the ban in force with who placed it, the rule, what the trader sees, the end and the note; the earlier bans below with who lifted them', async () => {
+    const active = { ...ended, id: '5e6f7a8b-2f0e-4b8a-9d55-0a1b2c3d4e5f', ruleId: 'trade-problems', until: '2026-11-19T14:05:00.000Z', createdAt: '2026-11-12T14:05:00.000Z', endedAt: null, note: 'Left three buyers unpaid this week.', placedBy: 'elena.t', active: true };
+    fakeApi({
+      'GET /staff/v1/me': { body: SENIOR },
+      'GET /staff/v1/accounts/lookup': { body: { accounts: [account({ status: { bans: [{ id: active.id, kind: 'trade', reasonCode: 'trade-problems', until: active.until, permanent: false }], hold: null, frozen: false, lien: false } })] } },
+      'GET /staff/v1/accounts/:id/bans': { body: bans({ priorOffences: 3, bans: [active, lifted, ended] }) },
+    });
+    await open('/accounts');
+    await lookUp('harbor_lin');
+    const now = part('ban-in-force')!;
+    expect(now.querySelector('h3')?.textContent).toBe('Trade ban in force');
+    expect(part('ban-placed-by')?.textContent).toBe('Placed by elena.t, 12 Nov 2026, 14:05 UTC');
+    expect([...now.querySelectorAll('dt, dd')].map((e) => e.textContent)).toEqual([
+      'Rule', 'Problems in trades', 'Trader sees', 'Problems in trades', 'Ends', '19 Nov 2026, 14:05 UTC', 'Staff note', 'Left three buyers unpaid this week.',
+    ]);
+    expect(now.textContent).toContain('Lifting ends it now. It still counts as an offence.');
+    expect(button('Lift this trade ban', now)).toBeDefined();
+    expect([...document.querySelectorAll('[data-part="ban-outcome"]')].map((e) => e.textContent)).toEqual(['Lifted by elena.t', 'Ended']);
+    cleanup();
+
+    // Without the lift box the ban in force shows, but no lift.
+    fakeApi({
+      'GET /staff/v1/me': { body: { ...SENIOR, grants: ['accounts.ban'] } },
+      'GET /staff/v1/accounts/lookup': { body: { accounts: [account()] } },
+      'GET /staff/v1/accounts/:id/bans': { body: bans({ priorOffences: 1, bans: [active] }) },
+    });
+    await open('/accounts');
+    await lookUp('harbor_lin');
+    expect(part('ban-in-force')).not.toBeNull();
+    expect(part('ban-in-force')?.textContent).not.toContain('Lifting ends it now');
+  });
+});
+
 describe('the ban tiers (owner, 28 Nov 2026)', () => {
   it('names each tier the same way everywhere: Trade ban, Suspension, Lifetime ban', () => {
     expect(banTierWords('trade', '2026-12-03T12:00:00.000Z')).toBe('Trade ban');
@@ -320,7 +436,12 @@ describe('the Accounts page (spec 6.6)', () => {
     await click(button('Ban harbor_lin'));
     await pick('ban-kind', 'site');
     await pick('ban-rule', 'terms');
-    expect(part('ban-term-lifetime')?.textContent).toBe('Permanent: this is offence 3 for this account.');
+    // Board StaffBan, offence third: the length is locked to the "For life" danger box, no chips.
+    const life = part('ban-term-lifetime')!;
+    expect(life.getAttribute('data-tone')).toBe('danger');
+    expect(life.textContent).toBe('For lifeThis is their third offence, so the ban is for life. Only a moderator lifting it ends it.');
+    expect(part('ban-term')).toBeNull();
+    expect(part('ban-term-end')?.textContent).toBe('Ends never (for life)');
     expect(button('Review the ban')?.disabled).toBe(false);
     cleanup();
 
@@ -367,8 +488,11 @@ describe('the Accounts page (spec 6.6)', () => {
     });
     await open('/accounts');
     await lookUp('harbor_lin');
-    expect(part('ban-history')?.textContent).toContain('Staff note: Doxxed a seller');
-    expect(part('ban-history')?.textContent).toContain('Lifetime ban, Permanent');
+    // Board StaffBan, state placed: the ban in force, not a row of the earlier bans.
+    expect(part('ban-in-force')?.textContent).toContain('Lifetime ban in force');
+    expect(part('ban-in-force')?.textContent).toContain('Doxxed a seller');
+    expect(part('ban-in-force-end')?.textContent).toBe('Permanent');
+    expect(part('ban-history')).toBeNull();
     await click(button('Lift this lifetime ban'));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The lifetime ban on harbor_lin ends now');
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('their names and keys come off the ban list');
