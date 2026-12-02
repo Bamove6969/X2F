@@ -70,6 +70,9 @@ const C = {
   added: (date: string) => `Added ${date}`,
   usedLast: ' · Used last time',
   remove: 'Remove',
+  confirmRemove: 'Remove this address?',
+  confirmYes: 'Yes, remove',
+  confirmNo: 'Keep it',
   addAddress: 'Add an address',
   addNeeds: 'Adding one needs your security key.',
   addressesEmpty: 'No payout addresses yet. Add one to be paid.',
@@ -113,7 +116,7 @@ const minus = (s: string) => s.replace(/^-/, '−');
 export function itemAmount(i: MyPayItem): string {
   if (i.usdCents !== null) return minus(usdText(i.usdCents));
   if (i.atomic !== null) return minus(xmrText(i.atomic));
-  return '';
+  return '—';
 }
 
 /** The "Not paid yet" tile: the dollar part (and any XMR part), and "3 cases, less 1 taken back". */
@@ -121,8 +124,10 @@ export function unpaidTile(p: MyPayView): { amount: string; note: string } {
   const usd = BigInt(p.unpaid.usdCents);
   const atomic = BigInt(p.unpaid.atomic);
   const parts = [...(usd !== 0n || atomic === 0n ? [minus(usdText(p.unpaid.usdCents))] : []), ...(atomic !== 0n ? [minus(xmrText(p.unpaid.atomic))] : [])];
-  const cases = p.unpaid.items.filter((i) => i.kind === 'dispute').length;
-  const taken = p.unpaid.items.filter((i) => i.kind === 'clawback').length;
+  // A case is one dispute round's code+seq, however many items (dispute pay, fee share) it earned.
+  const distinct = (kind: string) => new Set(p.unpaid.items.filter((i) => i.kind === kind).map((i) => `${i.code ?? ''}#${i.seq ?? ''}`)).size;
+  const cases = distinct('dispute');
+  const taken = distinct('clawback');
   return { amount: parts.join(' + '), note: `${C.cases(cases)}${taken > 0 ? C.lessTaken(taken) : ''}` };
 }
 
@@ -156,6 +161,7 @@ export function MyPay() {
   const [fault, setFault] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const openClockOut = useClockOut();
 
   const load = () =>
@@ -171,6 +177,7 @@ export function MyPay() {
   }, []);
 
   const remove = async (a: PayoutAddress) => {
+    setConfirming(null);
     setBusy(a.id);
     try {
       await removePayoutAddress(a.id);
@@ -186,7 +193,8 @@ export function MyPay() {
 
   const tile = data ? unpaidTile(data) : null;
   const paid = data ? paidThisMonth(data.payouts, new Date()) : null;
-  const lastUsed = data?.payouts[0]?.addressId ?? null;
+  // The newest payout that was actually sent (payouts come newest first).
+  const lastUsed = data?.payouts.find((p) => p.status === 'sent')?.addressId ?? null;
   const addressOf = new Map((data?.addresses ?? []).map((a) => [a.id, a.address]));
   const paidAt = new Set((data?.payouts ?? []).map((p) => Date.parse(p.at)));
 
@@ -298,9 +306,21 @@ export function MyPay() {
                       {a.id === lastUsed ? C.usedLast : ''}
                     </span>
                   </span>
-                  <Button variant="quiet" disabled={busy !== null} aria-label={`${C.remove} ${short4(a.address)}`} onClick={() => void remove(a)}>
-                    {C.remove}
-                  </Button>
+                  {confirming === a.id ? (
+                    <span className="x2f-staff-actions" data-part="confirm-remove">
+                      <span>{C.confirmRemove}</span>
+                      <Button variant="secondary" disabled={busy !== null} onClick={() => void remove(a)}>
+                        {C.confirmYes}
+                      </Button>
+                      <Button variant="quiet" onClick={() => setConfirming(null)}>
+                        {C.confirmNo}
+                      </Button>
+                    </span>
+                  ) : (
+                    <Button variant="quiet" disabled={busy !== null} aria-label={`${C.remove} ${short4(a.address)}`} onClick={() => setConfirming(a.id)}>
+                      {C.remove}
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>

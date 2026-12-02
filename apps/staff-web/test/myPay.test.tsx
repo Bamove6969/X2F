@@ -7,7 +7,7 @@ import { NAV } from '@x2f/staff';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
-import { dayTime, paidThisMonth, shiftHow } from '../src/screens/MyPay.js';
+import { dayTime, itemAmount, paidThisMonth, shiftHow, unpaidTile } from '../src/screens/MyPay.js';
 import { shiftStart } from '../src/ui/StaffShell.js';
 import { button, click, fakeApi, honestTapStart, render, settle, typeInto } from './helpers.js';
 
@@ -36,12 +36,15 @@ const pay = (o: Record<string, unknown> = {}) => ({
       { kind: 'dispute', code: 'P3XD-71KQ', seq: 1, usdCents: '400', atomic: null, earnedAt: '2026-11-12T11:58:00.000Z' },
       { kind: 'dispute', code: 'H8RT-2MVN', seq: 1, usdCents: '400', atomic: null, earnedAt: '2026-11-12T13:20:00.000Z' },
       { kind: 'clawback', code: 'Z4QW-0PLE', seq: 1, usdCents: '-400', atomic: null, earnedAt: '2026-11-12T13:47:00.000Z' },
+      // The same overturned case's fee share taken back too: still one case taken back.
+      { kind: 'clawback', code: 'Z4QW-0PLE', seq: 1, usdCents: null, atomic: '-1000000000', earnedAt: '2026-11-12T13:47:00.000Z' },
     ],
     usdCents: '800',
     atomic: '0',
   },
   payouts: [
-    { id: 'p3', at: thisMonth('17'), amountAtomic: '48200000000', usdCents: '1600', atomic: '0', usdCentsPerXmr: '33195', status: 'waiting-send', addressId: 'a1' },
+    // The newest payout is not sent yet (to a2): "Used last time" stays on the last SENT one's address (a1).
+    { id: 'p3', at: thisMonth('17'), amountAtomic: '48200000000', usdCents: '1600', atomic: '0', usdCentsPerXmr: '33195', status: 'waiting-send', addressId: 'a2' },
     { id: 'p2', at: thisMonth('16'), amountAtomic: '36300000000', usdCents: '1200', atomic: '0', usdCentsPerXmr: '33057', status: 'sent', addressId: 'a1' },
     { id: 'p1', at: lastYear, amountAtomic: '60100000000', usdCents: '2000', atomic: '0', usdCentsPerXmr: '33277', status: 'sent', addressId: 'gone' },
   ],
@@ -127,13 +130,14 @@ describe('My pay', () => {
       ['P3XD-71KQ', 'Dispute completed', '12 Nov, 11:58 UTC', '$4.00'],
       ['H8RT-2MVN', 'Dispute completed', '12 Nov, 13:20 UTC', '$4.00'],
       ['Z4QW-0PLE', 'Taken back: your ruling was overturned on appeal', '12 Nov, 13:47 UTC', '−$4.00'],
+      ['Z4QW-0PLE', 'Taken back: your ruling was overturned on appeal', '12 Nov, 13:47 UTC', '−0.001000 XMR'],
     ]);
     const amounts = [...part('unpaid')!.querySelectorAll('[data-part="item-amount"]')];
-    expect(amounts.map((a) => a.getAttribute('data-tone'))).toEqual([null, null, null, 'danger']);
+    expect(amounts.map((a) => a.getAttribute('data-tone'))).toEqual([null, null, null, 'danger', 'danger']);
     expect(part('clawback-note')?.textContent).toContain('A ruling overturned on appeal earns nothing');
 
     expect(rows('payouts').map((r) => r.slice(1))).toEqual([
-      ['0.048200 XMR ($16.00)', '84Fq…7hQa', 'Waiting to send'],
+      ['0.048200 XMR ($16.00)', '49Lb…c2Ue', 'Waiting to send'],
       ['0.036300 XMR ($12.00)', '84Fq…7hQa', 'Sent'],
       ['0.060100 XMR ($20.00)', 'A removed address', 'Sent'],
     ]);
@@ -169,21 +173,39 @@ describe('My pay', () => {
     expect(part('clock-out')).not.toBeNull();
   });
 
-  it('Remove deletes that address by its id and shows the list again', async () => {
+  it.each([
+    ['49Lb…c2Ue', 'a2', '84Fq'],
+    ['84Fq…7hQa', 'a1', '49Lb'],
+  ])('Remove %s asks once, then deletes that address by its id (%s) and shows the list again', async (shown, id, kept) => {
     let removed = false;
     const api = fakeApi({
       'GET /staff/v1/me': { body: me('mod') },
-      'GET /staff/v1/pay': () => ({ body: pay(removed ? { addresses: [pay().addresses[1]] } : {}) }),
+      'GET /staff/v1/pay': () => ({ body: pay(removed ? { addresses: pay().addresses.filter((x) => x.id !== id) } : {}) }),
       'DELETE /staff/v1/pay/addresses/:id': () => {
         removed = true;
         return { body: { ok: true } };
       },
     });
     await open('/pay');
-    await click(document.querySelector('button[aria-label="Remove 49Lb…c2Ue"]'));
-    expect(api.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/staff/v1/pay/addresses/a2']);
-    expect(part('addresses')!.querySelectorAll('[data-part="address"]')).toHaveLength(1);
-    expect(part('addresses')?.textContent).not.toContain('49Lb');
+    await click(document.querySelector(`button[aria-label="Remove ${shown}"]`));
+    // One plain confirm, nothing sent yet.
+    expect(part('confirm-remove')?.textContent).toContain('Remove this address?');
+    expect(api.calls.some((c) => c.method === 'DELETE')).toBe(false);
+    await click(button('Yes, remove'));
+    expect(api.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([`/staff/v1/pay/addresses/${id}`]);
+    const left = [...part('addresses')!.querySelectorAll('[data-part="address"]')].map((li) => li.textContent);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain(kept);
+  });
+
+  it('Keep it closes the confirm and removes nothing', async () => {
+    const api = fakeApi({ 'GET /staff/v1/me': { body: me('mod') }, 'GET /staff/v1/pay': { body: pay() } });
+    await open('/pay');
+    await click(document.querySelector('button[aria-label="Remove 84Fq…7hQa"]'));
+    await click(button('Keep it'));
+    expect(part('confirm-remove')).toBeNull();
+    expect(api.calls.some((c) => c.method === 'DELETE')).toBe(false);
+    expect(part('addresses')!.querySelectorAll('[data-part="address"]')).toHaveLength(2);
   });
 
   it('a failed removal says so and keeps the list', async () => {
@@ -194,6 +216,7 @@ describe('My pay', () => {
     });
     await open('/pay');
     await click(document.querySelector('button[aria-label="Remove 49Lb…c2Ue"]'));
+    await click(button('Yes, remove'));
     expect(part('my-pay-fault')?.textContent).toContain('The address was not removed. Try again.');
     expect(part('addresses')!.querySelectorAll('[data-part="address"]')).toHaveLength(2);
   });
@@ -263,6 +286,11 @@ describe('My pay', () => {
 
   it('formats: board times in UTC, this month\'s sent payouts only, and a paid clock-out by its payout', () => {
     expect(dayTime('2026-11-02T09:05:00.000Z')).toBe('2 Nov, 09:05 UTC');
+    expect(itemAmount({ kind: 'dispute', code: 'K7M2-9QXA', seq: 1, usdCents: null, atomic: null, earnedAt: '2026-11-02T09:05:00.000Z' })).toBe('—');
+    // A case's dispute pay and its fee share are one case.
+    const two = pay();
+    two.unpaid.items.push({ kind: 'dispute', code: 'K7M2-9QXA', seq: 1, usdCents: '0', atomic: null, earnedAt: '2026-11-12T10:41:00.000Z' });
+    expect(unpaidTile(two as never).note).toBe('3 cases, less 1 taken back');
     const p = (at: string, status: string, amountAtomic: string, usdCents = '0') => ({ id: at, at, amountAtomic, usdCents, atomic: '0', usdCentsPerXmr: null, status, addressId: 'a' });
     expect(paidThisMonth([p('2026-11-30T23:59:00.000Z', 'sent', '5', '100'), p('2026-12-01T00:00:00.000Z', 'sent', '7', '200'), p('2026-11-03T00:00:00.000Z', 'failed', '9')], new Date('2026-11-15T00:00:00.000Z'))).toEqual({ month: 'November', atomic: '5', usdCents: '100' });
     const end = '2026-11-09T12:00:00.000Z';
