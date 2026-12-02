@@ -331,6 +331,8 @@ describe('attestation check before any escrow work (P3-C1)', () => {
     await buyer.runtime.start(CODE);
     await buyer.status((s) => s.phase === 'ready');
     await buyer.runtime.stopAll();
+    // The seller's run would otherwise still reach its own party call after the count below.
+    await seller.runtime.stopAll();
     // The stored attestation is swapped for one listing someone else as buyer (its old signature no longer fits).
     const rec = (await buyer.store.load(CODE))!;
     const intruder = await testIdentity();

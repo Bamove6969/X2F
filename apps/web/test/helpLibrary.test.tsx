@@ -600,11 +600,14 @@ describe('the help page', () => {
     // Anything else in the hash is left as it is.
     at('/help#zzqx');
     expect(where.now).toBe('/help#zzqx');
-    // Names an object inherits are not questions (re-review m3): they are left as they are.
+    // Names an object inherits are not questions (re-review m3): they are left as they are. Checked on
+    // a topic page: the rewrite reads the hash the same way there, and a whole library (every question
+    // and answer, ~75 ms to mount) four more times made this the slowest test in the file, past 5 s
+    // under full-suite load.
     for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
       expect(OLD_ANCHOR_REDIRECTS.has(name), name).toBe(false);
-      const host = at(`/help#${name}`);
-      expect(where.now, name).toBe(`/help#${name}`);
+      const host = at(`/help/fees#${name}`);
+      expect(where.now, name).toBe(`/help/fees#${name}`);
       expect(host.querySelectorAll('button[aria-expanded="true"]'), name).toHaveLength(0);
     }
   });
