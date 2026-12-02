@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PARTLY_MARK, collectUnsignedCopy, renderUnsignedMarkdown, scanUnsignedSource, screenForFile } from '../copy-inventory.js';
+import { PARTLY_MARK, PAYMENT_PROFILES, REPO_ROOT, collectUnsignedCopy, renderUnsignedMarkdown, scanPaymentProfiles, scanUnsignedSource, screenForFile } from '../copy-inventory.js';
 
 describe('copy-inventory (owner p5-1)', () => {
   it('extracts COPY-UNSIGNED strings from declarations, JSX, same-line comments, and across intermediate pragmas', () => {
@@ -109,5 +111,32 @@ describe('copy-inventory (owner p5-1)', () => {
     const md = renderUnsignedMarkdown(items);
     expect(md.split(note).length - 1).toBe(1);
     expect(md.split(PARTLY_MARK).length - 1).toBe(4);
+  });
+
+  it('lists each payment profile\'s checkPlace and checkPlaceMine while the note marks them COPY-UNSIGNED', () => {
+    const src = [
+      '{',
+      ' "note": "Profiles (checkPlace \\"your bank account\\"; COPY-UNSIGNED, pending the owner) and more.",',
+      ' "profiles": [',
+      '  { "id": "ZELLE", "landsIn": "not listed",',
+      '   "checkPlace": "your bank account",',
+      '   "checkPlaceMine": "my bank account" }',
+      ' ]',
+      '}',
+    ].join('\n');
+    const items = scanPaymentProfiles(src);
+    expect(items.map((i) => [i.line, i.text, i.commentLine])).toEqual([
+      [5, 'your bank account', 2],
+      [6, 'my bank account', 2],
+    ]);
+    expect(items[0]!.note).toBe('checkPlace "your bank account"; COPY-UNSIGNED, pending the owner');
+    expect(items.every((i) => i.screen.id === 'trade-room' && i.file === PAYMENT_PROFILES)).toBe(true);
+    // Signed (marker gone from the note): nothing listed.
+    expect(scanPaymentProfiles(src.replace('COPY-UNSIGNED', 'signed'))).toEqual([]);
+
+    // The repository's file: both places for every profile.
+    const repo = collectUnsignedCopy().filter((i) => i.file === PAYMENT_PROFILES);
+    const profiles = (JSON.parse(readFileSync(join(REPO_ROOT, PAYMENT_PROFILES), 'utf8')) as { profiles: { checkPlace: string; checkPlaceMine: string }[] }).profiles;
+    expect(repo.map((i) => i.text)).toEqual(profiles.flatMap((p) => [p.checkPlace, p.checkPlaceMine]));
   });
 });

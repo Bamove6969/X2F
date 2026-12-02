@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { STAFF_WEB_SRC, WEB_SRC, lintSource, lintTree } from '../../../tools/copy-lint.js';
+import { BAN_NOTICE, DEFAULT_ROOTS, STAFF_WEB_SRC, WEB_SRC, lintSource, lintTree } from '../../../tools/copy-lint.js';
 
 const run = promisify(execFile);
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
@@ -125,6 +125,11 @@ describe('copy-lint', () => {
     expect(lintSource("export const s = 'outside-login-hours';\n", 'apps/staff-web/src/screens/X.tsx').map((f) => f.rule)).toEqual(['refusal']);
   }, 30_000);
 
+  it('also lints packages/trade/src/banNotice.ts (the trader\'s ban notice words) by default, and it passes', () => {
+    expect(DEFAULT_ROOTS).toEqual([WEB_SRC, STAFF_WEB_SRC, BAN_NOTICE]);
+    expect(lintTree(BAN_NOTICE)).toEqual([]);
+  });
+
   describe('lintTree and the CLI over a planted temp folder', () => {
     let dir = '';
     beforeEach(() => {
@@ -139,6 +144,9 @@ describe('copy-lint', () => {
       expect(lintTree(dir)).toEqual([]);
       writeFileSync(join(dir, 'bad.tsx'), 'export const B = () => <p>Done!</p>;\n');
       expect(lintTree(dir).map((f) => f.rule)).toEqual(['exclamation']);
+      // A single file root is linted alone, with its repo-relative name.
+      expect(lintTree(join(dir, 'clean.ts'))).toEqual([]);
+      expect(lintTree(join(dir, 'bad.tsx')).map((f) => f.rule)).toEqual(['exclamation']);
     });
 
     it('the CLI exits non-zero on a planted problem and zero on a clean folder', async () => {
