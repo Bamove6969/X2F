@@ -9,10 +9,11 @@
 import { expect, test, type Browser, type CDPSession, type Page, type Request, type Route } from '@playwright/test';
 import { sellerView } from './refundViews.js';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
+import { webPortFor } from './ports.js';
 import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { catalogueView, rolesToAbilities } from '../../api/src/team/abilities.js';
 
-const LOCAL = `http://localhost:${process.env.X2F_E2E_PORT ?? 4317}`;
+const LOCAL = `http://localhost:${webPortFor('main')}`;
 /** A 32-byte invite code, base64url (43 characters), as the API makes them. */
 const CODE = 'Tq9vX2fInviteCodeAAAAAAAAAAAAAAAAAAAAAAA_-Z';
 const PGP_MESSAGE = '-----BEGIN PGP MESSAGE-----\n\nwcBMA0team\n-----END PGP MESSAGE-----\n';

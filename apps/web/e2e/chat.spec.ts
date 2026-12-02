@@ -13,10 +13,11 @@ import { attestationBytes, channelFor, chatIdentityProofValid, type Attestation 
 import type { FastifyInstance } from 'fastify';
 import sodium from 'libsodium-wrappers';
 import { startFixtures } from './fixtures-serve.js';
+import { webPortFor } from './ports.js';
 import { BOARD, sellerView } from './refundViews.js';
 import { signedIn } from './session.js';
 
-const PORT = 4323;
+const PORT = webPortFor('chat');
 const BASE = `http://127.0.0.1:${PORT}`;
 const CODE = encodeURIComponent(BOARD.code);
 const CHAT = 'C7AT-2M9Q-XA4F-TR8W';

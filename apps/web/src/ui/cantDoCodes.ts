@@ -349,6 +349,7 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   // Escrow device codes (apps/web/src/escrow), compared on `.code` too.
   'address-mismatch': 'an escrow safety check on this device',
   'bad-outcome': 'an escrow safety check on this device',
+  unbuildable: 'an escrow device check: an output is below its network fee share (Item 29)',
   // AttestationError('bad-time'): issuedAt in this device's future or before the take (review F5).
   'bad-time': 'an escrow safety check on this device',
   'daemon-unavailable': 'the Monero node is unreachable (a fault)',

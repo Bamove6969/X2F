@@ -11,7 +11,7 @@
  * Kept as they are: a builder's `built` release (its set was saved before it left the device and is
  * only ever resent, never rebuilt; if the counterpart moves on, the party starts the fresh round
  * itself), a release already `signed` (the signed tx is only re-submitted, nothing new is signed),
- * `done`, `exhausted` and `superseded`. The earlier releases (`releases`) are history only.
+ * `done`, `exhausted`, `unbuildable` and `superseded`. The earlier releases (`releases`) are history only.
  *
  * The party's seq jumps by RESTORE_SEQ_GAP, so the peers' replay guards (strictly newer seq) take
  * the new device's messages even when the lost device sent more after the backup.

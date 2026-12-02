@@ -1,10 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
+import { webBasePort } from './ports.js';
 
 // X2F_E2E_PORT moves this run off the default port (parallel runs on one machine). It is set back
 // into the env so specs that read X2F_E2E_PORT in the test workers see the same port.
-const portEnv = Number(process.env.X2F_E2E_PORT);
-export const PORT = Number.isInteger(portEnv) && portEnv > 0 ? portEnv : 4317;
+export const PORT = webBasePort();
 process.env.X2F_E2E_PORT = String(PORT);
 const repo = fileURLToPath(new URL('../../..', import.meta.url));
 // Machines whose preinstalled Chromium differs from this Playwright's pinned build point at it here

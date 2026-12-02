@@ -10,11 +10,12 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { fiatCents } from '@x2f/trade';
 import { clientErrorHandler, frameworkErrors, serveWeb } from '../../api/src/static/serve.js';
 import { BOARD_TRADE as B } from '../src/fixtures/boards.js';
-import { PORT } from './playwright.config.js';
+import { webPortFor } from './ports.js';
 import { INSIDE } from './session.js';
 
 const DIST = fileURLToPath(new URL('../dist', import.meta.url));
-const TAMPER_PORT = PORT + 13;
+const PORT = webPortFor('main');
+const TAMPER_PORT = webPortFor('integrity');
 const TAMPERED = `http://127.0.0.1:${TAMPER_PORT}`;
 /** What Chromium logs for a CSP refusal or an SRI mismatch, and import-map trouble. */
 const INTEGRITY_OR_CSP = /Content Security Policy|integrity|digest|import ?map/i;

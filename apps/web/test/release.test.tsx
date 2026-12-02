@@ -595,6 +595,36 @@ describe('SellerConfirm', () => {
     expect(s.text()).not.toContain('Press and hold');
   });
 
+  it('Item 29: renders the unbuildable message (not "tried to sign several times") on release-unbuildable, while attempts-exhausted keeps its own line', () => {
+    const unbuildable = sellerConfirm(trade(), escrowStub([], { refusal: 'release-unbuildable' }));
+    act(() => unbuildable.box().click());
+    expect(unbuildable.hold().disabled).toBe(true);
+    expect(unbuildable.host.querySelector('[role=alert]')!.textContent).toBe(
+      'This trade is too small to pay out after network fees. Contact support.',
+    );
+    expect(unbuildable.text()).not.toContain('tried to sign several times');
+    unbuildable.unmount();
+
+    const exhausted = sellerConfirm(trade(), escrowStub([], { refusal: 'attempts-exhausted' }));
+    act(() => exhausted.box().click());
+    expect(exhausted.hold().disabled).toBe(true);
+    expect(exhausted.host.querySelector('[role=alert]')!.textContent).toBe(
+      'This device tried to sign several times and stopped. Open a dispute.',
+    );
+    expect(exhausted.text()).not.toContain('too small to pay out');
+    exhausted.unmount();
+
+    const buyerRel = released(
+      trade({ role: 'buyer', state: 'settling', settling: 'release' }),
+      escrowStub([], { refusal: 'release-unbuildable' }),
+    );
+    expect(buyerRel.host.querySelector('[role=alert]')!.textContent).toBe(
+      'This trade is too small to pay out after network fees. Contact support.',
+    );
+    expect(buyerRel.text()).not.toContain('tried to sign several times');
+    buyerRel.unmount();
+  });
+
   it('keeps the hold locked while the device escrow has stopped (I3)', () => {
     const s = sellerConfirm(trade(), escrowStub([], { phase: 'error', error: 'escrow-failed' }));
     act(() => s.box().click());

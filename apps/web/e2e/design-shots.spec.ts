@@ -24,6 +24,7 @@ import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { BOARD_BUY_QUOTE as B } from '../src/fixtures/quoteBoard.js';
 import { stubBrowseApi } from './browse-stub.js';
 import { startFixtures } from './fixtures-serve.js';
+import { webPortFor } from './ports.js';
 import { BOARD, SERVER_NOW, sellerView } from './refundViews.js';
 import { catalogueView } from '../../api/src/team/abilities.js';
 
@@ -34,7 +35,7 @@ const DATE = process.env.X2F_DESIGN_SHOTS_DATE ?? '2026-11-01';
 const OUT = fileURLToPath(new URL(`../../../docs/design-screens/${DATE}/`, import.meta.url));
 const PHONE = { width: 412, height: 915 };
 const FOLD = { width: 884, height: 1104 };
-const PORT = 4331;
+const PORT = webPortFor('design-shots');
 const FX = `http://127.0.0.1:${PORT}`;
 
 test.use({ viewport: PHONE, timezoneId: 'UTC', locale: 'en-GB' });

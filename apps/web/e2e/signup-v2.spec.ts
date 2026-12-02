@@ -8,6 +8,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as openpgp from 'openpgp';
 import { expectPhoneLayout, setPhone } from './phone.js';
+import { webPortFor } from './ports.js';
 import type { ParityViewport } from './parity.js';
 import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { PHRASE, answerQuiz, listedWords } from './recoveryWords.js';
@@ -24,7 +25,7 @@ const SIGNING = { fingerprint: '3f2a9c417b0ed5a261c80e4b92d71f6ac3b80d15', publi
 
 const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 /** WebAuthn needs a real domain for its relying party (never the baseURL's 127.0.0.1): a passkey is made on localhost. */
-const LOCAL = `http://localhost:${process.env.X2F_E2E_PORT ?? 4317}`;
+const LOCAL = `http://localhost:${webPortFor('main')}`;
 const PASSKEY_OPTIONS = {
   challenge: 'AQIDBAUGBwgJCgsMDQ4PEA',
   rp: { name: 'X2F', id: 'localhost' },

@@ -13,6 +13,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as openpgp from 'openpgp';
 import { BOARD_BUY_QUOTE as B } from '../src/fixtures/quoteBoard.js';
 import { expectParity, type ParityViewport } from './parity.js';
+import { webPortFor } from './ports.js';
 import { PHRASE, passWordQuiz } from './recoveryWords.js';
 
 const PHONES = ['390x844', '360x800'] as const satisfies readonly ParityViewport[];
@@ -101,7 +102,7 @@ async function choose(page: Page, ids: readonly ('pgp' | 'security-key' | 'passk
  * WebAuthn needs a real domain for its relying party (never an IP address such as the baseURL's
  * 127.0.0.1), so a journey that makes a passkey or a security key runs on localhost.
  */
-const LOCAL = `http://localhost:${process.env.X2F_E2E_PORT ?? 4317}`;
+const LOCAL = `http://localhost:${webPortFor('main')}`;
 
 /** Registration options as the API sends them for a passkey or a security key. */
 function keyOptions(kind: 'passkey' | 'security-key') {
@@ -1102,7 +1103,7 @@ test.describe('review fix round', () => {
       s.methods = ['passkey'];
       return json({ tradeTag: 'lumen.kai' }, 201)(r);
     });
-    await page.goto(`http://localhost:${process.env.X2F_E2E_PORT ?? 4317}/setup?returnTo=%2Fpost`);
+    await page.goto(`${LOCAL}/setup?returnTo=%2Fpost`);
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('WebAuthn.enable');
     await cdp.send('WebAuthn.addVirtualAuthenticator', {

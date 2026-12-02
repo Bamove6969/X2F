@@ -13,10 +13,11 @@ import { fiatCents, formatFiat, moneroUri } from '@x2f/trade';
 import { BOARD_TRADE as B } from '../src/fixtures/boards.js';
 import { startFixtures } from './fixtures-serve.js';
 import { expectParity } from './parity.js';
-import { PORT } from './playwright.config.js';
+import { webPortFor } from './ports.js';
 import { INSIDE } from './session.js';
 
-const FIXTURES_PORT = PORT + 1;
+const PORT = webPortFor('main');
+const FIXTURES_PORT = webPortFor('fund');
 const FIXTURES = `http://127.0.0.1:${FIXTURES_PORT}`;
 const PRODUCTION = `http://127.0.0.1:${PORT}`;
 let server: FastifyInstance | null = null;
