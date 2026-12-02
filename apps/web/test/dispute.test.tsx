@@ -534,6 +534,34 @@ describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slo
       expect(push).toBeNull();
     });
 
+    it("review 2 Dec 2026 (blocker): moving to another trade whose chat has no proof never keeps the first trade's proofs", () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      const A = 'K7M2-9QXA-4FTR-8WPN';
+      const B = 'B000-0000-0000-0001';
+      setTradeProofSource((code, on) => {
+        on(code === A ? snap([line('3', { proof: p('p-1') })]) : snap([]));
+        return () => undefined;
+      });
+      const t = (code: string) => trade({ code, state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
+      const room = render(inRouter(<DisputeRoom trade={t(A)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
+      room.rerender(inRouter(<DisputeRoom trade={t(B)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      // And a source that has nothing yet for the new trade (no call before the chat syncs).
+      setTradeProofSource(() => () => undefined);
+      room.rerender(inRouter(<DisputeRoom trade={t(A)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      room.unmount();
+    });
+
+    it('a proof posted twice is listed once, at its earliest line, whatever order the snapshot holds its lines in', () => {
+      const s = snap([line('20', { proof: p('p-b') }), line('15', { proof: p('p-a') }), line('10', { proof: p('p-b', 'proof', []) })]);
+      expect(tradeProofsOfSnapshot(s, 'Zelle')).toEqual([
+        { id: 'p-b', label: 'Zelle screenshot', blurred: false },
+        { id: 'p-a', label: 'Zelle screenshot 2', blurred: true },
+      ]);
+    });
+
     it('none while the proof-upload flag is off (no proof can have been sent), and the chat is not read', () => {
       vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '');
       const open = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));

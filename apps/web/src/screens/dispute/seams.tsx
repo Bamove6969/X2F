@@ -81,14 +81,18 @@ export interface TradeProof {
  */
 export function tradeProofsOfSnapshot(snap: ChatSnapshot | null, methodName: string): TradeProof[] {
   if (snap === null) return [];
+  // Sorted by line id first, so a proof posted twice is kept at its earliest line whatever the snapshot's order.
+  const lines = snap.lines
+    .filter((l) => l.mine && l.missing !== true && l.proof?.kind === 'proof')
+    .map((l) => ({ line: BigInt(l.id), proof: l.proof! }))
+    .sort((a, b) => (a.line < b.line ? -1 : a.line > b.line ? 1 : 0));
   const seen = new Set<string>();
-  const out: { id: string; line: bigint; blurred: boolean }[] = [];
-  for (const l of snap.lines) {
-    if (!l.mine || l.missing === true || l.proof?.kind !== 'proof' || seen.has(l.proof.proofId)) continue;
-    seen.add(l.proof.proofId);
-    out.push({ id: l.proof.proofId, line: BigInt(l.id), blurred: l.proof.hidden.length > 0 });
+  const out: { id: string; blurred: boolean }[] = [];
+  for (const { proof } of lines) {
+    if (seen.has(proof.proofId)) continue;
+    seen.add(proof.proofId);
+    out.push({ id: proof.proofId, blurred: proof.hidden.length > 0 });
   }
-  out.sort((a, b) => (a.line < b.line ? -1 : a.line > b.line ? 1 : 0));
   // COPY-UNSIGNED: the number after the second and later screenshots (lead, 2 Dec 2026).
   return out.map((p, i) => ({ id: p.id, label: i === 0 ? `${methodName} screenshot` : `${methodName} screenshot ${i + 1}`, blurred: p.blurred }));
 }
@@ -119,12 +123,11 @@ export function useTradeProofs(trade: Pick<DisputeTrade, 'code'>, methodName: st
   const [proofs, setProofs] = useState<TradeProof[]>([]);
   const on = proofUploadOn();
   useEffect(() => {
-    if (!on) {
-      setProofs([]);
-      return;
-    }
+    // A new trade (or the flag going off) never keeps the last trade's proofs on screen.
+    setProofs([]);
+    if (!on) return;
     let live = true;
-    let last = '';
+    let last: string | null = null;
     const off = snapshotSource(trade.code, (snap) => {
       const next = tradeProofsOfSnapshot(snap, methodName);
       const key = next.map((p) => p.id).join(',');

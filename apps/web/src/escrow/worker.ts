@@ -203,7 +203,8 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
     });
     return createEscrowRuntime({
       api: httpEscrowApi(),
-      store: await openEscrowStore({ onChange: (code) => onChange(code) }),
+      // Added or deleted, the page re-reads the same way, so only the code crosses (store.ts EscrowChange).
+      store: await openEscrowStore({ onChange }),
       config,
       engine: new MoneroMultisigEngine({ network }),
       newIdentity: generateIdentity,

@@ -132,7 +132,7 @@ describe('bandRate and bandXmr: each band in XMR, with or without the markup (ow
     expect(bandXmr(up, rate)).toBe('0.151516 – 4.545454');
   });
 
-  it("is the offer card's converted row exactly (@x2f/trade displayRate and rangeInBoth, offerAmounts rowsAt), not a copy of it", () => {
+  it("at the same rate, is the offer card's converted row exactly (@x2f/trade displayRate and rangeInBoth, offerAmounts rowsAt), not a copy of it", () => {
     // Before the offer-units helpers were used here, the quote truncated the minimum (0.147819) where
     // the card rounds it up (0.147820), and dropped the thousands separator of a 1,000+ XMR edge.
     const market = { currency: 'USD', centsPerXmr: MARKET };

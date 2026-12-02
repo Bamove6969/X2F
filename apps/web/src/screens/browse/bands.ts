@@ -81,8 +81,11 @@ export function bandRange(band: Band, currency: string, exponent = 2): string {
 // "Offer amounts in XMR or fiat": the quote carries the markup, the ranges in both units, and the
 // with/without-markup view. All money maths is bigint (@x2f/trade); nothing goes through a float.
 // The band's price against the market is worded by ui/margin.ts (design final call 10 Nov 2026).
-// The rate and both conversions are the offer card's own (@x2f/trade displayRate and rangeInBoth,
-// formatted by offerAmounts.ts), so a band's "≈" row reads exactly as the card's converted row.
+// The rate and both conversions are the offer card's own helpers (@x2f/trade displayRate and
+// rangeInBoth, formatted by offerAmounts.ts). Without the markup a band's "≈" row is exactly the
+// card's converted row. With it, the two match only while the API's price for the offer (the card's
+// `o.rate`) equals offerRate on the same market price: the card uses the API's, the band works its
+// own out from the band's margin.
 
 /**
  * The band's rate per XMR (@x2f/trade displayRate): its own price with `withMarkup` (offerRate), else
