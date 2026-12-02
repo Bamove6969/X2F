@@ -3,7 +3,7 @@
  * IndexedDB `x2f-payout-pins`.
  *
  * An address is pinned when the user adds a wallet on this device (walletRecord.ts, the address
- * as typed here), or when the user confirms "Is this your wallet ending …?" the first time this
+ * as typed here), or when the user confirms "Is this your wallet 4AdUnd…k3Fzq9Xs?" the first time this
  * device is about to be paid at an address the API listed (the escrow worker's `confirm-payout`).
  * The escrow runtime gives cosignPolicy the buyer's `own.payout` only from a pinned address, so an
  * API that swaps the buyer's payout (in the wallet list and the attestation alike) gets no

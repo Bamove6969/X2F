@@ -208,7 +208,7 @@ export interface EscrowStatus {
   sellerLienRecoveryAtomic?: bigint | null;
   /**
    * Plan 6 Task 17, buyer only: this trade's payout address while it is not pinned on this device
-   * (the trade still open), for the prompt "Is this your wallet ending …?". Null (or absent) once it
+   * (the trade still open), for the prompt "Is this your wallet 4AdUnd…k3Fzq9Xs?". Null (or absent) once it
    * is pinned, for the seller, and for a closed trade. The page confirms it with `confirm-payout`.
    */
   payoutToConfirm?: string | null;
@@ -489,6 +489,12 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     private payoutPinned = false;
     /** Plan 6 Task 17: a pin check has answered in this run (the prompt shows only after one did). */
     private pinChecked = false;
+    /**
+     * Device clock (ms) of the last pin check that answered "not pinned": `checkPin` does not open
+     * the pins database again for one `pollMs` after it, unless forced (`confirm-payout`, `paid`).
+     * A cached "not pinned" only ever keeps the buyer's payout refused (fail closed).
+     */
+    private pinNegativeAt: number | null = null;
     private words: string[] | null = null;
     /** The address `party.ready()` resolved with (EscrowStatus.escrowAddress). */
     private address: string | null = null;
@@ -1124,6 +1130,12 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
      * It skips cosignPolicy on purpose: this device approved exactly this outcome through the policy
      * when it first handed it over, and saved it before the rebind; the balance it was built for is
      * no longer the escrow's, so the policy's balance check cannot pass again.
+     *
+     * It also bypasses the payout pin (Plan 6 Task 17, security review) on purpose, for the same
+     * reason: the prior is a release this device approved earlier through cosignPolicy (review M2),
+     * which is where the pin is enforced (own.payout), and the party is already committed to that
+     * exact outcome. Withholding it now could not unsign what was handed over, only leave the
+     * escrow stuck. No new payout address can enter here: the outcome is the saved one, unchanged.
      */
     private resumePrior(): void {
       const r = this.rec;
@@ -1221,12 +1233,20 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     /**
      * Plan 6 Task 17: asks the device's pins whether the buyer's payout address is pinned (once
      * it is, never again this run). A failed read counts as not pinned (fail closed: the user is asked).
+     * A "not pinned" answer is reused for one `pollMs` (each tick would otherwise open IndexedDB
+     * again); `force` asks the database anyway (a confirm, a tap).
      */
-    private async checkPin(): Promise<void> {
+    private async checkPin(force = false): Promise<void> {
       const r = this.rec;
       if (this.payoutPinned || r.role !== 'buyer' || r.ownAddress === null || r.ownAddress === '') return;
+      if (!force && this.pinChecked && this.pinNegativeAt !== null && now() - this.pinNegativeAt < pollMs) return;
       const pinned = await deps.pins.isPinned(r.ownAddress).catch(() => false);
-      if (pinned === true) this.payoutPinned = true;
+      if (pinned === true) {
+        this.payoutPinned = true;
+        this.pinNegativeAt = null;
+      } else {
+        this.pinNegativeAt = now();
+      }
       this.pinChecked = true;
     }
 
@@ -2042,8 +2062,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
           if (r.role !== 'buyer') throw new Error('only the buyer confirms a payout address');
           if (typeof a.address !== 'string' || r.ownAddress === null || a.address !== r.ownAddress) throw new Error('escrow: not this trade\'s payout address');
           await deps.pins.pin(r.ownAddress);
-          // Read back: shown as confirmed only once the pin is stored.
-          await this.checkPin();
+          // Read back (past any cached "not pinned"): shown as confirmed only once the pin is stored.
+          this.pinNegativeAt = null;
+          await this.checkPin(true);
           if (!this.payoutPinned) throw new Error('escrow: the payout address could not be pinned');
           this.poke();
           this.emit();
@@ -2076,8 +2097,13 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
           break;
         case 'paid': {
           if (r.role !== 'buyer') throw new Error('only the buyer marks paid');
+          // Defence in depth beside the screen's payBlock (security review): no "I've paid" while
+          // this trade's payout address is not pinned on this device, asked afresh for the tap.
+          // A buyer with no payout address at all is refused too (nothing could ever pay it).
+          await this.checkPin(true);
           await this.loadView();
           const v = this.view;
+          if (this.payoutUnconfirmed() || !this.payoutPinned) throw new Error('escrow: confirm the payout wallet on this device first');
           // A view that disagrees with the deal this device signed (role, poster, currency, rate,
           // maximum) is the shown `view-mismatch`: no tap is taken on it, even when the total
           // agrees (Task 23 round 2, I1), since nothing settles while it lasts.

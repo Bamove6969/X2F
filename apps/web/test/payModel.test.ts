@@ -162,6 +162,17 @@ describe("payBlock: I've paid only on the device's own total (review I1)", () =>
     for (const state of ['secured', 'paid'] as const) expect(paySecured({ state })).toBe(true);
     for (const state of ['setup', 'funding', 'securing'] as const) expect(paySecured({ state })).toBe(false);
   });
+  it('security review: an unconfirmed payout wallet blocks "I\'ve paid" on its own, whatever refusal the runtime reports first', () => {
+    const P = '4AdUndXXXXXXXXXXXXXXXXk3Fzq9Xs';
+    expect(payBlock(v('41250'), e({ refusal: 'payout-not-confirmed', payoutToConfirm: P }))).toBe('escrow-refused');
+    // amount-out-of-range stands in front of payout-not-confirmed in the runtime's one refusal.
+    expect(payBlock(v('41250'), e({ refusal: 'amount-out-of-range', payoutToConfirm: P }))).toBe('payout-not-confirmed');
+    expect(payBlock(v('41250'), e({ refusal: null, payoutToConfirm: P }))).toBe('payout-not-confirmed');
+    expect(payBlock(v('41250'), e({ refusal: null, payoutToConfirm: null }))).toBeNull();
+    // Finish (paid on the server): amount-unknown stands in front of it there.
+    expect(finishBlock(v('41250'), e({ refusal: 'amount-unknown', payoutToConfirm: P }))).toBe('payout-not-confirmed');
+    expect(finishBlock(v('41250'), e({ refusal: 'amount-unknown', payoutToConfirm: null }))).toBeNull();
+  });
   it('finishBlock: amount-unknown is what Finish is for; every other refusal blocks it', () => {
     expect(finishBlock(v('41250'), e({ refusal: 'amount-unknown', phase: 'signing' }))).toBeNull();
     expect(finishBlock(v('41250'), e({ refusal: 'view-mismatch' }))).toBe('escrow-refused');

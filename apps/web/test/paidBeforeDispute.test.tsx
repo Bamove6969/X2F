@@ -54,6 +54,10 @@ describe('disputeNeedsFinish: no dispute while a Finish the buyer can tap is on 
     expect(disputeNeedsFinish(paid, device({ refusal: null }), { inFlight: true })).toBe(true);
   });
 
+  it('security review: Finish waits for the payout wallet to be confirmed, so it locks no dispute meanwhile', () => {
+    expect(disputeNeedsFinish(paid, device({ refusal: 'amount-unknown', payoutToConfirm: '4AdUndXXXXk3Fzq9Xs' }))).toBe(false);
+  });
+
   it('recorded on this device (the normal paid trade, or after Finish): the dispute as before', () => {
     expect(disputeNeedsFinish(paid, device({ paidRecorded: true }))).toBe(false);
     expect(disputeNeedsFinish(paid, device({ paidRecorded: true, refusal: 'amount-unknown' }))).toBe(false);

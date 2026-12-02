@@ -1,10 +1,11 @@
 // Plan 6 Task 17: the buyer's own payout addresses, pinned on this device (escrow/payoutPins.ts),
 // and the escrow runtime's `payout-not-confirmed`: an API that swaps the buyer's payout (in the
 // wallet list and the attestation alike) gets no co-signature for a release to it.
+import { fiatCents } from '@x2f/trade';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openPayoutPins, PINS, PINS_DB_NAME } from '../src/escrow/payoutPins.js';
-import { ADDR, CODE, Hub, Parties, device, funded, makeApi, modKey, tradeView, until, type ApiState, type Device } from './escrow-helpers.js';
+import { openPayoutPins, PINS, PINS_DB_NAME, type PayoutPins } from '../src/escrow/payoutPins.js';
+import { ADDR, AMOUNT, CODE, Hub, Parties, device, funded, makeApi, modKey, tradeView, until, type ApiState, type Device } from './escrow-helpers.js';
 
 const running: Device[] = [];
 afterEach(async () => {
@@ -73,7 +74,7 @@ describe('payoutPins: the IndexedDB store', () => {
 });
 
 describe('the escrow runtime pays the buyer only at a pinned address', () => {
-  async function ready(o: { pinBuyer?: boolean; buyerIdb?: IDBFactory; over?: Partial<ApiState> } = {}) {
+  async function ready(o: { pinBuyer?: boolean; buyerIdb?: IDBFactory; over?: Partial<ApiState>; buyer?: Partial<Parameters<typeof device>[1]> } = {}) {
     const mod = await modKey();
     const state: ApiState = { identities: {}, view: tradeView(), ...o.over };
     const api = await makeApi(mod, state);
@@ -84,7 +85,7 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
       running.push(d);
       return d;
     };
-    const buyer = await mk('buyer', { pinBuyer: o.pinBuyer ?? true, ...(o.buyerIdb ? { idb: o.buyerIdb } : {}) });
+    const buyer = await mk('buyer', { pinBuyer: o.pinBuyer ?? true, ...(o.buyerIdb ? { idb: o.buyerIdb } : {}), ...o.buyer });
     const seller = await mk('seller');
     await buyer.runtime.start(CODE);
     await seller.runtime.start(CODE);
@@ -200,5 +201,52 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
     t.state.view = tradeView({ state: 'cancelled' });
     await t.buyer.status((x) => (x.payoutToConfirm ?? null) === null);
     expect(t.buyer.last()?.refusal).not.toBe('payout-not-confirmed');
+  });
+
+  // Security review: the worker refuses "I've paid" itself while the payout is unconfirmed, beside
+  // the screen's payBlock, so a page that skips the gate still fixes no amount and sends no trade.paid.
+  it('refuses "I\'ve paid" while the payout address is not confirmed; takes it once confirmed', async () => {
+    const t = await ready({ pinBuyer: false });
+    t.parties.funds = funded();
+    t.state.view = tradeView({ state: 'secured' });
+    await t.buyer.status((x) => x.refusal === 'payout-not-confirmed');
+    const total = fiatCents(AMOUNT, { currency: 'USD', centsPerXmr: 33_000n });
+    await expect(t.buyer.runtime.act(CODE, { type: 'paid', fiatCents: total })).rejects.toThrow(/payout wallet/);
+    const rec = (await t.buyer.store.load(CODE))!;
+    expect(rec.paidSeen).toBe(false);
+    expect(rec.acceptedAtomic ?? null).toBeNull();
+    await t.buyer.runtime.act(CODE, { type: 'confirm-payout', address: ADDR.buyer });
+    await t.buyer.runtime.act(CODE, { type: 'paid', fiatCents: total });
+    expect((await t.buyer.store.load(CODE))?.paidSeen).toBe(true);
+  });
+
+  it('a pinned buyer marks paid as before', async () => {
+    const t = await ready();
+    t.parties.funds = funded();
+    t.state.view = tradeView({ state: 'secured' });
+    await t.buyer.status((x) => x.phase === 'ready' && x.refusal === null);
+    await t.buyer.runtime.act(CODE, { type: 'paid', fiatCents: fiatCents(AMOUNT, { currency: 'USD', centsPerXmr: 33_000n }) });
+    expect((await t.buyer.store.load(CODE))?.paidSeen).toBe(true);
+  });
+
+  it('a "not pinned" answer is reused for one poll interval, not re-read every tick; confirm-payout reads past it', async () => {
+    let clock = Date.now();
+    const real = openPayoutPins({ indexedDB: new IDBFactory() });
+    let reads = 0;
+    const pins: PayoutPins = { ...real, isPinned: async (a) => (reads++, real.isPinned(a)) };
+    const t = await ready({ pinBuyer: false, buyer: { pins, now: () => clock } });
+    t.state.view = tradeView({ state: 'funding' });
+    await t.buyer.status((x) => x.payoutToConfirm === ADDR.buyer);
+    const before = reads;
+    await t.parties.ticks('buyer', 4);
+    expect(reads).toBe(before); // the clock stood still: no database opens
+    clock += 5; // one pollMs (the helper's)
+    await t.parties.ticks('buyer', 2);
+    expect(reads).toBeGreaterThan(before);
+    // A pin stored elsewhere is not seen while cached, but confirm-payout reads past the cache.
+    const cached = reads;
+    await t.buyer.runtime.act(CODE, { type: 'confirm-payout', address: ADDR.buyer });
+    expect(reads).toBeGreaterThan(cached);
+    await t.buyer.status((x) => (x.payoutToConfirm ?? null) === null);
   });
 });

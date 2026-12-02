@@ -155,7 +155,7 @@ export function counterpartyLine(v: Pick<TradeView, 'role' | 'counterparty'>): s
  * `total-wrong`: both work it out at the locked rate, so it will not clear by waiting (round 2,
  * Minor 2); on another amount it is `amount-differs` (the device may still catch up).
  */
-export type PayBlock = 'escrow-stopped' | 'escrow-refused' | 'not-secured' | 'escrow-not-ready' | 'no-amount' | 'amount-differs' | 'total-wrong';
+export type PayBlock = 'escrow-stopped' | 'escrow-refused' | 'payout-not-confirmed' | 'not-secured' | 'escrow-not-ready' | 'no-amount' | 'amount-differs' | 'total-wrong';
 
 type PayView = Pick<TradeView, 'fiatCents' | 'amountAtomic'>;
 
@@ -173,7 +173,16 @@ type PayView = Pick<TradeView, 'fiatCents' | 'amountAtomic'>;
 export function paySecured(v: Pick<TradeView, 'state'>): boolean {
   return v.state === 'secured' || v.state === 'paid';
 }
-type PayEscrow = Pick<TradeEscrow, 'phase' | 'error' | 'refusal' | 'fiatCents' | 'amountAtomic'>;
+type PayEscrow = Pick<TradeEscrow, 'phase' | 'error' | 'refusal' | 'fiatCents' | 'amountAtomic' | 'payoutToConfirm'>;
+
+/**
+ * Plan 6 Task 17 (security review): the buyer's payout address is not pinned on this device
+ * (`payoutToConfirm`). Asked on its own, never through `refusal`: the runtime reports one refusal,
+ * and another (`amount-out-of-range`, `amount-unknown`) can stand in front of `payout-not-confirmed`.
+ */
+function payoutUnconfirmed(e: Pick<PayEscrow, 'payoutToConfirm'>): boolean {
+  return (e.payoutToConfirm ?? null) !== null;
+}
 
 function totalBlock(view: PayView, e: Pick<PayEscrow, 'fiatCents' | 'amountAtomic'>): PayBlock | null {
   if (e.fiatCents === null) return 'no-amount';
@@ -184,6 +193,7 @@ function totalBlock(view: PayView, e: Pick<PayEscrow, 'fiatCents' | 'amountAtomi
 export function payBlock(view: PayView & Pick<TradeView, 'state'>, e: PayEscrow): PayBlock | null {
   if (e.error !== null) return 'escrow-stopped';
   if (e.refusal !== null && e.refusal !== 'amount-out-of-range') return 'escrow-refused';
+  if (payoutUnconfirmed(e)) return 'payout-not-confirmed';
   if (!paySecured(view)) return 'not-secured';
   if (e.phase !== 'ready') return 'escrow-not-ready';
   return totalBlock(view, e);
@@ -197,6 +207,7 @@ export function payBlock(view: PayView & Pick<TradeView, 'state'>, e: PayEscrow)
 export function finishBlock(view: PayView, e: PayEscrow): PayBlock | null {
   if (e.error !== null) return 'escrow-stopped';
   if (e.refusal !== null && e.refusal !== 'amount-unknown') return 'escrow-refused';
+  if (payoutUnconfirmed(e)) return 'payout-not-confirmed';
   return totalBlock(view, e);
 }
 
@@ -221,7 +232,7 @@ export function finishBlock(view: PayView, e: PayEscrow): PayBlock | null {
  */
 export function disputeNeedsFinish(
   view: { role: string; state: string; amountAtomic: string; fiatCents?: string | undefined },
-  e: Pick<TradeEscrow, 'paidRecorded' | 'error' | 'refusal' | 'fiatCents' | 'amountAtomic' | 'phase'> & { role?: 'buyer' | 'seller' | null | undefined },
+  e: Pick<TradeEscrow, 'paidRecorded' | 'error' | 'refusal' | 'fiatCents' | 'amountAtomic' | 'phase' | 'payoutToConfirm'> & { role?: 'buyer' | 'seller' | null | undefined },
   opts: { inFlight?: boolean; finishFailed?: boolean } = {},
 ): boolean {
   if (view.role !== 'buyer' || view.state !== 'paid' || e.paidRecorded) return false;
@@ -229,6 +240,8 @@ export function disputeNeedsFinish(
   if (opts.inFlight === true) return true;
   if (opts.finishFailed === true) return false;
   if (e.phase === 'idle' || e.error !== null || e.refusal !== 'amount-unknown') return false;
+  // Finish waits for the payout wallet to be confirmed (finishBlock): not tappable, so no lock.
+  if (payoutUnconfirmed(e)) return false;
   if (view.fiatCents === undefined) return e.fiatCents !== null;
   return totalBlock({ fiatCents: view.fiatCents, amountAtomic: view.amountAtomic }, e) === null;
 }

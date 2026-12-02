@@ -9,6 +9,17 @@ export function addressEnd(address: string): string {
   return address.trim().slice(-6);
 }
 
+/**
+ * Plan 6 Task 17 (security review): the payout address as the trade room's "Is this your wallet …?"
+ * shows it, the first 6 and the last 8 characters of the trimmed FULL address ("4AdUnd…k3Fzq9Xs"),
+ * so a look-alike ground to match only the last 6 no longer passes. An address of 14 characters or
+ * fewer is shown whole.
+ */
+export function addressGlance(address: string): string {
+  const a = address.trim();
+  return a.length <= 14 ? a : `${a.slice(0, 6)}…${a.slice(-8)}`;
+}
+
 /** The longest payout address a screen accepts into a confirmed record (as `readConfirmed`). */
 export const MAX_ADDRESS_LENGTH = 256;
 
