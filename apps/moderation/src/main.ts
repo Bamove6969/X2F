@@ -41,8 +41,8 @@ export const TRADE_SHRED_MIN_AGE_DAYS = TRADE_KEEP_DAYS;
  * Every moderation table with a `trade` column whose rows the trade shred deletes (tradeShredTick),
  * in one transaction: the signed terms (both addresses and the deal), the sealed party state (the
  * moderator's trade identity), the wallet password (R27), the escrow state (the multisig wallet),
- * the watch state, the desk record, the counted sweeps, the dispute record and the chat links of the
- * trade (whose chats the chat shred has already destroyed). test/tradeShred.test.ts holds this list
+ * the watch state, the desk record, the counted sweeps, the settled statements (with the sweep's tx
+ * key), the dispute record and the chat links of the trade (whose chats the chat shred has already destroyed). test/tradeShred.test.ts holds this list
  * and TRADE_SHRED_KEPT to the schema.
  */
 export const TRADE_SHRED_TABLES = [
@@ -57,6 +57,7 @@ export const TRADE_SHRED_TABLES = [
   'mod_chat_trade',
   'mod_chat_access',
   'mod_chat_notices',
+  'mod_settled_statements',
 ] as const;
 /**
  * Moderation tables with a `trade` column the trade shred keeps, each by a rule:
@@ -404,6 +405,8 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
   const watcher = createWatcher({
     db: o.db,
     keystoreKey: o.keystoreKey,
+    // Settled-without-device proof (phase 1): the watcher signs the settled statement of each sweep it counted.
+    signingSecret: o.signingSecret,
     link,
     startParty,
     argsFor: (code) => partyArgsFor(o, code),

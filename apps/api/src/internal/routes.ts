@@ -12,8 +12,10 @@ import {
   afterRefundStatementBytes,
   isAfterRefundStatement,
   isRulingStatement,
+  isSettledStatement,
   lienStatementValid,
   rulingStatementBytes,
+  settledStatementBytes,
   SETTLE_KINDS,
   settleKindFor,
   TradeRuleError,
@@ -809,6 +811,56 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
   };
 
   /**
+   * Settled-without-device proof, phase 1 (lead call: option C, hybrid): `{ kind:
+   * 'settled-statement', trade, statement, sig }`, the moderation process's signed statement of the
+   * sweep its watcher counted for this trade (`@x2f/trade` SettledStatement: the escrow address, the
+   * kind, the tx and its secret key). A trader's device that took no part in the settlement reads it
+   * after the close and verifies it itself (the pinned key, its own trade and escrow), then proves the
+   * tx on its own daemon with the key, so the API's closed kind is never enough. The API keeps it
+   * only when it is signed by MOD_SIGNING_PUBLIC (`bad-statement`), for this trade (`wrong-trade`),
+   * whose escrow address it names (`wrong-escrow`), whose recorded sweep is this tx (`wrong-tx`: the
+   * `settled` report came first) and whose record agrees with the kind (`wrong-kind`: a ruling's
+   * payout leaves no settlement named; any other kind is the one the trade settled as; a closed
+   * trade went the kind's way). One per trade and tx: the same again is 201, any other (another
+   * key) 409 `statement-conflict`, and the first stays.
+   */
+  const settledStatement = async (body: Record<string, unknown>, reply: { code(n: number): { send(b: unknown): unknown } }): Promise<unknown> => {
+    if (!keysAre(body, ['kind', 'trade', 'statement', 'sig'])) throw new Refused(400, 'bad-body');
+    const code = typeof body.trade === 'string' ? normalizeTradeCode(body.trade) : null;
+    if (code === null) throw new Refused(400, 'bad-body');
+    const s = body.statement;
+    const sig = body.sig;
+    if (!isSettledStatement(s) || typeof sig !== 'string' || !/^[0-9a-f]{128}$/.test(sig)) throw new Refused(400, 'bad-statement');
+    let sigOk = false;
+    try {
+      sigOk = sodium.crypto_sign_verify_detached(sodium.from_hex(sig), settledStatementBytes(s), modKey);
+    } catch {
+      sigOk = false;
+    }
+    if (!sigOk) throw new Refused(400, 'bad-statement');
+    if (normalizeTradeCode(s.trade) !== code) throw new Refused(400, 'wrong-trade');
+    const t = await loadTrade(o.db, code);
+    if (t === null) throw new Refused(404, 'not-found');
+    if (t.escrowAddress === null || t.escrowAddress !== s.escrowAddress) throw new Refused(409, 'wrong-escrow');
+    if (t.txHash === null || t.txHash !== s.txHash) throw new Refused(409, 'wrong-tx');
+    const paysBuyer = s.kind === 'release' || s.kind === 'dispute-buyer';
+    const kindOk =
+      (isRulingKind(s.kind) ? t.settling === null : t.settling === s.kind) &&
+      !(t.state === 'released' && !paysBuyer) &&
+      !(t.state === 'refunded' && paysBuyer);
+    if (!kindOk) throw new Refused(409, 'wrong-kind');
+    await o.db.query(
+      'insert into settled_statements (code, tx_hash, statement, sig, created_at) values ($1, $2, $3, $4, now()) on conflict (code, tx_hash) do nothing',
+      [code, s.txHash, s, sig],
+    );
+    const { rows } = await o.db.query<{ statement: unknown; sig: string }>('select statement, sig from settled_statements where code = $1 and tx_hash = $2', [code, s.txHash]);
+    const kept = rows[0];
+    if (kept === undefined || kept.sig !== sig || canonicalJson(kept.statement) !== canonicalJson(s)) throw new Refused(409, 'statement-conflict');
+    log({ reason: 'internal-settled-statement' });
+    return reply.code(201).send({ ok: true });
+  };
+
+  /**
    * Ruling-winner reasons (lead 22 Nov; review-lead-fix-ruling-pay, builder's question 1):
    * `{ kind: 'ruling-wait', trade, reason }`, why the moderation process's handed ruling payout waits
    * on its winner: `winner-committed` (the winner's party sent the moderator a built set for another
@@ -1141,6 +1193,7 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
     if (isPlainObject(body) && body.kind === 'log-checkpoint') return logCheckpoint(body, reply);
     if (isPlainObject(body) && body.kind === 'log-alarm') return logAlarm(body, reply);
     if (isPlainObject(body) && body.kind === 'ruling-statement') return rulingStatement(body, reply);
+    if (isPlainObject(body) && body.kind === 'settled-statement') return settledStatement(body, reply);
     if (isPlainObject(body) && body.kind === 'ruling-wait') return rulingWait(body, reply);
     if (isPlainObject(body) && body.kind === 'ruling-refused') return rulingRefused(body, reply);
     if (isPlainObject(body) && body.kind === 'after-refund-statement') return afterRefundStatement(body, reply);

@@ -117,6 +117,29 @@ export function tradeIdentityRoutes(app: FastifyInstance): void {
   });
 
   /**
+   * Settled-without-device proof, phase 1: the moderation service's signed statement of the sweep
+   * that settled this trade's escrow (internal `settled-statement`), served once the trade is closed
+   * and only for the tx the trade recorded; 204 while the trade is open or there is none. The device
+   * verifies it itself against the pinned moderation key, its own trade and escrow address, then
+   * proves the tx on its own daemon with the statement's tx key.
+   */
+  app.get('/v1/trades/:code/settled-statement', { preHandler: requireTradesRead }, async (req, reply) => {
+    const deps = req.server.deps;
+    const { code } = req.params as { code: string };
+    const { code: normalized, closedAt } = await roleInTrade(deps.db, code, req.auth.accountId);
+    assertMemberMay(req.auth, tradePartAbility(closedAt));
+    if (closedAt === null) return reply.code(204).send();
+    const { rows } = await deps.db.query<{ statement: unknown; sig: string }>(
+      `select s.statement, s.sig from settled_statements s join trades t on t.code = s.code and t.tx_hash = s.tx_hash
+        where s.code = $1 and t.closed_at is not null`,
+      [normalized],
+    );
+    const row = rows[0];
+    if (!row) return reply.code(204).send();
+    return reply.send({ statement: row.statement, sig: row.sig });
+  });
+
+  /**
    * Review p4t22 M2: the moderation service's signed statement of the after-refund ruling in force
    * on this trade's current dispute (residual (a): any outcome; internal
    * `after-refund-statement`), 204 while there is none. The seller's device verifies it itself

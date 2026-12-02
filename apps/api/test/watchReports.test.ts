@@ -2,7 +2,7 @@
 // settled, late-funds) and the watch list it reads trade states from.
 import { createHash, randomBytes } from 'node:crypto';
 import { newTradeCode } from '@x2f/core';
-import { INTERNAL_AT_HEADER, INTERNAL_SIG_HEADER, internalSignedBytes, signRulingStatement, type RulingStatement, type Trade } from '@x2f/trade';
+import { INTERNAL_AT_HEADER, INTERNAL_SIG_HEADER, internalSignedBytes, signRulingStatement, signSettledStatement, type RulingStatement, type SettledStatement, type Trade } from '@x2f/trade';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import sodium from 'libsodium-wrappers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -861,5 +861,110 @@ describe('the ruling statement (Haveno review finding 2)', () => {
     const altered = { ...first, payouts: [{ address: fakeAddress(), amountAtomic: '1000' }] };
     expect((await post(t.code, altered)).json()).toEqual({ error: 'statement-conflict' });
     expect(((await traderGet(t.code, 'seller')).json() as { statement: RulingStatement }).statement).toEqual(first);
+  });
+});
+
+describe('the settled statement (settled-without-device proof, phase 1)', () => {
+  const ESCROW = fakeAddress();
+  const KEY = '0'.repeat(62) + '07';
+  /** A trade driven to settling and closed by the watcher's `settled` report for `txHash`. */
+  async function settled() {
+    const t = await trade();
+    await driveTo(deps, t, 'settling', ESCROW);
+    const txHash = randomBytes(32).toString('hex');
+    expect((await report({ kind: 'settled', trade: t.code, txHash, settleKind: 'release' })).statusCode).toBe(201);
+    return { t, txHash };
+  }
+  const statementFor = (code: string, txHash: string, o: Partial<SettledStatement> = {}): SettledStatement => ({
+    v: 1, trade: code, escrowAddress: ESCROW, kind: 'release', txHash, txKey: KEY, ...o,
+  });
+  const post = async (code: string, statement: SettledStatement, key = modSecret) =>
+    report({ kind: 'settled-statement', trade: code, statement, sig: await signSettledStatement(statement, key) });
+  const get = async (code: string, accountId: string) => {
+    const { token } = await insertSession(deps, accountId, 'trader');
+    return app.inject({ method: 'GET', url: `/v1/trades/${code}/settled-statement`, cookies: { [SESSION_COOKIE]: token } });
+  };
+  const party = async (code: string, side: 'buyer' | 'seller') =>
+    (await deps.db.query<{ id: string }>(`select ${side}_account_id as id from trades where code = $1`, [code])).rows[0]!.id;
+
+  it('kept for the closed trade and served to both traders (party yes), the same again is fine', async () => {
+    const { t, txHash } = await settled();
+    const s = statementFor(t.code, txHash);
+    const res = await post(t.code, s);
+    expect([res.statusCode, res.json()]).toEqual([201, { ok: true }]);
+    expect((await post(t.code, s)).statusCode).toBe(201);
+    for (const side of ['buyer', 'seller'] as const) {
+      const got = await get(t.code, await party(t.code, side));
+      expect(got.statusCode).toBe(200);
+      expect(got.json()).toEqual({ statement: s, sig: await signSettledStatement(s, modSecret) });
+    }
+  });
+
+  it('never served to anyone else (non-party no): a stranger is 404, as for every trade part', async () => {
+    const { t, txHash } = await settled();
+    expect((await post(t.code, statementFor(t.code, txHash))).statusCode).toBe(201);
+    const stranger = await seedAccount(deps, { loginName: `wr${String(++n).padStart(4, '0')}x` });
+    const got = await get(t.code, stranger);
+    expect([got.statusCode, got.json()]).toEqual([404, { error: 'not-found' }]);
+  });
+
+  it('never served before the close (before close no): 204 while settling, and 204 again once late coins reopen the trade', async () => {
+    const t = await trade();
+    await driveTo(deps, t, 'settling', ESCROW);
+    expect((await get(t.code, await party(t.code, 'buyer'))).statusCode).toBe(204);
+    // A statement cannot be kept before the sweep is recorded (`settled` comes first).
+    const early = await post(t.code, statementFor(t.code, randomBytes(32).toString('hex')));
+    expect([early.statusCode, early.json()]).toEqual([409, { error: 'wrong-tx' }]);
+    const txHash = randomBytes(32).toString('hex');
+    expect((await report({ kind: 'settled', trade: t.code, txHash, settleKind: 'release' })).statusCode).toBe(201);
+    expect((await post(t.code, statementFor(t.code, txHash))).statusCode).toBe(201);
+    expect((await get(t.code, await party(t.code, 'seller'))).statusCode).toBe(200);
+    // Late coins after the close: the trade is disputed and open again, so nothing is served.
+    expect((await report({ kind: 'late-funds', trade: t.code })).statusCode).toBe(201);
+    expect((await loadTrade(deps.db, t.code))!.closedAt).toBeNull();
+    for (const side of ['buyer', 'seller'] as const) {
+      const got = await get(t.code, await party(t.code, side));
+      expect([got.statusCode, got.body]).toEqual([204, '']);
+    }
+  });
+
+  it('refused: a forged signature, another trade, another escrow, another tx, a kind the trade did not settle as; nothing is kept', async () => {
+    const { t, txHash } = await settled();
+    const b = await settled();
+    const forger = sodium.crypto_sign_keypair();
+    const cases: Array<[Promise<LightMyRequestResponse>, number, string]> = [
+      [post(t.code, statementFor(t.code, txHash), forger.privateKey), 400, 'bad-statement'],
+      [post(t.code, statementFor(b.t.code, b.txHash)), 400, 'wrong-trade'],
+      [post(t.code, statementFor(t.code, txHash, { escrowAddress: fakeAddress() })), 409, 'wrong-escrow'],
+      [post(t.code, statementFor(t.code, b.txHash)), 409, 'wrong-tx'],
+      [post(t.code, statementFor(t.code, txHash, { kind: 'mutual-cancel' })), 409, 'wrong-kind'],
+      [post(t.code, statementFor(t.code, txHash, { kind: 'dispute-buyer' })), 409, 'wrong-kind'],
+      [post(t.code, statementFor(t.code, txHash, { kind: 'dispute-seller' })), 409, 'wrong-kind'],
+      [report({ kind: 'settled-statement', trade: t.code, statement: { ...statementFor(t.code, txHash), txKey: '' }, sig: 'a'.repeat(128) }), 400, 'bad-statement'],
+      [report({ kind: 'settled-statement', trade: t.code, statement: statementFor(t.code, txHash) }), 400, 'bad-body'],
+    ];
+    for (const [res, status, error] of cases) {
+      const r = await res;
+      expect([r.statusCode, r.json()]).toEqual([status, { error }]);
+    }
+    expect((await get(t.code, await party(t.code, 'buyer'))).statusCode).toBe(204);
+    const kept = await deps.db.query('select 1 from settled_statements where code = $1', [t.code]);
+    expect(kept.rows).toEqual([]);
+  });
+
+  it('another key for the same tx after the first is refused (409 statement-conflict); the first stays', async () => {
+    const { t, txHash } = await settled();
+    const first = statementFor(t.code, txHash);
+    expect((await post(t.code, first)).statusCode).toBe(201);
+    const res = await post(t.code, { ...first, txKey: '0'.repeat(62) + '09' });
+    expect([res.statusCode, res.json()]).toEqual([409, { error: 'statement-conflict' }]);
+    expect(((await get(t.code, await party(t.code, 'buyer'))).json() as { statement: SettledStatement }).statement).toEqual(first);
+  });
+
+  it('goes with its trade (on delete cascade)', async () => {
+    const { rows } = await deps.db.query<{ confdeltype: string }>(
+      `select confdeltype from pg_constraint where conrelid = 'settled_statements'::regclass and contype = 'f'`,
+    );
+    expect(rows).toEqual([{ confdeltype: 'c' }]);
   });
 });
