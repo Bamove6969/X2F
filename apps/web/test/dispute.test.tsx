@@ -424,10 +424,14 @@ describe('owner 30 Nov 2026: video is a standard evidence upload (behind the pro
   });
   const evidence = (host: HTMLElement) => host.querySelector('section[aria-label="Evidence"]')!;
 
-  it('the notice no longer says upload is missing: it says where to add the video and to edit it first', () => {
+  it('the notice no longer says upload is missing: it says where to add the video, that it is sent as-is, and to remove location and edit it first', () => {
     for (const line of [VIDEO_EVIDENCE.keep, VIDEO_EVIDENCE.keepOnDevice]) expect(line).not.toMatch(/not in the app|not available|isn['’]t available/i);
-    expect(VIDEO_EVIDENCE.keep).toMatch(/privacy tools work on pictures only/);
-    expect(VIDEO_EVIDENCE.keep).toMatch(/your own video editor/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/X2F doesn't blur or remove anything from videos/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/sent exactly as it is/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/remove location with your video editor or share sheet/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/crop or cover anything you don't want seen/);
+    expect(VIDEO_EVIDENCE.keep).not.toMatch(/privacy tools work on pictures only/);
+    expect(VIDEO_EVIDENCE.keep).not.toMatch(/\u2014/);
     const t = trade({ state: 'disputed', role: 'seller', dispute: { by: 'buyer', at: iso(130) } });
     const r = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
     expect(evidence(r.host).querySelector('[data-part="video-evidence"]')?.textContent).toContain(VIDEO_EVIDENCE.keep);

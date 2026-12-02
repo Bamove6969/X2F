@@ -549,7 +549,7 @@ const ENTRIES: readonly Entry[] = [
   },
   {
     // Owner rule 28 Nov: moderators require video evidence, not only photos. Owner 30 Nov: a video is a
-    // standard evidence upload, and the automatic privacy tools work on pictures only.
+    // standard evidence upload, and X2F doesn't blur or remove anything from videos (echoes VIDEO_PRIVACY_BODY).
     id: 'dispute-evidence',
     topic: 'disputes',
     q: 'What evidence does a moderator need?',
@@ -563,7 +563,7 @@ const ENTRIES: readonly Entry[] = [
         ],
       },
       on: {
-        a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Once the dispute is open, add the recording under Evidence on the dispute screen. The automatic privacy tools work on pictures only, so crop or cover anything private in the video with your own video editor first.',
+        a: "A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn't arrive. Once the dispute is open, add the recording under Evidence on the dispute screen. X2F doesn't blur or remove anything from videos, so your video is sent exactly as it is: remove location with your video editor or share sheet first, and crop or cover anything you don't want seen.",
         sources: [
           `${WEB}/dispute/rules.ts:47 Video evidence is required`,
           `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
