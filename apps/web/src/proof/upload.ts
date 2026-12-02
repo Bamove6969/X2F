@@ -57,7 +57,7 @@ import {
   readInputHeader,
   redact,
 } from '@x2f/proof';
-import { ApiCallError } from '../api/client.js';
+import { ApiCallError, type ApiErrorCode } from '../api/client.js';
 import { photoTakenAt } from './photoDate.js';
 
 // COPY-UNSIGNED: Review Focus 3's line, as the plan words it.
@@ -282,10 +282,10 @@ async function putTo(code: string, proofId: string, query: string, ciphertext: U
     body: ciphertext as Uint8Array<ArrayBuffer>,
   });
   if (res.ok) return;
-  let code_ = 'internal';
+  let code_: ApiErrorCode = 'internal';
   try {
     const b = (await res.json()) as { error?: unknown };
-    if (typeof b?.error === 'string') code_ = b.error;
+    if (typeof b?.error === 'string') code_ = b.error as ApiErrorCode;
   } catch {
     // no body
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiCallError, api, returnToFrom, safeReturnTo, serverClock, setNavigator } from '../src/api/client.js';
+import { ApiCallError, api, returnToFrom, type ApiErrorCode, safeReturnTo, serverClock, setNavigator } from '../src/api/client.js';
 
 function respond(status: number, body: unknown): typeof fetch {
   return vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
@@ -39,6 +39,21 @@ describe('api()', () => {
     const err = await api('/v1/x').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiCallError);
     expect(err).toMatchObject({ status: 429, code: 'busy', retryAfterSeconds: 7 });
+  });
+
+  it('types its code as the shared ApiErrorCode and keeps the same fields as AuthApiError', () => {
+    const fields = { detail: 'd', retryAfterSeconds: 7, missing: ['upper', 3], holdUntil: 'h', version: 'v' };
+    const err = new ApiCallError(429, 'slow-down', fields);
+    const code: ApiErrorCode = err.code;
+    expect(code).toBe('slow-down');
+    expect(err).toMatchObject({ status: 429, detail: 'd', retryAfterSeconds: 7, missing: ['upper'], holdUntil: 'h', version: 'v', extra: fields });
+    // @ts-expect-error a string the API never sends is not an ApiErrorCode (typecheck guard).
+    expect(new ApiCallError(400, 'username-taken').code).toBe('username-taken');
+  });
+
+  it('a body without a string code becomes code internal, as in AuthApiError', async () => {
+    vi.stubGlobal('fetch', respond(500, { error: 42 }));
+    await expect(api('/v1/x')).rejects.toMatchObject({ status: 500, code: 'internal', extra: {} });
   });
 
   it('a body that is not JSON becomes code internal', async () => {

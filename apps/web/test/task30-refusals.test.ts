@@ -46,7 +46,7 @@ describe('holdSentence', () => {
 describe('refusalText', () => {
   for (const [name, make] of [
     ['AuthApiError', (status: number, code: string, extra: Record<string, unknown> = {}) => new AuthApiError(status, code as never, extra)],
-    ['ApiCallError', (status: number, code: string, extra: Record<string, unknown> = {}) => new ApiCallError(status, code, extra)],
+    ['ApiCallError', (status: number, code: string, extra: Record<string, unknown> = {}) => new ApiCallError(status, code as never, extra)],
   ] as const) {
     it(`reads a ${name} the same way`, () => {
       expect(refusalText(make(403, 'recovery-hold', { holdUntil: '2026-10-27T15:00:00Z' }), FALLBACK)).toBe(holdSentence('2026-10-27T15:00:00Z'));
