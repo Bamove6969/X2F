@@ -108,6 +108,14 @@ describe('the fixed texts', () => {
     expect(maskJid('miral@x.org')).toBe('mira…@x.org');
   });
 
+  it('owner, 2 Dec: an address on a Tor onion server (v3 .onion domain) is accepted, stored and masked like any other', () => {
+    const onion = `${'mirasserver'.padEnd(55, 'q')}d.onion`;
+    expect(normalizeJid(` Mira@${onion.toUpperCase()} `)).toBe(`mira@${onion}`);
+    expect(maskJid(`mira.lee@${onion}`)).toBe(`mira…@${onion}`);
+    const ring = { current: 1, keys: new Map([[1, new Uint8Array(32).fill(5)]]) };
+    expect(openJid(ring, 'acct-1', sealJid(ring, 'acct-1', `mira@${onion}`))).toBe(`mira@${onion}`);
+  });
+
   it('review L3: a local part of four characters or fewer shows only its first character', () => {
     expect(maskJid('mira@xmpp.example.org')).toBe('m…@xmpp.example.org');
     expect(maskJid('bob@x.org')).toBe('b…@x.org');

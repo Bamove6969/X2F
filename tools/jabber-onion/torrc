@@ -1,0 +1,28 @@
+## X2F's XMPP server as a Tor v3 onion service (tools/jabber-onion, docs/dev-setup.md).
+## Prosody shares this container's network namespace and listens on 127.0.0.1 only; nothing is
+## published on the host. The onion name is the account's domain (x2f-alerts@<name>.onion).
+
+DataDirectory /var/lib/tor/data
+
+## The onion service. Back up /var/lib/tor/x2f-xmpp (its private key IS the domain): losing it
+## loses the address and every user's trust in it; leaking it lets someone else be X2F's server.
+HiddenServiceDir /var/lib/tor/x2f-xmpp
+HiddenServiceVersion 3
+## Client to server: direct TLS only (XEP-0368); there is no 5222 and no STARTTLS for clients.
+HiddenServicePort 5223 127.0.0.1:5223
+## Server to server, from other servers that reach .onion names (TLS required, see prosody.cfg.lua).
+HiddenServicePort 5269 127.0.0.1:5269
+
+## Prosody's outgoing server-to-server connections (mod_onions) go through this proxy, all of them.
+SocksPort 127.0.0.1:9050
+SocksPolicy accept 127.0.0.1
+SocksPolicy reject *
+
+## A client and onion service only: not a relay, not an exit.
+ORPort 0
+ExitRelay 0
+ExitPolicy reject *:*
+
+## Minimal logging: notices only, addresses scrubbed (SafeLogging is on by default; set here so it stays on).
+SafeLogging 1
+Log notice stdout
