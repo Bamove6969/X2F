@@ -56,6 +56,8 @@ export const LIENS_COPY = {
   // Ended as paid outside X2F: the person owed confirmed it, or a moderator did once the two settled it.
   gracePaid: 'This was paid outside X2F. Nothing more is owed to you.',
   gracePaidDebtor: 'This was paid outside X2F. You owe nothing more.',
+  // Written off as uncollectible by the owner: neither trader owes or collects anything more. COPY-UNSIGNED
+  writtenOff: 'Written off',
 } as const;
 
 /** A deadline for the lien screen, in the reader's own time zone. */
