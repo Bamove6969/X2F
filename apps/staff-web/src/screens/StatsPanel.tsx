@@ -147,19 +147,21 @@ export function StatsPanel() {
         <>
           <p className="x2f-staff-page__lead" data-part="stats-range">{`${report.from} to ${report.to} (UTC)`}</p>
           <CompletedBars days={daysOf(report.from, report.to)} completed={completed} />
-          <Table<StatsRow>
-            label="Daily statistics"
-            rows={tableRows(report.rows)}
-            rowKey={(r) => `${r.day} ${r.metric} ${r.currency ?? ''} ${r.method ?? ''}`}
-            empty="No statistics for these days yet."
-            columns={[
-              { title: 'Day (UTC)', cell: (r) => r.day, mono: true },
-              { title: 'Figure', cell: (r) => METRIC_TEXT[r.metric] ?? r.metric },
-              { title: 'Currency', cell: (r) => r.currency ?? 'All', mono: true },
-              { title: 'Payment method', cell: (r) => r.method ?? 'All', mono: true },
-              { title: 'Value', cell: valueText, mono: true },
-            ]}
-          />
+          <div className="x2f-staff-scroll">
+            <Table<StatsRow>
+              label="Daily statistics"
+              rows={tableRows(report.rows)}
+              rowKey={(r) => `${r.day} ${r.metric} ${r.currency ?? ''} ${r.method ?? ''}`}
+              empty="No statistics for these days yet."
+              columns={[
+                { title: 'Day (UTC)', cell: (r) => r.day, mono: true },
+                { title: 'Figure', cell: (r) => METRIC_TEXT[r.metric] ?? r.metric },
+                { title: 'Currency', cell: (r) => r.currency ?? 'All', mono: true },
+                { title: 'Payment method', cell: (r) => r.method ?? 'All', mono: true },
+                { title: 'Value', cell: valueText, mono: true },
+              ]}
+            />
+          </div>
         </>
       ) : null}
     </section>
