@@ -6,10 +6,11 @@
  * receiving wallet itself.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { feeFor } from '@x2f/core';
+import { feeFor, networkFeeShares } from '@x2f/core';
+import { feeSplit } from '@x2f/trade';
 import { foreignIdentityRegistration } from '../../../tools/regtest/e2e/foreignIdentity.js';
 import { modHoldsSellerSet } from '../../../tools/regtest/e2e/modState.js';
-import { contextFor, DESKTOP, feeWallet, mine, pay, PHONE, sql, stack, tradeView, txFee, type Size } from './regtestKit.js';
+import { contextFor, DESKTOP, feeWallet, mine, pay, payrollWallet, PHONE, sql, stack, tradeView, txFee, type Size } from './regtestKit.js';
 import { AMOUNT, buyerCancels, copiedFunding, dismissTips, FEE, fund, holdToRelease, inRooms, incomingTxs, LONG, markPaid, openTrade, receivedIn, shows, untilState, XMR, type TradeView } from './tradeFlow.js';
 
 const SIZES: Array<[string, Size]> = [['phone 390×844', PHONE], ['desktop 1280×800', DESKTOP]];
@@ -70,6 +71,36 @@ async function refundLanded(o: { buyer: Parameters<typeof untilState>[0]; seller
   }
 }
 
+/**
+ * A completed release pays three receiving outputs: the buyer, X2F's fee wallet (half of 1%, odd
+ * unit included), and X2F's payroll wallet (the other half; owner 26 Nov 2026, `feeSplit`). All
+ * three bear their equal wallet2 share of the network fee (`networkFeeShares`; owner 16 Nov 2026).
+ */
+async function releasePayoutsLanded(
+  buyerWallet: Parameters<typeof receivedIn>[0],
+  txHash: string,
+  buyerGross: bigint,
+  fee: bigint,
+): Promise<void> {
+  const network = await txFee(txHash);
+  expect(network).toBeGreaterThan(0n);
+  const [buyerShare, feeShare, payrollShare] = networkFeeShares(network, [true, true, true]);
+  const { feeWalletAtomic, payrollAtomic } = feeSplit(fee);
+  expect(await receivedIn(buyerWallet, txHash)).toBe(buyerGross - buyerShare!);
+  const fw = await feeWallet();
+  try {
+    expect(await receivedIn(fw, txHash)).toBe(feeWalletAtomic - feeShare!);
+  } finally {
+    await fw.close();
+  }
+  const pw = await payrollWallet();
+  try {
+    expect(await receivedIn(pw, txHash)).toBe(payrollAtomic - payrollShare!);
+  } finally {
+    await pw.close();
+  }
+}
+
 test("the production build serves monero-ts's wallet worker (Task 12: without it no escrow wallet starts in a browser)", async () => {
   // Gap 1, fixed on main: the build copies it to /monero/ and the API serves it; stack.ts copies nothing in.
   const res = await fetch(`${stack().origin}/monero/monero.worker.js`);
@@ -80,7 +111,7 @@ test("the production build serves monero-ts's wallet worker (Task 12: without it
 
 for (const [label, size] of SIZES) {
   test.describe(label, () => {
-    test('taker seller, poster buyer: the buyer receives amount − 1% − network fee, the fee wallet exactly 1%; only the buyer sees the fee row', async ({ browser }) => {
+    test('taker seller, poster buyer: the buyer receives amount − 1% − their network-fee share, fee and payroll wallets each half of 1% less their share; only the buyer sees the fee row', async ({ browser }) => {
       const o = await openTrade(browser, size, 'seller');
       await inRooms(o, async () => {
         // The poster (buyer) pays the fee out of the escrow; the seller funds the amount only.
@@ -92,22 +123,13 @@ for (const [label, size] of SIZES) {
         const v = await untilState(o.seller, o.code, ['released']);
         expect(v.txHash).toMatch(/^[0-9a-f]{64}$/);
         await mine(12);
-        // The network fee comes off the buyer's payout, all of it.
-        const network = await txFee(v.txHash!);
-        expect(network).toBeGreaterThan(0n);
-        expect(await receivedIn(o.buyer.wallet, v.txHash!)).toBe(AMOUNT - FEE - network);
-        const fw = await feeWallet();
-        try {
-          expect(await receivedIn(fw, v.txHash!)).toBe(FEE);
-        } finally {
-          await fw.close();
-        }
+        await releasePayoutsLanded(o.buyer.wallet, v.txHash!, AMOUNT - FEE, FEE);
         await expect(o.buyerPage.getByText(/X2F fee \(1%/)).toBeVisible();
         await expect(o.sellerPage.getByText(/X2F fee/)).toHaveCount(0);
       });
     });
 
-    test('taker buyer, poster seller: the seller funds amount + 1%; the buyer receives the amount less the network fee and never sees a fee', async ({ browser }) => {
+    test('taker buyer, poster seller: the seller funds amount + 1%; the buyer receives the amount less their network-fee share and never sees a fee', async ({ browser }) => {
       const o = await openTrade(browser, size, 'buyer');
       await inRooms(o, async () => {
         const feeOnBuyerPage: string[] = [];
@@ -124,15 +146,7 @@ for (const [label, size] of SIZES) {
         await noFee('released');
         const v = await untilState(o.buyer, o.code, ['released']);
         await mine(12);
-        const network = await txFee(v.txHash!);
-        expect(network).toBeGreaterThan(0n);
-        expect(await receivedIn(o.buyer.wallet, v.txHash!)).toBe(AMOUNT - network);
-        const fw = await feeWallet();
-        try {
-          expect(await receivedIn(fw, v.txHash!)).toBe(FEE);
-        } finally {
-          await fw.close();
-        }
+        await releasePayoutsLanded(o.buyer.wallet, v.txHash!, AMOUNT, FEE);
         expect(feeOnBuyerPage).toEqual([]);
       });
     });
@@ -160,7 +174,7 @@ for (const [label, size] of SIZES) {
     // "Extra XMR replaces surplus to the ad poster" (plan Revision, Tasks 1, 2, 7, 9, 10, 12, 31):
     // extra coins before "I've paid" grow the trade; with a buyer poster the new amount is all
     // the escrow holds, and the fee is 1% of it.
-    test('surplus at funding: the taker seller overpays a buyer ad by 0.0001 XMR; the trade grows to it, the buyer pays the grown total and receives it less 1% and the network fee; the fee wallet exactly 1%', async ({ browser }) => {
+    test('surplus at funding: the taker seller overpays a buyer ad by 0.0001 XMR; the trade grows to it, the buyer pays the grown total and receives it less 1% and their network-fee share; fee and payroll wallets split 1% less their shares', async ({ browser }) => {
       const o = await openTrade(browser, size, 'seller');
       await inRooms(o, async () => {
         const extra = XMR / 10_000n;
@@ -173,18 +187,12 @@ for (const [label, size] of SIZES) {
         await shows(o.sellerPage, /RELEASED/, LONG, { mining: true });
         const v = await untilState(o.seller, o.code, ['released']);
         await mine(12);
-        const network = await txFee(v.txHash!);
-        expect(await receivedIn(o.buyer.wallet, v.txHash!)).toBe(grown - feeFor(grown) - network);
-        const fw = await feeWallet();
-        try {
-          expect(await receivedIn(fw, v.txHash!)).toBe(feeFor(grown));
-        } finally {
-          await fw.close();
-        }
+        const grownFee = feeFor(grown);
+        await releasePayoutsLanded(o.buyer.wallet, v.txHash!, grown - grownFee, grownFee);
       });
     });
 
-    test('surplus after secured: extra coins hold the release until they have 12 blocks, then everything is swept to the buyer less 1% of the grown amount and the network fee; the fee wallet exactly 1% of the grown amount', async ({ browser }) => {
+    test('surplus after secured: extra coins hold the release until they have 12 blocks, then everything is swept to the buyer less 1% of the grown amount and their network-fee share; fee and payroll wallets split 1% less their shares', async ({ browser }) => {
       const o = await openTrade(browser, size, 'seller');
       await inRooms(o, async () => {
         const extra = XMR / 10_000n;
@@ -202,15 +210,9 @@ for (const [label, size] of SIZES) {
         await shows(o.sellerPage, /RELEASED/, LONG, { mining: true });
         const v = await untilState(o.seller, o.code, ['released']);
         await mine(12);
-        const network = await txFee(v.txHash!);
-        // The fee output is always feeFor(amount) of the grown amount (packages/trade payouts.ts).
-        expect(await receivedIn(o.buyer.wallet, v.txHash!)).toBe(grown - feeFor(grown) - network);
-        const fw = await feeWallet();
-        try {
-          expect(await receivedIn(fw, v.txHash!)).toBe(feeFor(grown));
-        } finally {
-          await fw.close();
-        }
+        // The fee outputs split feeFor(grown) across feeWallet and payrollWallet (packages/trade payouts.ts).
+        const grownFee = feeFor(grown);
+        await releasePayoutsLanded(o.buyer.wallet, v.txHash!, grown - grownFee, grownFee);
       });
     });
 
