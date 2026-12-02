@@ -4,6 +4,8 @@
 // sync-first gate: on resume the app pulls fresh state (and flushes anything queued) before the
 // actions that change state work again; reading never waits, and a timeout never leaves the
 // person stuck (the stale state is said plainly, with Try again).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +27,7 @@ import {
 import { refreshSession } from '../src/session/useSession.js';
 import { PostOffer } from '../src/screens/PostOffer.js';
 import { HoldButton } from '../src/ui/HoldButton.js';
-import { SyncGate, syncGated } from '../src/ui/SyncGate.js';
+import { SYNC_SHOW_AFTER_MS, SyncGate, syncGated } from '../src/ui/SyncGate.js';
 import { SERVER_NOW, sellerView } from '../e2e/refundViews.js';
 import { fire, render } from './render.js';
 
@@ -227,12 +229,16 @@ describe('SyncGate: reading never waits; the actions that change state do', () =
   });
 
   it('syncing: "Updating…" shown, the page still reads, an action is held (disabled, and a click does nothing); then it works', async () => {
+    vi.useFakeTimers();
     let done!: () => void;
     registerResumeSync(() => new Promise<void>((r) => (done = r)));
     const g = gate();
     let p!: Promise<unknown>;
     act(() => {
       p = syncNow();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_SHOW_AFTER_MS);
     });
     const status = g.host.querySelector('[data-part="sync-gate"]');
     expect(status?.closest('[role="status"]')).not.toBeNull();
@@ -276,6 +282,9 @@ describe('SyncGate: reading never waits; the actions that change state do', () =
     act(() => {
       p = syncNow();
     });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, SYNC_SHOW_AFTER_MS));
+    });
     // The same element, now filled: a screen reader announces the change.
     expect(g.host.querySelector('[data-part="sync-live"]')).toBe(live);
     expect(live?.textContent).toBe(SYNC_COPY.updating);
@@ -301,6 +310,80 @@ describe('SyncGate: reading never waits; the actions that change state do', () =
     expect(already.getAttribute('aria-disabled')).toBe('true');
   });
 
+  it(`design 12 Nov: no "Updating…" for a sync under ${SYNC_SHOW_AFTER_MS} ms, though its actions are held at once; then an 18 px spinner beside it`, async () => {
+    vi.useFakeTimers();
+    let done!: () => void;
+    registerResumeSync(() => new Promise<void>((r) => (done = r)));
+    const g = gate();
+    const live = g.host.querySelector('[data-part="sync-live"]')!;
+    let p!: Promise<unknown>;
+    act(() => {
+      p = syncNow();
+    });
+    // Held from the first moment: the delay is only the banner's.
+    expect(document.documentElement.hasAttribute('data-sync-held')).toBe(true);
+    g.click(g.button());
+    expect(g.act1).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_SHOW_AFTER_MS - 1);
+    });
+    expect(g.host.querySelector('[data-part="sync-gate"]')).toBeNull();
+    expect(live.textContent).toBe('');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    const shown = g.host.querySelector('[data-part="sync-gate"]')!;
+    expect(shown.textContent).toBe(SYNC_COPY.updating);
+    const spinner = shown.querySelector('svg[data-part="sync-spinner"]')!;
+    expect(spinner.getAttribute('width')).toBe('18');
+    expect(spinner.getAttribute('height')).toBe('18');
+    expect(spinner.getAttribute('aria-hidden')).toBe('true');
+    expect(spinner.getAttribute('class')).toBe('x2f-sync__spinner');
+    await act(async () => {
+      done();
+      await p;
+    });
+    expect(g.host.querySelector('[data-part="sync-gate"]')).toBeNull();
+
+    // A quick sync (done before the delay) never shows the banner, now or later.
+    let quick!: () => void;
+    resetSyncFirst();
+    registerResumeSync(() => new Promise<void>((r) => (quick = r)));
+    act(() => {
+      p = syncNow();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_SHOW_AFTER_MS - 100);
+      quick();
+      await p;
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_SHOW_AFTER_MS * 2);
+    });
+    expect(g.host.querySelector('[data-part="sync-gate"]')).toBeNull();
+    expect(live.textContent).toBe('');
+    expect(document.documentElement.hasAttribute('data-sync-held')).toBe(false);
+  });
+
+  it('design 12 Nov: the stale banner shows at once with the caution triangle', async () => {
+    registerResumeSync(async () => {
+      throw new Error('offline');
+    });
+    const g = gate();
+    await act(async () => {
+      await syncNow();
+    });
+    const alert = g.host.querySelector('[data-part="sync-stale"]')!;
+    const icon = alert.querySelector('[data-part="sync-caution-icon"]')!;
+    expect(icon.className).toBe('x2f-sync__icon');
+    const svg = icon.querySelector('svg')!;
+    expect(svg.getAttribute('width')).toBe('18');
+    expect(svg.getAttribute('aria-hidden')).toBe('true');
+    expect(svg.querySelector('path')?.getAttribute('d')).toMatch(/^M12 \d+l9 16H3z$/);
+    // The icon comes first, then the words, then Try again.
+    expect(alert.firstElementChild).toBe(icon);
+  });
+
   it('stale (failed or timed out): said plainly, actions work again, and Try again syncs again', async () => {
     let fail = true;
     const pull = vi.fn(async () => {
@@ -324,6 +407,41 @@ describe('SyncGate: reading never waits; the actions that change state do', () =
     });
     expect(pull).toHaveBeenCalledTimes(2);
     expect(g.host.querySelector('[data-part="sync-stale"]')).toBeNull();
+  });
+});
+
+describe('sync-gate.css: the BuyerPaidWaiting boards\' sync banner (design 12 Nov, backlog §5)', () => {
+  const css = readFileSync(join(import.meta.dirname, '..', 'src', 'ui', 'sync-gate.css'), 'utf8');
+  const rule = (sel: string): string => {
+    const at = css.indexOf(`${sel} {`);
+    expect(at, sel).toBeGreaterThanOrEqual(0);
+    return css.slice(at, css.indexOf('}', at));
+  };
+
+  it('the spinner turns once per 900 ms, linear; the banner fades in over 150 ms', () => {
+    expect(rule('.x2f-sync__spinner')).toMatch(/animation:\s*x2f-sync-spin 900ms linear infinite;/);
+    expect(css).toMatch(/@keyframes x2f-sync-spin \{\s*to \{\s*transform: rotate\(1turn\);/);
+    expect(rule('.x2f-sync')).toMatch(/animation:\s*x2f-sync-in 150ms ease-out both;/);
+    expect(css).toMatch(/@keyframes x2f-sync-in \{\s*from \{\s*opacity: 0;/);
+    expect(rule('.x2f-sync')).toMatch(/min-block-size:\s*44px;/);
+  });
+
+  it('stale: a caution border, an 8 % caution tint and a caution triangle', () => {
+    const stale = rule(".x2f-sync[data-part='sync-stale']");
+    expect(stale).toMatch(/border-color:\s*var\(--x2f-caution\);/);
+    expect(stale).toMatch(/background:\s*color-mix\(in srgb, var\(--x2f-caution\) 8%, var\(--x2f-surface-raised\)\);/);
+    expect(rule('.x2f-sync__icon')).toMatch(/color:\s*var\(--x2f-caution\);/);
+  });
+
+  it('reduced motion: neither the spinner nor the banner moves', () => {
+    const m = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(css);
+    expect(m).not.toBeNull();
+    expect(m![1]).toMatch(/\.x2f-sync,\s*\.x2f-sync__spinner \{\s*animation: none;/);
+  });
+
+  it('the board has landed: no NEEDS_DESIGN marker left', () => {
+    expect(css).not.toMatch(/NEEDS_DESIGN/);
+    expect(readFileSync(join(import.meta.dirname, '..', 'src', 'ui', 'SyncGate.tsx'), 'utf8')).not.toMatch(/NEEDS_DESIGN/);
   });
 });
 
