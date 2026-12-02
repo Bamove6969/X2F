@@ -309,7 +309,7 @@ export function MyPay() {
                   {confirming === a.id ? (
                     <span className="x2f-staff-actions" data-part="confirm-remove">
                       <span>{C.confirmRemove}</span>
-                      <Button variant="secondary" disabled={busy !== null} onClick={() => void remove(a)}>
+                      <Button variant="secondary" disabled={busy !== null} aria-label={`${C.confirmYes} ${short4(a.address)}`} onClick={() => void remove(a)}>
                         {C.confirmYes}
                       </Button>
                       <Button variant="quiet" onClick={() => setConfirming(null)}>
