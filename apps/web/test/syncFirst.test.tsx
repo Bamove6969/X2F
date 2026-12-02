@@ -267,6 +267,7 @@ describe('SyncGate: reading never waits; the actions that change state do', () =
   });
 
   it('review S2: the live region is on the page before the sync and "Updating…" is put into it; main is busy and the held controls say they are disabled', async () => {
+    vi.useFakeTimers();
     let done!: () => void;
     registerResumeSync(() => new Promise<void>((r) => (done = r)));
     const g = gate();
@@ -283,7 +284,7 @@ describe('SyncGate: reading never waits; the actions that change state do', () =
       p = syncNow();
     });
     await act(async () => {
-      await new Promise((r) => setTimeout(r, SYNC_SHOW_AFTER_MS));
+      await vi.advanceTimersByTimeAsync(SYNC_SHOW_AFTER_MS);
     });
     // The same element, now filled: a screen reader announces the change.
     expect(g.host.querySelector('[data-part="sync-live"]')).toBe(live);
@@ -363,6 +364,41 @@ describe('SyncGate: reading never waits; the actions that change state do', () =
     expect(g.host.querySelector('[data-part="sync-gate"]')).toBeNull();
     expect(live.textContent).toBe('');
     expect(document.documentElement.hasAttribute('data-sync-held')).toBe(false);
+  });
+
+  it(`a quick sync followed at once by another: the first one's timer is cleared, so no banner until the second has run ${SYNC_SHOW_AFTER_MS} ms`, async () => {
+    vi.useFakeTimers();
+    const finish: (() => void)[] = [];
+    registerResumeSync(() => new Promise<void>((r) => finish.push(r)));
+    const g = gate();
+    let p1!: Promise<unknown>;
+    act(() => {
+      p1 = syncNow();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_SHOW_AFTER_MS - 100);
+    });
+    // The first ends and the second starts in the same turn.
+    let p2!: Promise<unknown>;
+    await act(async () => {
+      finish[0]!();
+      await p1;
+      p2 = syncNow();
+    });
+    expect(document.documentElement.hasAttribute('data-sync-held')).toBe(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SYNC_SHOW_AFTER_MS - 1);
+    });
+    expect(g.host.querySelector('[data-part="sync-gate"]')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(g.host.querySelector('[data-part="sync-gate"]')?.textContent).toBe(SYNC_COPY.updating);
+    await act(async () => {
+      finish[1]!();
+      await p2;
+    });
+    expect(g.host.querySelector('[data-part="sync-gate"]')).toBeNull();
   });
 
   it('design 12 Nov: the stale banner shows at once with the caution triangle', async () => {
