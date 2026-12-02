@@ -6,6 +6,7 @@
 // (grouping, expand and collapse, search over questions and answers, deep links, accessibility).
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { X2F_FEE_BPS } from '@x2f/core';
@@ -533,7 +534,12 @@ describe('the help page', () => {
 
   it('review m7: no answer is a landmark, every answer link has its own name, and every anchor is prefixed', () => {
     const host = at('/help');
-    for (const b of host.querySelectorAll<HTMLButtonElement>('[data-question] button')) click(b);
+    act(() => {
+      for (const b of host.querySelectorAll<HTMLButtonElement>('[data-question] button')) {
+        b.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      }
+    });
+    expect(host.querySelectorAll('button[aria-expanded="true"]')).toHaveLength(QUESTIONS.length);
     expect(host.querySelectorAll('[role="region"]')).toHaveLength(0);
     const names = [...host.querySelectorAll('[data-question] a')].map((a) => a.getAttribute('aria-label'));
     expect(names).toHaveLength(QUESTIONS.length);
