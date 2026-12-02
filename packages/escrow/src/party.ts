@@ -305,6 +305,11 @@ export interface PartyHandle {
    * key does not fit, the tx is not in a block, or the engine cannot; 'unavailable' when the daemon could
    * not read the tx. For a check the device cannot make payout by payout (the amounts are not its to
    * know), only bounds. Read-only, in the work queue; rejects as funds() does. Optional (test doubles).
+   *
+   * The fee is returned as the daemon reports it and is NOT capped here (unlike keyPays, which holds
+   * it to MAX_NETWORK_FEE itself). A caller that uses `feeAtomic` in a sum must cap it itself (the web
+   * proof refuses a fee above MAX_NETWORK_FEE, settled.ts `boundedPaid`), or an inflated fee would hide
+   * escrow coins paid elsewhere.
    */
   keyReceived?(txHash: string, txKey: string, addresses: string[]): Promise<{ received: bigint[]; feeAtomic: bigint } | null | 'unavailable'>;
   stop(): Promise<void>;
