@@ -13,6 +13,7 @@ import { OwnerSetup } from './screens/OwnerSetup.js';
 import { PastRep } from './screens/PastRep.js';
 import { Prices } from './screens/Prices.js';
 import { Revenue } from './screens/Revenue.js';
+import { StatsPanel } from './screens/StatsPanel.js';
 import { StaffList } from './screens/StaffList.js';
 import { StaffOverview } from './screens/StaffOverview.js';
 import { StaffPerformance } from './screens/StaffPerformance.js';
@@ -56,6 +57,7 @@ function Overview() {
       <Route index element={<StaffOverview />} />
       <Route path="news" element={<NewsEditor />} />
       <Route path="revenue" element={<Revenue />} />
+      <Route path="stats" element={<StatsPanel />} />
       <Route path="trades" element={<TradeStatus />} />
     </Routes>
   );

@@ -105,20 +105,14 @@ describe('TRIPWIRES: trade room', () => {
     expect(fields(new URL('api/trade.ts', web), 'TraderSummary')).toEqual(fields(new URL('traders/summary.ts', api), 'TraderSummary'));
   });
 
-  it('Task 3 (method profiles) is merged but not wired into the trade view: methodOf still falls back to the method id', () => {
-    // Retired 2026-10-27 after checking Task 3's shapes: `name` and `giftCard` live on CatalogMethod,
-    // `whatItIs` on MethodProfile (apps/api/src/methods/profiles.ts), the three fields methodOf reads.
-    const catalog = fields(new URL('methods/profiles.ts', api), 'CatalogMethod');
-    const profile = fields(new URL('methods/profiles.ts', api), 'MethodProfile');
-    expect(catalog).toContain('name');
-    expect(catalog).toContain('giftCard');
-    expect(profile).toContain('whatItIs');
-    // The trade routes still take `profile?: ProfileLookup` and nothing passes one (routes.ts:9).
+  // Task 3's tripwire retired 2026-12-02: app.ts passes `profile: tradeViewProfile` to tradeRoutes,
+  // and methodOf reads `name` from the web catalog and `whatItIs`/`giftCard` from the view's profile.
+  it('the trade view carries the method profile methodOf reads (whatItIs, giftCard)', () => {
     const wired = ['app.ts', 'main.ts'].some((f) => /tradeRoutes\([^)]*profile/s.test(readFileSync(new URL(f, api), 'utf8')));
-    expect(
-      wired,
-      'the trade view now carries a profile: it must be the catalog entry merged with the profile ({ ...getMethod(id), ...getProfile(id) }) so methodOf in src/api/trade.ts finds name, giftCard and whatItIs; then retire this test',
-    ).toBe(false);
+    expect(wired).toBe(true);
+    const view = fields(new URL('methods/profiles.ts', api), 'TradeViewProfile');
+    expect(view).toContain('whatItIs');
+    expect(view).toContain('giftCard');
   });
 });
 

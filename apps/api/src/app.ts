@@ -33,6 +33,7 @@ import { takeRoutes } from './trades/take.js';
 import type { TradePublisher } from './trades/store.js';
 import { walletRoutes } from './wallets/routes.js';
 import { methodListRoutes, type LiveOfferStats } from './methods/routes.js';
+import { tradeViewProfile } from './methods/profiles.js';
 import { offerRoutes } from './offers/routes.js';
 import { awayRoutes } from './offers/away.js';
 import { reviewRoutes } from './reviews/routes.js';
@@ -379,8 +380,9 @@ export async function buildApi(deps: Deps, options: BuildOptions = {}): Promise<
   // Plan 3 Task 19: live events (SSE) and generic Web Push subscriptions.
   eventRoutes(app, events, options.events);
   pushRoutes(app);
-  // Plan 3, Task 6: the trade view and the participants' events route; Task 19 delivers its events.
-  tradeRoutes(app, { publish: tradePublish, ...(options.txConfirmations ? { txConfirmations: options.txConfirmations } : {}) });
+  // Plan 3, Task 6: the trade view and the participants' events route; Task 19 delivers its events;
+  // Task 3's method profile in the view (`tradeViewProfile`: method-level copy only).
+  tradeRoutes(app, { publish: tradePublish, profile: tradeViewProfile, ...(options.txConfirmations ? { txConfirmations: options.txConfirmations } : {}) });
   // GET /v1/trades: the account's own trades list (register D-005).
   tradeListRoute(app);
   // Plan 3, Task 27: opening a dispute, its status and the appeal (Plan 4 adds the staff side); same publisher.
