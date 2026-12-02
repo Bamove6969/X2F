@@ -30,7 +30,11 @@ export const DELETE_ACCOUNT_COPY = {
   next: "Next, you'll confirm it's you with your login method.",
   deleteButton: 'Delete my account forever',
   keep: 'Keep my account',
+  // The blocked card's way out, one per refusal (lead review 59395550): where each is settled.
   seeTrades: 'See my open trades',
+  seeAllTrades: 'See my trades', // COPY-UNSIGNED: an appeal or refund window (the trade itself is closed)
+  seeLiens: 'See what you owe', // COPY-UNSIGNED: a lien, an unpaid fee or a freeze (Settings > What you owe)
+  seeTeam: 'Go to Team', // COPY-UNSIGNED: team members or an open invite (Settings > Team)
   back: 'Back to settings',
   doneTitle: 'Your account is deleted',
   doneBody: "Thanks for trading on X2F. You've been logged out on every device.",

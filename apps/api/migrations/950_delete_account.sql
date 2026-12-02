@@ -65,3 +65,18 @@ begin
   raise exception 'team_audit is append-only';
 end
 $$;
+
+-- 4. No running totals come back for a deleted account. The delete removes its row; a later writer
+--    (lockPartyTotals in a dispute action on one of its kept trades, a trade purge) would otherwise
+--    insert an empty one again. The insert is skipped, not refused, so the other party's row is
+--    still written and the action goes on.
+create or replace function account_traded_totals_not_deleted() returns trigger language plpgsql as $$
+begin
+  if exists (select 1 from accounts where id = new.account_id and closed_reason = 'deleted') then
+    return null;
+  end if;
+  return new;
+end
+$$;
+create trigger account_traded_totals_not_deleted before insert on account_traded_totals
+  for each row execute function account_traded_totals_not_deleted();

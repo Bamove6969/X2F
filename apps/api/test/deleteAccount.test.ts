@@ -14,6 +14,7 @@ import type { Deps } from '../src/app.js';
 import { issueConfirmToken } from '../src/auth/confirm.js';
 import { insertPgpKey } from '../src/auth/pgp.js';
 import { withTx } from '../src/auth/hold.js';
+import { withDispute } from '../src/disputes/store.js';
 import { ApiError } from '../src/errors.js';
 import { purgeTrades } from '../src/retention/tradePurge.js';
 import { traderSummary } from '../src/traders/summary.js';
@@ -202,7 +203,12 @@ describe('refusals (409, nothing written, the confirm token not spent)', () => {
     await closedTrade(a.id, b.id, closedAt, 'refunded');
     await refused(a, 'refund-dispute-window');
     await refused(b, 'refund-dispute-window');
-    expect(await deleteRefusal(deps.db, a.id, new Date(closedAt.getTime() + TIMERS.disputeAfterRefundHours * HOUR + 1))).toBeNull();
+    // The trade machine still takes the buyer's dispute at exactly the limit (now > limit is too late),
+    // so the delete refuses at that instant too, and only a millisecond later lets it go.
+    const limit = new Date(closedAt.getTime() + TIMERS.disputeAfterRefundHours * HOUR);
+    expect(await deleteRefusal(deps.db, a.id, limit)).toBe('refund-dispute-window');
+    expect(await deleteRefusal(deps.db, b.id, limit)).toBe('refund-dispute-window');
+    expect(await deleteRefusal(deps.db, a.id, new Date(limit.getTime() + 1))).toBeNull();
   });
 
   it('team-not-empty: a team member, or an open invite', async () => {
@@ -462,6 +468,52 @@ describe("a deleted account's trade", () => {
     expect((await deps.db.query('select 1 from account_traded_totals where account_id = $1', [a.id])).rowCount).toBe(0);
     // The live counterparty's totals did get the trade.
     expect((await deps.db.query<{ n: number }>('select purged_completed as n from account_traded_totals where account_id = $1', [b.id])).rows[0]?.n).toBe(1);
+  });
+});
+
+describe('after a delete, against the plan\'s locks', () => {
+  it('a dispute action on a kept trade of the deleted account writes no totals row for it', async () => {
+    setNow(new Date(START.getTime() + 800 * DAY));
+    const a = await trader();
+    const b = await trader();
+    const code = await closedTrade(a.id, b.id, new Date(now.getTime() - 10 * DAY));
+    await addDispute(code, 'closed', { appealEndsAt: new Date(now.getTime() - 5 * DAY), closedAt: new Date(now.getTime() - 5 * DAY) });
+    await deps.db.query('delete from account_traded_totals where account_id = any($1::uuid[])', [[a.id, b.id]]);
+    expect((await del(a, await token(a))).statusCode).toBe(200);
+    // withDispute locks both parties' totals rows (lockPartyTotals), creating an empty one where
+    // there is none: the deleted account's is skipped (950), the live party's is still made.
+    await withDispute(deps, { code }, async (d) => d);
+    expect((await deps.db.query('select 1 from account_traded_totals where account_id = $1', [a.id])).rowCount).toBe(0);
+    expect((await deps.db.query('select 1 from account_traded_totals where account_id = $1', [b.id])).rowCount).toBe(1);
+  });
+
+  it('a dispute opened on a refund at the edge of its window, racing the delete: the delete waits on the trade and refuses', async () => {
+    setNow(new Date(START.getTime() + 900 * DAY));
+    const a = await trader();
+    const b = await trader();
+    // The refund's dispute window ends exactly now.
+    const code = await closedTrade(a.id, b.id, new Date(now.getTime() - TIMERS.disputeAfterRefundHours * HOUR), 'refunded');
+    const t = await token(a);
+    // The buyer's dispute, accepted at the limit (the machine's `now > limit` is too late), holds the
+    // trade row and has not committed yet: trade events lock the trade row first.
+    const client = await (deps.db as unknown as { connect(): Promise<import('pg').PoolClient> }).connect();
+    try {
+      await client.query('begin');
+      await client.query('select 1 from trades where code = $1 for update', [code]);
+      await client.query(`update trades set state = 'disputed', dispute_by = 'buyer', dispute_at = $2 where code = $1`, [code, now]);
+      // A millisecond later, past the window, the seller deletes.
+      setNow(new Date(now.getTime() + 1));
+      const pending = del(a, t);
+      await new Promise((r) => setTimeout(r, 400));
+      await client.query('commit');
+      const res = await pending;
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json().error).toBe('trade-open');
+    } finally {
+      client.release();
+    }
+    expect((await accountRow(a.id)).closed_reason).toBeNull();
+    expect(await tokenUsed(t)).toBe(false);
   });
 });
 

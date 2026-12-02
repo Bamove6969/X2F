@@ -77,7 +77,7 @@ const REFUSAL_SQL: Record<DeleteRefusal, string> = {
     or exists (select 1 from lien_recovery_holds h join trades t on t.code = h.trade_code where ${PARTY} and h.status = 'open')
     or exists (select 1 from trading_holds th where th.account_id = $1 and th.lifted_at is null)`,
   'refund-dispute-window': `exists (select 1 from trades t where ${PARTY} and t.state = 'refunded'
-    and (t.closed_at is null or t.closed_at + make_interval(hours => $3::int) > $2))`,
+    and (t.closed_at is null or t.closed_at + make_interval(hours => $3::int) >= $2))`,
   'team-not-empty': `exists (select 1 from team_members m where m.account_id = $1 and m.removed_at is null)`,
 };
 

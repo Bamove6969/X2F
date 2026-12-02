@@ -83,6 +83,26 @@ describe('Delete my account', () => {
     expect(host.querySelectorAll('[data-primary]').length).toBe(1);
   });
 
+  it('each refusal points to where it is settled', async () => {
+    const want: Record<string, [string, string, string]> = {
+      'trade-open': ['see-trades', '/trades', C.seeTrades],
+      'dispute-open': ['see-trades', '/trades', C.seeTrades],
+      'appeal-window': ['see-trades', '/trades', C.seeAllTrades],
+      'refund-dispute-window': ['see-trades', '/trades', C.seeAllTrades],
+      lien: ['see-liens', '/settings/liens', C.seeLiens],
+      'team-not-empty': ['see-team', '/settings/team', C.seeTeam],
+    };
+    for (const [code, [part, href, label]] of Object.entries(want)) {
+      check = { refusal: code };
+      const { host } = render(<MemoryRouter><DeleteAccount /></MemoryRouter>);
+      await settle();
+      const way = host.querySelector('[data-primary]');
+      expect(way?.getAttribute('data-part'), code).toBe(part);
+      expect(way?.getAttribute('href'), code).toBe(href);
+      expect(way?.textContent, code).toBe(label);
+    }
+  });
+
   it('a refusal the web does not know still blocks', async () => {
     check = { refusal: 'something-new' };
     const { host } = render(<MemoryRouter><DeleteAccount /></MemoryRouter>);
@@ -107,6 +127,10 @@ describe('Delete my account', () => {
     click(byPart(host, 'delete'));
     await settle();
     expect(deletes()).toHaveLength(0);
+    // So does a stray space: the name must be typed exactly.
+    type(byPart(host, 'typed'), 'nightowl_44 ');
+    await settle();
+    expect((byPart(host, 'delete') as HTMLButtonElement).disabled).toBe(true);
     type(byPart(host, 'typed'), 'nightowl_44');
     await settle();
     expect((byPart(host, 'delete') as HTMLButtonElement).disabled).toBe(false);
