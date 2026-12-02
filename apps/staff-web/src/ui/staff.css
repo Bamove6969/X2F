@@ -1129,6 +1129,11 @@
   margin: 0;
 }
 
+/* Backlog 12 Nov §6 (StaffBan): the preview's end time, in mono as the board draws it. */
+.x2f-staff-facts dd[data-mono] {
+  font-family: var(--x2f-font-mono);
+}
+
 /* Review M2: the evidence link in full, wrapping anywhere (an archive link is long). */
 .x2f-staff-url {
   margin: 0;

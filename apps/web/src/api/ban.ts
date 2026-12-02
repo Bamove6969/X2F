@@ -16,10 +16,11 @@
  * not an object at all (null, a string) is a generic site ban whose end is not known here (no
  * reason code, `until` null, `permanent` false), for the same reason.
  */
-import { BAN_REASON_TEXT, type BanReasonCode } from '../ui/cantDoCodes.js';
+import { BAN_REASON_TEXT, banTier, type BanReasonCode, type BanTier } from '@x2f/trade';
 import { api } from './client.js';
 
-export type BanTier = 'trade' | 'suspension' | 'lifetime';
+/** The tiers and their reading live in @x2f/trade (banNotice.ts), shared with the staff app's ban preview. */
+export { banTier, type BanTier };
 
 export interface BanInForce {
   kind: 'trade' | 'site';
@@ -37,12 +38,6 @@ export interface BanNotice {
   /** Review S1: under a site ban, the trades still to finish (newest first); absent from an older API. */
   unfinished?: Array<{ code: string; dispute: boolean }>;
   contacts: { moderatorUrl: string | null; matrixUrl: string | null; telegramUrl: string | null };
-}
-
-/** The tier a ban in force is (owner, 28 Nov 2026); a site ban with an end not known here is a suspension. */
-export function banTier(b: Pick<BanInForce, 'kind' | 'until'> & Partial<Pick<BanInForce, 'permanent'>>): BanTier {
-  if (b.kind === 'trade') return 'trade';
-  return b.until === null && b.permanent !== false ? 'lifetime' : 'suspension';
 }
 
 const rec = (v: unknown): Record<string, unknown> | null => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);

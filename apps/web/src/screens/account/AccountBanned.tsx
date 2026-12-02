@@ -19,8 +19,20 @@
  */
 import { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router';
-import { banTier, fetchBanNotice, type BanNotice, type BanTier } from '../../api/ban.js';
-import { BAN_REASON_TEXT, type BanReasonCode } from '../../ui/cantDoCodes.js';
+import {
+  BAN_END_UNKNOWN,
+  BAN_NOTICE_LEAD,
+  BAN_REASON_LABEL,
+  BAN_REASON_TEXT,
+  BAN_REASON_UNKNOWN,
+  BAN_TIER_COPY,
+  SUSPENSION_NOTICE_LEAD,
+  banEndLabel,
+  banEndText,
+  banReasonText,
+  type BanReasonCode,
+} from '@x2f/trade';
+import { banTier, fetchBanNotice, type BanNotice } from '../../api/ban.js';
 import { formatDateTime, isMoment } from '../../ui/dates.js';
 import { Hero, ResultHeadline } from '../../ui/Hero.js';
 import { StatusChip } from '../../ui/StatusChip.js';
@@ -28,48 +40,11 @@ import './frozen.css';
 
 export const BANNED_PATH = '/account/banned';
 
-export { BAN_REASON_TEXT, type BanNotice, type BanReasonCode };
-
-/** D-020, the owner's draft without its channel placeholders (the links follow it). COPY-UNSIGNED */
-export const BAN_NOTICE_LEAD =
-  // not-a-refusal: the ban notice itself (owner G39 draft), a full screen, not a refused action
-  "We're sorry, but your account has been banned. If you feel this has been done in error, please reach out to a moderator and ask to speak to a moderator for further details.";
-
-/** Owner, 28 Nov 2026: the Suspension's lead, the owner's draft with "suspended". COPY-UNSIGNED */
-export const SUSPENSION_NOTICE_LEAD =
-  // not-a-refusal: the suspension notice itself, a full screen, not a refused action
-  "We're sorry, but your account has been suspended. If you feel this has been done in error, please reach out to a moderator and ask to speak to a moderator for further details.";
-
-/** Owner, 28 Nov 2026: each tier's words on the notice. COPY-UNSIGNED, DESIGNER-REVIEW */
-export const BAN_TIER_COPY: Readonly<Record<BanTier, { page: string; chip: string; title: string; lead: string; means: string }>> = {
-  trade: {
-    page: 'Trade ban',
-    chip: 'Trade ban',
-    title: 'Your account has been banned from trading',
-    lead: BAN_NOTICE_LEAD,
-    // not-a-refusal: says what the trade ban means, on its own notice
-    means: "You can't start or accept new trades. Trades you already started carry on, and you can still log in, look at offers and use your wallets.",
-  },
-  suspension: {
-    page: 'Account suspended',
-    chip: 'Suspension',
-    title: 'Your account has been suspended',
-    lead: SUSPENSION_NOTICE_LEAD,
-    // not-a-refusal: says what the suspension means, on its own notice
-    means: "You can't use X2F until the suspension is lifted. You can still finish trades and disputes that are already under way.",
-  },
-  lifetime: {
-    page: 'Account banned',
-    chip: 'Lifetime ban',
-    title: 'Your account has been permanently banned',
-    lead: BAN_NOTICE_LEAD,
-    // not-a-refusal: says what the lifetime ban means, on its own notice
-    means: "This ban is permanent: you can't use X2F again. You can still finish trades and disputes that are already under way.",
-  },
-};
-
-/** The reason line for a reason code this app does not know (a newer API): never an empty notice. COPY-UNSIGNED */
-export const BAN_REASON_UNKNOWN = 'Ask a moderator for the details';
+/**
+ * The notice's words (the leads, each tier's title and meaning, the reason and end lines) live in
+ * @x2f/trade (banNotice.ts), so the staff app's ban form previews exactly them (backlog 12 Nov §6).
+ */
+export { BAN_END_UNKNOWN, BAN_NOTICE_LEAD, BAN_REASON_TEXT, BAN_REASON_UNKNOWN, BAN_TIER_COPY, SUSPENSION_NOTICE_LEAD, type BanNotice, type BanReasonCode };
 
 /**
  * A trade ban that outlasts the suspension shown (review, 28 Nov): it carries on after the
@@ -80,12 +55,6 @@ export function tradeBanAfterText(until: string | null): string {
     ? 'After the suspension is lifted, your trade ban continues for good, so new trades stay off.'
     : `After the suspension is lifted, your trade ban continues until ${formatDateTime(until)}, so new trades stay off until then.`;
 }
-
-/**
- * The end line for a ban whose end this app could not read (review follow-up): no date, and never
- * "Permanent". The Ban-Notice board has no such state. COPY-UNSIGNED, DESIGNER-REVIEW
- */
-export const BAN_END_UNKNOWN = 'Ask a moderator for the end date';
 
 /** Review S1: above the links to what is still open. COPY-UNSIGNED, DESIGNER-REVIEW (no board) */
 export const BAN_UNFINISHED_LEAD = 'You can still finish these:';
@@ -116,8 +85,8 @@ export function AccountBanned({ notice }: { notice: BanNotice }) {
         <ResultHeadline id="banned-title" title={copy.title} lead={copy.lead} />
         <dl className="x2f-frozen__facts" data-tier={tier}>
           <div>
-            <dt>Reason</dt>
-            <dd data-part="ban-reason">{ban.reasonCode !== null ? BAN_REASON_TEXT[ban.reasonCode] : BAN_REASON_UNKNOWN}</dd>
+            <dt>{BAN_REASON_LABEL}</dt>
+            <dd data-part="ban-reason">{banReasonText(ban.reasonCode)}</dd>
           </div>
           {isMoment(ban.implementedAt) ? (
             <div>
@@ -126,16 +95,8 @@ export function AccountBanned({ notice }: { notice: BanNotice }) {
             </div>
           ) : null}
           <div>
-            <dt>{tier === 'suspension' ? 'Lifted automatically' : 'Ends'}</dt>
-            <dd data-part="ban-end">
-              {ban.until === null
-                ? ban.permanent
-                  ? 'Permanent'
-                  : BAN_END_UNKNOWN
-                : tier === 'suspension'
-                  ? `Your suspension will be lifted automatically on ${formatDateTime(ban.until)}.`
-                  : `Your trade ban ends on ${formatDateTime(ban.until)}.`}
-            </dd>
+            <dt>{banEndLabel(tier)}</dt>
+            <dd data-part="ban-end">{banEndText(ban)}</dd>
           </div>
         </dl>
       </Hero>

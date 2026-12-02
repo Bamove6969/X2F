@@ -5,11 +5,12 @@
 // happens; bans and lifts are tapped (ban-account, lift-ban), the holds are not (the API takes no
 // tap); the role gates match the API's (accounts.ban, accounts.freeze: senior moderators and the
 // owner; reset-security: the owner only).
-import { BAN_RULES, NAV, inviteTokenHash } from '@x2f/staff';
+import { BAN_REASON_CODES, BAN_RULES, NAV, inviteTokenHash } from '@x2f/staff';
+import { BAN_REASON_TEXT, BAN_TIER_COPY, banEndText } from '@x2f/trade';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
-import { KIND_WORDS, banBody, banTierWords, banUntil, holdExtendUntil, statusLines } from '../src/screens/AccountActions.js';
+import { BAN_TAP_LABEL, KIND_WORDS, LIFT_TAP_LABEL, REASON_WORDS, banBody, banPreview, banTierWords, banUntil, holdExtendUntil, statusLines, traderSeesText } from '../src/screens/AccountActions.js';
 import { describeLog } from '../src/screens/logModel.js';
 import { button, cleanup, click, fakeApi, field, honestTapStart, refused, render, settle, tick, typeInto } from './helpers.js';
 
@@ -92,6 +93,91 @@ describe('helpers', () => {
       'Frozen in a dispute',
       'Lien: until it is repaid, what they receive in their trades goes to the person owed',
     ]);
+  });
+});
+
+describe('StaffBan (backlog 12 Nov §6): the trader-sees lines, the preview and the tap labels', () => {
+  it("the reasons are the trader app's own words (shared from @x2f/trade, never a copy), for every reason code the API has", () => {
+    expect(REASON_WORDS).toBe(BAN_REASON_TEXT);
+    expect(Object.keys(BAN_REASON_TEXT).sort()).toEqual([...BAN_REASON_CODES].sort());
+    expect(traderSeesText({ reasonCode: 'abuse' })).toBe('Trader sees: Abuse of other traders');
+    expect(BAN_TAP_LABEL).toBe('Tap key and ban');
+    expect(LIFT_TAP_LABEL).toBe('Tap key and lift ban');
+  });
+  it("the preview is what the trader's notice says: the tier's headline, the general reason and the end", () => {
+    const until = '2026-12-03T12:00:00.000Z';
+    expect(banPreview('trade', until, 'abuse')).toMatchObject({
+      title: BAN_TIER_COPY.trade.title,
+      reasonLabel: 'Reason',
+      reason: 'Abuse of other traders',
+      endLabel: 'Ends',
+      end: 'Your trade ban ends on 3 Dec 2026, 12:00 UTC.',
+      lead: BAN_TIER_COPY.trade.lead,
+      means: BAN_TIER_COPY.trade.means,
+    });
+    expect(banPreview('site', until, 'terms')).toMatchObject({
+      title: 'Your account has been suspended',
+      endLabel: 'Lifted automatically',
+      end: banEndText({ kind: 'site', until, permanent: false }),
+    });
+    expect(banPreview('site', null, 'trade-problems')).toMatchObject({ title: 'Your account has been permanently banned', end: 'Permanent', page: 'Account banned' });
+    expect(banPreview('trade', null, 'trade-problems')).toMatchObject({ title: BAN_TIER_COPY.trade.title, end: 'Permanent' });
+  });
+  it('the form: "Trader sees" under each rule, then "What <name> will see" once kind, rule and length are picked, with "See their notice"', async () => {
+    fakeApi({
+      'GET /staff/v1/me': { body: SENIOR },
+      'GET /staff/v1/accounts/lookup': { body: { accounts: [account()] } },
+      'GET /staff/v1/accounts/:id/bans': { body: bans() },
+    });
+    await open('/accounts');
+    await lookUp('harbor_lin');
+    await click(button('Ban harbor_lin'));
+    const rules = [...document.querySelectorAll('[data-part="ban-rule"]')].map((e) => e.textContent).join('|');
+    for (const r of BAN_RULES) expect(rules).toContain(`${r.label}Trader sees: ${BAN_REASON_TEXT[r.reasonCode]}`);
+    expect(rules).not.toContain('The trader sees:');
+    expect(part('ban-rule-hint')?.textContent?.trim()).toBe('The trader sees only the general reason (shown under each rule), never the rule or your note.');
+    expect(part('ban-preview')).toBeNull();
+    await pick('ban-kind', 'trade');
+    await pick('ban-rule', 'abuse');
+    expect(part('ban-preview')).toBeNull();
+    await pick('ban-term', '7');
+    const preview = part('ban-preview')!;
+    expect(preview.querySelector('h3')?.textContent).toBe('What harbor_lin will see');
+    expect(part('ban-preview-title')?.textContent).toBe(BAN_TIER_COPY.trade.title);
+    expect(part('ban-preview-reason')?.textContent).toBe(BAN_REASON_TEXT.abuse);
+    expect(part('ban-preview-reason')?.previousElementSibling?.textContent).toBe('Reason');
+    const end = part('ban-preview-end')!;
+    expect(end.textContent).toMatch(/^Your trade ban ends on \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC\.$/);
+    expect(end.hasAttribute('data-mono')).toBe(true);
+    // The staff note never reaches the preview.
+    typeInto(field('Staff note'), 'Threatened a buyer in chat');
+    expect(preview.textContent).not.toContain('Threatened');
+    expect(preview.textContent).not.toContain('Abuse of other traders, ');
+    expect(part('ban-preview-notice')).toBeNull();
+    await click(button('See their notice'));
+    expect(button('See their notice')?.getAttribute('aria-expanded')).toBe('true');
+    expect(part('ban-preview-notice')?.textContent).toContain(BAN_TIER_COPY.trade.lead);
+    expect(part('ban-preview-notice')?.textContent).toContain(BAN_TIER_COPY.trade.means);
+  });
+  it('a lifetime site ban previews the permanent notice', async () => {
+    fakeApi({
+      'GET /staff/v1/me': { body: OWNER },
+      'GET /staff/v1/accounts/lookup': { body: { accounts: [account()] } },
+      'GET /staff/v1/accounts/:id/bans': { body: bans() },
+    });
+    await open('/accounts');
+    await lookUp('harbor_lin');
+    await click(button('Ban harbor_lin'));
+    await pick('ban-kind', 'site');
+    await pick('ban-rule', 'scamming');
+    await pick('ban-term', 'permanent');
+    expect(part('ban-preview-title')?.textContent).toBe(BAN_TIER_COPY.lifetime.title);
+    expect(part('ban-preview-reason')?.textContent).toBe(BAN_REASON_TEXT['trade-problems']);
+    expect(part('ban-preview-end')?.textContent).toBe('Permanent');
+    await pick('ban-term', '30');
+    expect(part('ban-preview-title')?.textContent).toBe(BAN_TIER_COPY.suspension.title);
+    expect(part('ban-preview-end')?.previousElementSibling?.textContent).toBe('Lifted automatically');
+    expect(part('ban-preview-end')?.textContent).toMatch(/^Your suspension will be lifted automatically on .+ UTC\.$/);
   });
 });
 
@@ -206,7 +292,9 @@ describe('the Accounts page (spec 6.6)', () => {
     expect(dialog.textContent).toContain("harbor_lin can't post or take offers until");
     expect(dialog.textContent).toContain('Trades already open still finish.');
     expect(dialog.textContent).toContain('"Abuse of other traders"');
-    await click(button('Tap security key'));
+    // Backlog 12 Nov §6 (StaffBan): the board's words on the tap button.
+    expect(button('Tap security key')).toBeUndefined();
+    await click(button('Tap key and ban'));
     const [intent] = tapIntents(api.calls);
     expect(intent).toMatchObject({ kind: 'ban-account', accountId: ACCT, banKind: 'trade', ruleId: 'abuse' });
     const until = Date.parse(intent!.until as string);
@@ -264,7 +352,7 @@ describe('the Accounts page (spec 6.6)', () => {
     await pick('ban-rule', 'abuse');
     await pick('ban-term', '1');
     await click(button('Review the ban'));
-    await click(button('Tap security key'));
+    await click(button('Tap key and ban'));
     expect(part('account-fault')?.textContent).toBe('harbor_lin already has a trade ban in force. The list is up to date now.');
   });
 
@@ -284,7 +372,8 @@ describe('the Accounts page (spec 6.6)', () => {
     await click(button('Lift this lifetime ban'));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The lifetime ban on harbor_lin ends now');
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('their names and keys come off the ban list');
-    await click(button('Tap security key'));
+    expect(button('Tap security key')).toBeUndefined();
+    await click(button('Tap key and lift ban'));
     expect(tapIntents(api.calls)).toEqual([{ kind: 'lift-ban', accountId: ACCT, banId: BAN }]);
     expect(api.calls.find((c) => c.path.endsWith('/lift'))).toMatchObject({ path: `/staff/v1/accounts/${ACCT}/bans/${BAN}/lift`, body: { tapId: 'tap-1' } });
   });

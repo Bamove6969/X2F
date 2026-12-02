@@ -12,7 +12,7 @@
  * This file is the refusal text map: tools/copy-lint.ts judges refusal wording everywhere else
  * piece by piece, and passes it here. A plain module (no React, no CSS) so the lint can read it.
  */
-import { LAUNCH_TRADE_CAP_USD_CENTS } from '@x2f/trade';
+import { BAN_REASON_TEXT, LAUNCH_TRADE_CAP_USD_CENTS, type BanReasonCode } from '@x2f/trade';
 import { formatDateTime } from './dates.js';
 
 /** The launch cap as words ("$5,000"), from the one constant the API enforces. */
@@ -462,14 +462,11 @@ export const BAN_NOTICE_PATH = '/account/banned';
  */
 export const TRADE_BAN_NOTICE_LINE = { before: 'Think this is a mistake? See your ', link: 'ban notice', after: ' to reach a moderator.' } as const;
 
-/** The general reasons a ban shows (Revision 2026-10-29b, lead default list). COPY-UNSIGNED */
-export const BAN_REASON_TEXT = {
-  terms: 'Breaking the Terms of Service',
-  'trade-problems': 'Problems in trades',
-  abuse: 'Abuse of other traders',
-  'account-security': 'Account security',
-} as const;
-export type BanReasonCode = keyof typeof BAN_REASON_TEXT;
+/**
+ * The general reasons a ban shows (Revision 2026-10-29b, lead default list). COPY-UNSIGNED. In
+ * @x2f/trade (banNotice.ts) so the staff app's ban preview shows these very words.
+ */
+export { BAN_REASON_TEXT, type BanReasonCode };
 
 /** What a 409 `trade-ban` carries (lead call, Task 27 Q4): the general reason and the end (null: lifetime). */
 export interface TradeBan {
