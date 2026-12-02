@@ -8,11 +8,12 @@
 //   - Proves via negative test that an unguarded route fails the audit.
 import { randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
-import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, join, relative } from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { MOD_INTERNAL_MAC_HEADER, MOD_INTERNAL_TS_HEADER } from '@x2f/trade';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { internalHandler, type ApiView, type InternalDeps } from '../src/internal/server.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -42,39 +43,52 @@ async function discoverModerationRoutes(): Promise<string[]> {
   return paths;
 }
 
-function sendHttp(
-  port: number,
-  method: string,
-  path: string,
-  headers: Record<string, string> = {},
-  body = '{}',
-): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
-    const req = request(
-      {
-        host: '127.0.0.1',
-        port,
-        method,
-        path,
-        headers: {
-          ...(hasBody ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } : {}),
-          ...headers,
+type Handler = (req: IncomingMessage, res: ServerResponse) => void;
+type Requester = (method: string, path: string, headers?: Record<string, string>, body?: string) => Promise<{ status: number; body: string }>;
+
+/** Invoke an HTTP `(req, res)` handler directly in-process without binding a listening server. */
+function makeRequester(handler: Handler): Requester {
+  return (method, path, headers = {}, body = '{}') =>
+    new Promise((resolve) => {
+      const hasBody = method === 'POST' || method === 'PUT' || method === 'PATCH';
+      const lowerHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(headers)) lowerHeaders[k.toLowerCase()] = v;
+      if (hasBody) {
+        lowerHeaders['content-type'] ??= 'application/json';
+        lowerHeaders['content-length'] ??= String(Buffer.byteLength(body));
+      }
+      const req = Readable.from(hasBody ? [Buffer.from(body, 'utf8')] : []) as unknown as IncomingMessage;
+      req.method = method;
+      req.url = path;
+      req.headers = lowerHeaders;
+
+      let status = 0;
+      let headersSent = false;
+      const res = {
+        get headersSent() {
+          return headersSent;
         },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (c: Buffer) => chunks.push(c));
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
-      },
-    );
-    req.on('error', reject);
-    if (hasBody) req.write(body);
-    req.end();
-  });
+        writeHead(code: number) {
+          status = code;
+          headersSent = true;
+          return res;
+        },
+        end(chunk?: string | Buffer) {
+          const text = chunk === undefined ? '' : typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+          resolve({ status, body: text });
+          return res;
+        },
+        destroy() {
+          resolve({ status, body: '' });
+          return res;
+        },
+      } as unknown as ServerResponse;
+
+      handler(req, res);
+    });
 }
 
-async function auditModerationRoutes(port: number, routes: readonly string[]): Promise<{ audited: number; failures: string[] }> {
+async function auditModerationRoutes(send: Requester, routes: readonly string[]): Promise<{ audited: number; failures: string[] }> {
   const failures: string[] = [];
   let audited = 0;
 
@@ -84,14 +98,14 @@ async function auditModerationRoutes(port: number, routes: readonly string[]): P
     }
 
     // 1. Missing HMAC headers must be rejected with 401 `unauthorized`.
-    const unsigned = await sendHttp(port, 'POST', path);
+    const unsigned = await send('POST', path);
     if (unsigned.status !== 401 || unsigned.body !== '{"error":"unauthorized"}') {
       failures.push(`UNGUARDED moderation route POST ${path}: unsigned request returned ${unsigned.status} ${unsigned.body}`);
       continue;
     }
 
     // 2. Forged HMAC header must be rejected with 401 `unauthorized`.
-    const forged = await sendHttp(port, 'POST', path, {
+    const forged = await send('POST', path, {
       [MOD_INTERNAL_TS_HEADER]: String(Date.now()),
       [MOD_INTERNAL_MAC_HEADER]: '0'.repeat(64),
     });
@@ -102,7 +116,7 @@ async function auditModerationRoutes(port: number, routes: readonly string[]): P
 
     // 3. Non-POST methods must be rejected with 404 `not-found`.
     for (const method of ['GET', 'PUT', 'DELETE', 'PATCH']) {
-      const wrongMethod = await sendHttp(port, method, path);
+      const wrongMethod = await send(method, path);
       if (wrongMethod.status !== 404) {
         failures.push(`moderation route ${method} ${path}: expected 404, got ${wrongMethod.status}`);
       }
@@ -147,24 +161,6 @@ const STUB_DEPS: InternalDeps = {
   now: () => new Date('2026-11-02T12:00:00Z'),
 };
 
-let server: Server;
-let port: number;
-
-beforeAll(async () => {
-  server = createServer(internalHandler(STUB_DEPS));
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-  const addr = server.address();
-  if (!addr || typeof addr === 'string') throw new Error('expected TCP address');
-  port = addr.port;
-});
-
-afterAll(async () => {
-  await new Promise<void>((resolve) => {
-    server.close(() => resolve());
-    server.closeAllConnections();
-  });
-});
-
 describe('route-guard audit: apps/moderation', () => {
   it('internal/server.ts is the sole HTTP listener in apps/moderation/src (no Fastify or extra HTTP servers)', async () => {
     const files = await listTsFiles(MOD_SRC_DIR);
@@ -183,39 +179,31 @@ describe('route-guard audit: apps/moderation', () => {
     const routes = await discoverModerationRoutes();
     expect(routes.sort()).toEqual(['/internal/chat/grant', '/internal/chat/send']);
 
-    const result = await auditModerationRoutes(port, routes);
+    const send = makeRequester(internalHandler(STUB_DEPS));
+    const result = await auditModerationRoutes(send, routes);
     expect(result.failures).toEqual([]);
     expect(result.audited).toBe(2);
 
     // Unknown paths must fail closed with 404.
     for (const unknown of ['/', '/healthz', '/internal/chat/other']) {
-      const res = await sendHttp(port, 'POST', unknown);
+      const res = await send('POST', unknown);
       expect(res.status, unknown).toBe(404);
       expect(res.body, unknown).toBe('{"error":"not-found"}');
     }
   });
 
-  it('negative test: fails when a moderation HTTP server exposes an unguarded route', async () => {
+  it('negative test: fails when a moderation handler exposes an unguarded route', async () => {
     const base = internalHandler(STUB_DEPS);
-    const leaky = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const leaky: Handler = (req, res) => {
       if (req.method === 'POST' && req.url === '/internal/chat/audit-test-unguarded') {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end('{"leaked":true}');
         return;
       }
       base(req, res);
-    });
-    await new Promise<void>((resolve) => leaky.listen(0, '127.0.0.1', () => resolve()));
-    const addr = leaky.address();
-    if (!addr || typeof addr === 'string') throw new Error('expected TCP address');
-    try {
-      const result = await auditModerationRoutes(addr.port, ['/internal/chat/grant', '/internal/chat/send', '/internal/chat/audit-test-unguarded']);
-      expect(result.failures.some((f) => f.includes('UNGUARDED moderation route POST /internal/chat/audit-test-unguarded'))).toBe(true);
-    } finally {
-      await new Promise<void>((resolve) => {
-        leaky.close(() => resolve());
-        leaky.closeAllConnections();
-      });
-    }
+    };
+
+    const result = await auditModerationRoutes(makeRequester(leaky), ['/internal/chat/grant', '/internal/chat/send', '/internal/chat/audit-test-unguarded']);
+    expect(result.failures.some((f) => f.includes('UNGUARDED moderation route POST /internal/chat/audit-test-unguarded'))).toBe(true);
   });
 });
