@@ -3,8 +3,9 @@
 // strictly, so a renamed or missing field fails loudly instead of rendering wrong; fields they do
 // not render (a method's group and giftCard, the price's currency and exponent) may be missing, but
 // are refused when of the wrong type. The shapes are plan Tasks
-// 3 and 4 (with the 2026-10-24 starter-limits revision); test/browse-tripwire.test.ts marks the
-// ones still guessed. The browser never works out a stage, a cap or who may take an offer: it shows
+// 3 and 4 (with the 2026-10-24 starter-limits revision), all on the line; the badge ids come from
+// @x2f/reputation (test/browse-badges-sync.test.tsx). The browser never works out a stage, a cap or
+// who may take an offer: it shows
 // `poster.stage` and `opensAt` as the API sends them.
 import type { AmountUnit } from '@x2f/trade';
 import { api } from '../../api/client.js';

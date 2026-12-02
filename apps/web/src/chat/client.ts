@@ -34,7 +34,7 @@ export interface ChatClient {
   sendProof(chat: string, proof: ProofAttachedPayload): Promise<ChatSnapshot>;
   /** Plan 5 Task 15: the moderator's unblurred copy's `proof.unblurred` (its key), sealed in the worker to the moderator only. */
   sendUnblurred(chat: string, proof: ProofUnblurredPayload): Promise<ChatSnapshot>;
-  /** A fixed notice (P-020), sealed in the worker. NEEDS_PLAN_5_TASK_15: the BlurEditor calls it. */
+  /** A fixed notice (P-020), sealed in the worker. Plan 5 Task 15: AddProof's `sendCodeNotice` sends it with the proof. */
   sendNotice(chat: string, notice: ChatNoticeId): Promise<ChatSnapshot>;
   /** Build task 6: the trader's signed dispute grant (made in the worker), for the dispute request. */
   grant?(chat: string, disputeAt: string): Promise<unknown>;

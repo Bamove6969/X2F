@@ -1,3 +1,4 @@
+import { BADGES as REP_BADGES, type CatalogueId } from '@x2f/reputation';
 import { useState, type ReactNode } from 'react';
 import { Link, useInRouterContext } from 'react-router';
 import { BadgePill } from '../../ui/BadgePill.js';
@@ -7,7 +8,7 @@ import { marginParts, type MarginParts } from '../../ui/margin.js';
 import { PickButton } from '../../ui/PickButton.js';
 import { formatMinor, type Offer, type OpensAt } from './api.js';
 import { cardRows, type RangeRows } from './offerAmounts.js';
-import { NEW_BADGE, tradesWord, type BadgeInfo } from './posterCopy.js';
+import { midSentence, NEW_BADGE, tradesWord, type BadgeInfo } from './posterCopy.js';
 import type { BrowseCopy } from './SellCopy.js';
 import './browse.css';
 
@@ -18,26 +19,47 @@ import './browse.css';
 
 // NEW_BADGE and the trade count's word live in posterCopy.ts (the sign-up's trader card preview shows them too).
 
-/** Earned badges by API id (spec 5.4). Ids the app does not know are left off. */
-const BADGES: Record<string, BadgeInfo> = {
-  trusted: { label: 'Trusted', icon: 'shield-check', tone: 'escrow', meaning: '200+ trades and 98%+ positive' },
-  // COPY-UNSIGNED: Fast's meaning under R-042 (owner p11-20), the same words as @x2f/reputation BADGES.fast (review n3).
-  fast: { label: 'Fast', icon: 'bolt', tone: 'escrow', meaning: 'Paid in under half the time allowed, 30+ times' },
-  veteran: { label: 'Veteran', icon: 'star', tone: 'escrow', meaning: 'trading on X2F for 1+ year' },
-  // The ids the API earns them under (@x2f/reputation badges.ts); COPY-UNSIGNED: the 3- and 5-year labels (P5-A12).
-  'veteran-1': { label: 'Veteran', icon: 'star', tone: 'escrow', meaning: 'trading on X2F for 1+ year' },
-  'veteran-3': { label: 'Veteran · 3 years', icon: 'star', tone: 'escrow', meaning: 'trading on X2F for 3+ years' },
-  'veteran-5': { label: 'Veteran · 5 years', icon: 'star', tone: 'escrow', meaning: 'trading on X2F for 5+ years' },
-  pgp: { label: 'PGP verified', icon: 'pgp-key', tone: 'escrow', meaning: 'signs in with a verified PGP key' },
-  'security-key': { label: 'Security key verified', icon: 'security-key', tone: 'escrow', meaning: 'protects the account with a hardware key' },
-  'clean-record': { label: 'Clean record', icon: 'shield', tone: 'escrow', meaning: '100 trades with no lost disputes' },
-  ...Object.fromEntries(
-    [10, 50, 100, 500, 1000].map((n) => {
-      const count = n.toLocaleString('en-US');
-      return [`trades-${n}`, { label: `${count} trades`, icon: 'check', tone: 'escrow', meaning: `${count}+ completed trades` } satisfies BadgeInfo];
-    }),
-  ),
+/**
+ * The web icon for each badge in the @x2f/reputation catalogue (spec 5.4). Typed on the catalogue's
+ * ids, so a badge added to or removed from the package fails the typecheck here until it is mapped.
+ */
+const BADGE_ICONS: Record<CatalogueId, IconName> = {
+  new: 'sprout',
+  trusted: 'shield-check',
+  fast: 'bolt',
+  'veteran-1': 'star',
+  'veteran-3': 'star',
+  'veteran-5': 'star',
+  pgp: 'pgp-key',
+  'security-key': 'security-key',
+  'clean-record': 'shield',
+  'trades-10': 'check',
+  'trades-50': 'check',
+  'trades-100': 'check',
+  'trades-500': 'check',
+  'trades-1000': 'check',
 };
+
+/**
+ * Earned badges by API id: the ids, labels, tones and meanings are @x2f/reputation's BADGES (the
+ * catalogue the API earns them from); only the icons are the web's. `new` is left out: the card
+ * shows New from the API stage (NEW_BADGE), never from the list.
+ *
+ * Ids not in the catalogue are left off the card. That includes `past-rep:<claim id>`: the summary
+ * sends the id alone, without the site or trade count spec 5.5 says the badge must show ("Verified:
+ * 1,240 trades on LocalMonero (PGP proof)"), so the card does not show a past-reputation claim it
+ * cannot word in full.
+ */
+export const CARD_BADGES: Readonly<Record<string, BadgeInfo>> = Object.fromEntries(
+  (Object.keys(REP_BADGES) as CatalogueId[])
+    .filter((id) => id !== 'new')
+    .map((id) => {
+      const b = REP_BADGES[id];
+      return [id, { label: b.label, icon: BADGE_ICONS[id], tone: b.tone, meaning: midSentence(b.meaning) } satisfies BadgeInfo];
+    }),
+);
+
+const cardBadge = (id: string): BadgeInfo | undefined => (Object.hasOwn(CARD_BADGES, id) ? CARD_BADGES[id] : undefined);
 
 /**
  * Featured badges on a card (spec 5.4): at most 2; the rest are behind "+N". The trader chooses
@@ -47,7 +69,11 @@ const FEATURED = 2;
 
 function featuredOf(offer: Offer): number {
   const n = offer.poster.featuredBadges;
-  return n === undefined || !Number.isInteger(n) || n < 0 ? FEATURED : Math.min(n, FEATURED);
+  if (n === undefined || !Number.isInteger(n) || n < 0) return FEATURED;
+  // A Featured id the card leaves off (a past-rep claim, an unknown id) frees its place rather than
+  // promoting a badge the trader put On hover.
+  const left = offer.poster.badges.slice(0, n).filter((id) => id !== 'new' && cardBadge(id) === undefined).length;
+  return Math.min(n - left, FEATURED);
 }
 
 /** The poster's name, linking to their profile (Plan 5 Task 12) wherever the card is in the app's router. */
@@ -63,7 +89,10 @@ function PosterName({ name }: { name: string }) {
 
 /** The poster's badges in order: New first while the API says they are not Graduated (it is always featured). */
 function badgesOf(offer: Offer): BadgeInfo[] {
-  const earned = offer.poster.badges.filter((id) => id !== 'new').flatMap((id) => (BADGES[id] ? [BADGES[id]] : []));
+  const earned = offer.poster.badges.filter((id) => id !== 'new').flatMap((id) => {
+    const b = cardBadge(id);
+    return b ? [b] : [];
+  });
   return offer.poster.stage === 'graduated' ? earned : [NEW_BADGE, ...earned];
 }
 

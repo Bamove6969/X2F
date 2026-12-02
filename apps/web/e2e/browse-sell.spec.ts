@@ -1,6 +1,6 @@
 // Sell browse (Task 16): /sell (Main board) and /sell/:methodId (SellOffers board). The API is
 // stubbed with the boards' example data (src/fixtures/boards.ts) in the Task 3/4 shapes that
-// src/screens/browse/api.ts reads (see test/browse-tripwire.test.ts).
+// src/screens/browse/api.ts reads.
 import { expect, test, type Page } from '@playwright/test';
 import { BOARD_SELL_LIVE_USD, BOARD_SELL_OFFERS, boardSellOffers } from '../src/fixtures/boards.js';
 import { CATALOG, stubBrowseApi, type Row } from './browse-stub.js';
