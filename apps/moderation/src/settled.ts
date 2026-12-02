@@ -1,4 +1,4 @@
-import { isSettledStatement, signSettledStatement, type RulingKind, type SettledStatement, type SettleKind } from '@x2f/trade';
+import { isSettledKind, isSettledStatement, signSettledStatement, type RulingKind, type SettledStatement, type SettleKind } from '@x2f/trade';
 import type pg from 'pg';
 
 /**
@@ -16,10 +16,11 @@ import type pg from 'pg';
  * only through an import, the trade party's `spend.info` key that `proveSweep` just proved. With no
  * key, no kind or no escrow address there is no statement (logged): the device then fails closed.
  *
- * Open, for phase 2 (lead review of 45ddacf2): a key that could not be read when the sweep was
- * counted (txKeyOf rejected, e.g. the daemon did not answer in time) is never asked for again: the
- * sweep is then in the saved watch state and no later pass keeps a statement for it. A retry of the
- * missed key (a pending row per counted sweep, filled on a later pass) is left for phase 2.
+ * Phase 2 (lead call): a key of its own party's tx that could not be read when the sweep was counted
+ * (txKeyOf rejected or found none, e.g. the daemon did not answer in time) is kept as pending
+ * (`mod_settled_pending`, migration 960: the tx, kind and escrow, no key) and asked for again on each
+ * later pass of the trade's watch (`retrySettledKeys`) until the statement is kept, for as long as
+ * one would be posted (SETTLED_STATEMENT_POST_MAX_MS from the counting); then it is dropped, logged.
  */
 
 /** What a statement is built from: the watcher's own facts for one counted sweep. */
@@ -57,6 +58,55 @@ export async function keepSettledStatement(db: pg.Pool, f: SettledFacts, signing
     [f.trade, f.txHash, JSON.stringify(statement), sig, now],
   );
   return 'kept';
+}
+
+/**
+ * Phase 2: a counted sweep of this service's own party whose key could not be read now
+ * (`keepSettledStatement` answered `no-key`) is kept to be asked for again (`retrySettledKeys`). Only
+ * with the escrow and the kind (without them no statement can ever be made). Once per (trade, tx).
+ */
+export async function pendSettledKey(db: pg.Pool, f: SettledFacts, now: Date = new Date()): Promise<boolean> {
+  if (f.escrowAddress === null || f.escrowAddress === '' || f.kind === null) return false;
+  await db.query(
+    'insert into mod_settled_pending (trade, tx_hash, escrow_address, kind, created_at) values ($1, $2, $3, $4, $5) on conflict (trade, tx_hash) do nothing',
+    [f.trade, f.txHash, f.escrowAddress, f.kind, now],
+  );
+  return true;
+}
+
+/**
+ * Phase 2: asks the trade's party again for the key of each of its counted sweeps still pending, and
+ * keeps the statement once it has one (its `created_at` the counting time, so it is posted within the
+ * same 7 days as any other), then drops the pending row. A row older than SETTLED_STATEMENT_POST_MAX_MS
+ * is dropped unanswered (`settled-statement-key-expired`, once). A key read that rejects or finds none
+ * waits for the next pass. Database errors propagate (the caller logs them; the watch goes on).
+ */
+export async function retrySettledKeys(
+  db: pg.Pool,
+  trade: string,
+  txKeyOf: (txHash: string) => Promise<string | null>,
+  signingSecret: Uint8Array,
+  log: (e: { reason: string }) => void,
+  now: Date = new Date(),
+): Promise<void> {
+  const { rows } = await db.query<{ tx_hash: string; escrow_address: string; kind: string; created_at: Date }>(
+    'select tx_hash, escrow_address, kind, created_at from mod_settled_pending where trade = $1 order by created_at, tx_hash',
+    [trade],
+  );
+  for (const r of rows) {
+    if (now.getTime() - r.created_at.getTime() >= SETTLED_STATEMENT_POST_MAX_MS) {
+      await db.query('delete from mod_settled_pending where trade = $1 and tx_hash = $2', [trade, r.tx_hash]);
+      log({ reason: 'settled-statement-key-expired' });
+      continue;
+    }
+    const txKey = await txKeyOf(r.tx_hash).catch(() => null);
+    if (txKey === null) continue;
+    const kind = isSettledKind(r.kind) ? r.kind : null;
+    const done = await keepSettledStatement(db, { trade, escrowAddress: r.escrow_address, kind, txHash: r.tx_hash, txKey }, signingSecret, log, r.created_at);
+    // Kept, or never makeable (a kind or key that is not well-formed): either way nothing to ask again.
+    if (done !== 'no-key') await db.query('delete from mod_settled_pending where trade = $1 and tx_hash = $2', [trade, r.tx_hash]);
+    if (done === 'kept') log({ reason: 'settled-statement-key-retried' });
+  }
 }
 
 /**
