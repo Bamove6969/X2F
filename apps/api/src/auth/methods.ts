@@ -76,8 +76,8 @@ const isPgp = (f: LoginFactor): boolean => f.method === 'pgp' && pgpSet(f).size 
 const isAttestedKey = (f: LoginFactor): boolean => f.method === 'security-key' && f.attested === true;
 const isPasskey = (f: LoginFactor): boolean => f.method === 'passkey';
 
-/** The WebAuthn credential a factor proved; '' for a PGP factor (never equal to a real one). */
-const credentialOf = (f: LoginFactor): string => (f.method === 'pgp' ? '' : f.credentialId);
+/** The WebAuthn credential a factor proved; '' for any other factor (never equal to a real one). */
+const credentialOf = (f: LoginFactor): string => (f.method === 'passkey' || f.method === 'security-key' ? f.credentialId : '');
 
 /**
  * Two PGP factors are a pair only when their key sets have nothing in common (a PGP code proves
