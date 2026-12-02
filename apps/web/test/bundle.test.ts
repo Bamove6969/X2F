@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -159,5 +159,29 @@ describe('production bundle', () => {
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
     expect(html).not.toMatch(/<style|\sstyle=/);
     expect(await bundleText(dir)).not.toMatch(/url\(\s*["']?data:font|data:font\/woff/);
+  });
+
+  // Regression guard: rolldown/vite version mismatches can corrupt __vite__mapDeps preload markers
+  // (e.g. trailing hash hex in ocr-*.js), breaking dynamic imports with a browser SyntaxError.
+  it('every emitted JS chunk parses cleanly under node --check', { timeout: 200_000 }, async () => {
+    const dir = await build('production');
+    // Without a package.json declaring type: module in the temp dir, `node --check` on ESM .js files
+    // silently exits 0 without validating syntax.
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}\n');
+    const chunks = (await readdir(join(dir, 'assets'))).filter((f) => f.endsWith('.js')).sort();
+    expect(chunks.length).toBeGreaterThan(0);
+    for (const f of chunks) {
+      try {
+        await run(process.execPath, ['--check', join(dir, 'assets', f)], { timeout: 30_000 });
+      } catch (err) {
+        const stderr = typeof err === 'object' && err !== null && 'stderr' in err ? String((err as { stderr?: unknown }).stderr ?? '') : '';
+        const errorLine = stderr
+          .split('\n')
+          .map((l) => l.trim())
+          .find((l) => /^[A-Z]\w*Error:/.test(l));
+        const detail = errorLine ?? (err instanceof Error ? err.message.split('\n')[0] : String(err));
+        throw new Error(`${f}: ${detail}`);
+      }
+    }
   });
 });

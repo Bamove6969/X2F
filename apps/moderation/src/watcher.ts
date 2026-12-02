@@ -23,7 +23,7 @@ import type { DeskArmed } from './execute.js';
 import { sweepTag } from './keystore.js';
 import type { Link, WatchItem } from './link.js';
 import { freeLienRecoveries, unfreeLienRecoveries } from './lienRecovery.js';
-import { keepSettledStatement, postSettledStatements } from './settled.js';
+import { keepSettledStatement, pendSettledKey, postSettledStatements, retrySettledKeys } from './settled.js';
 
 /**
  * The moderation service's chain watcher (Plan 3 Task 9), the I/O around `@x2f/trade`'s pure
@@ -459,6 +459,12 @@ export function createWatcher(o: WatcherOptions): Watcher {
   };
 
   const watchOne = async (row: Row, pulled: WatchItem, unlisted: WatchItem | null, handle: PartyHandle): Promise<boolean> => {
+    // Phase 2: a counted sweep whose key its own party could not give then is asked for again now.
+    // Never in the way of the watch itself (a failure is logged and tried on the next pass).
+    if (o.signingSecret && handle.txKeyOf) {
+      const secret = o.signingSecret;
+      await retrySettledKeys(o.db, row.trade, (h) => handle.txKeyOf!(h), secret, o.log, o.now()).catch(() => o.log({ reason: 'settled-statement-key-retry-failed' }));
+    }
     const b = backoff.get(row.trade);
     if (b && o.now().getTime() < b.until) return true;
     const args = argsOf.get(row.trade);
@@ -533,7 +539,12 @@ export function createWatcher(o: WatcherOptions): Watcher {
     const settledReport = step.reports.find((r) => r.kind === 'settled');
     if (o.signingSecret && settledReport !== undefined && settledReport.kind === 'settled' && spend !== null && settledReport.txHash === spend.txHash) {
       const txKey = own ? (handle.txKeyOf ? await handle.txKeyOf(spend.txHash).catch(() => null) : null) : (provedKeys.get(spend.txHash) ?? null);
-      await keepSettledStatement(o.db, { trade: row.trade, escrowAddress: row.escrow_address, kind: settledKind, txHash: spend.txHash, txKey }, o.signingSecret, o.log, o.now());
+      const facts = { trade: row.trade, escrowAddress: row.escrow_address, kind: settledKind, txHash: spend.txHash, txKey };
+      const kept = await keepSettledStatement(o.db, facts, o.signingSecret, o.log, o.now());
+      // Phase 2: its own party's key that could not be read now is asked for again on later passes
+      // (retrySettledKeys, at the top of this trade's next watch). An import-only sweep's key was just
+      // proved, so it is never missing.
+      if (kept === 'no-key' && own && handle.txKeyOf) await pendSettledKey(o.db, facts, o.now());
     }
     // Review B1, M2: a lien recovery signed for this trade stops counting once it can no longer be
     // paid: a sweep counted here for a kind that never pays it (a refund), or a watch that ends with

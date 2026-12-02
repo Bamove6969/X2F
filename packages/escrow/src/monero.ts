@@ -162,6 +162,11 @@ function describe(tx: MoneroTxWallet): DescribedTx {
  * (retried), never 'none' (security review L1, 10 Nov).
  */
 export function txStatusOf(body: unknown, txHash: string): TxStatus {
+  return txPlaceOf(body, txHash).status;
+}
+
+/** As txStatusOf, with the block height for 'block' (null otherwise). Settled-without-device proof, phase 2. */
+export function txPlaceOf(body: unknown, txHash: string): { status: TxStatus; height: number | null } {
   const r = body as { status?: unknown; txs?: unknown; missed_tx?: unknown } | null;
   if (typeof r !== 'object' || r === null || r.status !== 'OK') throw new EscrowError('daemon-unavailable', 'tx lookup: no OK answer');
   if (r.txs !== undefined && !Array.isArray(r.txs)) throw new EscrowError('daemon-unavailable', 'tx lookup: malformed answer');
@@ -170,11 +175,11 @@ export function txStatusOf(body: unknown, txHash: string): TxStatus {
     typeof t === 'object' && t !== null && (t as { tx_hash?: unknown }).tx_hash === txHash,
   );
   if (tx) {
-    if (tx.in_pool === true) return 'pool';
-    if (tx.in_pool === false && typeof tx.block_height === 'number' && Number.isSafeInteger(tx.block_height) && tx.block_height > 0) return 'block';
+    if (tx.in_pool === true) return { status: 'pool', height: null };
+    if (tx.in_pool === false && typeof tx.block_height === 'number' && Number.isSafeInteger(tx.block_height) && tx.block_height > 0) return { status: 'block', height: tx.block_height };
     throw new EscrowError('daemon-unavailable', 'tx lookup: the tx is neither in the pool nor in a block');
   }
-  if (((r.missed_tx ?? []) as unknown[]).includes(txHash)) return 'none';
+  if (((r.missed_tx ?? []) as unknown[]).includes(txHash)) return { status: 'none', height: null };
   throw new EscrowError('daemon-unavailable', 'tx lookup: the answer does not name the tx');
 }
 
@@ -595,6 +600,16 @@ export class MoneroMultisigSession implements EscrowSession {
    */
   async txStatus(txHash: string): Promise<TxStatus> {
     if (!TX_HASH.test(txHash)) return 'none';
+    return txStatusOf(await this.txLookup(txHash), txHash);
+  }
+
+  /** The block height of a tx in a block, null when it is in the pool or unknown (as txStatus reads it). */
+  async txHeight(txHash: string): Promise<number | null> {
+    if (!TX_HASH.test(txHash)) return null;
+    return txPlaceOf(await this.txLookup(txHash), txHash).height;
+  }
+
+  private async txLookup(txHash: string): Promise<unknown> {
     let body: unknown;
     try {
       body = await timed((async () => {
@@ -615,7 +630,7 @@ export class MoneroMultisigSession implements EscrowSession {
       if (e instanceof EscrowError) throw e;
       throw new EscrowError('daemon-unavailable', `tx lookup failed: ${e instanceof Error ? e.message.slice(0, 120) : 'error'}`);
     }
-    return txStatusOf(body, txHash);
+    return body;
   }
 
   async txSeen(txHash: string): Promise<boolean> {

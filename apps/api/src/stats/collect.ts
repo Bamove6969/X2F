@@ -37,8 +37,9 @@ import type { RetentionJob } from '../retention.js';
  * (after downtime) has no `offers_live` rows rather than wrong ones.
  *
  * Safe to run twice at once: one transaction under a transaction-level advisory lock, taken with a
- * try (a second collector that finds it held writes nothing and returns 0, the way payrollSend.ts
- * and feeSweep.ts step aside), and the unique key refuses a second row.
+ * try (a collector that finds it held by a second collector, or by a trade purge holding
+ * `STATS_LOCK` shared, writes nothing and returns 0, stepping aside for that tick the way
+ * payrollSend.ts and feeSweep.ts do), and the unique key refuses a second row.
  */
 
 export const STATS_METRICS = [
@@ -131,7 +132,7 @@ export async function collectDailyStats(db: pg.Pool, now: Date): Promise<number>
     await client.query('begin');
     const locked = (await client.query<{ ok: boolean }>('select pg_try_advisory_xact_lock($1) as ok', [STATS_LOCK])).rows[0]?.ok === true;
     if (!locked) {
-      // Another collector is at work; it will write these days. Nothing to do on this tick.
+      // Another collector or a trade purge holds STATS_LOCK; step aside and retry on the next tick.
       await client.query('rollback');
       return 0;
     }

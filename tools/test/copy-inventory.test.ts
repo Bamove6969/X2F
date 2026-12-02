@@ -139,4 +139,67 @@ describe('copy-inventory (owner p5-1)', () => {
     const profiles = (JSON.parse(readFileSync(join(REPO_ROOT, PAYMENT_PROFILES), 'utf8')) as { profiles: { checkPlace: string; checkPlaceMine: string }[] }).profiles;
     expect(repo.map((i) => i.text)).toEqual(profiles.flatMap((p) => [p.checkPlace, p.checkPlaceMine]));
   });
+
+  it('lists payment profile places only when the COPY-UNSIGNED parenthetical also mentions checkPlace', () => {
+    const profileBlock = [
+      ' "profiles": [',
+      '  { "id": "ZELLE",',
+      '   "checkPlace": "your bank account",',
+      '   "checkPlaceMine": "my bank account" }',
+      ' ]',
+    ].join('\n');
+
+    // COPY-UNSIGNED in a parenthetical about another field, even though checkPlace appears elsewhere in note:
+    const otherParen = `{\n "note": "checkPlace is signed; (payWindowMin; COPY-UNSIGNED, pending the owner).",\n${profileBlock}\n}`;
+    expect(scanPaymentProfiles(otherParen)).toEqual([]);
+
+    // COPY-UNSIGNED outside any parenthetical:
+    const bareMarker = `{\n "note": "checkPlace is COPY-UNSIGNED outside parens.",\n${profileBlock}\n}`;
+    expect(scanPaymentProfiles(bareMarker)).toEqual([]);
+
+    // Multiple parentheticals: earlier one has COPY-UNSIGNED for another field, later one has checkPlace + COPY-UNSIGNED:
+    const twoParens = `{\n "note": "(payWindowMin; COPY-UNSIGNED) and (checkPlace \\"your bank account\\"; COPY-UNSIGNED).",\n${profileBlock}\n}`;
+    const items = scanPaymentProfiles(twoParens);
+    expect(items).toHaveLength(2);
+    expect(items[0]!.note).toBe('checkPlace "your bank account"; COPY-UNSIGNED');
+  });
+
+  it('fails if the number of scanned place entries does not equal parsed profiles × 2', () => {
+    // Both keys on the same line as id -> line scan misses them (0 scanned vs 2 expected):
+    const inlineProfile = [
+      '{',
+      ' "note": "Profiles (checkPlace \\"your bank account\\"; COPY-UNSIGNED).",',
+      ' "profiles": [',
+      '  { "id": "ZELLE", "checkPlace": "your bank account", "checkPlaceMine": "my bank account" }',
+      ' ]',
+      '}',
+    ].join('\n');
+    expect(() => scanPaymentProfiles(inlineProfile)).toThrow(/scanned 0 .*expected 2/i);
+
+    // Missing checkPlaceMine (1 scanned vs 2 expected):
+    const missingMine = [
+      '{',
+      ' "note": "Profiles (checkPlace \\"your bank account\\"; COPY-UNSIGNED).",',
+      ' "profiles": [',
+      '  { "id": "ZELLE",',
+      '   "checkPlace": "your bank account" }',
+      ' ]',
+      '}',
+    ].join('\n');
+    expect(() => scanPaymentProfiles(missingMine)).toThrow(/scanned 1 .*expected 2/i);
+  });
+
+  it('fails instead of returning line 0 when the "note" line is not found', () => {
+    // Valid JSON with "note" sharing line 1 with "{", while place keys are on their own lines:
+    const sameLineNote = [
+      '{ "note": "Profiles (checkPlace \\"your bank account\\"; COPY-UNSIGNED).",',
+      ' "profiles": [',
+      '  { "id": "ZELLE",',
+      '   "checkPlace": "your bank account",',
+      '   "checkPlaceMine": "my bank account" }',
+      ' ]',
+      '}',
+    ].join('\n');
+    expect(() => scanPaymentProfiles(sameLineNote)).toThrow(/could not find "note" line/i);
+  });
 });

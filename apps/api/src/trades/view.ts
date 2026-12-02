@@ -79,6 +79,16 @@ export interface TradeView {
    */
   sellerLienRecoveryAtomic?: string;
   txHash: string | null;
+  /**
+   * Settled-without-device proof, phase 2 (migration 970): the trade's `settled` report was recorded
+   * after the settled statement shipped, so the moderation service owes a signed settled statement
+   * for its sweep (GET /v1/trades/:code/settled-statement). A trader's device that took no part in the
+   * settlement then requires it (verified, and its tx proven on its own daemon) before it calls the
+   * trade settled; without it, escrow-failed. Set with the report, not when the statement arrives, so
+   * a slow statement never reads as "none will come". The device expects one by itself as well for a
+   * trade attested after a pinned time, so this can only add to what it expects.
+   */
+  settledStatementExpected: boolean;
   takenAt: string;
   setupBy: string | null;
   fundBy: string | null;
@@ -213,6 +223,7 @@ export function toTradeView(t: Trade, viewerId: string, serverNow: Date, ctx: Vi
     ...(role === 'buyer' && typeof ctx.lienRecoveryAtomic === 'bigint' ? { lienRecoveryAtomic: ctx.lienRecoveryAtomic.toString() } : {}),
     ...(role === 'seller' && (t.sellerLienRecoveryAtomic ?? 0n) > 0n ? { sellerLienRecoveryAtomic: t.sellerLienRecoveryAtomic!.toString() } : {}),
     txHash: t.txHash,
+    settledStatementExpected: t.settledStatementExpected === true,
     takenAt: t.takenAt.toISOString(),
     setupBy: iso(t.setupBy),
     fundBy: iso(t.fundBy),

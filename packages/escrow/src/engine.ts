@@ -166,6 +166,11 @@ export interface EscrowSession {
   signRelease(txSet: string, expected: Payout[], maxFee?: bigint): Promise<{ signedHex: string; txHash: string }>;
   /** cosign's second half: broadcast a signed set; returns its tx hash. */
   submit(signedHex: string): Promise<string>;
+  /**
+   * The block height of a tx in a block, null when it is only in the pool or unknown. Throws
+   * EscrowError('daemon-unavailable') as txStatus. Optional for test doubles.
+   */
+  txHeight?(txHash: string): Promise<number | null>;
   /** Where the daemon has this tx. Throws EscrowError('daemon-unavailable') on a timeout. */
   txStatus(txHash: string): Promise<TxStatus>;
   /** True only for a tx in a block, never one that is only in the pool. */
