@@ -14,7 +14,7 @@ import type { Deps } from '../../src/app.js';
 import { buildStaffApi } from '../../src/staff/app.js';
 import { NO_MODERATION } from '../../src/disputes/moderationClient.js';
 import { DISPUTE_DEFAULTS } from '../../src/disputes/settings.js';
-import { withDispute } from '../../src/disputes/store.js';
+import { loadDisputeRecord, withDispute } from '../../src/disputes/store.js';
 import { disputeTimerJob } from '../../src/disputes/timers.js';
 import { appendLog } from '../../src/log/append.js';
 import { rolesToAbilities } from '../../src/team/abilities.js';
@@ -450,15 +450,25 @@ describe('D-011: no eligible reviewer', () => {
     expect(names).not.toContain(await nameOf(approver.id));
   });
 
-  it('appeal-reviewers returns 403 forbidden-case for an owner involved in the case (pre-appeal, post-appeal, or seen-only)', async () => {
+  it('appeal-reviewers returns 403 forbidden-case for an owner involved in the case across each guard clause, without logging or mutating seen', async () => {
     const owner = await staff('owner', ownerId);
+    const logCount = async (code: string) =>
+      Number((await deps.db.query<{ n: string }>('select count(*) as n from activity_log where trade_code = $1', [code])).rows[0]!.n);
+    const seenOf = async (code: string) => (await loadDisputeRecord(deps.db, code))!.dispute.seen;
+    const getReviewers = async (code: string) => {
+      const beforeLog = await logCount(code);
+      const beforeSeen = await seenOf(code);
+      const res = await owner.b.get(`/staff/v1/disputes/${code}/appeal-reviewers`);
+      expect(await logCount(code)).toBe(beforeLog);
+      expect(await seenOf(code)).toEqual(beforeSeen);
+      return res;
+    };
 
     // 1. Pre-appeal (round 1): uninvolved owner gets 200; once they open the case, they get 403 forbidden-case.
     const r1 = await ruled();
-    const url1 = `/staff/v1/disputes/${r1.code}/appeal-reviewers`;
-    expect((await owner.b.get(url1)).statusCode).toBe(200);
+    expect((await getReviewers(r1.code)).statusCode).toBe(200);
     expect((await owner.b.get(`/staff/v1/disputes/${r1.code}`)).statusCode).toBe(200);
-    const res1 = await owner.b.get(url1);
+    const res1 = await getReviewers(r1.code);
     expect([res1.statusCode, res1.json()]).toEqual([403, { error: 'forbidden-case' }]);
 
     // 2. Post-appeal (round 2): owner uninvolved in round 1 gets 200, then opens the appealed case -> 403 forbidden-case.
@@ -466,22 +476,35 @@ describe('D-011: no eligible reviewer', () => {
     setNow(at(2 * H));
     await relogin(r2.seller, r2.buyer);
     expect((await r2.buyer.browser.post(appealOf(r2.code), { why: WHY })).statusCode).toBe(200);
-    const url2 = `/staff/v1/disputes/${r2.code}/appeal-reviewers`;
-    expect((await owner.b.get(url2)).statusCode).toBe(200);
+    expect((await getReviewers(r2.code)).statusCode).toBe(200);
     expect((await owner.b.get(`/staff/v1/disputes/${r2.code}`)).statusCode).toBe(200);
-    const res2 = await owner.b.get(url2);
+    const res2 = await getReviewers(r2.code);
     expect([res2.statusCode, res2.json()]).toEqual([403, { error: 'forbidden-case' }]);
 
-    // 3. Seen-only (d.seen / round1.involved with no activity_log entry for the owner): 403 forbidden-case before and after appeal.
+    // 3. d.seen-only (owner in d.seen only; no activity_log entry and no d.round1): 403 forbidden-case.
     const r3 = await ruled();
     await withDispute(deps, { code: r3.code }, async (d) => ({ ...d, seen: [...d.seen, ownerId] }));
-    const url3 = `/staff/v1/disputes/${r3.code}/appeal-reviewers`;
-    const res3Pre = await owner.b.get(url3);
-    expect([res3Pre.statusCode, res3Pre.json()]).toEqual([403, { error: 'forbidden-case' }]);
+    const res3 = await getReviewers(r3.code);
+    expect([res3.statusCode, res3.json()]).toEqual([403, { error: 'forbidden-case' }]);
+
+    // 4. activity_log-only (owner has only a staff activity_log row; not in d.seen and no d.round1): 403 forbidden-case.
+    const r4 = await ruled();
+    await involve(r4.code, ownerId, 'owner');
+    expect(await seenOf(r4.code)).not.toContain(ownerId);
+    const res4 = await getReviewers(r4.code);
+    expect([res4.statusCode, res4.json()]).toEqual([403, { error: 'forbidden-case' }]);
+
+    // 5. d.round1.involved-only (owner in d.round1.involved only; not in d.seen and no activity_log row): 403 forbidden-case.
+    const r5 = await ruled();
     setNow(at(2 * H));
-    await relogin(r3.seller, r3.buyer);
-    expect((await r3.buyer.browser.post(appealOf(r3.code), { why: WHY })).statusCode).toBe(200);
-    const res3Post = await owner.b.get(url3);
-    expect([res3Post.statusCode, res3Post.json()]).toEqual([403, { error: 'forbidden-case' }]);
+    await relogin(r5.seller, r5.buyer);
+    expect((await r5.buyer.browser.post(appealOf(r5.code), { why: WHY })).statusCode).toBe(200);
+    await withDispute(deps, { code: r5.code }, async (d) => ({
+      ...d,
+      round1: { ...d.round1!, involved: [...d.round1!.involved, ownerId] },
+    }));
+    expect(await seenOf(r5.code)).not.toContain(ownerId);
+    const res5 = await getReviewers(r5.code);
+    expect([res5.statusCode, res5.json()]).toEqual([403, { error: 'forbidden-case' }]);
   });
 });
