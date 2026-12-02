@@ -68,6 +68,10 @@ export function ordinal(n: number): string {
 export const WORDS_COPY = {
   listLabel: 'Your recovery code, 16 words',
   written: "I've written it down",
+  // Owner, 2 Dec 2026: a copy button under the words, as in Cake Wallet. COPY-UNSIGNED
+  copy: 'Copy words',
+  copied: 'Copied. Paste them somewhere offline. Your clipboard is cleared in 60 seconds.',
+  copyFailed: 'Could not copy. Write the words down by hand.',
   next: 'Next',
   quizTitle: 'Check your recovery code',
   quizLead: 'Tap the right word from what you wrote down.',

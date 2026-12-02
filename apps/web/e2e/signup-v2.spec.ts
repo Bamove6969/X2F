@@ -220,6 +220,11 @@ for (const v of VIEWPORTS) {
     expect(await listedWords(shown)).toEqual(CODE.split(' '));
     await expect(page.locator('[data-part="recovery-quiz"]')).toHaveCount(0);
     await expect(page.locator('[data-part="recovery-next"]')).toBeDisabled();
+    // Owner, 2 Dec 2026: "Copy words" under the list puts the 16 words on the clipboard.
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.click('[data-part="recovery-copy"]');
+    await expect(page.locator('[data-part="recovery-copied"]')).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CODE);
     await expectPhoneLayout(page);
     await page.check('[data-part="recovery-written"]');
     await page.click('[data-part="recovery-next"]');

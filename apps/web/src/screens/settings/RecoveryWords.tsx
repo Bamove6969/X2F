@@ -20,6 +20,57 @@ import '../screens.css';
 
 export type WordCheckStage = 'show' | 'quiz' | 'passed';
 
+/** Writes to the clipboard; a test passes its own. */
+export type ClipboardWrite = (text: string) => Promise<void>;
+const clipboardWrite: ClipboardWrite = (text) => navigator.clipboard.writeText(text);
+/** How long the copied words stay on the clipboard before it is cleared. */
+export const CLIPBOARD_CLEAR_MS = 60_000;
+
+/**
+ * Owner, 2 Dec 2026: "Copy words" under the list. The clipboard is cleared again after
+ * CLIPBOARD_CLEAR_MS (best effort: only while this page is open), since clipboard managers and
+ * cloud clipboards can keep what is copied.
+ */
+export function CopyWords({ phrase, write = clipboardWrite }: { phrase: string; write?: ClipboardWrite }) {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const copy = async () => {
+    try {
+      await write(recoveryWords(phrase).join(' '));
+      setState('copied');
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        void write('').catch(() => undefined);
+        setState('idle');
+      }, CLIPBOARD_CLEAR_MS);
+    } catch {
+      setState('failed');
+    }
+  };
+  return (
+    <div className="x2f-words__copy">
+      <Button variant="secondary" onClick={() => void copy()} data-part="recovery-copy">
+        {W.copy}
+      </Button>
+      {state === 'copied' ? (
+        <p className="x2f-field__hint" role="status" data-part="recovery-copied">
+          {W.copied}
+        </p>
+      ) : state === 'failed' ? (
+        <p className="x2f-error" role="alert" data-part="recovery-copy-failed">
+          {W.copyFailed}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function WordList({ phrase, part = 'recovery-code' }: { phrase: string; part?: string }) {
   const words = recoveryWords(phrase);
   return (
@@ -191,6 +242,7 @@ export function WordCheck({
       {wrong !== null ? <WrongLine n={wrong} /> : null}
       {intro}
       <WordList phrase={phrase} part={part} />
+      <CopyWords phrase={phrase} />
       <label className="x2f-check x2f-check--tap">
         <input type="checkbox" checked={written} onChange={(e) => setWritten(e.target.checked)} data-part="recovery-written" />
         {/* Owner's words (S-017). */}
