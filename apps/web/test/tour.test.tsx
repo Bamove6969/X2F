@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backPos, indexOf, nextLabel, nextPos, posOf, progressOf, stepAt, type TourDef } from '../src/tour/engine.js';
 import { FIRST_TRADE_TEXT, FIRST_TRADE_TOUR, TRADE_ROOM_TEXT } from '../src/tour/firstTradeTour.js';
 import { clearTourProgress, replayLabel, saveTourProgress, tourProgress } from '../src/tour/progress.js';
@@ -246,16 +246,25 @@ function Page({ name }: { name: string }) {
   );
 }
 
+/**
+ * Lets a stop change play out: the shell's timers (the 120 ms fade out, the 50 ms target polls, the
+ * 700 ms action, the 1.3 s alternation) and its frame loop run on vitest's fake clock, so a settle
+ * is 200 ms of the tour's time and no wall-clock time. With real 30 ms sleeps a test spent seconds
+ * waiting (the 19-stop walk, ~3.5 s idle) and ran past the 5 s timeout under the full suite's load.
+ * Each step yields to the microtask queue, so React's renders and the router's updates land too.
+ */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 30));
+      await vi.advanceTimersByTimeAsync(20);
     });
   }
 }
 
+/** The shell tests' mounts, unmounted while the fake clock is still in place (their cleanups clear fake timers). */
+const mounts: { unmount: () => void }[] = [];
 function mount(tour: TourDef = TWO_PAGES) {
-  return render(
+  return track(render(
     <MemoryRouter initialEntries={['/start']}>
       <Where />
       <TourProvider>
@@ -268,14 +277,31 @@ function mount(tour: TourDef = TWO_PAGES) {
         </Routes>
       </TourProvider>
     </MemoryRouter>,
-  );
+  ));
+}
+function track<T extends { unmount: () => void }>(r: T): T {
+  const entry = { unmount: () => r.unmount() };
+  mounts.push(entry);
+  return { ...r, unmount: () => { mounts.splice(mounts.indexOf(entry), 1); r.unmount(); } };
 }
 
 const card = () => document.querySelector<HTMLElement>('[data-part="tour-card"]');
 const btn = (part: string) => card()?.querySelector<HTMLButtonElement>(`[data-part="${part}"]`) ?? null;
 
 describe('the tour shell', () => {
-  beforeEach(() => window.localStorage.clear());
+  // The example stage is a lazy chunk: load it once here, so the first-trade tests' Suspense resolves
+  // from the module cache instead of transforming FirstTradeStage (and its CSS) inside a test.
+  beforeAll(async () => {
+    await import('../src/tour/FirstTradeStage.js');
+  });
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+  });
+  afterEach(() => {
+    for (const m of mounts.splice(0).reverse()) m.unmount();
+    vi.useRealTimers();
+  });
 
   it('opens on the first page, Next, then "Next screen" goes to the next page, Back returns', async () => {
     const { host } = mount();
@@ -472,12 +498,14 @@ describe('the tour shell', () => {
     await settle();
     expect(card()?.querySelector('h2')?.textContent).toBe('Second A');
     let closed = 0;
-    const sheet = render(
-      <Sheet open title="Stay logged in?" onClose={() => closed++}>
-        <button type="button" id="stay">
-          Stay logged in
-        </button>
-      </Sheet>,
+    const sheet = track(
+      render(
+        <Sheet open title="Stay logged in?" onClose={() => closed++}>
+          <button type="button" id="stay">
+            Stay logged in
+          </button>
+        </Sheet>,
+      ),
     );
     await settle();
     expect(document.querySelector('[data-part="tour"]')).toBeNull();

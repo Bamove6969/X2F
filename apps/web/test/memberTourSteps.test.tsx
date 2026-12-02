@@ -2,7 +2,6 @@
 // The team member's tour (src/tour/memberSteps.ts, design's tour-stops.md §4): each stop shows only
 // with its ability, and every live target renders on its page in the real app, signed in as a
 // member with those boxes ticked. Review 12 Nov, S2: the tour is the engine's own TourDef.
-import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
@@ -12,7 +11,7 @@ import { refreshSession } from '../src/session/useSession.js';
 import type { TourDef } from '../src/tour/engine.js';
 import { MEMBER_STOPS, PENDING_MEMBER_STOPS, memberTour } from '../src/tour/memberSteps.js';
 import { SERVER_NOW, sellerView } from '../e2e/refundViews.js';
-import { render } from './render.js';
+import { render, waitUntil } from './render.js';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const MIN = 60_000;
@@ -52,30 +51,34 @@ afterEach(() => {
   refreshSession();
 });
 
-const flush = () =>
-  act(async () => {
-    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
-  });
-
 /** A tour's steps with the page each is on, flat. */
 type Flat = { route: string; target: string | null; title?: string; body: string; placement: string; id: string };
 const flat = (t: TourDef): Flat[] => t.pages.flatMap((p) => p.steps.map((s) => ({ ...s, route: p.path as string })));
 /** The member's tour for these boxes, with a trade to open (the Trade room page needs one). */
 const tourFor = (set: readonly string[]) => flat(memberTour(set, TRADE.code));
 
+/**
+ * The targets no page renders. Each route is rendered once, signed in fresh, and every stop on it is
+ * looked for there: a stop's target is on its page or not, whichever stop asks. Rendering the whole
+ * App once per stop, after a fixed 10 turns of the event loop, mounted it up to 12 times a test and
+ * ran past 5 s under full-suite load (and the fixed turns could look before a page's reads landed).
+ */
 async function missingTargets(steps: readonly Flat[], as: string[]): Promise<string[]> {
   abilities = as;
   const missing: string[] = [];
-  for (const s of steps) {
+  const routes = [...new Set(steps.map((s) => s.route))];
+  for (const route of routes) {
     document.body.innerHTML = '';
     refreshSession();
     const r = render(
-      <MemoryRouter initialEntries={[s.route]}>
+      <MemoryRouter initialEntries={[route]}>
         <App />
       </MemoryRouter>,
     );
-    await flush();
-    if (s.target !== null && document.querySelector(s.target) === null) missing.push(`${s.route} ${s.target}`);
+    const targets = steps.filter((s) => s.route === route && s.target !== null).map((s) => s.target!);
+    // Until every target is there (the session and the page's reads land), 2 s at most; then whatever is missing is reported.
+    await waitUntil(() => targets.every((t) => document.querySelector(t) !== null), `${route}'s targets`).catch(() => undefined);
+    for (const t of targets) if (document.querySelector(t) === null) missing.push(`${route} ${t}`);
     r.unmount();
   }
   return missing;

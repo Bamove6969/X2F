@@ -163,11 +163,32 @@ function BrowserBack() {
   );
 }
 
+/**
+ * Lets the screen's reads land: at least 6 turns of the event loop, then on until 3 turns in a row
+ * change nothing in the document and start no request (2 s at most). A fixed 6 turns raced the
+ * chained reads (offer, price, wallets, the list read again after an add) on a loaded machine: the
+ * quote was asserted on before its wallet list had rendered (quoteScreen.test.tsx:1404, full suite).
+ */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) {
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
-    });
+  let changed = false;
+  const watch = new MutationObserver(() => {
+    changed = true;
+  });
+  watch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const calls = () => (vi.isMockFunction(globalThis.fetch) ? vi.mocked(globalThis.fetch).mock.calls.length : 0);
+  const end = Date.now() + 2000;
+  try {
+    for (let i = 0, quiet = 0; i < 6 || quiet < 3; i += 1) {
+      const before = calls();
+      changed = false;
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      quiet = changed || calls() !== before ? 0 : quiet + 1;
+      if (Date.now() > end) return;
+    }
+  } finally {
+    watch.disconnect();
   }
 }
 

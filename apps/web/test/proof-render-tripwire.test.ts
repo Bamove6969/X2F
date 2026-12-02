@@ -102,18 +102,24 @@ function sources(dir: string): string[] {
 const parsed = new Map<string, string>();
 /** Each file's module record from the same parse (its static imports, re-exports, import() calls and import.meta uses). */
 const records = new Map<string, ModuleRecord>();
-/** And its tree (PTW4: the body, key and call rules walk it). */
-const programs = new Map<string, Program>();
+/**
+ * And its parse, for the tree (PTW4: the body, key and call rules walk it). The tree is read only
+ * through `programOf`: the parser builds it on first read (a JSON.parse of the whole AST), and doing
+ * that for all ~460 files in the first test that scans them cost most of that test's time, enough to
+ * pass 5 s under full-suite load, when only the few files the tree rules check need it.
+ */
+const parses = new Map<string, { readonly program: Program }>();
 type ModuleRecord = ReturnType<typeof parseSync>['module'];
 type Program = ReturnType<typeof parseSync>['program'];
 function code(rel: string): string {
   const hit = parsed.get(rel);
   if (hit !== undefined) return hit;
   const src = readFileSync(`${ROOT}${rel}`, 'utf8');
-  const { comments, errors, module, program } = parseSync(rel, src);
+  const result = parseSync(rel, src);
+  const { comments, errors, module } = result;
   expect(errors.map((e) => e.message), `${rel}: the tripwire cannot parse this file`).toEqual([]);
   records.set(rel, module);
-  programs.set(rel, program);
+  parses.set(rel, result);
   let out = '';
   let at = 0;
   for (const c of [...comments].sort((a, b) => a.start - b.start)) {
@@ -132,7 +138,7 @@ function moduleOf(rel: string): ModuleRecord {
 /** The parser's tree for a file (PTW4: the body, key and call rules walk it). */
 function programOf(rel: string): Program {
   code(rel);
-  return programs.get(rel)!;
+  return parses.get(rel)!.program;
 }
 
 /** Tags that put a picture, a frame or media on the screen, as JSX or as createElement's tag name. */
