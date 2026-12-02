@@ -159,9 +159,10 @@ export interface ModerationOptions {
   network: 'regtest' | 'stagenet' | 'mainnet';
   /**
    * Re-review N1 (17 Nov 2026): `MOD_LIEN_RECOVERY=on` (`lienRecoveryFromEnv`), this service's own
-   * switch for lien recovery, apart from the API's `site_flags.liens_enabled`. Absent or false (the
-   * default): every work item whose terms carry a `lienRecovery` is refused (`lien-refused-off`) and
-   * no lien statement is ever signed.
+   * switch for lien recovery, apart from the API's `site_flags.liens_enabled`. Absent or false:
+   * every work item whose terms carry a `lienRecovery` is refused (`lien-refused-off`) and no lien
+   * statement is ever signed. The process entry sets it from the environment, on unless
+   * `MOD_LIEN_RECOVERY=off` (owner, 2 Dec 2026).
    */
   lienRecovery?: boolean;
 }
@@ -1328,14 +1329,15 @@ export function internalFromEnv(
 
 /**
  * Re-review N1 (17 Nov 2026): `MOD_LIEN_RECOVERY`, this service's switch for lien recovery
- * (docs/lien-recovery.md). Unset, empty or `off`: off, and no terms carrying a `lienRecovery` are
- * ever signed. `on`: recoveries are checked and signed as lienRecovery.ts describes. Anything else
- * refuses the start, so a typo never turns it on.
+ * (docs/lien-recovery.md). Owner, 2 Dec 2026 ("Switch liens on"): on by default. Unset, empty or
+ * `on`: recoveries are checked and signed as lienRecovery.ts describes. `off`: off, and no terms
+ * carrying a `lienRecovery` are ever signed. Anything else refuses the start, so a typo never
+ * silently picks either.
  */
 export function lienRecoveryFromEnv(env: Record<string, string | undefined>): boolean {
   const v = env.MOD_LIEN_RECOVERY ?? '';
-  if (v === '' || v === 'off') return false;
-  if (v === 'on') return true;
+  if (v === 'off') return false;
+  if (v === '' || v === 'on') return true;
   throw new Error('moderation: MOD_LIEN_RECOVERY is malformed (on, off or unset)');
 }
 

@@ -17,7 +17,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { migrateModeration, startModeration } from '@x2f/moderation';
+import { lienRecoveryFromEnv, migrateModeration, startModeration } from '@x2f/moderation';
 import { MoneroNetworkType, MoneroWalletConfig, MoneroWalletFull } from 'monero-ts';
 import pg from 'pg';
 import { assertDemo, assertDemoFlag } from './guard.js';
@@ -149,6 +149,8 @@ const handle = await startModeration(
     payrollWallet: need('X2F_PAYROLL_WALLET'),
     relayUrl: need('DEMO_RELAY_WS'),
     network: 'regtest',
+    // Owner, 2 Dec 2026: liens on (MOD_LIEN_RECOVERY=off turns the demo's off).
+    lienRecovery: lienRecoveryFromEnv(process.env),
   },
   { intervalMs: 2000, watchIntervalMs: WATCH_EVERY_MS, log: (e) => log(e) },
 );
