@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { addAlert, addOwnerAlert } from '../alerts.js';
 import { requireLiveSessionInTx, withTx } from '../auth/liveSession.js';
+import { inRecoveryWindow } from '../auth/confirm.js';
 import { requireSession } from '../auth/sessions.js';
 import { ApiError } from '../errors.js';
 import { appendLog } from '../log/append.js';
@@ -301,6 +302,8 @@ export function accountLienGraceRoutes(app: FastifyInstance): void {
     return withLienDispute(deps, id, async (client, now, d) => {
       // It ends what the creditor is owed: the session must still be live, under the account lock.
       await requireLiveSessionInTx(client, req.auth, now);
+      // Review of the 26 Nov merge: a recovery-code session's window never signs off a debt.
+      if (inRecoveryWindow(req, now)) throw new ApiError(403, 'method-not-allowed');
       const l = await lockLien(client, id);
       // Only the person owed: anyone else (the debtor included) is told nothing about it.
       if (l === undefined || l.creditor !== me) throw new ApiError(404, 'not-found');

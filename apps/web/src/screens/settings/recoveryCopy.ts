@@ -57,14 +57,6 @@ export const NEW_CODE_COPY = {
  * numbered question at a time, six words to pick from and an orange Next, then a passed screen). X2F's own wording.
  * COPY-UNSIGNED
  */
-/** 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th ... 16th. */
-export function ordinal(n: number): string {
-  const tens = n % 100;
-  if (tens >= 11 && tens <= 13) return `${n}th`;
-  const last = n % 10;
-  return `${n}${last === 1 ? 'st' : last === 2 ? 'nd' : last === 3 ? 'rd' : 'th'}`;
-}
-
 export const WORDS_COPY = {
   listLabel: 'Your recovery code, 16 words',
   written: "I've written it down",
@@ -83,3 +75,11 @@ export const WORDS_COPY = {
   passedBody: 'You wrote your recovery code down correctly. Keep the paper somewhere safe, apart from your phone and your security keys.',
   passedNext: 'Continue',
 } as const;
+
+/** 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th ... 16th: the word numbers in WORDS_COPY. COPY-UNSIGNED */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  const last = n % 10;
+  return `${n}${last === 1 ? 'st' : last === 2 ? 'nd' : last === 3 ? 'rd' : 'th'}`;
+}

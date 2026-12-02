@@ -1,6 +1,6 @@
 // My trades (register D-005): GET /v1/trades, parsed strictly so a renamed or missing field fails
 // loudly. The shape is apps/api/src/trades/list.ts `TradeListPage`:
-//   GET /v1/trades?status=open|completed&cursor → { trades: TradeListItem[], next: string | null },
+//   GET /v1/trades?status=open|completed&cursor → { trades: TradeListItem[], next: string | null, serverNow },
 //   newest first; `next` is the cursor for the following page, null at the end. 403 `forbidden` for
 //   a team member without the box for that part (open: See active trades; completed: See trade history).
 import { normalizeTradeCode } from '@x2f/core';
@@ -24,11 +24,18 @@ export interface TradeListItem {
    * trade and when (null: no member has); absent everywhere else.
    */
   lastActedBy?: { memberName: string; at: string } | null;
+  /**
+   * D-005: on a closed row, until when an appeal can still be filed (null: it cannot); absent for a
+   * session the API does not tell (a member without File an appeal and Answer the moderator) and on open rows.
+   */
+  appealUntil?: string | null;
 }
 
 export interface TradeListPage {
   trades: TradeListItem[];
   next: string | null;
+  /** The server's clock as it answered; null from an API that did not send it (the device clock is used). */
+  serverNow: string | null;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -80,13 +87,14 @@ function item(raw: unknown): TradeListItem {
     takenAt: iso(raw.takenAt),
     closedAt: raw.closedAt === null ? null : iso(raw.closedAt),
     ...(raw.lastActedBy !== undefined ? { lastActedBy: lastActedBy(raw.lastActedBy) } : {}),
+    ...(raw.appealUntil !== undefined ? { appealUntil: raw.appealUntil === null ? null : iso(raw.appealUntil) } : {}),
   };
 }
 
 export function parseTradeList(raw: unknown): TradeListPage {
   if (!isRecord(raw) || !Array.isArray(raw.trades)) throw shape();
   if (raw.next !== null && typeof raw.next !== 'string') throw shape();
-  return { trades: raw.trades.map(item), next: raw.next };
+  return { trades: raw.trades.map(item), next: raw.next, serverNow: raw.serverNow === undefined ? null : iso(raw.serverNow) };
 }
 
 export async function fetchTradeList(status: TradeListStatus, cursor: string | null, signal?: AbortSignal): Promise<TradeListPage> {

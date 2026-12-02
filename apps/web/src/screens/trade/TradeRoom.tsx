@@ -56,7 +56,7 @@
  *   `refunded`, and buyer in `settling`, with `when` the seller's cancel (`auto-refund`; SellerRefund's
  *   refund views, SellerCancelled). Owner 8 Nov: no final alert, the refund starts at once.
  * - Task 27: both in `disputed` (DisputeRoom, DisputeRuling); buyer in `refunded` (the refund with the
- *   48-hour "Open a dispute", owner 2026-10-29; was 90 days).
+ *   72-hour "Open a dispute", owner 2 Dec 2026; was 48 hours, before that 90 days).
  * - Task 39: seller in `settling` and `refunded` with `when` buyer-cancel (SellerCancelConfirm: the
  *   seller's Confirm cancel once the returned XMR has all its confirmations; owner 2026-10-29).
  *

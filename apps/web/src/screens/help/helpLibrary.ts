@@ -21,9 +21,10 @@
  * - Nothing the code does not do is promised. Undecided rules (who should bear the Monero network
  *   fee: the answers say only what payouts.ts does today, the owner's 16 Nov split since the netfee
  *   merge, liens and their recovery, the
- *   per-payment-method pay windows of owner p11-29, the window to dispute a refund) are left out or
+ *   per-payment-method pay windows of owner p11-29) are left out or
  *   say plainly that the feature is "not in the app yet" (worded so, not "not available", so
- *   copy-lint does not read an explanation as a refusal).
+ *   copy-lint does not read an explanation as a refusal). The window to dispute a refund is decided
+ *   (72 hours, owner 2 Dec 2026) but has no answer here yet: the refunded trade screen states it.
  * - An answer that depends on the proof-upload build flag (VITE_X2F_PROOF_UPLOAD, proof/flag.ts)
  *   has both answers in `proofUpload`; `libraryQuestions` picks one with the same `proofUploadOn`
  *   the trade screens use.
@@ -751,7 +752,7 @@ const ENTRIES: readonly Entry[] = [
     // Owner Jess, 2 Dec 2026: it ends on every trade at once, the ones they already opened included. COPY-UNSIGNED
     a: 'It ends at once, on every trade, including trades they already opened. Untick Hold trade keys or a trade box, or remove the member, and X2F refuses their next step and deletes the trade keys it kept for them. Your device then locks those trades again with new keys the next time you open X2F.',
     sources: ["apps/api/src/team/abilities.ts:266 export const TRADE_ACCESS_BOXES",
-      'apps/api/migrations/970_escrow_revoke.sql:18 create function escrow_revoke_member',
+      'apps/api/migrations/990_escrow_revoke.sql:18 create function escrow_revoke_member',
       'apps/web/src/escrow/keySync.ts:378 async reseal()'],
   },
   {

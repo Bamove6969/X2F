@@ -281,6 +281,37 @@ export interface PartyHandle {
    * checks on its own daemon. Optional so that test doubles may leave it out (then no statement).
    */
   txKeyOf?(txHash: string): Promise<string | null>;
+  /**
+   * Settled-without-device proof, phase 2: with a tx's secret key (from the moderation service's
+   * signed settled statement), whether `txHash` is in a block (txSeen) and pays each of `to` (monero
+   * check_tx_key on this party's own daemon connection: every payout receives more than 0, each fee
+   * bearer short by at most its share of the tx's network fee, itself at most MAX_NETWORK_FEE).
+   * 'unavailable' when the daemon could not read the tx (nothing was checked: ask again later). Works
+   * with no peer and on a wallet that never saw the spend (a non-participant: check_tx_key needs only
+   * the tx and the key). Read-only, in the work queue; rejects as funds() does (a daemon that does not
+   * answer: EscrowError daemon-unavailable). Optional so that test doubles may leave it out (then
+   * nothing is proven).
+   */
+  keyPays?(txHash: string, txKey: string, to: Payout[]): Promise<boolean | 'unavailable'>;
+  /**
+   * Phase 2: the block height of `txHash` on this party's own daemon, null when it is not in a block
+   * (in the pool, or unknown). The device counts only the escrow's deposits from before it (later
+   * coins are late funds, never part of that sweep). Rejects as funds() does. Optional (test doubles).
+   */
+  txHeight?(txHash: string): Promise<number | null>;
+  /**
+   * Phase 2: with a tx's secret key, what each of `addresses` received from `txHash` (check_tx_key on
+   * this party's own daemon) and the tx's network fee, only for a tx in a block (txSeen); null when the
+   * key does not fit, the tx is not in a block, or the engine cannot; 'unavailable' when the daemon could
+   * not read the tx. For a check the device cannot make payout by payout (the amounts are not its to
+   * know), only bounds. Read-only, in the work queue; rejects as funds() does. Optional (test doubles).
+   *
+   * The fee is returned as the daemon reports it and is NOT capped here (unlike keyPays, which holds
+   * it to MAX_NETWORK_FEE itself). A caller that uses `feeAtomic` in a sum must cap it itself (the web
+   * proof refuses a fee above MAX_NETWORK_FEE, settled.ts `boundedPaid`), or an inflated fee would hide
+   * escrow coins paid elsewhere.
+   */
+  keyReceived?(txHash: string, txKey: string, addresses: string[]): Promise<{ received: bigint[]; feeAtomic: bigint } | null | 'unavailable'>;
   stop(): Promise<void>;
 }
 
@@ -869,19 +900,28 @@ export function runParty(a: PartyArgs): PartyHandle {
    */
   const keyProof = async (rel: ReleaseState, o: Outcome, h: string): Promise<boolean | 'unavailable'> => {
     const key = rel.txKey;
-    if (!session.txKeyPays || key === undefined) return false;
-    if (!TX_HASH.test(h)) return false;
+    if (key === undefined) return false;
     // Review r-m1: the fee this builder saved from buildRelease, else (older state) the daemon's.
     const stored = rel.txFee !== undefined && /^(?:0|[1-9][0-9]{0,30})$/.test(rel.txFee) ? BigInt(rel.txFee) : undefined;
-    const r = await bounded('check tx key', () => session.txKeyPays!(h, key, o.to.map((p) => p.address), stored));
+    return keyPays(h, key, o.to, stored);
+  };
+  /**
+   * `key` fits `h`, `h` is out of the pool, and it pays each of `to`: every payout receives
+   * something (review N-m1) and each fee bearer is short by at most its share of the tx's own network
+   * fee (`knownFee`, else the daemon's), itself at most MAX_NETWORK_FEE. Through the wallet's own
+   * daemon connection only (txKeyPays), so it works in the web bundle. False when the engine cannot.
+   */
+  const keyPays = async (h: string, key: string, to: readonly Payout[], knownFee?: bigint): Promise<boolean | 'unavailable'> => {
+    if (!session.txKeyPays || !TX_HASH.test(h) || to.length === 0) return false;
+    const r = await bounded('check tx key', () => session.txKeyPays!(h, key, to.map((p) => p.address), knownFee));
     if (r === 'unavailable') return 'unavailable';
-    if (r === null || r.inPool || r.received.length !== o.to.length) return false;
-    const fee = stored ?? r.feeAtomic;
+    if (r === null || r.inPool || r.received.length !== to.length) return false;
+    const fee = knownFee ?? r.feeAtomic;
     if (fee < 0n || fee > MAX_NETWORK_FEE) return false;
     // Owner 16 Nov split: each fee bearer (the marked payouts, else payout 0, as buildRelease takes
     // it) may be short by exactly its wallet2 share of the fee, never more (as proveSweep).
-    const shares = networkFeeShares(fee, feeBearers(o.to));
-    return o.to.every((p, i) => r.received[i]! > 0n && r.received[i]! + shares[i]! >= p.amountAtomic);
+    const shares = networkFeeShares(fee, feeBearers([...to]));
+    return to.every((p, i) => r.received[i]! > 0n && r.received[i]! + shares[i]! >= p.amountAtomic);
   };
   const provenByKey = async (rel: ReleaseState, o: Outcome, h: string): Promise<boolean> => (await keyProof(rel, o, h)) === true;
   /**
@@ -1605,6 +1645,55 @@ export function runParty(a: PartyArgs): PartyHandle {
             const fee = r.feeAtomic > MAX_NETWORK_FEE ? MAX_NETWORK_FEE : r.feeAtomic;
             const shares = networkFeeShares(fee < 0n ? 0n : fee, feeBearers(minimums));
             resolve(minimums.every((m, i) => r.received[i]! + shares[i]! >= m.amountAtomic));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+    },
+    keyPays(txHash, txKey, to) {
+      return new Promise((resolve, reject) => {
+        chain = chain.then(async () => {
+          if (stopped) return reject(new PartyError('stopped'));
+          if (failure && (failure instanceof PartyError || !session)) return reject(failure); // as funds(): no peer needed
+          try {
+            if (typeof txKey !== 'string' || !TX_KEY.test(txKey) || !Array.isArray(to)) return resolve(false);
+            // In a block, not only out of the pool: the daemon has it in a block (txSeen).
+            const pays = await keyPays(txHash, txKey, to);
+            if (pays !== true) return resolve(pays);
+            resolve((await daemon.txSeen(txHash)) ? true : false);
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+    },
+    txHeight(txHash) {
+      return new Promise((resolve, reject) => {
+        chain = chain.then(async () => {
+          if (stopped) return reject(new PartyError('stopped'));
+          if (failure && (failure instanceof PartyError || !session)) return reject(failure); // as funds(): no peer needed
+          try {
+            if (!session.txHeight || typeof txHash !== 'string' || !TX_HASH.test(txHash)) return resolve(null);
+            resolve(await bounded('tx lookup', () => session.txHeight!(txHash)));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+    },
+    keyReceived(txHash, txKey, addresses) {
+      return new Promise((resolve, reject) => {
+        chain = chain.then(async () => {
+          if (stopped) return reject(new PartyError('stopped'));
+          if (failure && (failure instanceof PartyError || !session)) return reject(failure); // as funds(): no peer needed
+          try {
+            if (!session.txKeyPays || typeof txHash !== 'string' || !TX_HASH.test(txHash) || typeof txKey !== 'string' || !TX_KEY.test(txKey)) return resolve(null);
+            if (!Array.isArray(addresses) || addresses.length === 0 || !addresses.every((a) => typeof a === 'string' && a !== '')) return resolve(null);
+            const r = await bounded('check tx key', () => session.txKeyPays!(txHash, txKey, addresses));
+            if (r === 'unavailable') return resolve('unavailable');
+            if (r === null || r.inPool || r.received.length !== addresses.length) return resolve(null);
+            resolve((await daemon.txSeen(txHash)) ? { received: r.received, feeAtomic: r.feeAtomic } : null);
           } catch (e) {
             reject(e);
           }

@@ -1,6 +1,6 @@
 // Task 27's trade-room slots (Plan 3 Task 22's slot interface, screens/trade/TradeRoom.tsx):
 // - both traders in `disputed`: DisputeRoom, or DisputeRuling once there is a ruling;
-// (The buyer in `refunded`, with the 48-hour "Open a dispute", moved to screens/trade/Refunded.tsx.)
+// (The buyer in `refunded`, with the 72-hour "Open a dispute", moved to screens/trade/Refunded.tsx.)
 // The room owns the trade view, its live re-reads (useTradeLive, POLL_MS) and the escrow; these
 // screens never fetch the trade or start the escrow. The disputed slot reads only
 // GET /v1/trades/:code/dispute, again whenever the room hands it a fresh view. A Plan 4 mod-built

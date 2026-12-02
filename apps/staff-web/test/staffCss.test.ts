@@ -72,9 +72,7 @@ describe('staff.css', () => {
     for (const text of [...files(webSrc, /\.css$/), ...files(staffSrc, /\.css$/)]) for (const m of text.matchAll(/(--x2f-[\w-]+)\s*:/g)) defined.add(m[1]!);
     // Set inline by a component (style={{ '--x2f-…': … }}).
     for (const text of [...files(webSrc, /\.tsx?$/), ...files(staffSrc, /\.tsx?$/)]) for (const m of text.matchAll(/['"](--x2f-[\w-]+)['"]\s*:/g)) defined.add(m[1]!);
-    // Known gap, left as found (open question for design): the staff page titles read --x2f-title-*,
-    // which no stylesheet sets (the boards draw them 28/32 px bold display). Remove a name here once it is defined.
-    const KNOWN_UNDEFINED = ['--x2f-title-family', '--x2f-title-line', '--x2f-title-size', '--x2f-title-weight'];
+    const KNOWN_UNDEFINED: string[] = [];
     for (const k of KNOWN_UNDEFINED) expect(defined.has(k), `${k} is defined now: take it off KNOWN_UNDEFINED`).toBe(false);
     const undefinedUses: string[] = [];
     const used = new Set<string>();

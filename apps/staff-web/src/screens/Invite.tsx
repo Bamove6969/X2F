@@ -225,7 +225,7 @@ export function Invite() {
       {step === 'loading' ? <div aria-busy="true" /> : null}
       {step === 'gone' ? (
         <>
-          <h1 className="x2f-staff-solo__title">This invite link does not work</h1>
+          <h1 className="x2f-staff-solo__title x2f-staff-solo__title--invite">This invite link does not work</h1>
           <Notice tone="caution" data-part="invite-gone">
             {INVITE_GONE}
           </Notice>
@@ -234,7 +234,7 @@ export function Invite() {
       ) : null}
       {invite !== null && reset && step === 'keys' ? (
         <>
-          <h1 className="x2f-staff-solo__title">{RESET_COPY.title}</h1>
+          <h1 className="x2f-staff-solo__title x2f-staff-solo__title--invite">{RESET_COPY.title}</h1>
           <p className="x2f-staff-step__text" data-part="reset-sub">
             {RESET_COPY.sub}
           </p>
@@ -251,7 +251,7 @@ export function Invite() {
       ) : null}
       {invite !== null && !reset && (step === 'terms' || step === 'name' || step === 'keys') ? (
         <>
-          <h1 className="x2f-staff-solo__title">Join the X2F staff</h1>
+          <h1 className="x2f-staff-solo__title x2f-staff-solo__title--invite">Join the X2F staff</h1>
           <p className="x2f-staff-step__text" data-part="invite-role">
             {`You're invited as ${ROLE_LABELS[invite.role]}. You can log in ${hoursText(invite.hours)}.`}
           </p>
@@ -355,7 +355,7 @@ export function Invite() {
       ) : null}
       {step === 'done' ? (
         <>
-          <h1 className="x2f-staff-solo__title">{reset ? RESET_COPY.done : "You're on the staff"}</h1>
+          <h1 className="x2f-staff-solo__title x2f-staff-solo__title--invite">{reset ? RESET_COPY.done : "You're on the staff"}</h1>
           {checkCode !== null ? (
             <p className="x2f-staff-code" data-part="key-check">
               {keyCheckLine(checkCode)}

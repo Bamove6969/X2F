@@ -1480,19 +1480,21 @@
 }
 
 .x2f-start__showcase-badges {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px 12px;
 }
 
 .x2f-start__showcase-badge {
-  display: flex;
+  display: inline-flex;
+  flex: 1 0 128px;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  max-width: 100%;
   font-size: 14px;
   line-height: 18px;
   color: var(--x2f-ink);
+  white-space: nowrap;
 }
 
 .x2f-start__showcase-facts {

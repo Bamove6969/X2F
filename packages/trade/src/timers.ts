@@ -15,8 +15,14 @@ export const TIMERS = {
   maxExtensions: 2,
   settleMin: 15,
   lapseCosignMin: 30,
-  /** Owner 2026-10-29: the buyer may dispute a refund (to prove they paid) for 48 hours after it lands (was 90 days). */
-  disputeAfterRefundHours: 48,
+  /**
+   * The window to open a dispute after a trade closes: 72 hours (owner 2 Dec 2026, decision card,
+   * settling p11-17/p11-51; was 48 hours from owner 2026-10-29, and 90 days before that). The only
+   * closed trade a dispute can still be opened on is a refunded one, by the buyer (to prove they
+   * paid; machine.ts `refunded`), so this is that window. It counts from `closedAt` for every trade,
+   * those closed before the change included (rulings-and-lessons.md, R36).
+   */
+  disputeAfterRefundHours: 72,
 } as const;
 
 /** Confirmations after which Monero coins unlock. */

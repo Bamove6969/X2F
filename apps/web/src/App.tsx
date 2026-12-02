@@ -17,7 +17,7 @@ import { BadgeSettings } from './screens/profile/BadgeSettings.js';
 import { MyProfile, TraderProfileRoute } from './screens/profile/Profile.js';
 import { DisputeReview } from './screens/review/DisputeReview.js';
 import { PublicRecord, RecordExport } from './screens/profile/Record.js';
-import { Trades } from './screens/Trades.js';
+import { Trades, appealRowAction } from './screens/Trades.js';
 import { News } from './screens/News.js';
 import { Feedback } from './screens/Feedback.js';
 import { TicketNew, Tickets } from './screens/support/Tickets.js';
@@ -59,6 +59,7 @@ import { Privacy, PRIVACY_PATH } from './screens/settings/Privacy.js';
 import { TeamLog } from './screens/settings/TeamLog.js';
 import { AccountType } from './screens/settings/AccountType.js';
 import { DeleteAccount, DELETE_ACCOUNT_PATH } from './screens/settings/DeleteAccount.js';
+import { ProfileVisibility, PROFILE_VISIBILITY_PATH } from './screens/settings/ProfileVisibility.js';
 import { MEMBER_TRADE_COPY } from './screens/settings/teamCopy.js';
 import { SetupFlow } from './screens/setup/SetupFlow.js';
 import { backupRedirect } from './screens/setup/signupPending.js';
@@ -311,7 +312,8 @@ export function App() {
             {/* My trades is a tab: the MyTrades board keeps the phone tab bar here ("Phone: /trades keeps
                 the bottom tab bar", design 12 Nov, D-005). It sat in the nav={false} group, so the screen
                 had no way out (owner note, Jess, 28 Nov). */}
-            <Route path="/trades" element={<Trades />} />
+            {/* D-005: File appeal on a Completed row while its ruling can still be appealed (MyTrades board). */}
+            <Route path="/trades" element={<Trades rowAction={appealRowAction} />} />
           </Route>
           <Route element={<Layout nav={false} banner={site.banner} planned={site.plannedMaintenance} />}>
             <Route path="/post" element={<PostOffer />} />
@@ -348,6 +350,8 @@ export function App() {
             <Route path={DELETE_ACCOUNT_PATH} element={<DeleteAccount />} />
             {/* Plan 5 Task 12: badge visibility and the signed reputation record. */}
             <Route path="/settings/badges" element={<BadgeSettings />} />
+            {/* ProfileVisibility board: Settings › Account › Profile visibility (the opt-in trade volume line). */}
+            <Route path={PROFILE_VISIBILITY_PATH} element={<ProfileVisibility />} />
             {/* Plan 5 Task 19: dispute a review of me (from my own profile). */}
             <Route path="/profile/reviews/:id/dispute" element={<DisputeReview />} />
             <Route path="/settings/record" element={<RecordExport />} />

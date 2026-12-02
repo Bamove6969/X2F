@@ -5,7 +5,7 @@
  * Owner demo notes, 12 Nov 2026: ONE code, spoken of in the singular. Owner proposal, 2 Dec 2026:
  * the code is 16 words (BIP39 English, `newRecoveryCode` on the server), shown numbered
  * (`WordList`), and the old "type it back unseen" check is replaced by a two-question word quiz
- * (`WordCheck`: "Which is word #N?" with four words to tap, twice, then "You passed"). A wrong
+ * (`WordCheck`: "Which is word #N?" with six words to tap, twice, then "You passed"). A wrong
  * answer goes back to the words with a plain message, and the next try asks two new questions.
  * The code is kept in the flow's memory (`recoveryCode`) and changes only when it is used or a new
  * one is made in Security settings. There is no way past this step until the quiz is passed; then

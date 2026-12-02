@@ -196,6 +196,15 @@ export interface EscrowRecord {
    */
   settledWithoutDevice?: boolean;
   /**
+   * Settled-without-device proof, phase 2 (lead call Q3): when this device raised escrow-failed for a
+   * close by the other two parties that no settled statement proved within the grace (device clock,
+   * ms). While it is less than SETTLED_RECHECK_WINDOW_MS old the proof is checked again (hourly, also
+   * across reloads); one that passes clears the failure. Absent or null: no such alarm.
+   */
+  settledRecheckFrom?: number | null;
+  /** Q3: when a later proof cleared that alarm (the record's own log of the recovery); absent: never. */
+  settledRecoveredAt?: number | null;
+  /**
    * An integrity failure that stops this trade on this device for good; kept so a reload stops it
    * again: participants mismatch, or the party's own (a confirmed settled-elsewhere, equivocation,
    * address mismatch). Transient failures are never stored. 'deal-mismatch' was kept by records

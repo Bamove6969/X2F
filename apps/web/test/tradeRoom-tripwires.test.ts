@@ -137,6 +137,10 @@ describe("the web TradeView matches the API's", () => {
     // Except the payment instructions (instr-hash review I1): unsigned, so not on the screens' type;
     // only the escrow runtime reads them (from `unknown`) and checks them against the attested hash.
     expect(theirs).toContain('paymentInstructions');
-    expect(fields(new URL('api/trade.ts', web), 'TradeView')).toEqual(theirs.filter((f) => f !== 'paymentInstructions'));
+    // And `settledStatementExpected` (settled-without-device proof, phase 2): read only by the escrow
+    // runtime (escrow/adapters.ts, from `unknown`), never by a screen.
+    expect(theirs).toContain('settledStatementExpected');
+    const runtimeOnly = ['paymentInstructions', 'settledStatementExpected'];
+    expect(fields(new URL('api/trade.ts', web), 'TradeView')).toEqual(theirs.filter((f) => !runtimeOnly.includes(f)));
   });
 });

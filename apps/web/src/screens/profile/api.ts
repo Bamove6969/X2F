@@ -163,3 +163,36 @@ export async function setRecordPublic(on: boolean): Promise<boolean> {
 export async function fetchPublicRecord(name: string, signal?: AbortSignal): Promise<string> {
   return textOf(await api<unknown>(`${traderPath(name)}/record`, signal ? { signal } : {}));
 }
+
+/**
+ * Settings → Profile visibility: `GET`/`PUT /v1/account/profile/traded-total`
+ * (apps/api/src/traders/tradedTotal.ts `tradedTotalRoutes`). My own switch, my X2F XMR bucket and my
+ * per-site imported lines, shown to me whether the switch is on or not. The exact total never
+ * leaves the server.
+ */
+export interface TradedTotalSetting {
+  show: boolean;
+  tradedOverXmr: number | null;
+  imported: { site: string; overUsd: number }[];
+}
+
+export function parseTradedTotal(raw: unknown): TradedTotalSetting {
+  if (!isObj(raw) || typeof raw.show !== 'boolean' || !numOrNull(raw.tradedOverXmr)) fail('traded total');
+  if (!Array.isArray(raw.imported) || !raw.imported.every((l) => isObj(l) && typeof l.site === 'string' && isNum(l.overUsd))) fail('imported');
+  return {
+    show: raw.show,
+    tradedOverXmr: raw.tradedOverXmr,
+    imported: (raw.imported as { site: string; overUsd: number }[]).map((l) => ({ site: l.site, overUsd: l.overUsd })),
+  };
+}
+
+const TRADED_TOTAL_PATH = '/v1/account/profile/traded-total';
+
+export async function fetchTradedTotal(signal?: AbortSignal): Promise<TradedTotalSetting> {
+  return parseTradedTotal(await api<unknown>(TRADED_TOTAL_PATH, signal ? { signal } : {}));
+}
+
+/** Turns the public trade volume line on or off; answers the setting as the server now has it. */
+export async function setTradedTotalShown(show: boolean): Promise<TradedTotalSetting> {
+  return parseTradedTotal(await api<unknown>(TRADED_TOTAL_PATH, { method: 'PUT', body: { show } }));
+}

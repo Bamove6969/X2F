@@ -54,6 +54,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run copy-lint
+      - run: npm run copy-inventory -- --check
       - run: npm run separation-check
 
   unit:

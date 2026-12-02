@@ -1142,9 +1142,14 @@ export interface StaffBan {
   createdAt: string;
   endedAt: string | null;
   liftedAt: string | null;
+  /** Who placed and who lifted it: staff display names (board StaffBan). */
+  placedBy: string | null;
+  liftedBy: string | null;
   active: boolean;
 }
 export interface AccountBans {
+  /** When the account was made (board StaffBan's "Trader since"). */
+  traderSince: string;
   priorOffences: number;
   bans: StaffBan[];
   rules: readonly import('@x2f/staff').BanRule[];

@@ -241,6 +241,22 @@ describe('the step-up', () => {
     expect((await accountRow(a.id)).closed_reason).toBeNull();
   });
 
+  it("a recovery-code session: 403 method-not-allowed, inside its window with no token or with a recovery-code token; nothing deleted, the token not spent (main's recovery-session refusal)", async () => {
+    const a = await trader();
+    const sid = await sessionId(a.browser);
+    await deps.db.query('update sessions set recovery_until = $2 where id = $1', [sid, new Date(now.getTime() + HOUR)]);
+    const r1 = await del(a);
+    expect(r1.statusCode).toBe(403);
+    expect(r1.json().error).toBe('method-not-allowed');
+    await deps.db.query('update sessions set recovery_until = null where id = $1', [sid]);
+    const weak = await issueConfirmToken(deps, { sessionId: sid, accountId: a.id, action: { kind: 'delete-account' }, method: 'recovery-code' });
+    const r2 = await del(a, weak);
+    expect(r2.statusCode).toBe(403);
+    expect(r2.json().error).toBe('method-not-allowed');
+    expect(await tokenUsed(weak)).toBe(false);
+    expect((await accountRow(a.id)).closed_reason).toBeNull();
+  });
+
   it('a staff account: 403 wrong-account-kind', async () => {
     const s = await trader('staff');
     const res = await s.browser.post('/v1/account/delete', { confirmToken: 'x'.repeat(43) });

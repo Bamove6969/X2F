@@ -1,7 +1,7 @@
 // Task 27's slots in Task 22's trade room at /trade/:code (a fixtures-mode build served with the
 // real CSP, e2e/fixtures-serve.ts): both traders in `disputed` see the dispute room or ruling
 // (loaded from GET …/dispute; the room owns the trade view), and the buyer in `refunded` sees why
-// the XMR went back to the seller, with the 48-hour "Open a dispute" (owner 2026-10-29; was 90 days).
+// the XMR went back to the seller, with the 72-hour "Open a dispute" (owner 2 Dec 2026; was 48 hours, before that 90 days).
 // The API is stubbed per test with page.route in Task 6's shapes (e2e/refundViews.ts).
 import { expect, test, type Page, type Route } from '@playwright/test';
 import type { FastifyInstance } from 'fastify';

@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { rolesToAbilities } from '../src/team/abilities.js';
+import { DISPUTE_DEFAULTS } from '../src/disputes/settings.js';
 import { makeVendor, seedAccount } from './helpers/accounts.js';
+import { appealDirect, publishRuling } from './helpers/disputes.js';
 import { Browser } from './helpers/totp.js';
 import { AMOUNT, FIAT, driveTo, seedTrade } from './helpers/trades.js';
 import { tradeApp } from './helpers/tradeApp.js';
@@ -33,7 +35,7 @@ function tick(): void {
 }
 
 type Item = Record<string, unknown> & { code: string; role: string; state: string };
-type Page = { trades: Item[]; next: string | null };
+type Page = { trades: Item[]; next: string | null; serverNow: string };
 
 const err = (res: { statusCode: number; json(): unknown }) => ({ status: res.statusCode, error: (res.json() as { error?: string }).error });
 
@@ -135,7 +137,10 @@ describe('GET /v1/trades', () => {
       counterparty: { tradeTag: a.tradeTag },
       takenAt: t1.trade.takenAt.toISOString(),
       closedAt: new Date(at).toISOString(),
+      // D-005: a closed row says until when an appeal can be filed (no dispute here: null).
+      appealUntil: null,
     });
+    expect(p.serverNow).toBe(new Date(at).toISOString());
     // Nothing the room keeps to itself: no fee (even to the poster), no address, no payment details, no login name.
     const body = JSON.stringify(p);
     for (const word of ['fee', 'escrow', 'payout', 'refund', 'instructions', 'txHash', a.loginName, b.loginName]) expect(body).not.toContain(word);
@@ -316,5 +321,82 @@ describe('GET /v1/trades', () => {
     const p = await page(me.browser);
     expect(p.trades.map((t) => t.code)).toEqual([kept.code]);
     expect(JSON.stringify(p)).not.toContain(gone.code);
+  });
+});
+
+describe('D-005: a closed row carries the File appeal deadline', () => {
+  const H = 3_600_000;
+  const relogin = async (...who: { id: string; browser: Browser }[]) => {
+    for (const w of who) expect((await w.browser.post('/t/login', { accountId: w.id })).statusCode).toBe(200);
+  };
+
+  /**
+   * A trade the buyer disputed (marked paid two hours earlier), a round-1 ruling published an hour
+   * later and paid out (the trade closed, as round 1 executes at once): the appeal window ends appealWindowH h
+   * after the ruling. `seller` may be a given account.
+   */
+  async function ruledAndClosed(seller: { id: string; browser: Browser }) {
+    const buyer = await trader();
+    tick();
+    const { trade } = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'seller' });
+    const t = await driveTo(deps, trade, 'paid');
+    at += 2 * H;
+    setNow(new Date(at));
+    await relogin(seller, buyer);
+    expect((await buyer.browser.post(`/v1/trades/${t.code}/dispute`, { reason: 'paid', note: '' })).statusCode).toBe(200);
+    at += H;
+    setNow(new Date(at));
+    await publishRuling(deps, t.code, { outcome: 'release-to-buyer' });
+    const ruledAt = at;
+    await deps.db.query(`update trades set state = 'released', closed_at = $2 where code = $1`, [t.code, new Date(at)]);
+    return { buyer, code: t.code, until: new Date(ruledAt + DISPUTE_DEFAULTS.appealWindowH * H).toISOString() };
+  }
+
+  it('the same deadline as the trade view, to both sides, until it passes; null without a ruling; never on an open row', async () => {
+    const seller = await trader();
+    const { buyer, code, until } = await ruledAndClosed(seller);
+    tick();
+    const plain = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'seller' });
+    await driveTo(deps, plain.trade, 'released');
+    tick();
+    const open = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'seller' });
+
+    const rowOf = async (b: Browser, c: string) => (await page(b)).trades.find((r) => r.code === c)!;
+    for (const who of [seller, buyer]) {
+      expect((await rowOf(who.browser, code)).appealUntil, who.id).toBe(until);
+      expect((await who.browser.get(`/v1/trades/${code}`)).json()).toMatchObject({ appealUntil: until });
+      expect((await rowOf(who.browser, plain.code)).appealUntil).toBeNull();
+      expect(await rowOf(who.browser, open.code)).not.toHaveProperty('appealUntil');
+    }
+    // One minute before the deadline it is still there; at the deadline it is gone.
+    at = Date.parse(until) - 60_000;
+    setNow(new Date(at));
+    await relogin(seller, buyer);
+    expect((await rowOf(seller.browser, code)).appealUntil).toBe(until);
+    at = Date.parse(until);
+    setNow(new Date(at));
+    expect((await rowOf(seller.browser, code)).appealUntil).toBeNull();
+    expect((await rowOf(buyer.browser, code)).appealUntil).toBeNull();
+  });
+
+  it('null for both sides once either side has appealed (one appeal only)', async () => {
+    const seller = await trader();
+    const { buyer, code, until } = await ruledAndClosed(seller);
+    expect((await page(seller.browser, '?status=completed')).trades.find((r) => r.code === code)!.appealUntil).toBe(until);
+    await appealDirect(deps, code, 'buyer');
+    for (const who of [seller, buyer]) expect((await page(who.browser, '?status=completed')).trades.find((r) => r.code === code)!.appealUntil).toBeNull();
+  });
+
+  it('a team member gets it only with both File an appeal and Answer the moderator (as the trade view)', async () => {
+    const team = await trader();
+    await makeVendor(deps, team.id);
+    const { code, until } = await ruledAndClosed(team);
+    const both = await member(team.id, rolesToAbilities(['trades']));
+    const noAppeal = await member(team.id, rolesToAbilities(['trades']).filter((a) => a !== 'disputes-appeal'));
+    const noAnswer = await member(team.id, rolesToAbilities(['trades']).filter((a) => a !== 'disputes-answer'));
+    const row = async (b: Browser) => (await page(b, '?status=completed')).trades.find((r) => r.code === code)!;
+    expect((await row(both)).appealUntil).toBe(until);
+    expect(await row(noAppeal)).not.toHaveProperty('appealUntil');
+    expect(await row(noAnswer)).not.toHaveProperty('appealUntil');
   });
 });

@@ -6,7 +6,7 @@
  * - `WordList`: the words numbered 1 to 16, large, 2 columns on a phone and 4 on a wide screen.
  * - `WordCheck`: the words with "I've written it down" and Next, then the two-question check
  *   (`makeQuiz`; the pattern of Cake Wallet's and Stack Wallet's seed check: "Which is word #N?"
- *   and four words to tap), then "You passed" and Continue. A wrong tap goes back to the words with
+ *   and six words to tap), then "You passed" and Continue. A wrong tap goes back to the words with
  *   a plain message; the next Next asks two new questions. The quiz screens never show the words.
  *   Nothing is sent to the server: the check only proves the person wrote the words down.
  */

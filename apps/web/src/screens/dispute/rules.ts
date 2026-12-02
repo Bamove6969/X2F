@@ -71,7 +71,7 @@ const ms = (iso: string | null): number | null => (iso === null ? null : Date.pa
  *   (owner p9-4, 8 Nov; the seller used to dispute at once);
  * - settling: either side once the signing window has passed; the buyer at once while the seller's
  *   cancel refund settles (`auto-refund`: a buyer who paid late, owner 8 Nov p9-2);
- * - refunded: the buyer, until 48 hours after the refund (owner 2026-10-29; was 90 days).
+ * - refunded: the buyer, until 72 hours after the refund (owner 2 Dec 2026; was 48 hours, before that 90 days).
  * `wait` carries the explanation shown instead of sending anything.
  */
 /**

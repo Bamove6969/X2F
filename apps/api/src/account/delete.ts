@@ -10,7 +10,8 @@
  * `POST /v1/account/delete { confirmToken }` → 200 `{ deleted: true }`, the session cookie cleared.
  * The account holder's own full session of a trader account only (a team member gets 403
  * `owner-only`, ability 66 `account-delete` is a hard owner-only rule; staff and owner accounts 403
- * `wrong-account-kind`). Nothing is ever staged (owner, 26 Nov 2026: no holds). The confirm-it's-you token for `delete-account` (403
+ * `wrong-account-kind`; a recovery-code session's window, or any proof but a login key, 403
+ * `method-not-allowed`). Nothing is ever staged (owner, 26 Nov 2026: no holds). The confirm-it's-you token for `delete-account` (403
  * `confirm-required` / `confirm-invalid`), any login method that may confirm a security change.
  *
  * Refusals (409, CantDoThat), checked under the locks, before the token is spent:
@@ -46,7 +47,7 @@ import { randomBytes } from 'node:crypto';
 import { DELETED_USER_NAME } from '@x2f/accounts';
 import { TIMERS } from '@x2f/trade';
 import type { FastifyInstance } from 'fastify';
-import { redeemConfirm } from '../auth/confirm.js';
+import { STRONG_CONFIRM_METHODS, redeemConfirm } from '../auth/confirm.js';
 import { BOUND_COOKIE } from '../auth/deviceBound.js';
 import { COOKIE_ATTRS } from '../auth/device.js';
 import { eraseChatKeyEnvelopes } from '../auth/chatKeys.js';
@@ -246,7 +247,10 @@ export function deleteAccountRoutes(app: FastifyInstance): void {
       const refusal = await deleteRefusal(c, accountId, now);
       if (refusal !== null) throw new ApiError(409, refusal);
       // Only now is the token spent (a refusal above rolls back and spends nothing).
-      await redeemConfirm({ db: c, clock: deps.clock }, req, { kind: 'delete-account' }, token);
+      // A login key only (review of the 26 Nov merge): a recovery-code session's window confirms
+      // other changes without a token, never the delete (403 method-not-allowed, nothing written).
+      const method = await redeemConfirm({ db: c, clock: deps.clock }, req, { kind: 'delete-account' }, token);
+      if (!STRONG_CONFIRM_METHODS.includes(method)) throw new ApiError(403, 'method-not-allowed');
       await deleteAccountInTx(c, deps.config, accountId, now);
     });
     // Every live stream of the account ends; the cookies go.

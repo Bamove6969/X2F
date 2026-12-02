@@ -1,6 +1,6 @@
 // Gap 1 (the regtest e2e; the demo's browser run, 8 Nov): monero-ts runs every wallet in its own
 // prebuilt worker, dist/monero.worker.js, which no build served, so no escrow wallet could start in
-// a real browser. This copies that file, unchanged, from the pinned monero-ts (0.11.16, pinned in
+// a real browser. This copies that file, unchanged, from the pinned monero-ts (0.11.22, pinned in
 // packages/escrow/package.json) into apps/web/public/monero/ (git-ignored, rebuilt) and checks it
 // against tools/monero-worker.sha256, computed from the npm tarball itself. It is never re-bundled:
 // the served bytes are monero-ts's own. The API serves it with its own CSP (apps/api/src/static/

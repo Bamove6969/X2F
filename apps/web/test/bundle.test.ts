@@ -121,7 +121,7 @@ describe('production bundle', () => {
     expect(await readdir(join(dir, 'monero'))).toEqual(['monero.worker.js']);
     const pinned = (await readFile(fileURLToPath(new URL('../../../tools/monero-worker.sha256', import.meta.url)), 'utf8'))
       .split('\n').map((l) => /^([0-9a-f]{64}) {2}monero\.worker\.js$/.exec(l.trim())?.[1]).find((h) => h !== undefined);
-    expect(pinned).toBe('2e53c27e4518c5e59ae9f6378550cd00c68bb0221d8ee751bd0a12cc39263c3e');
+    expect(pinned).toBe('a118abf560ecbba372fc41a0c41cef468feb4c5e3f732598d1316c4c06a78b84');
     expect(createHash('sha256').update(await readFile(join(dir, 'monero', 'monero.worker.js'))).digest('hex')).toBe(pinned);
     // Not a second, re-bundled copy under assets/, and our own code points monero-ts at the served file.
     const assets = await readdir(join(dir, 'assets'));
@@ -171,7 +171,17 @@ describe('production bundle', () => {
     const chunks = (await readdir(join(dir, 'assets'))).filter((f) => f.endsWith('.js')).sort();
     expect(chunks.length).toBeGreaterThan(0);
     for (const f of chunks) {
-      await run(process.execPath, ['--check', join(dir, 'assets', f)], { timeout: 30_000 });
+      try {
+        await run(process.execPath, ['--check', join(dir, 'assets', f)], { timeout: 30_000 });
+      } catch (err) {
+        const stderr = typeof err === 'object' && err !== null && 'stderr' in err ? String((err as { stderr?: unknown }).stderr ?? '') : '';
+        const errorLine = stderr
+          .split('\n')
+          .map((l) => l.trim())
+          .find((l) => /^[A-Z]\w*Error:/.test(l));
+        const detail = errorLine ?? (err instanceof Error ? err.message.split('\n')[0] : String(err));
+        throw new Error(`${f}: ${detail}`);
+      }
     }
   });
 });

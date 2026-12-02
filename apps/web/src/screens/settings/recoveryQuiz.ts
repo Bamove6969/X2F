@@ -1,7 +1,7 @@
 /**
  * The two-question word check after the 16 words are written down (owner, 2 Dec 2026). Each round
- * asks for one numbered word (1 to 16, the two numbers different) with four words to tap: the right
- * one and three others, all different, taken from the phrase's other words (so knowing the list is
+ * asks for one numbered word (1 to 16, the two numbers different) with six words to tap: the right
+ * one and five others, all different, taken from the phrase's other words (so knowing the list is
  * not enough, the order matters) or, if the phrase has too few distinct words, from the BIP39 list.
  * A wrong answer sends the person back to the words; the next try makes two new questions.
  */

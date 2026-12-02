@@ -707,21 +707,35 @@ const PROFILE_PLACE_KEYS = /^\s*"(checkPlace|checkPlaceMine)"\s*:\s*("(?:[^"\\]|
 /**
  * The seller's check place per payment method profile (`checkPlace` "your bank account",
  * `checkPlaceMine` "my bank account"), listed while the file's top-level `note` marks them
- * COPY-UNSIGNED. The marker is the note's parenthetical that holds COPY-UNSIGNED, on the note's line.
+ * COPY-UNSIGNED in a parenthetical mentioning `checkPlace`. The marker is that parenthetical,
+ * on the note's line.
  */
 export function scanPaymentProfiles(src: string, relFile = PAYMENT_PROFILES): UnsignedCopyItem[] {
-  const parsed = JSON.parse(src) as { note?: unknown };
+  const parsed = JSON.parse(src) as { note?: unknown; profiles?: unknown };
   const fullNote = typeof parsed.note === 'string' ? parsed.note : '';
-  if (!fullNote.includes('COPY-UNSIGNED')) return [];
-  const note = /\(([^()]*COPY-UNSIGNED[^()]*)\)/.exec(fullNote)?.[1] ?? 'COPY-UNSIGNED';
+  const note = [...fullNote.matchAll(/\(([^()]*)\)/g)]
+    .map((m) => m[1]!)
+    .find((p) => p.includes('COPY-UNSIGNED') && /\bcheckPlace\b/.test(p));
+  if (!note) return [];
+  if (!Array.isArray(parsed.profiles)) {
+    throw new Error(`${relFile}: expected "profiles" array`);
+  }
   const lines = src.split(/\r?\n/);
-  const commentLine = lines.findIndex((l) => /^\s*"note"\s*:/.test(l)) + 1;
+  const noteLineIdx = lines.findIndex((l) => /^\s*"note"\s*:/.test(l));
+  if (noteLineIdx === -1) {
+    throw new Error(`${relFile}: could not find "note" line`);
+  }
+  const commentLine = noteLineIdx + 1;
   const screen = screenForFile(relFile);
   const out: UnsignedCopyItem[] = [];
   lines.forEach((l, i) => {
     const m = PROFILE_PLACE_KEYS.exec(l);
     if (m) out.push({ file: relFile, line: i + 1, commentLine, text: JSON.parse(m[2]!) as string, note, screen });
   });
+  const expected = parsed.profiles.length * 2;
+  if (out.length !== expected) {
+    throw new Error(`${relFile}: scanned ${out.length} checkPlace/checkPlaceMine entries, expected ${expected} (${parsed.profiles.length} profiles × 2)`);
+  }
   return out;
 }
 

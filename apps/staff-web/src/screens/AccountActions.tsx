@@ -15,7 +15,7 @@ import {
 import { faultText, refusalOf, type StaffRefusal } from '../refusals.js';
 import { KeyTapDialog } from '../ui/KeyTapDialog.js';
 import { Button, CantDoThat, ChoiceGroup, Notice, Sheet } from '../ui/kit.js';
-import { utcMinuteText } from './staffFormat.js';
+import { dayMinuteUtc, monthYear, utcMinuteText } from './staffFormat.js';
 import { useMe } from '../ui/StaffShell.js';
 import '../ui/staff.css';
 
@@ -41,8 +41,7 @@ import '../ui/staff.css';
  */
 export const REASON_WORDS: Readonly<Record<BanReasonCode, string>> = BAN_REASON_TEXT;
 
-/** The ban lengths offered (whole days; the API takes any end after now). */
-export const BAN_DAYS = [1, 3, 7, 30, 90, 365] as const;
+
 const DAY = 86_400_000;
 export const BAN_NOTE_MAX = 500;
 
@@ -63,6 +62,70 @@ export const KIND_WORDS: Readonly<Record<BanKind, string>> = { trade: 'Trade ban
 /** A ban's end as the API takes it: an exact ISO instant with milliseconds, `days` from now. */
 export function banUntil(days: number, now: Date): string {
   return new Date(now.getTime() + days * DAY).toISOString();
+}
+
+/**
+ * Board StaffBan's length chips (backlog 12 Nov §6): "24 h", "7 days", "30 days" and "Pick a date",
+ * plus "For life" where D-017 allows it. Values are whole days, `pick` or `permanent`. COPY-UNSIGNED
+ */
+export const BAN_LENGTHS = [
+  { value: '1', label: '24 h' },
+  { value: '7', label: '7 days' },
+  { value: '30', label: '30 days' },
+] as const;
+export const PICK_DATE = 'pick';
+export const FOR_LIFE = 'permanent';
+
+/**
+ * "Pick a date": a `datetime-local` value ("2026-12-01T09:00") read as UTC, as the exact ISO instant
+ * the API takes; null when it is not a time or not after `now` (the API takes only an end after now).
+ */
+export function pickedUntil(value: string, now: Date): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (m === null) return null;
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 16) !== value || t <= now.getTime()) return null;
+  return new Date(t).toISOString();
+}
+
+/** The ban's end for a picked length: days from now, the picked date, or null for life. */
+export function termUntil(term: string, picked: string, now: Date): string | null | undefined {
+  if (term === FOR_LIFE) return null;
+  if (term === PICK_DATE) return pickedUntil(picked, now) ?? undefined;
+  const days = Number(term);
+  return Number.isInteger(days) && days > 0 ? banUntil(days, now) : undefined;
+}
+
+/** Board StaffBan's header line: "Trader since Mar 2026 · 212 trades · 1 earlier ban". COPY-UNSIGNED */
+export function banSubLine(traderSince: string, completedTrades: number, priorOffences: number): string {
+  const trades = completedTrades === 1 ? '1 trade' : `${completedTrades} trades`;
+  const prior = priorOffences === 0 ? 'no earlier bans' : priorOffences === 1 ? '1 earlier ban' : `${priorOffences} earlier bans`;
+  return `Trader since ${monthYear(traderSince)} · ${trades} · ${prior}`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayMonth = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+};
+const dayMonthYear = (iso: string) => `${dayMonth(iso)} ${new Date(iso).getUTCFullYear()}`;
+
+/**
+ * An earlier ban's dates on board StaffBan: "3 Sep – 10 Sep 2026" (the start's year only when it
+ * differs), to when it was lifted, ended or will end; "Permanent" for a lifetime ban still standing.
+ */
+export function banSpanText(b: Pick<StaffBan, 'createdAt' | 'until' | 'endedAt' | 'liftedAt'>): string {
+  const end = b.liftedAt ?? b.endedAt ?? b.until;
+  // COPY-UNSIGNED
+  if (end === null) return `${dayMonthYear(b.createdAt)} – Permanent`;
+  const sameYear = new Date(end).getUTCFullYear() === new Date(b.createdAt).getUTCFullYear();
+  return `${sameYear ? dayMonth(b.createdAt) : dayMonthYear(b.createdAt)} – ${dayMonthYear(end)}`;
+}
+
+/** An earlier ban's state on board StaffBan: "Ended", "Lifted by elena.t", or "In force". COPY-UNSIGNED */
+export function banOutcomeText(b: Pick<StaffBan, 'active' | 'liftedAt' | 'liftedBy'>): string {
+  if (b.liftedAt !== null) return b.liftedBy !== null ? `Lifted by ${b.liftedBy}` : 'Lifted';
+  return b.active ? 'In force' : 'Ended';
 }
 
 const endText = (until: string | null) => (until === null ? 'Permanent' : `until ${utcMinuteText(until)}`);
@@ -219,24 +282,14 @@ export function AccountCard({ account: a, role, onChanged }: { account: LookedUp
 
       {mayReadBans ? (
         <div className="x2f-stack" data-part="account-bans">
-          <h3 className="x2f-staff-eyebrow">Bans</h3>
-          {bans === null ? null : bans.bans.length === 0 ? (
-            <p className="x2f-staff-hint">No bans so far.</p>
-          ) : (
-            <ul className="x2f-stack" data-part="ban-history">
-              {bans.bans.map((b) => (
-                <li key={b.id} data-ban={b.id} data-active={b.active ? 'true' : 'false'}>
-                  <span>{`${banTierWords(b.kind, b.until)}, ${endText(b.until)}: ${bans.rules.find((r) => r.id === b.ruleId)?.label ?? b.ruleId}. Placed ${utcMinuteText(b.createdAt)}.`}</span>
-                  {b.liftedAt !== null ? <span className="x2f-staff-hint">{` Lifted ${utcMinuteText(b.liftedAt)}.`}</span> : b.endedAt !== null || !b.active ? <span className="x2f-staff-hint"> Ended.</span> : null}
-                  {b.note !== null ? <span className="x2f-staff-hint">{` Staff note: ${b.note}`}</span> : null}
-                  {b.active && mayLift ? (
-                    <Button variant="secondary" disabled={busy} onClick={() => askLift(b)}>
-                      {`Lift this ${banTierWords(b.kind, b.until).toLowerCase()}`}
-                    </Button>
-                  ) : null}
-                </li>
+          {bans === null ? null : (
+            <>
+              {/* Board StaffBan, state placed: each ban in force, with its lift. */}
+              {bans.bans.filter((b) => b.active).map((b) => (
+                <BanInForce key={b.id} ban={b} rules={bans.rules} canLift={mayLift} busy={busy} onLift={() => askLift(b)} />
               ))}
-            </ul>
+              <EarlierBans bans={bans.bans.filter((b) => !b.active)} rules={bans.rules} offences={bans.priorOffences} />
+            </>
           )}
           {mayBan && bans !== null && free.length > 0 ? (
             <Button variant="danger-outline" disabled={busy} onClick={() => setBanning(true)}>
@@ -257,7 +310,7 @@ export function AccountCard({ account: a, role, onChanged }: { account: LookedUp
         </Notice>
       ) : null}
 
-      {banning && bans !== null ? <BanSheet name={name} bans={bans} kinds={free} onCancel={() => setBanning(false)} onReview={askBan} /> : null}
+      {banning && bans !== null ? <BanSheet account={a} bans={bans} kinds={free} onCancel={() => setBanning(false)} onReview={askBan} /> : null}
       {tap !== null ? (
         <KeyTapDialog
           intent={tap.intent}
@@ -343,50 +396,137 @@ function BanPreview({ name, kind, until, reasonCode }: { name: string; kind: Ban
   );
 }
 
-/** The term choices D-017 leaves for this rule and offence. */
+/**
+ * Board StaffBan's "Earlier bans" card: each ban with its rule, its dates and how it ended. Every
+ * ban counts as an offence (D-017). COPY-UNSIGNED
+ */
+function EarlierBans({ bans, rules, offences }: { bans: StaffBan[]; rules: AccountBans['rules']; offences: number }) {
+  const headId = useId();
+  return (
+    <section className="x2f-card x2f-stack" data-part="earlier-bans" aria-labelledby={headId}>
+      <h3 className="x2f-h3" id={headId}>
+        Earlier bans
+      </h3>
+      <p className="x2f-staff-hint">Each one counts as an offence. The third is a ban for life.</p>
+      {bans.length > 0 ? (
+        <ul className="x2f-staff-ban-rows" data-part="ban-history">
+          {bans.map((b) => (
+            <li key={b.id} data-ban={b.id} data-active={b.active ? 'true' : 'false'}>
+              <span className="x2f-staff-ban-rows__tier">{banTierWords(b.kind, b.until)}</span>
+              <span>{rules.find((r) => r.id === b.ruleId)?.label ?? REASON_WORDS[b.reasonCode]}</span>
+              <span className="x2f-staff-hint" data-mono>
+                {banSpanText(b)}
+              </span>
+              <span className="x2f-staff-hint" data-part="ban-outcome">
+                {banOutcomeText(b)}
+              </span>
+              {b.note !== null ? <span className="x2f-staff-hint x2f-staff-ban-rows__note">{`Staff note: ${b.note}`}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : offences === 0 ? (
+        <p data-part="ban-history-empty">No earlier bans. This would be their first offence.</p>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Board StaffBan, state placed: "<tier> in force", who placed it and when, the rule, what the trader
+ * sees, the end and the staff note, then the lift (a lift-ban tap). COPY-UNSIGNED
+ */
+function BanInForce({ ban: b, rules, canLift, busy, onLift }: { ban: StaffBan; rules: AccountBans['rules']; canLift: boolean; busy: boolean; onLift: () => void }) {
+  const headId = useId();
+  const tier = banTierWords(b.kind, b.until);
+  return (
+    <section className="x2f-card x2f-stack x2f-staff-ban-now" data-part="ban-in-force" data-ban={b.id} aria-labelledby={headId}>
+      <h3 className="x2f-h3" id={headId}>{`${tier} in force`}</h3>
+      <p className="x2f-staff-hint" data-part="ban-placed-by">
+        {`Placed by ${b.placedBy ?? 'staff'}, ${dayMinuteUtc(b.createdAt) ?? utcMinuteText(b.createdAt)}`}
+      </p>
+      <dl className="x2f-staff-facts">
+        <dt>Rule</dt>
+        <dd>{rules.find((r) => r.id === b.ruleId)?.label ?? b.ruleId}</dd>
+        <dt>Trader sees</dt>
+        <dd>{REASON_WORDS[b.reasonCode]}</dd>
+        <dt>Ends</dt>
+        <dd data-mono data-part="ban-in-force-end">
+          {b.until === null ? 'Permanent' : (dayMinuteUtc(b.until) ?? utcMinuteText(b.until))}
+        </dd>
+        {b.note !== null ? (
+          <>
+            <dt>Staff note</dt>
+            <dd>{b.note}</dd>
+          </>
+        ) : null}
+      </dl>
+      {canLift ? (
+        <div className="x2f-staff-hours-row">
+          <Button variant="secondary" disabled={busy} onClick={onLift}>
+            {`Lift this ${tier.toLowerCase()}`}
+          </Button>
+          <span className="x2f-staff-hint">Lifting ends it now. It still counts as an offence.</span>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** The term choices D-017 leaves for this rule and offence: the board's chips, "For life" where allowed. */
 function termOptions(choice: BanTermChoice): Array<{ value: string; label: string }> {
-  const lengths = BAN_DAYS.map((d) => ({ value: String(d), label: daysText(d) }));
-  if (choice === 'lifetime') return [{ value: 'permanent', label: 'Permanent' }];
-  if (choice === 'length-or-lifetime') return [...lengths, { value: 'permanent', label: 'Permanent' }];
+  const lengths: Array<{ value: string; label: string }> = [...BAN_LENGTHS, { value: PICK_DATE, label: 'Pick a date' }];
+  if (choice === 'lifetime') return [{ value: FOR_LIFE, label: 'For life' }];
+  if (choice === 'length-or-lifetime') return [...lengths, { value: FOR_LIFE, label: 'For life' }];
   return lengths;
 }
 
 /**
- * The ban form: kind, rule (the reason), length (where the rule and the offence count leave a
- * choice) and an optional staff note. "Review the ban" opens the tap dialog with exactly what
- * happens; nothing is placed before the tap.
+ * The ban form (board StaffBan, backlog 12 Nov §6): the header line, the earlier bans, then kind,
+ * rule (the reason), how long (the board's chips where the rule and the offence count leave a
+ * choice, or the locked "For life" box) and an optional staff note. "Review the ban" opens the tap
+ * dialog with exactly what happens; nothing is placed before the tap. Every sentence COPY-UNSIGNED.
  */
-function BanSheet({ name, bans, kinds, onCancel, onReview }: {
-  name: string;
+function BanSheet({ account, bans, kinds, onCancel, onReview }: {
+  account: LookedUpAccount;
   bans: AccountBans;
   kinds: BanKind[];
   onCancel: () => void;
   onReview: (p: { kind: BanKind; rule: BanRule; until: string | null; note: string }) => void;
 }) {
+  const name = account.tradeTag;
   const kindId = useId();
   const ruleId = useId();
   const termId = useId();
   const noteId = useId();
+  const dateId = useId();
   const [kind, setKind] = useState<BanKind | null>(kinds.length === 1 ? kinds[0]! : null);
   const [rule, setRule] = useState<string | null>(null);
   const [term, setTerm] = useState<string | null>(null);
+  const [picked, setPicked] = useState('');
   const [note, setNote] = useState('');
   const r = bans.rules.find((x) => x.id === rule) ?? null;
   const choice = r !== null ? banTermFor(r.id, bans.priorOffences) : null;
   const options = choice !== null ? termOptions(choice) : [];
-  const pickedTerm = choice === 'lifetime' ? 'permanent' : options.some((o) => o.value === term) ? term : null;
-  const ready = kind !== null && r !== null && pickedTerm !== null && note.length <= BAN_NOTE_MAX;
+  const pickedTerm = choice === 'lifetime' ? FOR_LIFE : options.some((o) => o.value === term) ? term : null;
+  const until = pickedTerm !== null ? termUntil(pickedTerm, picked, serverNow()) : undefined;
+  const ready = kind !== null && r !== null && until !== undefined && note.length <= BAN_NOTE_MAX;
   const offence = bans.priorOffences + 1;
 
   const review = () => {
     if (!ready || kind === null || r === null || pickedTerm === null) return;
-    onReview({ kind, rule: r, until: pickedTerm === 'permanent' ? null : banUntil(Number(pickedTerm), serverNow()), note });
+    // A length in days runs from the moment of the review, as the tap binds it.
+    const end = termUntil(pickedTerm, picked, serverNow());
+    if (end === undefined) return;
+    onReview({ kind, rule: r, until: end, note });
   };
 
   return (
     <Sheet open title={`Ban ${name}`} wide="dialog" onClose={onCancel}>
       <div className="x2f-stack" data-part="ban-form">
-        <p className="x2f-staff-hint">{`This would be offence ${offence} for this account. From the third, every ban is permanent.`}</p>
+        <p className="x2f-staff-hint" data-part="ban-sub">
+          {banSubLine(bans.traderSince, account.completedTrades, bans.priorOffences)}
+        </p>
+        <EarlierBans bans={bans.bans} rules={bans.rules} offences={bans.priorOffences} />
         <p className="x2f-staff-eyebrow" id={kindId}>
           Kind
         </p>
@@ -424,15 +564,52 @@ function BanSheet({ name, bans, kinds, onCancel, onReview }: {
         {choice !== null ? (
           <>
             <p className="x2f-staff-eyebrow" id={termId}>
-              Length (required)
+              How long
             </p>
             {choice === 'lifetime' ? (
-              <p data-part="ban-term-lifetime">{`Permanent: this is offence ${offence} for this account.`}</p>
+              <Notice tone="danger" icon="lock" live="status" title="For life" data-part="ban-term-lifetime">
+                {offence === 3
+                  ? 'This is their third offence, so the ban is for life. Only a moderator lifting it ends it.'
+                  : `This is offence ${offence} for them, so the ban is for life. Only a moderator lifting it ends it.`}
+              </Notice>
             ) : (
-              <ChoiceGroup look="tile" labelledBy={termId} value={pickedTerm} onChange={setTerm} part="ban-term" options={options} />
+              <div className="x2f-staff-ban-lengths">
+                <ChoiceGroup look="tile" labelledBy={termId} value={pickedTerm} onChange={setTerm} part="ban-term" options={options} />
+              </div>
             )}
-            {pickedTerm !== null && pickedTerm !== 'permanent' ? (
-              <p className="x2f-staff-hint">{`Ends at about ${utcMinuteText(banUntil(Number(pickedTerm), serverNow()))}; the exact time is fixed when you tap.`}</p>
+            {pickedTerm === PICK_DATE ? (
+              <div className="x2f-field">
+                <label className="x2f-label" htmlFor={dateId}>
+                  End (UTC)
+                </label>
+                <input id={dateId} className="x2f-input" type="datetime-local" data-part="ban-date" value={picked} onChange={(e) => setPicked(e.target.value)} />
+                {picked !== '' && until === undefined ? (
+                  // not-a-refusal: an input check, the end must be a time after now.
+                  <p className="x2f-staff-hint" data-part="ban-date-hint">Pick a time after now.</p>
+                ) : null}
+              </div>
+            ) : null}
+            {pickedTerm !== null && until !== undefined ? (
+              <p data-part="ban-term-end">
+                {until === null ? (
+                  <>
+                    Ends <span data-mono>never (for life)</span>
+                  </>
+                ) : pickedTerm === PICK_DATE ? (
+                  <>
+                    Ends <span data-mono>{dayMinuteUtc(until)}</span>
+                  </>
+                ) : (
+                  <>
+                    Ends at about <span data-mono>{dayMinuteUtc(until)}</span>; the exact time is fixed when you tap.
+                  </>
+                )}
+              </p>
+            ) : null}
+            {choice === 'length-or-lifetime' ? (
+              <p className="x2f-staff-hint" data-part="ban-life-hint">
+                Scamming can be a ban for life from the first time. "For life" is one of the choices above.
+              </p>
             ) : null}
           </>
         ) : null}
@@ -442,9 +619,7 @@ function BanSheet({ name, bans, kinds, onCancel, onReview }: {
           </label>
           <textarea id={noteId} className="x2f-textarea" rows={3} maxLength={BAN_NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
-        {ready && kind !== null && pickedTerm !== null && r !== null ? (
-          <BanPreview name={name} kind={kind} until={pickedTerm === 'permanent' ? null : banUntil(Number(pickedTerm), serverNow())} reasonCode={r.reasonCode} />
-        ) : null}
+        {ready && kind !== null && until !== undefined && r !== null ? <BanPreview name={name} kind={kind} until={until} reasonCode={r.reasonCode} /> : null}
         <Button variant="danger-outline" disabled={!ready} onClick={review}>
           Review the ban
         </Button>

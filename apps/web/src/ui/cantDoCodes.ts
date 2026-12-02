@@ -167,8 +167,6 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'session-proof-required': "a bound session's short-lived cookie ran out: the client renews it with the device key",
   'session-proof-invalid': 'this browser could not prove the session key: the session ends',
   'not-bound': 'the session has no device key: nothing to renew',
-  // Hold model v3: the drafts submitted are not the ones there are (another tab changed them): reload and review again.
-  'changes-changed': 'a state conflict: the list changed since it was reviewed',
   'not-found': 'nothing there',
   'unsupported-media-type': 'a fault',
   // Plan 5 Task 15: a picked proof image that can't be read (ProofInputError); shown as PROOF_CANT_USE.

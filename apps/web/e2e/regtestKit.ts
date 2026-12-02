@@ -16,7 +16,7 @@ import pg from 'pg';
 import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { fundedWallet, mine as mineTo, newTestWallet } from '../../../tools/regtest/regtest.js';
 import { newPgp, pgpCode } from '../../../tools/regtest/e2e/staffClient.js';
-import { stepOf, totpCode } from '../../../tools/demo/totp.js';
+import { stepOf, totpCode } from '../../../tools/regtest/totp.js';
 import type { StackInfo } from './stack.js';
 
 export function stack(): StackInfo {

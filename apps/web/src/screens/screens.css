@@ -420,7 +420,7 @@ textarea.x2f-textarea--tall {
   }
 }
 
-/* The two-question word check: one question, four words to tap in a 2 × 2 grid. */
+/* The two-question word check: one question, six words to tap in a two-column grid (3 rows). */
 .x2f-quiz {
   display: flex;
   flex-direction: column;

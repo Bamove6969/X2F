@@ -535,10 +535,10 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
     expect(on.net.lienStatements).toHaveLength(1);
   });
 
-  it('re-review N1: MOD_LIEN_RECOVERY is on only when it says on; unset, empty or off is off, anything else refuses the start', async () => {
+  it('owner 2 Dec 2026: MOD_LIEN_RECOVERY is on unless it says off; anything else refuses the start', async () => {
     const { lienRecoveryFromEnv } = await import('../src/main.js');
-    expect(lienRecoveryFromEnv({})).toBe(false);
-    expect(lienRecoveryFromEnv({ MOD_LIEN_RECOVERY: '' })).toBe(false);
+    expect(lienRecoveryFromEnv({})).toBe(true);
+    expect(lienRecoveryFromEnv({ MOD_LIEN_RECOVERY: '' })).toBe(true);
     expect(lienRecoveryFromEnv({ MOD_LIEN_RECOVERY: 'off' })).toBe(false);
     expect(lienRecoveryFromEnv({ MOD_LIEN_RECOVERY: 'on' })).toBe(true);
     for (const v of ['1', 'true', 'ON', 'yes', ' on']) expect(() => lienRecoveryFromEnv({ MOD_LIEN_RECOVERY: v }), v).toThrow('MOD_LIEN_RECOVERY');

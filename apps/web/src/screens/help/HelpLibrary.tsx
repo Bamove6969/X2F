@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { proofUploadOn } from '../../proof/flag.js';
 import { Icon } from '../../ui/icons.js';
@@ -81,7 +81,7 @@ function fromHash(questions: readonly HelpQuestion[], hash: string): HelpQuestio
   return questions.find((q) => q.id === id) ?? null;
 }
 
-function Question({ q, level, open, onToggle }: { q: HelpQuestion; level: 2 | 3; open: boolean; onToggle: () => void }) {
+const Question = memo(function Question({ q, level, open, onToggle }: { q: HelpQuestion; level: 2 | 3; open: boolean; onToggle: (id: string) => void }) {
   const base = useId();
   const buttonId = `${base}-q`;
   const panelId = `${base}-a`;
@@ -89,7 +89,7 @@ function Question({ q, level, open, onToggle }: { q: HelpQuestion; level: 2 | 3;
   return (
     <li className="x2f-help__item" id={questionAnchor(q.id)} data-question={q.id}>
       <Heading className="x2f-help__question">
-        <button type="button" id={buttonId} className="x2f-help__toggle" aria-expanded={open} aria-controls={panelId} onClick={onToggle}>
+        <button type="button" id={buttonId} className="x2f-help__toggle" aria-expanded={open} aria-controls={panelId} onClick={() => onToggle(q.id)}>
           <span>{q.q}</span>
           <span className="x2f-help__chevron" data-open={open ? 'true' : 'false'}>
             <Icon name="chevron-down" size={20} />
@@ -106,7 +106,7 @@ function Question({ q, level, open, onToggle }: { q: HelpQuestion; level: 2 | 3;
       </div>
     </li>
   );
-}
+});
 
 /**
  * `topic`: one topic's questions (its page has the topic as its h1, so each question is an h2), or
@@ -149,13 +149,16 @@ export function HelpLibrary({ topic }: { topic: HelpTopicId | null }) {
     button?.focus({ preventScroll: true });
   }, [questions, hash, topic]);
 
-  const toggle = (id: string) =>
-    setOpen((s) => {
-      const next = new Set(s);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const toggle = useCallback(
+    (id: string) =>
+      setOpen((s) => {
+        const next = new Set(s);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    [],
+  );
 
   return (
     <div className="x2f-help" data-part="help-library">
@@ -203,7 +206,7 @@ export function HelpLibrary({ topic }: { topic: HelpTopicId | null }) {
         const items = (
           <ul className="x2f-help__list">
             {list.map((q) => (
-              <Question key={q.id} q={q} level={topic === null ? 3 : 2} open={open.has(q.id)} onToggle={() => toggle(q.id)} />
+              <Question key={q.id} q={q} level={topic === null ? 3 : 2} open={open.has(q.id)} onToggle={toggle} />
             ))}
           </ul>
         );

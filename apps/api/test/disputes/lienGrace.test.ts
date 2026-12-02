@@ -172,6 +172,19 @@ describe('the moderator chooses how a ruled lien is paid', () => {
 });
 
 describe('the person owed signs off "I\'ve been paid"', () => {
+  it("a recovery-code session's window cannot sign it off: 403 method-not-allowed, the lien untouched", async () => {
+    const r = await ruled({ mode: 'grace', method: METHOD });
+    const l = await lienOf(r.code);
+    setNow(new Date(START.getTime() + 2 * DAY));
+    await r.buyer.browser.post('/t/login', { accountId: r.buyer.id });
+    const tok = r.buyer.browser.cookies['__Host-x2f_session'];
+    await deps.db.query("update sessions set recovery_until = $2 where token_hash = sha256(convert_to($1, 'utf8'))", [tok, new Date(START.getTime() + 2 * DAY + H)]);
+    expect(errorOf(await r.buyer.browser.post(`/v1/account/liens/${l.id}/paid`, {}))).toBe('method-not-allowed');
+    const after = await lienOf(r.code);
+    expect(after.status).toBe('active');
+    expect(after.repaid_off_platform_at).toBeNull();
+  });
+
   it('only the creditor\'s own session: the lien is repaid off the platform, remaining 0, logged, never recovering again', async () => {
     const r = await ruled({ mode: 'grace', method: METHOD });
     const l = await lienOf(r.code);

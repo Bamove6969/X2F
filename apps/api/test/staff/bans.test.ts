@@ -227,6 +227,26 @@ describe('placing a ban (Task 27, D-017)', () => {
     expect((await lift(senior, id, b.banId)).statusCode).toBe(409);
   });
 
+  it('board StaffBan: the history says when the trader joined and who placed and who lifted each ban, by staff display name', async () => {
+    t.setNow(new Date('2026-03-14T09:00:00.000Z'));
+    const id = await trader();
+    t.setNow(NOW);
+    const names = (await t.deps.db.query<{ id: string; trade_tag: string }>('select id, trade_tag from accounts where id = any($1)', [[owner.id, senior.id]])).rows;
+    const nameOf = (p: Person) => names.find((r) => r.id === p.id)!.trade_tag;
+    const lifted = await ban(senior, id, { kind: 'trade', ruleId: 'abuse', until: IN_A_WEEK });
+    expect(lifted.res.json()).toMatchObject({ placedBy: nameOf(senior), liftedBy: null });
+    const res = await lift(owner, id, lifted.banId);
+    expect(res.json()).toMatchObject({ placedBy: nameOf(senior), liftedBy: nameOf(owner) });
+    t.setNow(new Date(NOW.getTime() + HOUR));
+    const standing = await ban(owner, id, { kind: 'site', ruleId: 'terms', until: IN_A_WEEK });
+    const list = (await senior.browser.get(`/staff/v1/accounts/${id}/bans`)).json();
+    expect(list.traderSince).toBe('2026-03-14T09:00:00.000Z');
+    expect(list.bans).toMatchObject([
+      { id: standing.banId, placedBy: nameOf(owner), liftedBy: null, active: true },
+      { id: lifted.banId, placedBy: nameOf(senior), liftedBy: nameOf(owner), active: false },
+    ]);
+  });
+
   it('lead call (18 Nov): the ban\'s tap and the lift\'s tap carry the signed issuedAt, their start time, like the other tapped actions', async () => {
     const id = await trader();
     const b = await ban(senior, id, { kind: 'trade', ruleId: 'abuse', until: IN_A_WEEK });
