@@ -36,7 +36,7 @@ import {
 import sodium from 'libsodium-wrappers';
 import { parseTradeView, type EscrowTradeView } from './adapters.js';
 import { cosignPolicy, deviceAmount, outcomeFor, rulingOutcomeFor, settledPayouts, type Deal, type PolicyContext } from './policy.js';
-import { checkSettled, settledKindsFor, settledVerdict, statementExpected, type SettledKind } from './settled.js';
+import { checkSettled, rechecking, SETTLED_RECHECK_EVERY_MS, settledKindsFor, settledVerdict, statementExpected, type SettledExpected, type SettledKind } from './settled.js';
 import { runSignals, sameDeal, type SignalsHandle, type UserSignal } from './signals.js';
 import type { EscrowRecord, EscrowStore, StoredIntent } from './store.js';
 
@@ -680,7 +680,11 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
           // longer says stopped while this run waits on the API below.
           await this.persist().catch(() => undefined);
         }
-        if (loaded.failed) return this.fail(loaded.failed, { integrity: true }); // stopped for good before: stays stopped
+        // Q3: an alarm for an unproven settlement stays shown, but the run goes on (read-only for a
+        // closed trade: tick() stops after afterClose) so the proof is checked again for its window.
+        const recheck = loaded.failed === 'escrow-failed' && rechecking(loaded.settledRecheckFrom, now());
+        if (loaded.failed && !recheck) return this.fail(loaded.failed, { integrity: true }); // stopped for good before: stays stopped
+        if (recheck) this.fail('escrow-failed', { integrity: true });
       }
       else {
         const view = await this.retry(async () => {
@@ -952,11 +956,12 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
      * While the trade is disputed the context carries the verified ruling statement (`ruling`), with
      * this trade's code, the escrow address this device's own party derived and the pinned key.
      */
-    private context(balance: bigint, refundOnly = false, ruling = false): PolicyContext | null {
+    private context(balance: bigint, refundOnly = false, ruling = false, amount?: bigint): PolicyContext | null {
       const v = this.view;
       const r = this.rec;
       if (!v || r.ownAddress === null || r.theirAddress === null || !r.theirDeal || !sameDeal(r.deal, r.theirDeal) || !this.theirAddressAttested()) return null;
-      const size = refundOnly ? (r.acceptedAtomic ?? r.sizeAtomic) : ruling ? this.rulingAmount(v) : this.acceptedAmount(v);
+      // `amount` (with refundOnly, settled proof only): an amount this device fixed or bounds itself.
+      const size = amount !== undefined ? amount : refundOnly ? (r.acceptedAtomic ?? r.sizeAtomic) : ruling ? this.rulingAmount(v) : this.acceptedAmount(v);
       if (size === null) return null;
       const statement = v.state === 'disputed' && this.ruling !== null && this.address !== null ? this.ruling : null;
       const payout = r.role === 'buyer' ? r.ownAddress : r.theirAddress;
@@ -1401,6 +1406,8 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         // No setup can finish over a closed relay, and none is needed: the after-close verdict is shown.
         if (this.relayClosed) this.isReady = true;
         if (await this.afterClose(f, v)) return;
+        // Q3: an alarm being rechecked does nothing else on this closed trade.
+        if (this.error !== null && this.inRecheck()) return this.refresh();
       }
       // The API's view disagrees with the deal this device signed: shown, nothing settled this tick,
       // nothing kept (the view may be right again next tick). The counterparty's terms cannot
@@ -1527,7 +1534,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       this.set('idle');
     }
 
-    private async afterClose(f: { balance: bigint; unlocked: bigint; incoming: { txHash: string; amountAtomic: bigint; confirmations: number }[] }, v: EscrowTradeView): Promise<boolean> {
+    private async afterClose(f: { balance: bigint; unlocked: bigint; chainHeight?: number; incoming: { txHash: string; amountAtomic: bigint; confirmations: number; height?: number | null }[] }, v: EscrowTradeView): Promise<boolean> {
       const r = this.rec;
       const t = now();
       let changed = false;
@@ -1612,18 +1619,31 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       // no key images), the proof covers the whole escrow instead. Older trades: the rule below.
       const kinds = settledKindsFor({ role: r.role, state: v.state, settling: v.settling, rulingWinner: winner, acceptedAtomic: r.acceptedAtomic ?? null });
       const expectStatement = byOthers && kinds !== null && this.statementExpected(v);
-      if (expectStatement && !ownDone && !tappedOpen && !this.error) {
+      if (expectStatement && !ownDone && !tappedOpen && (!this.error || this.inRecheck())) {
         this.emptiedWhileSettling = null;
         if (r.settledWithoutDevice !== true) {
           this.statementWaitSince ??= t;
-          const check = await this.proveSettled(f, kinds!);
+          const recheck = this.error !== null;
+          const check = await this.proveSettled(f, kinds!, recheck ? SETTLED_RECHECK_EVERY_MS : rulingPollMs);
           if (this.stopped) return false;
           const verdict = settledVerdict({ check, since: this.statementWaitSince, now: t, graceMs: settledElsewhereMs });
           if (verdict === 'settled') {
             r.settledWithoutDevice = true;
             this.statementWaitSince = null;
+            if (recheck) {
+              // Q3: a proof that passed within the recheck window clears the alarm, and the record keeps when.
+              r.failed = null;
+              r.settledRecheckFrom = null;
+              r.settledRecoveredAt = t;
+              this.error = null;
+              this.retryable = false;
+            }
             changed = true;
-          } else if (verdict === 'failed') this.fail('escrow-failed', { integrity: true });
+          } else if (verdict === 'failed' && !recheck) {
+            r.settledRecheckFrom = t;
+            changed = true;
+            this.fail('escrow-failed', { integrity: true });
+          }
         }
       } else if (!expectStatement && emptyInBlock && !ownDone && byOthers && !tappedOpen && !this.error) {
         this.emptiedWhileSettling = null;
@@ -1662,6 +1682,44 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       return statementExpected({ apiSays: v.settledStatementExpected, attestedAt: typeof att?.issuedAt === 'string' ? att.issuedAt : null });
     }
 
+    /** Q3: this run shows an alarm for an unproven settlement that is still rechecked. */
+    private inRecheck(): boolean {
+      return this.error === 'escrow-failed' && this.rec.failed === 'escrow-failed' && rechecking(this.rec.settledRecheckFrom, now());
+    }
+
+    /**
+     * Phase 2: what a sweep of `kind` must pay over `total` (settled.ts SettledExpected), never from the
+     * API's amount. Every kind but a buyer ruling pays the whole escrow to the seller's signed refund
+     * address, whatever the amount. A buyer ruling's set depends on the trade amount:
+     * - review (a): the amount this device fixed itself (acceptedAtomic: the buyer's own tap, the seller
+     *   from the buyer's signed trade.paid) gives the exact set, whatever the API's view says now;
+     * - none fixed (Q6, and review (a) for a buyer before paid): the bounded check between the set at
+     *   the take amount and the set at this device's own largest size (`sizeAtomic`, grown on this
+     *   device only), the two ends of the range a trade amount can lie in.
+     * The ruling statement is not used here: it is kept in memory while the trade is disputed only.
+     */
+    private settledExpected(kind: SettledKind, total: bigint): SettledExpected | null {
+      const r = this.rec;
+      if (kind !== 'dispute-buyer') {
+        const ctx = this.context(total, true);
+        const exact = ctx === null ? null : settledPayouts(kind, ctx);
+        return exact === null ? null : { exact };
+      }
+      const fixed = r.acceptedAtomic ?? null;
+      if (fixed !== null) {
+        const ctx = this.context(total, true, false, fixed);
+        const exact = ctx === null ? null : settledPayouts('dispute-buyer', ctx);
+        return exact === null ? null : { exact };
+      }
+      const lo = this.context(total, true, false, r.deal.takeAmountAtomic);
+      const hi = this.context(total, true, false, r.sizeAtomic);
+      const minSet = lo === null ? null : settledPayouts('dispute-buyer', lo);
+      const maxSet = hi === null ? null : settledPayouts('dispute-buyer', hi);
+      if (hi === null || minSet === null || maxSet === null) return null;
+      return { bounded: { minSet, maxSet, buyer: hi.signedTerms.payout, seller: hi.signedTerms.refund } };
+    }
+
+
     /**
      * Settled-without-device proof, phase 2: reads the settled statement (at most once per
      * `rulingPollMs`) and checks it (settled.ts `checkSettled`): verified against the pinned key, this
@@ -1669,16 +1727,20 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
      * device's own daemon against this device's own payouts for that kind over the whole escrow. Null
      * when nothing was asked this time.
      */
-    private async proveSettled(f: { incoming: { txHash: string; amountAtomic: bigint; confirmations: number }[] }, kinds: SettledKind[]): Promise<Awaited<ReturnType<typeof checkSettled>> | null> {
+    private async proveSettled(
+      f: { chainHeight?: number; incoming: { txHash: string; amountAtomic: bigint; confirmations: number; height?: number | null }[] },
+      kinds: SettledKind[],
+      everyMs: number,
+    ): Promise<Awaited<ReturnType<typeof checkSettled>> | null> {
       const t = now();
-      if (this.settledAskedAt !== null && t - this.settledAskedAt < rulingPollMs) return null;
+      if (this.settledAskedAt !== null && t - this.settledAskedAt < everyMs) return null;
       this.settledAskedAt = t;
       const get = deps.api.getSettledStatement;
       const party = this.party;
       // The address this device's own party derived: from ready(), else as its saved state holds it
       // (a run resumed over a closed relay, whose ready() never resolves).
       const escrowAddress = this.address ?? this.rec.partyState?.address ?? null;
-      if (get === undefined || party?.keyPays === undefined || escrowAddress === null) return null;
+      if (get === undefined || party?.keyPays === undefined || party.txHeight === undefined || escrowAddress === null) return null;
       let got: { statement: unknown; sig: unknown } | null;
       try {
         got = await get.call(deps.api, this.code);
@@ -1693,13 +1755,11 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         escrowAddress,
         kinds,
         incoming: f.incoming,
-        payouts: (kind, total) => {
-          // A buyer ruling's set depends on the trade amount (rulingAmount, as its co-sign would); every
-          // other kind pays the whole escrow to the seller's signed refund address, whatever the amount.
-          const ctx = this.context(total, kind !== 'dispute-buyer', kind === 'dispute-buyer');
-          return ctx === null ? null : settledPayouts(kind, ctx);
-        },
+        walletHeight: f.chainHeight,
+        payouts: (kind, total) => this.settledExpected(kind, total),
+        txHeight: (h) => party.txHeight!(h),
         keyPays: (h, k, to) => party.keyPays!(h, k, to),
+        ...(party.keyReceived !== undefined ? { keyReceived: (h: string, k: string, a: string[]) => party.keyReceived!(h, k, a) } : {}),
       });
     }
 

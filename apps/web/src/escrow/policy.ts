@@ -288,9 +288,12 @@ export function outcomeFor(kind: SettleKind, ctx: PolicyContext): Outcome | null
  */
 export function settledPayouts(kind: SettleKind | RulingKind, ctx: PolicyContext): Payout[] | null {
   try {
-    const mine = ctx.role === 'buyer' ? ctx.own.payout : ctx.own.refund;
-    const signedMine = ctx.role === 'buyer' ? ctx.signedTerms.payout : ctx.signedTerms.refund;
-    if (typeof mine !== 'string' || mine === '' || mine !== signedMine) return null;
+    // Review (c): the runtime builds signedTerms' own address from the same record field as `own`, so
+    // comparing the two proved nothing and is gone. That address is bound where it matters: every run
+    // verifies the moderator's attestation against it (verifyAttestation `ownAddress`, deal-mismatch
+    // otherwise) before any party or proof runs. Here only that the set has an address to pay.
+    const mine = ctx.role === 'buyer' ? ctx.signedTerms.payout : ctx.signedTerms.refund;
+    if (typeof mine !== 'string' || mine === '') return null;
     if (typeof ctx.balance !== 'bigint' || ctx.balance <= 0n) return null;
     return expected(kind, ctx);
   } catch {

@@ -106,6 +106,8 @@ export interface Funds {
   balance: bigint;
   unlocked: bigint;
   incoming: Incoming[];
+  /** The wallet's scanned height (the party's Funds.chainHeight). */
+  chainHeight?: number;
 }
 
 /** A spy party: setup resolves at once with ESCROW_ADDRESS; settle calls are recorded. */
@@ -141,6 +143,11 @@ export class Parties {
    */
   keyPaysFn: ((role: Role, txHash: string, txKey: string, to: Payout[]) => boolean | 'unavailable' | Promise<boolean | 'unavailable'>) | null = null;
   keyPaysCalls: { role: Role; txHash: string; txKey: string; to: Payout[] }[] = [];
+  /** Phase 2: the sweep's block height per role (txHeight); absent with keyPaysFn null. Default 200. */
+  txHeightFn: ((role: Role, txHash: string) => number | null) | null = null;
+  /** Phase 2 (Q6): keyReceived's answer per role; null: the party has none. Every call is recorded. */
+  keyReceivedFn: ((role: Role, txHash: string, txKey: string, addresses: string[]) => { received: bigint[]; feeAtomic: bigint } | null | 'unavailable') | null = null;
+  keyReceivedCalls: { role: Role; addresses: string[] }[] = [];
   /**
    * What each role's party answers to committedBuilder() (the builder of a tx set it built or
    * accepted, so it can no longer switch outcomes); null when absent. A role in `noCommittedBuilder`
@@ -214,6 +221,15 @@ export class Parties {
             keyPays: async (txHash: string, txKey: string, to: Payout[]) => {
               this.keyPaysCalls.push({ role: args.role, txHash, txKey, to: structuredClone(to) });
               return this.keyPaysFn!(args.role, txHash, txKey, to);
+            },
+            txHeight: async (txHash: string) => (this.txHeightFn ? this.txHeightFn(args.role, txHash) : 200),
+          }
+        : {}),
+      ...(this.keyReceivedFn !== null
+        ? {
+            keyReceived: async (txHash: string, txKey: string, addresses: string[]) => {
+              this.keyReceivedCalls.push({ role: args.role, addresses: [...addresses] });
+              return this.keyReceivedFn!(args.role, txHash, txKey, addresses);
             },
           }
         : {}),

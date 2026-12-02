@@ -35,6 +35,7 @@
  * Older trades (attested before the cutoff, and never marked by the API) keep the earlier rule: the
  * API's closed kind decides, with this device's own wallet reading showing the escrow empty.
  */
+import { MAX_NETWORK_FEE } from '@x2f/core';
 import type { Payout } from '@x2f/escrow';
 import { SETTLED_STATEMENT_REQUIRED_FROM, verifySettledStatement, type RulingKind, type SettledStatementRefusal, type SettleKind } from '@x2f/trade';
 
@@ -79,30 +80,69 @@ export function settledKindsFor(o: {
 }
 
 /**
- * The whole escrow as this device's wallet read it: every payment into it, all in a block, the sweep's
- * own outputs back to it left out. Null while a payment is still in the pool (the total is not known
- * yet) or when nothing arrived. A non-participant's wallet never sees the sweep spend the escrow (it
- * holds no key images), so its balance is no proof of an empty escrow; what came in is.
+ * The escrow that sweep emptied, as this device's wallet read it (lead call, Q4): every payment into
+ * it in a block below the sweep's own block (`sweepHeight`), the sweep's own outputs back to it left
+ * out. A payment in the sweep's block or later, or still in the pool, came after the sweep: late coins,
+ * handled as late funds (the moderation watcher reports them and the trade reopens), never counted
+ * against this sweep. Null when a payment's block is unknown (a wallet engine that gives none: fail
+ * closed) or nothing arrived before the sweep. A non-participant's wallet never sees the sweep spend
+ * the escrow (it holds no key images), so its balance is no proof of an empty escrow; what came in is.
  */
-export function escrowTotal(incoming: readonly { txHash: string; amountAtomic: bigint; confirmations: number }[], sweepTx: string): bigint | null {
+export function escrowTotal(
+  incoming: readonly { txHash: string; amountAtomic: bigint; confirmations: number; height?: number | null }[],
+  sweepTx: string,
+  sweepHeight: number,
+): bigint | null {
   let total = 0n;
   for (const x of incoming) {
     if (x.txHash === sweepTx) continue;
-    if (x.confirmations <= 0) return null;
+    if (x.height === undefined) return null;
+    if (x.height === null || x.height >= sweepHeight) continue; // in the pool or later: late coins
     total += x.amountAtomic;
   }
   return total > 0n ? total : null;
 }
 
+/**
+ * What this device checks a sweep of one kind against (`payouts` below):
+ * - `exact`: the set it would build or approve itself over the whole escrow; every payout must be paid
+ *   (`keyPays`), its own included.
+ * - `bounded` (lead call, Q6; review (a)): a buyer ruling on a trade whose amount this device never
+ *   fixed (no acceptedAtomic: the seller without the buyer's signed amount, a buyer that never tapped
+ *   paid) cannot know the exact shares, and the API's amount is not taken. The strictest check its own
+ *   facts give: the amount lies between the take amount (`minSet`, the buyer ruling's set there) and
+ *   this device's own largest size (`maxSet`). The tx must pay the trade's own addresses at least the
+ *   whole escrow less the network fee (so the sweep spent all of it on this trade's parties), pay the
+ *   buyer between its share in `minSet` (less the network fee it bears) and its share in `maxSet`, and
+ *   pay the seller between its surplus in `maxSet` and its surplus in `minSet`.
+ */
+export type SettledExpected = { exact: Payout[] } | { bounded: Bounded };
+type Bounded = { minSet: Payout[]; maxSet: Payout[]; buyer: string; seller: string };
+
 export type SettledCheck =
   | { ok: true; kind: SettledKind; txHash: string }
-  | { ok: false; reason: 'missing' | SettledStatementRefusal | 'escrow-unknown' | 'no-payouts' | 'not-paid' | 'unavailable' };
+  | { ok: false; reason: 'missing' | SettledStatementRefusal | 'not-in-block' | 'not-synced' | 'escrow-unknown' | 'no-payouts' | 'not-paid' | 'unavailable' };
+
+type Received = { received: bigint[]; feeAtomic: bigint } | null | 'unavailable';
+
+/** Q6's bounded check (see SettledExpected), given what each of `addresses` received. Pure. */
+export function boundedPaid(b: Bounded, total: bigint, addresses: readonly string[], got: { received: bigint[]; feeAtomic: bigint }): boolean {
+  if (got.received.length !== addresses.length || got.feeAtomic < 0n || got.feeAtomic > MAX_NETWORK_FEE) return false;
+  const at = (a: string): bigint => got.received[addresses.indexOf(a)] ?? 0n;
+  const owed = (set: Payout[], a: string): bigint => set.filter((p) => p.address === a).reduce((x, p) => x + p.amountAtomic, 0n);
+  // The payout that bears the network fee gets its share less that fee (payoutsFor).
+  const least = (set: Payout[], a: string): bigint => owed(set, a) - (set.some((p) => p.address === a && p.bearsNetworkFee === true) ? got.feeAtomic : 0n);
+  const paid = got.received.reduce((x, r) => x + r, 0n);
+  return paid + got.feeAtomic >= total
+    && at(b.buyer) >= least(b.minSet, b.buyer) && at(b.buyer) <= owed(b.maxSet, b.buyer)
+    && at(b.seller) >= least(b.maxSet, b.seller) && at(b.seller) <= owed(b.minSet, b.seller);
+}
 
 /**
- * Verifies a served settled statement and proves its tx (see the module comment). `payouts(kind,
- * total)` is this device's own expected set for that kind over the whole escrow; `keyPays` is the
- * party's check_tx_key proof (in a block, every payout paid). Never throws: a proof that rejects (a
- * daemon that did not answer) is `unavailable`, to be asked again.
+ * Verifies a served settled statement and proves its tx (see the module comment): the sweep's block on
+ * this device's own daemon (`txHeight`), the escrow it emptied (`escrowTotal`), then this device's own
+ * expected set for that kind over that total (`payouts`): an exact set through `keyPays`, a bounded one
+ * through `keyReceived`. Never throws: a daemon that did not answer is `unavailable`, to be asked again.
  */
 export async function checkSettled(i: {
   got: { statement: unknown; sig: unknown } | null;
@@ -110,35 +150,69 @@ export async function checkSettled(i: {
   trade: string;
   escrowAddress: string;
   kinds: readonly SettledKind[];
-  incoming: readonly { txHash: string; amountAtomic: bigint; confirmations: number }[];
-  payouts: (kind: SettledKind, total: bigint) => Payout[] | null;
+  incoming: readonly { txHash: string; amountAtomic: bigint; confirmations: number; height?: number | null }[];
+  /**
+   * Review (b): the height this device's wallet had scanned to when it read `incoming` (Funds.chainHeight,
+   * the wallet's height: blocks scanned, so the last scanned block is one below). Undefined when the
+   * engine gives none.
+   */
+  walletHeight: number | undefined;
+  payouts: (kind: SettledKind, total: bigint) => SettledExpected | null;
+  txHeight: (txHash: string) => Promise<number | null>;
   keyPays: (txHash: string, txKey: string, to: Payout[]) => Promise<boolean | 'unavailable'>;
+  keyReceived?: (txHash: string, txKey: string, addresses: string[]) => Promise<Received>;
 }): Promise<SettledCheck> {
   if (i.got === null) return { ok: false, reason: 'missing' };
   const v = await verifySettledStatement(i.got.statement, i.got.sig, i.modSigningPublic, { trade: i.trade, escrowAddress: i.escrowAddress, kinds: i.kinds });
   if (!v.ok) return { ok: false, reason: v.reason };
   const s = v.statement;
-  const total = escrowTotal(i.incoming, s.txHash);
-  if (total === null) return { ok: false, reason: 'escrow-unknown' };
-  const to = i.payouts(s.kind, total);
-  // The whole escrow, and nothing but it: the expected set sweeps exactly the total (payoutsFor).
-  if (to === null || to.length === 0 || to.reduce((a, p) => a + p.amountAtomic, 0n) !== total) return { ok: false, reason: 'no-payouts' };
-  let paid: boolean | 'unavailable';
   try {
-    paid = await i.keyPays(s.txHash, s.txKey, to);
+    const height = await i.txHeight(s.txHash);
+    if (height === null) return { ok: false, reason: 'not-in-block' };
+    // Review (b): `incoming` is complete below the sweep's block only once the wallet scanned that block;
+    // a wallet still behind it (or one that gives no height) proves nothing yet: asked again later.
+    if (typeof i.walletHeight !== 'number' || !Number.isSafeInteger(i.walletHeight) || i.walletHeight <= height) return { ok: false, reason: 'not-synced' };
+    const total = escrowTotal(i.incoming, s.txHash, height);
+    if (total === null) return { ok: false, reason: 'escrow-unknown' };
+    const want = i.payouts(s.kind, total);
+    if (want === null) return { ok: false, reason: 'no-payouts' };
+    if ('exact' in want) {
+      // The whole escrow, and nothing but it: the expected set sweeps exactly the total (payoutsFor).
+      if (want.exact.length === 0 || want.exact.reduce((a, p) => a + p.amountAtomic, 0n) !== total) return { ok: false, reason: 'no-payouts' };
+      const paid = await i.keyPays(s.txHash, s.txKey, want.exact);
+      if (paid === 'unavailable') return { ok: false, reason: 'unavailable' };
+      return paid === true ? { ok: true, kind: s.kind, txHash: s.txHash } : { ok: false, reason: 'not-paid' };
+    }
+    if (i.keyReceived === undefined) return { ok: false, reason: 'no-payouts' };
+    const addresses = [...new Set([...want.bounded.minSet, ...want.bounded.maxSet].map((p) => p.address).concat(want.bounded.buyer, want.bounded.seller))];
+    const got = await i.keyReceived(s.txHash, s.txKey, addresses);
+    if (got === 'unavailable') return { ok: false, reason: 'unavailable' };
+    return got !== null && boundedPaid(want.bounded, total, addresses, got) ? { ok: true, kind: s.kind, txHash: s.txHash } : { ok: false, reason: 'not-paid' };
   } catch {
     return { ok: false, reason: 'unavailable' };
   }
-  if (paid === 'unavailable') return { ok: false, reason: 'unavailable' };
-  return paid === true ? { ok: true, kind: s.kind, txHash: s.txHash } : { ok: false, reason: 'not-paid' };
 }
+
+/**
+ * Lead call (Q3): after the alarm, this device keeps checking the proof, at most once per
+ * SETTLED_RECHECK_EVERY_MS, for SETTLED_RECHECK_WINDOW_MS from the alarm (the moderation service's own
+ * window for a missed key and for posting: SETTLED_STATEMENT_POST_MAX_MS). A proof that passes then
+ * moves the trade to settled without this device; after the window the alarm is final.
+ */
+export const SETTLED_RECHECK_EVERY_MS = 60 * 60_000;
+export const SETTLED_RECHECK_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * The verdict for a close by the other two parties on a trade that expects a statement: `settled`
  * once a check passed; otherwise `wait` until `graceMs` after this device first judged the close
- * (`since`), then `failed` (escrow-failed, an integrity failure: kept).
+ * (`since`), then `failed` (escrow-failed, an integrity failure: kept, rechecked for a while: above).
  */
 export function settledVerdict(o: { check: SettledCheck | null; since: number; now: number; graceMs: number }): 'settled' | 'wait' | 'failed' {
   if (o.check?.ok === true) return 'settled';
   return o.now - o.since >= o.graceMs ? 'failed' : 'wait';
+}
+
+/** Whether an alarm raised at `failedAt` is still rechecked at `now` (Q3); never for a record without it. */
+export function rechecking(failedAt: number | null | undefined, now: number): boolean {
+  return typeof failedAt === 'number' && Number.isFinite(failedAt) && now < failedAt + SETTLED_RECHECK_WINDOW_MS;
 }
