@@ -20,13 +20,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const MOD_SRC_DIR = join(HERE, '..', 'src');
 const INTERNAL_SERVER_FILE = join(MOD_SRC_DIR, 'internal', 'server.ts');
 
-/** Recursively list all `.ts` files under `dir`. */
-async function listTsFiles(dir: string): Promise<string[]> {
+/** Recursively list all `.ts`, `.mts`, and `.js` source files under `dir`. */
+async function listSourceFiles(dir: string): Promise<string[]> {
   const out: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...(await listTsFiles(full)));
-    else if (entry.isFile() && entry.name.endsWith('.ts')) out.push(full);
+    if (entry.isDirectory()) out.push(...(await listSourceFiles(full)));
+    else if (entry.isFile() && /\.(?:ts|mts|js)$/.test(entry.name)) out.push(full);
   }
   return out.sort();
 }
@@ -163,7 +163,7 @@ const STUB_DEPS: InternalDeps = {
 
 describe('route-guard audit: apps/moderation', () => {
   it('internal/server.ts is the sole HTTP listener in apps/moderation/src (no Fastify or extra HTTP servers)', async () => {
-    const files = await listTsFiles(MOD_SRC_DIR);
+    const files = await listSourceFiles(MOD_SRC_DIR);
     const httpServers: string[] = [];
     for (const f of files) {
       const rel = relative(MOD_SRC_DIR, f);

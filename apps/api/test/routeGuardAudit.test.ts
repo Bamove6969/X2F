@@ -1,16 +1,22 @@
-// Route-guard audit across every Fastify instance in apps/api:
-//   1. Trader API (`buildApi`): every registered route either runs behind `requireSession`
-//      (trader auth / own-data / owner / member) or is listed in `TRADER_PUBLIC_ALLOWLIST`
-//      with a one-line reason.
-//   2. Staff API (`buildStaffApi`): every registered route declares a valid `config.perm`,
-//      runs `requireStaff(perm)` (which includes `requireSession` + role/ability check), or
-//      is listed in `STAFF_PUBLIC_ALLOWLIST` with a one-line reason.
+// Route-guard audit across every Fastify instance in apps/api (including static web routes
+// mounted outside buildApi/buildStaffApi via serveWeb and serveStaffWeb):
+//   1. Trader API (`buildApi` + `serveWeb`): every registered route either runs behind
+//      `requireSession` (trader auth / own-data / owner / member), is listed in
+//      `PUBLIC_ROUTES` / `TRADER_WEB_PUBLIC_ALLOWLIST` with a one-line reason, or is a
+//      fastify-static per-file GET route matching an actual built file in the web root.
+//   2. Staff API (`buildStaffApi` + `serveStaffWeb`): every registered route declares a valid
+//      `config.perm`, runs `requireStaff(perm)` (which includes `requireSession` + role/ability
+//      check), or is listed in `STAFF_PUBLIC_ALLOWLIST` with a one-line reason.
 //   3. Internal listener (`buildInternalListener`): zero public routes; every registered
 //      route rejects unsigned and badly-signed requests with 401 (Ed25519 service key).
 //
 // Also proves that registering an unguarded route (or leaving a stale allowlist entry) fails
 // the audit on every instance.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { can, GRANTABLE_PERMS, PERMS, type Perm } from '@x2f/staff';
+import { INTERNAL_AT_HEADER, INTERNAL_SIG_HEADER } from '@x2f/trade';
 import Fastify, { type FastifyInstance, type RouteOptions } from 'fastify';
 import sodium from 'libsodium-wrappers';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -18,7 +24,7 @@ import { PUBLIC_ROUTES, runsInside } from '../src/auth/frontDoor.js';
 import { memberAccessOf, runsWithSession } from '../src/auth/sessions.js';
 import { buildInternalListener } from '../src/internal/routes.js';
 import { guardedPerm, isStaffRoutePerm, PUBLIC_PERMS } from '../src/staff/guard.js';
-import { INTERNAL_AT_HEADER, INTERNAL_SIG_HEADER } from '@x2f/trade';
+import { serveWeb } from '../src/static/serve.js';
 import { staffApps } from './helpers/staffApp.js';
 
 // Capture every route registered on every Fastify instance via Fastify's own `onRoute` hook.
@@ -38,40 +44,23 @@ vi.mock('fastify', async (importOriginal) => {
   return { ...m, default: wrapped, fastify: wrapped };
 });
 
-/** Explicit public allowlist for the Trader API (`buildApi`), one-line reason per entry. */
-const TRADER_PUBLIC_ALLOWLIST: Readonly<Record<string, string>> = {
-  'GET /healthz': 'Liveness probe returning { ok: true } only.',
-  'GET /v1/site': 'Outside the door returns only maintenance flag; banner/stop require a session.',
-  'POST /v1/logout': 'Revokes whatever session the cookie names; returns no account data.',
-  'GET /v1/terms': 'Terms and Privacy text read before agreeing at sign-up.',
-  'GET /v1/pgp/signing-key': 'X2F public PGP signing key used to verify sign-up and login challenges.',
-  'GET /.well-known/x2f-signing-key.asc': 'Same X2F public PGP signing key as a downloadable armor file.',
-  'POST /v1/register/name-check': 'Rate-limited login-name availability check during sign-up.',
-  'POST /v1/register/pgp/start': 'Starts PGP account registration before any session exists.',
-  'POST /v1/register/pgp/finish': 'Completes PGP account registration and issues the first session.',
-  'POST /v1/register/webauthn/start': 'Starts WebAuthn account registration before any session exists.',
-  'POST /v1/register/webauthn/finish': 'Completes WebAuthn account registration and issues the first session.',
-  'POST /v1/tickets/compromised': 'No-login compromised-account lockout (D-059); uniform response for all names.',
-  'POST /v1/login/pgp/start': 'Starts PGP login challenge before any session exists.',
-  'POST /v1/login/pgp/finish': 'Verifies PGP login challenge and issues a session.',
-  'POST /v1/login/webauthn/start': 'Starts WebAuthn login challenge before any session exists.',
-  'POST /v1/login/webauthn/finish': 'Verifies WebAuthn assertion and issues a session.',
-  'POST /v1/login/totp': 'Completes trader TOTP login before any session exists.',
-  'POST /v1/login/backup': 'Account recovery login via backup recovery code.',
-  'POST /v1/login/approval/:id/poll': 'New-device login approval poll gated by secret approval id.',
-  'POST /v1/login/approval/:id/cancel': 'Cancels a pending new-device login approval.',
-  'POST /v1/team/invite': 'Opens a team invite by its secret code during member sign-up.',
-  'POST /v1/team/join/start': 'Starts team member sign-up gated by the secret invite code.',
-  'POST /v1/team/join/finish': 'Completes team member first-method sign-up gated by the invite code.',
-  'POST /v1/team/join/second/webauthn/start': 'Starts team member second WebAuthn method during invite join.',
-  'POST /v1/team/join/second/webauthn/finish': 'Completes team member second WebAuthn method during invite join.',
-  'POST /v1/team/join/second/pgp/start': 'Starts team member second PGP method during invite join.',
-  'POST /v1/team/join/second/pgp/finish': 'Completes team member second PGP method during invite join.',
+/** Explicit public allowlist for static SPA routes mounted on the Trader API by `serveWeb`. */
+const TRADER_WEB_PUBLIC_ALLOWLIST: Readonly<Record<string, string>> = {
+  'GET /': 'Serves the built trader web app shell (index.html); holds no account data.',
+  'GET /*': 'SPA fallback for trader web routes; returns 404 for unknown /v1/* and missing files.',
 };
 
-/** Explicit public allowlist for the Staff API (`buildStaffApi`), one-line reason per entry. */
+/** Combined Trader API + web public allowlist (`frontDoor.PUBLIC_ROUTES` used directly). */
+const TRADER_PUBLIC_ALLOWLIST: Readonly<Record<string, string>> = {
+  ...PUBLIC_ROUTES,
+  ...TRADER_WEB_PUBLIC_ALLOWLIST,
+};
+
+/** Explicit public allowlist for the Staff API (`buildStaffApi` + `serveStaffWeb`), one-line reason per entry. */
 const STAFF_PUBLIC_ALLOWLIST: Readonly<Record<string, string>> = {
   'GET /healthz': 'Liveness probe returning { ok: true } only.',
+  'GET /': 'Serves the built staff web app shell (index.html); holds no staff data until signed in.',
+  'GET /*': 'Serves built staff web assets and SPA pages; returns 404 for unknown /staff/* and dotfiles.',
   'POST /staff/v1/login/security-key/start': 'Starts staff security-key login before any staff session exists.',
   'POST /staff/v1/login/security-key/finish': 'Verifies staff security-key login and issues a staff session.',
   'POST /staff/v1/login/pgp/start': 'Starts staff PGP login challenge before any staff session exists.',
@@ -109,11 +98,20 @@ function preHandlersOf(r: RouteOptions): unknown[] {
   return Array.isArray(r.preHandler) ? r.preHandler : [r.preHandler];
 }
 
-/** Audit every route registered on a Trader API Fastify instance. */
-function auditTraderRoutes(routes: readonly RouteOptions[], allowlist: Readonly<Record<string, string>>): AuditResult {
+/**
+ * Audit every route registered on a Trader API Fastify instance (including `serveWeb`).
+ * `staticFileUrls` is the exact set of URL paths (`/<file>`) for built files in `webRoot`;
+ * only `GET` routes matching those exact files are accepted as fastify-static per-file routes.
+ */
+function auditTraderRoutes(
+  routes: readonly RouteOptions[],
+  allowlist: Readonly<Record<string, string>>,
+  staticFileUrls: ReadonlySet<string> = new Set(),
+): AuditResult {
   const failures: string[] = [];
-  const counts = { traderInside: 0, traderOwnerOnly: 0, traderMemberAllowed: 0, publicAllowlisted: 0 };
+  const counts = { traderInside: 0, traderOwnerOnly: 0, traderMemberAllowed: 0, publicAllowlisted: 0, staticWebFiles: 0 };
   const seenPublic = new Set<string>();
+  const seenStaticFiles = new Set<string>();
   const getPreHandlers = new Map<string, unknown[]>();
   const headRoutes: RouteOptions[] = [];
 
@@ -142,6 +140,9 @@ function auditTraderRoutes(routes: readonly RouteOptions[], allowlist: Readonly<
         if (reason.length < 6) failures.push(`public allowlist entry lacks a reason: ${key}`);
         seenPublic.add(key);
         counts.publicAllowlisted++;
+      } else if (m === 'GET' && staticFileUrls.has(r.url)) {
+        seenStaticFiles.add(r.url);
+        counts.staticWebFiles++;
       } else {
         failures.push(`UNGUARDED trader route not in public allowlist: ${key}`);
       }
@@ -161,7 +162,13 @@ function auditTraderRoutes(routes: readonly RouteOptions[], allowlist: Readonly<
     if (!seenPublic.has(key)) failures.push(`stale trader public allowlist entry: ${key}`);
   }
 
-  const total = counts.traderInside + counts.traderOwnerOnly + counts.traderMemberAllowed + counts.publicAllowlisted;
+  // Verify every expected static file route from the fixture was actually registered.
+  for (const url of staticFileUrls) {
+    if (!seenStaticFiles.has(url)) failures.push(`missing expected fastify-static file route: GET ${url}`);
+  }
+
+  const total =
+    counts.traderInside + counts.traderOwnerOnly + counts.traderMemberAllowed + counts.publicAllowlisted + counts.staticWebFiles;
   return { total, counts, failures };
 }
 
@@ -171,7 +178,7 @@ function isOwnerOnlyPerm(perm: Perm): boolean {
   return can('owner', perm, []) && !can('senior', perm, []) && !can('mod', perm, []) && !can('helper', perm, []);
 }
 
-/** Audit every route registered on a Staff API Fastify instance. */
+/** Audit every route registered on a Staff API Fastify instance (including `serveStaffWeb`). */
 function auditStaffRoutes(routes: readonly RouteOptions[], allowlist: Readonly<Record<string, string>>): AuditResult {
   const failures: string[] = [];
   const counts = { staffOwnerOnly: 0, staffRoleOrAbility: 0, publicAllowlisted: 0 };
@@ -291,17 +298,46 @@ let internalApp: FastifyInstance;
 let closeStaffAndTrader: () => Promise<void>;
 let modPubHex: string;
 let dbPool: Awaited<ReturnType<typeof staffApps>>['deps']['db'];
+let traderWebRoot: string;
+let staffWebRoot: string;
+
+const TRADER_WEB_STATIC_FILES = new Set([
+  '/index.html',
+  '/csp-hashes.json',
+  '/assets/escrow-worker-CzS2KofQ.js',
+  '/assets/app-1a2b.js',
+]);
 
 beforeAll(async () => {
   await sodium.ready;
   const kp = sodium.crypto_sign_keypair();
   modPubHex = sodium.to_hex(kp.publicKey);
 
-  const built = await staffApps();
+  // Build temp web-root fixtures so serveWeb (trader) and serveStaffWeb (staff) mount their real routes.
+  traderWebRoot = mkdtempSync(join(tmpdir(), 'x2f-audit-trader-web-'));
+  writeFileSync(join(traderWebRoot, 'index.html'), '<!doctype html><title>X2F</title>');
+  writeFileSync(join(traderWebRoot, 'csp-hashes.json'), JSON.stringify({ scriptHashes: ['sha256-LEXeR15d3q1/rh+rXPfyVnArkP3Ic0FASn7WVN3qvYs='] }));
+  mkdirSync(join(traderWebRoot, 'assets'));
+  writeFileSync(join(traderWebRoot, 'assets', 'escrow-worker-CzS2KofQ.js'), 'console.log(0)');
+  writeFileSync(join(traderWebRoot, 'assets', 'app-1a2b.js'), 'console.log(1)');
+
+  staffWebRoot = mkdtempSync(join(tmpdir(), 'x2f-audit-staff-web-'));
+  writeFileSync(join(staffWebRoot, 'index.html'), '<!doctype html><title>X2F Staff</title>');
+  mkdirSync(join(staffWebRoot, 'assets'));
+  writeFileSync(join(staffWebRoot, 'assets', 'app-1a2b.js'), 'console.log(1)');
+
+  const built = await staffApps({}, { webRoot: staffWebRoot });
   traderApp = built.trader;
   staffApp = built.app;
   dbPool = built.deps.db;
   closeStaffAndTrader = built.close;
+
+  await serveWeb(traderApp, {
+    root: traderWebRoot,
+    relayOrigin: 'wss://relay.x2f.test',
+    nodeProxyOrigin: 'https://node.x2f.test',
+    siteOrigins: ['https://x2f.test'],
+  });
 
   internalApp = await buildInternalListener({ db: dbPool, modSigningPublic: modPubHex });
 
@@ -311,23 +347,24 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await internalApp.close();
-  await closeStaffAndTrader();
+  if (internalApp) await internalApp.close();
+  if (closeStaffAndTrader) await closeStaffAndTrader();
+  if (traderWebRoot) rmSync(traderWebRoot, { recursive: true, force: true });
+  if (staffWebRoot) rmSync(staffWebRoot, { recursive: true, force: true });
 });
 
 describe('route-guard audit: apps/api', () => {
-  it('Trader API (buildApi): every registered route has a session guard or an explicit public allowlist entry with a reason', () => {
+  it('Trader API (buildApi + serveWeb): every registered route has a session guard, an explicit public allowlist entry, or is a built static file GET', () => {
     const routes = routesByApp.get(traderApp) ?? [];
     expect(routes.length).toBeGreaterThan(0);
 
-    const result = auditTraderRoutes(routes, TRADER_PUBLIC_ALLOWLIST);
+    const result = auditTraderRoutes(routes, TRADER_PUBLIC_ALLOWLIST, TRADER_WEB_STATIC_FILES);
     expect(result.failures).toEqual([]);
+    expect(result.counts.staticWebFiles).toBe(TRADER_WEB_STATIC_FILES.size);
     expect(result.total).toBeGreaterThan(100);
-    // Keep in sync with frontDoor.ts PUBLIC_ROUTES as well.
-    expect(Object.keys(TRADER_PUBLIC_ALLOWLIST).sort()).toEqual(Object.keys(PUBLIC_ROUTES).sort());
   });
 
-  it('Staff API (buildStaffApi): every registered route has requireStaff(perm) or an explicit public allowlist entry with a reason', () => {
+  it('Staff API (buildStaffApi + serveStaffWeb): every registered route has requireStaff(perm) or an explicit public allowlist entry with a reason', () => {
     const routes = routesByApp.get(staffApp) ?? [];
     expect(routes.length).toBeGreaterThan(0);
 
@@ -348,14 +385,18 @@ describe('route-guard audit: apps/api', () => {
 });
 
 describe('route-guard audit: negative tests (unguarded routes and stale allowlists must fail)', () => {
-  it('fails when a Trader API Fastify instance registers a new route with no guard', async () => {
+  it('fails when a Trader API Fastify instance registers a new route with no guard, a non-GET on a static path, or an unexpected static path', async () => {
     const dummy = Fastify({ logger: false });
     dummy.get('/v1/audit-test-unguarded', async () => ({ leaked: true }));
+    dummy.post('/assets/app-1a2b.js', async () => ({ leaked: true }));
+    dummy.get('/assets/not-a-built-file.js', async () => ({ leaked: true }));
     await dummy.ready();
     try {
       const routes = routesByApp.get(dummy) ?? [];
-      const result = auditTraderRoutes(routes, {});
+      const result = auditTraderRoutes(routes, {}, new Set(['/assets/app-1a2b.js']));
       expect(result.failures).toContain('UNGUARDED trader route not in public allowlist: GET /v1/audit-test-unguarded');
+      expect(result.failures).toContain('UNGUARDED trader route not in public allowlist: POST /assets/app-1a2b.js');
+      expect(result.failures).toContain('UNGUARDED trader route not in public allowlist: GET /assets/not-a-built-file.js');
     } finally {
       await dummy.close();
     }
