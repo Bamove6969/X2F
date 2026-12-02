@@ -11,7 +11,7 @@ import { appendLog } from '../../src/log/append.js';
 import { verifyLogChain } from '../../src/log/verify.js';
 import { ACTIVE_PAGE } from '../../src/staff/activityLog.js';
 import { GRANTABLE_PERMS } from '@x2f/staff';
-import { REVIEW_PAGE, TRAINING_PAGE, trainingId } from '../../src/staff/training.js';
+import { REVIEW_PAGE, TRAINING_PAGE, TRAINING_SCAN_CAP, trainingId } from '../../src/staff/training.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { StaffBrowser, insertSession, seedStaff, staffApps } from '../helpers/staffApp.js';
 import { seedTrade, type SeededTrade } from '../helpers/trades.js';
@@ -377,5 +377,51 @@ describe('readers go through the stored id only; the scan is the curator\'s (re-
     expect((await deps.db.query('select 1 from training_cases where code = $1 and seq = $2', [closed.code, UNMARKED])).rowCount).toBe(0);
     expect((await reader.get(`/staff/v1/training/${idOf(5)}`)).statusCode).toBe(200);
     expect(((await owner.get(`/staff/v1/training/review/${idOf(STALE)}`)).json() as { status: string }).status).toBe('stale');
+  });
+
+  it('GET /staff/v1/training reads at most TRAINING_SCAN_CAP rows: a short page, `next` readable, and paging still reaches the cases behind', async () => {
+    expect(TRAINING_SCAN_CAP).toBe(5 * TRAINING_PAGE);
+    // A trade closed after every other case, newest first: R0, 240 stale, R1, 240 stale, R2
+    // (more than 5 pages of stale cases in front of R2), then the earlier cases.
+    const gap = await seedTrade(deps, { sellerId: (await seedAccount(deps, { loginName: 'pg_gap_seller' })), buyerId: (await seedAccount(deps, { loginName: 'pg_gap_buyer' })), poster: 'seller' });
+    const N = 483;
+    const R = { R0: N, R1: N - 241, R2: 1 };
+    const gid = (seq: number) => trainingId(deps.config.trainingIdKey, gap.code, seq);
+    const base = new Date(T0.getTime() + 24 * 60 * MIN);
+    await deps.db.query(
+      `insert into disputes (code, seq, opened_by, reason, note, opened_at, reply_due_at, ruling_due_at, usd_cents, limit_usd_cents, status, closed_at)
+       select $1, s, 'buyer', 'paid', '', $2, $2, $2, 41250, 100000, 'closed', $2::timestamptz + s * interval '1 second' from generate_series(1, $3::int) s`,
+      [gap.code, base, N],
+    );
+    const seqs = Array.from({ length: N }, (_, i) => i + 1);
+    const ok = new Set(Object.values(R));
+    // A readable curation reviewed no fields (none here); a stale one names a field the case no longer has.
+    await deps.db.query(
+      `insert into training_cases (code, seq, training_id, field_tags, marked_by, marked_at)
+       select $1, s, t, f::jsonb, $5, $6 from unnest($2::int[], $3::text[], $4::text[]) as x(s, t, f)`,
+      [gap.code, seqs, seqs.map(gid), seqs.map((q) => (ok.has(q) ? '{}' : '{"note":"0"}')), ownerId, base],
+    );
+    const one = (await reader.get('/staff/v1/training')).json() as Items;
+    expect(one).toEqual({ items: [expect.objectContaining({ id: gid(R.R0) }), expect.objectContaining({ id: gid(R.R1) })], next: gid(R.R1) });
+    const two = (await reader.get(`/staff/v1/training?before=${one.next}`)).json() as Items;
+    expect(two.items.length).toBeLessThan(TRAINING_PAGE);
+    expect(two.items[0]!.id).toBe(gid(R.R2));
+    expect(two.next).toBe(two.items[two.items.length - 1]!.id);
+    expect((await reader.get(`/staff/v1/training/${two.next}`)).statusCode).toBe(200);
+    // Paging on reaches every readable case, each once, and ends.
+    const seen = [...one.items, ...two.items].map((i) => i.id);
+    let next = two.next;
+    while (next !== null) {
+      const p = (await reader.get(`/staff/v1/training?before=${next}`)).json() as Items;
+      seen.push(...p.items.map((i) => i.id));
+      next = p.next;
+    }
+    const earlier = Array.from({ length: CLOSED_ROUNDS }, (_, i) => CLOSED_ROUNDS - i).filter((q) => q !== STALE && q !== UNMARKED).map(idOf);
+    expect(seen).toEqual([gid(R.R0), gid(R.R1), gid(R.R2), ...earlier]);
+    // A run of hidden cases longer than the cap with nothing readable in it ends the list there.
+    await deps.db.query(`update training_cases set field_tags = '{"note":"0"}' where code = $1 and seq = $2`, [gap.code, R.R1]);
+    const short = (await reader.get('/staff/v1/training')).json() as Items;
+    expect(short).toEqual({ items: [expect.objectContaining({ id: gid(R.R0) })], next: gid(R.R0) });
+    expect((await reader.get(`/staff/v1/training?before=${gid(R.R0)}`)).json()).toEqual({ items: [], next: null });
   });
 });

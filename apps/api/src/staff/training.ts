@@ -50,6 +50,8 @@ import { requireStaff, type StaffContext } from './guard.js';
  */
 
 export const TRAINING_PAGE = 50;
+/** The most curation rows one reader-list request reads (review should-fix: hidden cases cannot make a page unbounded). */
+export const TRAINING_SCAN_CAP = 5 * TRAINING_PAGE;
 const TRAINING_ID = /^[0-9a-f]{32}$/;
 
 /** The opaque id: HMAC-SHA-256 under the training id key of `x2f/training-id\0<code>\0<seq>`, first 128 bits. */
@@ -354,8 +356,12 @@ export function staffTrainingRoutes(app: FastifyInstance): void {
       from = { code: cur.r.code, seq: cur.r.seq };
     }
     // A case whose curation no longer fits is left out until it is curated again, and the page is
-    // filled past it, so `next` is always a listed (readable) case, never a hidden one.
+    // filled past it, so `next` is always a listed (readable) case, never a hidden one. At most
+    // TRAINING_SCAN_CAP rows are read per request: past it the page is short, and `next` is its last
+    // case (null when it has none, so a run of hidden cases longer than the cap ends the list).
     const items: Array<ReturnType<typeof listItem>> = [];
+    let scanned = 0;
+    let capped = false;
     for (;;) {
       const args: unknown[] = [TRAINING_PAGE + 1];
       let after = '';
@@ -366,13 +372,19 @@ export function staffTrainingRoutes(app: FastifyInstance): void {
       }
       const { rows } = await db.query<CaseRow>(`${MARKED_SELECT}${after} order by d.closed_at desc, d.code desc, d.seq desc limit $1`, args);
       for (const r of rows) {
+        if (scanned === TRAINING_SCAN_CAP) {
+          capped = true;
+          break;
+        }
+        scanned++;
         if ((await readable(db, key, r)) !== null) items.push(listItem(r, key));
         if (items.length > TRAINING_PAGE) break;
       }
-      if (items.length > TRAINING_PAGE || rows.length <= TRAINING_PAGE) break;
+      if (capped || items.length > TRAINING_PAGE || rows.length <= TRAINING_PAGE) break;
       from = { code: rows[rows.length - 1]!.code, seq: rows[rows.length - 1]!.seq };
     }
-    return { items: items.slice(0, TRAINING_PAGE), next: items.length > TRAINING_PAGE ? items[TRAINING_PAGE - 1]!.id : null };
+    if (items.length > TRAINING_PAGE) return { items: items.slice(0, TRAINING_PAGE), next: items[TRAINING_PAGE - 1]!.id };
+    return { items, next: capped ? (items[items.length - 1]?.id ?? null) : null };
   });
 
   app.get('/staff/v1/training/review', { preHandler: curate, config: curateCfg }, async (req) => {
