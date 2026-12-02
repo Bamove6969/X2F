@@ -889,5 +889,81 @@ describe('the two new tap intents', () => {
   });
 });
 
+describe('GET /staff/v1/pay: per-staff isolation, empty addresses, and clawback summary', () => {
+  it('isolates payout addresses, earnings, and payouts per staff member, shows empty addresses cleanly, and accurately nets clawbacks', async () => {
+    const modA = await member('mod');
+    const modB = await member('mod');
+    const reviewer = await member('senior');
+
+    // Empty-address and fresh state for modB.
+    const emptyB = await myPay(modB);
+    expect(emptyB.addresses).toEqual([]);
+    expect(emptyB.payouts).toEqual([]);
+    expect(emptyB.unpaid).toEqual({ items: [], usdCents: '0', atomic: '0' });
+
+    await setPay({ modDisputeUsdCents: 600, seniorDisputeUsdCents: null, seniorLargeTradeBp: null, largeTradeThresholdUsd: null });
+    try {
+      const addrA = fakeAddress();
+      const addrIdA = await addAddress(modA, addrA);
+      const code1 = await disputed();
+      await rule(code1, modA);
+
+      // modA sees their own address and unpaid earning; modB sees none of it.
+      const viewA1 = await myPay(modA);
+      expect(viewA1.addresses).toEqual([{ id: addrIdA, address: addrA, addedAt: expect.any(String) }]);
+      expect(viewA1.unpaid.usdCents).toBe('600');
+      expect(viewA1.unpaid.atomic).toBe('0');
+      expect(viewA1.unpaid.items).toEqual([
+        expect.objectContaining({ kind: 'dispute', code: code1, seq: 1, usdCents: '600', atomic: null }),
+      ]);
+
+      const viewB1 = await myPay(modB);
+      expect(viewB1.addresses).toEqual([]);
+      expect(viewB1.payouts).toEqual([]);
+      expect(viewB1.unpaid).toEqual({ items: [], usdCents: '0', atomic: '0' });
+
+      // modA clocks out and gets paid; modB still sees nothing of modA's payout or address.
+      const co = await clockOut(modA, addrIdA);
+      expect(co.statusCode, co.body).toBe(200);
+      await modA.login();
+      const viewA2 = await myPay(modA);
+      expect(viewA2.payouts).toHaveLength(1);
+      expect(viewA2.payouts[0]!.addressId).toBe(addrIdA);
+      expect(viewA2.unpaid).toEqual({ items: [], usdCents: '0', atomic: '0' });
+
+      const viewB2 = await myPay(modB);
+      expect(viewB2.addresses).toEqual([]);
+      expect(viewB2.payouts).toEqual([]);
+      expect(viewB2.unpaid).toEqual({ items: [], usdCents: '0', atomic: '0' });
+
+      // Overruling modA's paid ruling creates an exact clawback debt (-600) in modA's unpaid summary.
+      await decideAppeal(code1, reviewer, 'refund-to-seller');
+      const owedA = await myPay(modA);
+      expect(owedA.unpaid.usdCents).toBe('-600');
+      expect(owedA.unpaid.atomic).toBe('0');
+      expect(owedA.unpaid.items).toEqual([
+        expect.objectContaining({ kind: 'clawback', code: code1, seq: 1, usdCents: '-600', atomic: null }),
+      ]);
+
+      // A new ruling (+600) offsets the clawback back to 0 net in GET /staff/v1/pay.
+      later(1000);
+      const code2 = await disputed();
+      await rule(code2, modA);
+      const offsetA = await myPay(modA);
+      expect(offsetA.unpaid.usdCents).toBe('0');
+      expect(offsetA.unpaid.atomic).toBe('0');
+      expect(offsetA.unpaid.items.map((i) => [i.kind, i.code, i.usdCents])).toEqual([
+        ['clawback', code1, '-600'],
+        ['dispute', code2, '600'],
+      ]);
+
+      // modB remains completely isolated throughout.
+      expect(await myPay(modB)).toMatchObject({ addresses: [], payouts: [], unpaid: { items: [], usdCents: '0', atomic: '0' } });
+    } finally {
+      await setPay(UNSET);
+    }
+  });
+});
+
 // Keep the type import used (the intent shapes the taps above are bound to).
 export type { KeyTapIntent };
