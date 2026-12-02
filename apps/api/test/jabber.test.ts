@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { startHold, withTx } from '../src/auth/hold.js';
+import { normalizeJabber, recordBannedValues } from '../src/bans.js';
 import { startDispute } from '../src/disputes/store.js';
 import { driveTo, seedTrade } from './helpers/trades.js';
 import { codeHash, maskJid, normalizeJid, openJid, sealJid } from '../src/jabber/address.js';
@@ -172,6 +173,45 @@ describe('set-up: address, test code, done', () => {
     } finally {
       deps.jabberSender = saved!;
     }
+  });
+});
+
+describe('the ban list (bans.ts jabberBanned)', () => {
+  /** Puts an address on the ban list as a ban records it (any case, a resource dropped). */
+  const ban = async (raw: string) =>
+    recordBannedValues(deps.db, deps.config, { kind: 'jabber', values: [normalizeJabber(raw)!], accountId: null, now: deps.clock() });
+
+  it('a banned address is refused once its code proves it, in any case; the code is spent and nothing is proven', async () => {
+    const local = `banned-user${++n}`;
+    await ban(`${local.toUpperCase()}@XMPP.Example.org/phone`);
+    const t = await trader();
+    advance(RESEND_WAIT_S * 1000 + 1);
+    // The test message says nothing (no oracle without proof), and a wrong code is only a wrong code.
+    expect((await t.browser.post('/v1/account/jabber/test', { address: ` ${local}@xmpp.EXAMPLE.org ` })).statusCode).toBe(202);
+    const code = lastCode();
+    expect(err(await t.browser.post('/v1/account/jabber/verify', { code: code === '000000' ? '000001' : '000000' }))).toEqual({ status: 400, error: 'code-invalid' });
+    expect(err(await t.browser.post('/v1/account/jabber/verify', { code }))).toEqual({ status: 409, error: 'jabber-address-unavailable' });
+    expect((await t.browser.get('/v1/account/jabber')).json()).toMatchObject({ state: 'off', address: null, pendingAddress: null });
+    expect(err(await t.browser.post('/v1/account/jabber/verify', { code }))).toEqual({ status: 409, error: 'challenge-expired' });
+    expect(await notices(t.id)).toBe(0);
+  });
+
+  it('changing to a banned address keeps the proven one on and tells it nothing', async () => {
+    const t = await withJabber();
+    const bad = `banned-user${++n}@xmpp.example.org`;
+    await ban(bad);
+    advance(RESEND_WAIT_S * 1000 + 1);
+    expect((await t.browser.post('/v1/account/jabber/test', { address: bad })).statusCode).toBe(202);
+    expect(err(await t.browser.post('/v1/account/jabber/verify', { code: lastCode() }))).toEqual({ status: 409, error: 'jabber-address-unavailable' });
+    expect((await t.browser.get('/v1/account/jabber')).json()).toMatchObject({ state: 'on', address: maskJid(t.jid), pendingAddress: null });
+    expect(await notices(t.id)).toBe(0);
+  });
+
+  it('an address not on the list is set up as usual, also one on the same server', async () => {
+    const local = `banned-user${++n}`;
+    await ban(`${local}@xmpp.example.org`);
+    const t = await withJabber(`${local}-not@xmpp.example.org`);
+    expect((await t.browser.get('/v1/account/jabber')).json()).toMatchObject({ state: 'on', address: maskJid(t.jid) });
   });
 });
 

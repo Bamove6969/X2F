@@ -16,6 +16,11 @@
  * for the whole site (429 `slow-down` `{ retryAfterSeconds }`); a code lives `CODE_TTL_MS` and
  * `CODE_TRIES` wrong entries end it (409 `challenge-expired`).
  *
+ * The ban list (bans.ts `jabberBanned`): an address on it is refused at the code, once the code
+ * proved the address (409 `jabber-address-unavailable`, never saying why; the code is spent). Never
+ * at the test message: a check there would tell any logged-in account, with no proof, whether an
+ * address is banned (as PGP keys, lead review 2026-11-06 item 1).
+ *
  * W-021 (owner p11-27): the Jabber notifications settings page. `GET /v1/account/jabber/events`
  * lists every notice kind (`NOTICE_KINDS`) with whether it is on; `PUT /v1/account/jabber/events`
  * `{ kind, on }` turns one on or off (404 `not-found` until an address is proven). Each is on until
@@ -31,6 +36,7 @@ import type pg from 'pg';
 import { holdInTx, holdRefusal, requireLiveSessionInTx, requireNotHeld, settleOf, weakOf, weakRefusal, withTx } from '../auth/hold.js';
 import { requireSession } from '../auth/sessions.js';
 import { dailyCap } from '../auth/throttle.js';
+import { jabberBanned } from '../bans.js';
 import { ApiError } from '../errors.js';
 import { codeHash, codeMatches, maskJid, newTestCode, normalizeJid, openJid, sealJid } from './address.js';
 import { SEND_TIMEOUT_MS, withTimeout } from './outbox.js';
@@ -202,6 +208,23 @@ export function jabberRoutes(app: FastifyInstance): void {
         await c.query('update jabber_contacts set pending_tries = pending_tries + 1 where account_id = $1', [accountId]);
         return row.pending_tries + 1 >= CODE_TRIES ? ('expired' as const) : ('wrong' as const);
       }
+      // Proven, so the ban list may answer now (never before: see the header).
+      let pendingJid: string;
+      try {
+        if (row.pending_sealed === null) return 'expired' as const;
+        pendingJid = openJid(config.jabberKeys!, accountId, row.pending_sealed);
+      } catch {
+        return 'expired' as const;
+      }
+      if (await jabberBanned(c, config, pendingJid)) {
+        // The code is spent; nothing proven changes, so nobody is told.
+        await c.query(
+          `update jabber_contacts set pending_sealed = null, pending_code_hash = null, pending_expires_at = null, pending_sent_at = null, pending_tries = 0
+            where account_id = $1`,
+          [accountId],
+        );
+        return 'banned' as const;
+      }
       // Proven: the new address takes over (the old one, if it was on, is told by the trigger).
       await c.query(
         `update jabber_contacts set jid_sealed = pending_sealed, verified_at = $2, enabled = true,
@@ -213,6 +236,7 @@ export function jabberRoutes(app: FastifyInstance): void {
     });
     if (outcome === 'wrong') throw new ApiError(400, 'code-invalid');
     if (outcome === 'expired') throw new ApiError(409, 'challenge-expired');
+    if (outcome === 'banned') throw new ApiError(409, 'jabber-address-unavailable');
     return statusOf(app, accountId, await contactOf(db, accountId, false));
   });
 

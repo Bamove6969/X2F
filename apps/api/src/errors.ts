@@ -302,6 +302,8 @@ export type ApiErrorCode =
   // Owner rule p5-7: secure Jabber account-change alerts.
   | 'jabber-unavailable'
   | 'jabber-address-invalid'
+  // The ban list (bans.ts `jabberBanned`): a proven address on it; never said why.
+  | 'jabber-address-unavailable'
   // W-021 review F1: a security notice can't be turned off (owner to rule).
   | 'jabber-event-always-on'
   // Plan 4 Task 33 (D-041): the clock-out needs a pre-approved payout address of one's own.

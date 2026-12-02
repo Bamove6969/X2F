@@ -822,7 +822,7 @@ export interface AuthApi {
   getJabber(): Promise<JabberStatus>;
   /** Sends the test code; 429 `slow-down` `{ retryAfterSeconds }`, 400 `jabber-address-invalid`, 503 `jabber-unavailable`. */
   sendJabberTest(b: { address: string }): Promise<{ pendingAddress: string; resendAfterSeconds: number }>;
-  /** 400 `code-invalid`, 409 `challenge-expired` (send a new code). */
+  /** 400 `code-invalid`, 409 `challenge-expired` (send a new code), 409 `jabber-address-unavailable` (a different address). */
   verifyJabber(b: { code: string }): Promise<JabberStatus>;
   setJabberEnabled(b: { on: boolean }): Promise<JabberStatus>;
   turnOffJabber(): Promise<void>;

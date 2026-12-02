@@ -23,8 +23,9 @@
  *   `applyPgpKey` (an added key, at once or when the hold ends). Never at a start: a check there
  *   would tell anyone, with no login and no proof, whether a key is banned (lead review 2026-11-06
  *   item 1). A login's key refresh checks the merged key before writing it (`pgp.ts` login finish).
- * - Jabber: `jabberBanned` is the seam. There is no Jabber alert account in the code yet; its
- *   setup must refuse an address this answers true for (NEEDS_JABBER_SETUP).
+ * - Jabber: `jabberBanned` (409 `jabber-address-unavailable`) in the Jabber alert set-up
+ *   (jabber/routes.ts), at `POST /v1/account/jabber/verify` once the code proved the address. Never
+ *   at the test message, for the same reason as keys: it would answer anyone logged in, with no proof.
  *
  * The ban action itself is staff-side (Plan 4) and calls `recordBan` in its own transaction; on
  * this branch nothing calls `recordBan` yet (the staff ban route is Plan 4 Task 27's).
@@ -197,8 +198,8 @@ export async function displayNameBanned(db: Queryable, config: Config, displayKe
 }
 
 /**
- * The Jabber seam (no Jabber alert account in the code yet): true when the address is on the ban
- * list. A malformed address is not banned (its own setup check refuses it).
+ * True when the address (any case, with or without a resource) is on the ban list; the Jabber
+ * set-up's verify step refuses it. A malformed address is not banned (its own setup check refuses it).
  */
 export async function jabberBanned(db: Queryable, config: Config, jid: string): Promise<boolean> {
   const bare = normalizeJabber(jid);

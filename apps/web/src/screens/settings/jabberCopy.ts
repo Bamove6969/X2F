@@ -44,6 +44,8 @@ export const JABBER_COPY = {
   badAddress: "That isn't a Jabber address. It looks like name@server.org.",
   wrongCode: "That code isn't right. Check the test message and try again.",
   codeEnded: 'That code has ended. Send a new test message.',
+  /** 409 `jabber-address-unavailable`: an address on the ban list; never said why (as KEY_UNAVAILABLE). COPY-UNSIGNED */
+  addressUnavailable: 'That Jabber address is not accepted on X2F. Use a different address.',
   waitSeconds: (s: number) => `You can send another test message in ${s} seconds.`,
   failed: "That didn't work. Try again.",
   /** Review M4: the address is sealed under a key the server no longer holds. */
