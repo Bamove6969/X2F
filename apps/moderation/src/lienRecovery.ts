@@ -132,8 +132,10 @@ export interface LienRulings {
   /**
    * Owed fees (feeOwed.ts): whether the trade's verified rulings can leave its poster owing the 1%
    * (@x2f/staff `feeOwedByPosterOf`); null when none verifies. Absent: no owed fee is ever signed.
+   * `round1RefundSettled`: this service's own watcher recorded the trade's escrow settled as a
+   * `dispute-seller` refund (no fee output; review B2).
    */
-  feeOwedByPoster?(code: string, recorded: RecordedTerms): Promise<boolean | null>;
+  feeOwedByPoster?(code: string, recorded: RecordedTerms, round1RefundSettled: boolean): Promise<boolean | null>;
 }
 
 /** A recovery this service may sign, to be recorded with the attestation (`recordLienRecovery`). */
@@ -648,9 +650,9 @@ export function lienRulingVerifier(o: { store: GateStore; source: Pick<RulingSou
       const v = await verified(code, recorded);
       return v === null ? null : lienCreditorsOf(v.r1, v.r2);
     },
-    async feeOwedByPoster(code, recorded) {
+    async feeOwedByPoster(code, recorded, round1RefundSettled) {
       const v = await verified(code, recorded);
-      return v === null ? null : feeOwedByPosterOf(v.r1, v.r2);
+      return v === null ? null : feeOwedByPosterOf(v.r1, v.r2, round1RefundSettled);
     },
   };
 }

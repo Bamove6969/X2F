@@ -347,6 +347,20 @@ describe('the network fee X2F\'s fee output paid (bookSettlementNetworkFee, migr
     expect(await netDay('2026-05-02')).toEqual([{ kind: 'fee', fee_atomic: (2n * fee).toString(), network_fee_atomic: '33813333' }]);
   });
 
+  it('owed fees (security review N2): X2F\'s outputs are counted from the 1% plus the owed fees the signed terms carry', async () => {
+    setNow(new Date('2026-05-21T10:00:00Z'));
+    const share = async (owed: string | null) => {
+      const t = await trade({ to: 'released' });
+      // A 1% of one atomic unit has no payroll half: one X2F output, unless an owed fee adds the second.
+      await deps.db.query('update trades set fee_atomic = 1 where code = $1', [t.code]);
+      await deps.db.query(`insert into trade_attestations (code, attestation, sig, created_at) values ($1, $2, 'x', now())`, [t.code, JSON.stringify({ terms: owed === null ? {} : { buyerFeeOwedAtomic: owed } })]);
+      expect(await withClient((c) => bookSettlementNetworkFee(c, t.code, 30_000_000n))).toBe(true);
+      return (await bookedNet(t.code))[0]!.network_fee_atomic;
+    };
+    expect(await share(null)).toBe('15000000');
+    expect(await share('4000000000')).toBe('20000000');
+  });
+
   it('a refunded trade, an open trade and a bad fee book nothing', async () => {
     setNow(new Date('2026-05-03T10:00:00Z'));
     const refunded = await trade();

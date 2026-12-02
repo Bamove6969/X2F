@@ -26,8 +26,11 @@ import { sourceFacts, type LienRulings } from './lienRecovery.js';
  * 5. the parts add up to exactly the signed figure, and together with a lien recovery the figure is
  *    within the caps every co-signer checks (`checkFeeOwed`: what the buyer's payout keeps; at most
  *    the trade amount for the seller), whichever comes first;
- * 6. under a lock per debt, each part is at most what is left of the debt after every part this
- *    service signed for it and has not seen end without paying (`mod_fee_owed_collections`).
+ * 6. under a lock per source trade and per debt, each part is at most what is left of the debt
+ *    after every part this service signed for it and has not seen end without paying
+ *    (`mod_fee_owed_collections`), and every unfreed part for the same source trade plus this one
+ *    is at most that trade's 1% (security review B1: at most one debt per source and side, so a new
+ *    debt id or dispute number never collects the same 1% again).
  *
  * The money goes only to X2F's own fee outputs (payoutsFor), never to an address the API names. A
  * refusal is never final (the traders did nothing wrong): the work is logged
@@ -52,6 +55,8 @@ export interface CheckedFeeOwed {
   debtor: string;
   owedAtomic: bigint;
   amountAtomic: bigint;
+  /** The source trade's 1% as this service recorded it (rule 3; the cap of rule 6 per source). */
+  sourceFeeAtomic: bigint;
 }
 
 export interface FeeOwedCheckDeps {
@@ -123,7 +128,7 @@ async function checkSide(w: FeeOwedWork, side: 'buyer' | 'seller', d: FeeOwedChe
     if (p.debtorAccount !== party) throw new FeeOwedRefused('not-debtor');
     parts.push({
       side, feeOwedId: p.feeOwedId, source: fromCode, disputeSeq: p.disputeSeq, debtorSide: p.debtorSide, debtor: p.debtorAccount,
-      owedAtomic: BigInt(p.owedAtomic), amountAtomic: BigInt(p.amountAtomic),
+      owedAtomic: BigInt(p.owedAtomic), amountAtomic: BigInt(p.amountAtomic), sourceFeeAtomic: 0n,
     });
     total += BigInt(p.amountAtomic);
   }
@@ -137,7 +142,8 @@ async function checkSide(w: FeeOwedWork, side: 'buyer' | 'seller', d: FeeOwedChe
     // Rule 2: only ever the source's poster owes it.
     if (p.debtorSide !== facts.recorded.poster) throw new FeeOwedRefused('not-poster');
     // Rule 3: never more than that trade's 1% as this service recorded it.
-    if (p.owedAtomic > escrowPlan({ amountAtomic: facts.recorded.amountAtomic, poster: facts.recorded.poster }).feeAtomic) throw new FeeOwedRefused('over-owed');
+    p.sourceFeeAtomic = escrowPlan({ amountAtomic: facts.recorded.amountAtomic, poster: facts.recorded.poster }).feeAtomic;
+    if (p.owedAtomic > p.sourceFeeAtomic) throw new FeeOwedRefused('over-owed');
     const pinned = (
       await d.db.query<{ source_code: string; dispute_seq: number; debtor_side: string; debtor: string; amount_atomic: string }>(
         'select source_code, dispute_seq, debtor_side, debtor, amount_atomic::text from mod_fees_owed where fee_owed_id = $1',
@@ -145,8 +151,17 @@ async function checkSide(w: FeeOwedWork, side: 'buyer' | 'seller', d: FeeOwedChe
       )
     ).rows[0];
     if (pinned !== undefined && !samePin(pinned, p)) throw new FeeOwedRefused('debt-changed');
-    // Rule 2: the gate-verified rulings can leave the poster owing the 1%.
-    const owed = await d.rulings.feeOwedByPoster(p.source, facts.recorded);
+    // Review B1: one debt per source trade and side; another id for it is refused.
+    const other = await d.db.query('select 1 from mod_fees_owed where source_code = $1 and debtor_side = $2 and fee_owed_id <> $3', [p.source, p.debtorSide, p.feeOwedId]);
+    if ((other.rowCount ?? 0) > 0) throw new FeeOwedRefused('debt-changed');
+    // Rule 2: the gate-verified rulings can leave the poster owing the 1%. Review B2: an overturned
+    // round-1 refund counts only when this service's own watcher saw that refund settle.
+    const refunded = await d.db.query(
+      `select 1 from mod_settled_statements where trade = $1 and statement->>'kind' = 'dispute-seller'
+        union all select 1 from mod_settled_pending where trade = $1 and kind = 'dispute-seller' limit 1`,
+      [p.source],
+    );
+    const owed = await d.rulings.feeOwedByPoster(p.source, facts.recorded, (refunded.rowCount ?? 0) > 0);
     if (owed === null) throw new FeeOwedRefused('no-authority');
     if (!owed) throw new FeeOwedRefused('not-owed');
   }
@@ -164,10 +179,14 @@ function samePin(k: { source_code: string; dispute_seq: number; debtor_side: str
  * side). Throws FeeOwedRefused, and the caller rolls back.
  */
 export async function recordFeeOwed(c: pg.PoolClient, trade: string, p: CheckedFeeOwed): Promise<void> {
+  // Review B1: the source trade's lock first (every debt of one source waits on it), then the debt's.
+  await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`x2f-fee-owed:${p.source}`]);
   await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`x2f-fee-owed:${p.feeOwedId}`]);
+  // No conflict target: a second id for the same source and side (mod_fees_owed_one_per_source) is
+  // not pinned either, and is refused below.
   await c.query(
     `insert into mod_fees_owed (fee_owed_id, source_code, dispute_seq, debtor_side, debtor, amount_atomic) values ($1, $2, $3, $4, $5, $6)
-     on conflict (fee_owed_id) do nothing`,
+     on conflict do nothing`,
     [p.feeOwedId, p.source, p.disputeSeq, p.debtorSide, p.debtor, p.owedAtomic.toString()],
   );
   const kept = (
@@ -175,8 +194,20 @@ export async function recordFeeOwed(c: pg.PoolClient, trade: string, p: CheckedF
       'select source_code, dispute_seq, debtor_side, debtor, amount_atomic::text from mod_fees_owed where fee_owed_id = $1',
       [p.feeOwedId],
     )
-  ).rows[0]!;
-  if (!samePin(kept, p)) throw new FeeOwedRefused('debt-changed');
+  ).rows[0];
+  if (kept === undefined || !samePin(kept, p)) throw new FeeOwedRefused('debt-changed');
+  // Review B1, as recordLienRecovery's `forSource`: every unfreed part signed for this source trade
+  // (whatever debt id it named) plus this one, at most that trade's 1%.
+  const forSource = BigInt(
+    (
+      await c.query<{ s: string }>(
+        `select coalesce(sum(k.amount_atomic), 0)::text as s from mod_fee_owed_collections k join mod_fees_owed f on f.fee_owed_id = k.fee_owed_id
+          where f.source_code = $1 and k.freed_at is null and not (k.trade = $2 and k.debtor_side = $3)`,
+        [p.source, trade, p.side],
+      )
+    ).rows[0]!.s,
+  );
+  if (p.sourceFeeAtomic <= 0n || forSource + p.amountAtomic > p.sourceFeeAtomic) throw new FeeOwedRefused('over-owed');
   const signed = BigInt(
     (
       await c.query<{ s: string }>(

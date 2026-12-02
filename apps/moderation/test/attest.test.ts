@@ -1678,6 +1678,47 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
     expect(c.reasons).toContain('fee-owed-refused-debt-changed');
   });
 
+  it('security review B1: one source\'s 1% is collected once, whatever debt id or dispute number the API names', async () => {
+    const src = await sourceTrade();
+    // Three trades for one source, each naming the full 1%: the real debt; a new id; dispute 2; another new id.
+    const first = await debtorTrade('buyer', SOURCE_FEE, buyerSource([part(src, SOURCE_FEE)]));
+    expect(first.signed).toBe(true);
+    const tries: Array<Record<string, unknown>> = [{ feeOwedId: randomUUID() }, { feeOwedId: randomUUID(), disputeSeq: 2 }, { feeOwedId: randomUUID() }];
+    for (const over of tries) {
+      const c = await debtorTrade('seller', SOURCE_FEE, sellerSource([part(src, SOURCE_FEE, over)]));
+      expect(c.signed, JSON.stringify(over)).toBe(false);
+      expect(c.reasons, JSON.stringify(over)).toContain('fee-owed-refused-debt-changed');
+    }
+    expect((await db.query('select fee_owed_id from mod_fees_owed where source_code = $1', [src])).rows).toEqual([{ fee_owed_id: DEBT }]);
+    // Even past the early check (two attestations at once): the record itself refuses a second id or an over-collection.
+    const { recordFeeOwed } = await import('../src/feeOwed.js');
+    const base = { side: 'seller' as const, source: src, disputeSeq: 1, debtorSide: 'seller' as const, debtor: DEBTOR, owedAtomic: SOURCE_FEE, amountAtomic: 1n, sourceFeeAtomic: SOURCE_FEE };
+    for (const [p, reason] of [[{ ...base, feeOwedId: randomUUID() }, 'fee-owed-refused-debt-changed'], [{ ...base, feeOwedId: DEBT }, 'fee-owed-refused-over-owed']] as const) {
+      const client = await db.connect();
+      try {
+        await client.query('begin');
+        await expect(recordFeeOwed(client, newTradeCode(), p)).rejects.toThrow(reason);
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    }
+  });
+
+  it('security review B2: an overturned round-1 refund is passed as owed only once this service saw that refund settle', async () => {
+    const src = await sourceTrade();
+    const seen: boolean[] = [];
+    const rulings = { creditors: async () => [], feeOwedByPoster: async (_c: string, _r: unknown, refunded: boolean) => (seen.push(refunded), refunded) };
+    const before = await debtorTrade('buyer', SOURCE_FEE, buyerSource([part(src, SOURCE_FEE)]), rulings);
+    expect(before.signed).toBe(false);
+    expect(before.reasons).toContain('fee-owed-refused-not-owed');
+    await db.query(`insert into mod_settled_pending (trade, tx_hash, escrow_address, kind) values ($1, $2, 'x', 'dispute-buyer')`, [src, 'a'.repeat(64)]);
+    expect((await debtorTrade('buyer', SOURCE_FEE, buyerSource([part(src, SOURCE_FEE)]), rulings)).signed).toBe(false);
+    await db.query(`insert into mod_settled_pending (trade, tx_hash, escrow_address, kind) values ($1, $2, 'x', 'dispute-seller')`, [src, 'b'.repeat(64)]);
+    expect((await debtorTrade('buyer', SOURCE_FEE, buyerSource([part(src, SOURCE_FEE)]), rulings)).signed).toBe(true);
+    expect(seen).toEqual([false, false, true]);
+  });
+
   it('never more in total than the debt: parts not freed count; a freed part stops counting; a restart re-records nothing twice', async () => {
     const src = await sourceTrade();
     const a = await debtorTrade('buyer', 2_000_000_000n, buyerSource([part(src, 2_000_000_000n)]));
@@ -1701,7 +1742,7 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
     const client = await db.connect();
     try {
       await client.query('begin');
-      await recordFeeOwed(client, c.code, { side: 'buyer', feeOwedId: DEBT, source: src, disputeSeq: 1, debtorSide: 'seller', debtor: DEBTOR, owedAtomic: SOURCE_FEE, amountAtomic: 2_000_000_000n });
+      await recordFeeOwed(client, c.code, { side: 'buyer', feeOwedId: DEBT, source: src, disputeSeq: 1, debtorSide: 'seller', debtor: DEBTOR, owedAtomic: SOURCE_FEE, amountAtomic: 2_000_000_000n, sourceFeeAtomic: SOURCE_FEE });
       await client.query('commit');
     } finally {
       client.release();

@@ -496,7 +496,9 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
       });
       for (const recovery of ordered) await recordLienRecovery(client, code, recovery, { signingSecret: o.signingSecret, now: now() });
       // After the liens' locks, each debt's in a fixed order (no two attestations wait on each other in a cycle).
-      for (const part of [...owedParts].sort((x, y) => (x.feeOwedId < y.feeOwedId ? -1 : x.feeOwedId > y.feeOwedId ? 1 : 0))) await recordFeeOwed(client, code, part);
+      // Each source's lock, then its debt's, in one fixed order (review B1).
+      const owedKey = (x: { source: string; feeOwedId: string }) => `${x.source}:${x.feeOwedId}`;
+      for (const part of [...owedParts].sort((x, y) => (owedKey(x) < owedKey(y) ? -1 : owedKey(x) > owedKey(y) ? 1 : 0))) await recordFeeOwed(client, code, part);
       await saveParty(client, o.keystoreKey, code, sealed);
       await walletPassword(client, o.keystoreKey, code);
       await client.query('commit');

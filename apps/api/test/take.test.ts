@@ -3160,6 +3160,26 @@ describe('owed fees collected from later trades', () => {
     expect(await feeHolds(code)).toMatchObject([{ status: 'released' }]);
   });
 
+  it('security review N1: a late payout collects released holds only when the signed terms carry exactly their sum', async () => {
+    for (const signed of [null, (OWED - 1n).toString(), (OWED + 1n).toString()]) {
+      const debtor = await person();
+      const id = await owes(debtor, OWED);
+      const b = body(debtor, XMR);
+      const res = await take(debtor, await postOffer(await person()), { ...b, buyerFeeOwedAtomic: OWED.toString() });
+      expect(res.statusCode, res.body).toBe(200);
+      const code = (res.json() as { code: string }).code;
+      await driveTo(deps, await tradeOf(code), 'settling');
+      await deps.db.query(`update trades set closed_at = $2, received_atomic = 0 where code = $1`, [code, new Date(deps.clock().getTime() - (WATCH_CLOSED_DAYS + 1) * DAY)]);
+      expect(await releaseStaleFeeOwedHoldsRun(deps.db, deps.clock())).toBeGreaterThanOrEqual(1);
+      await deps.db.query(`update trades set closed_at = null where code = $1`, [code]);
+      await deps.db.query(`insert into trade_attestations (code, attestation, sig, created_at) values ($1, $2, 'x', now())`, [code, JSON.stringify({ terms: signed === null ? {} : { buyerFeeOwedAtomic: signed } })]);
+      await applyEvent(deps, code, { type: 'settled', kind: 'release', txHash: 'c7'.repeat(32) }, 'system');
+      expect(await debt(id), String(signed)).toEqual({ collected: '0', settled: false });
+      const booked = await deps.db.query(`select 1 from revenue_booked where trade_code = $1 and kind = 'owed'`, [code]);
+      expect(booked.rowCount, String(signed)).toBe(0);
+    }
+  });
+
   it('holds only close, once; never deleted', async () => {
     const debtor = await person();
     const id = await owes(debtor, OWED);

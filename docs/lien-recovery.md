@@ -303,13 +303,32 @@ signs it only when: the source trade is one it attested; the debtor's side there
 the gate-verified rulings can leave the poster owing (@x2f/staff `feeOwedByPosterOf`); the debt is
 at most that trade's 1% and matches the pin it took on first sight (`mod_fees_owed`); the parts add
 up to the figure; and, under a lock per debt, every unfreed part it signed plus this one is at most
-the debt (`mod_fee_owed_collections`, freed and unfreed with the lien rows). A refusal is logged
+the debt (`mod_fee_owed_collections`, freed and unfreed with the lien rows). Security review B1: it
+pins at most one debt per source trade and side (`mod_fees_owed_one_per_source`; a new debt id or
+dispute number for the same source is refused), and under a lock per source every unfreed part for
+that source plus this one is at most the source's 1%, as `recordLienRecovery`'s per-source guard.
+Review B2: a round-1 `refund-to-seller` that ran and was overturned on appeal leaves the poster owing
+(`overturnedLien` writes that `fee-owed` step) only when this service's own watcher recorded the
+source escrow settling as a `dispute-seller` refund (`mod_settled_statements` / `mod_settled_pending`:
+no fee output, so no double charge). A refusal is logged
 `fee-owed-refused-<reason>` and the work skipped, never final. There is no separate on/off switch
 (MOD_LIEN_RECOVERY governs liens only).
 
-**Known edges.** The debtor's account ids are the API's word (as a lien's). `feeOwedByPosterOf`
-answers from the rulings alone, so it can say yes for a ruling whose 1% sits on a lien instead
-(`fee_atomic`, NEEDS_OWNER_LIEN_FEE_AFTER_COMPLY, unchanged); the pin and the 1% cap still bound it.
+**Known edges.**
+- The debtor's account ids are the API's word (as a lien's). A compromised API can pin a genuine debt
+  to the wrong account the first time this service sees it (any account it names, whose later trade
+  then pays it); the pin then holds that account. The money still goes only to X2F and never past
+  the source's 1% (security review N4).
+- `feeOwedByPosterOf` answers from the rulings (and, for an overturned refund, this service's record
+  of that refund), so it can say yes for a ruling whose 1% sits on a lien instead (`fee_atomic`,
+  NEEDS_OWNER_LIEN_FEE_AFTER_COMPLY, unchanged); the one-debt-per-source pin and the 1% cap still
+  bound it.
+- Late payout after release (review N1): a hold released as stale frees its part, so another trade
+  can reserve it; if the first trade then pays late under its signed terms, both payouts carry it.
+  The API records only what was still owed (`fees_owed.collected_atomic` never passes the amount) and
+  logs the excess `fee.owed-over-collected`; the debtor has then paid that part twice to X2F, to be
+  refunded by staff. The moderation side frees and unfrees its parts with the watch, so it signs the
+  second only while the first is freed.
 
 ## Staff flow
 

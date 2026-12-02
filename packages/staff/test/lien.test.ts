@@ -452,6 +452,7 @@ describe('feeOwedByPosterOf (owed fees)', () => {
 
   it('covers every fee-owed step lienSteps writes, for every outcome, poster and switch; the step is always the poster\'s', () => {
     let seen = 0;
+    let paidSeen = 0;
     for (const facts of [sellerPosted, buyerPosted, off(sellerPosted), off(buyerPosted)]) {
       for (const first of OUTCOMES) {
         const afterRefund = AFTER.includes(first);
@@ -479,10 +480,50 @@ describe('feeOwedByPosterOf (owed fees)', () => {
               expect(s.side).toBe(facts.poster);
               expect(feeOwedByPosterOf(first, final)).toBe(true);
             }
+            // Review B2: round 1's escrow payout ran before the appeal was decided (paid1), or after
+            // it (the p4t22 m1 path); a refund that ran is what the moderation watcher records.
+            const ranFirst = (() => {
+              try {
+                const b = appeal(paid1(r1), by);
+                return [b, decide(b, final)] as const;
+              } catch {
+                return null;
+              }
+            })();
+            const ranLater = (() => {
+              try {
+                const d = decide(appeal(r1, by), final);
+                const done = { ...d, status: 'final' as const };
+                return [done, paid1(done)] as const;
+              } catch {
+                return null;
+              }
+            })();
+            for (const pair of [ranFirst, ranLater]) {
+              if (pair === null) continue;
+              for (const s of lienSteps(pair[0], pair[1], facts, [])) {
+                if (s.op !== 'fee-owed') continue;
+                seen += 1;
+                paidSeen += 1;
+                expect(s.side).toBe(facts.poster);
+                // Counted only on the watcher's record of round 1's refund (no fee output).
+                expect(feeOwedByPosterOf(first, final, first === 'refund-to-seller')).toBe(true);
+              }
+            }
           }
         }
       }
     }
     expect(seen).toBeGreaterThan(0);
+    expect(paidSeen).toBeGreaterThan(0);
+  });
+
+  it('review B2: an overturned round-1 refund counts only on the watcher\'s record that it ran', () => {
+    expect(feeOwedByPosterOf('refund-to-seller', 'release-to-buyer')).toBe(false);
+    expect(feeOwedByPosterOf('refund-to-seller', 'release-to-buyer', true)).toBe(true);
+    // Not overturned, or a release (which paid the 1% from the escrow): the record changes nothing.
+    expect(feeOwedByPosterOf('refund-to-seller', null, true)).toBe(false);
+    expect(feeOwedByPosterOf('refund-to-seller', 'refund-to-seller', true)).toBe(false);
+    expect(feeOwedByPosterOf('release-to-buyer', 'refund-to-seller', true)).toBe(false);
   });
 });
