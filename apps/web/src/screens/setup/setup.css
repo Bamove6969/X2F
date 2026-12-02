@@ -1572,3 +1572,13 @@
   display: grid;
   gap: 6px;
 }
+
+/* Owner, 2 Dec 2026: on the recovery-code step, "EXTREMELY IMPORTANT" and the heading under it are centred. */
+[data-screen='setup-backup'] .x2f-start__shout {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+[data-screen='setup-backup'] .x2f-start__intro .x2f-start__h1 {
+  text-align: center;
+}
