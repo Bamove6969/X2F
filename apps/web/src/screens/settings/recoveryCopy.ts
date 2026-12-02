@@ -22,7 +22,7 @@ export const BURNED_CODE_COPY = {
  * approve before merge).
  */
 export const SIGNUP_CODE_WARNING = {
-  title: 'Anyone who gets this code can take your account',
+  title: 'Anyone with this code can take over your account',
   points: [
     'Whoever has this code can log in as you. They do not need your passkey, security key, PGP key or authenticator app.',
     'They can remove every one of your login methods and replace them with their own, shutting you out of your own account. Without help from our moderators, you may not be able to get back in.',

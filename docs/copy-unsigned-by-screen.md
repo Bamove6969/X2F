@@ -7972,7 +7972,7 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/settings/recoveryCopy.ts:25` | `Anyone who gets this code can take your account` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:25` | `Anyone with this code can take over your account` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:27` | `Whoever has this code can log in as you. They do not need your passkey, security key, PGP key or authenticator app.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:28` | `They can remove every one of your login methods and replace them with their own, shutting you out of your own account. Without help from our moderators, you may not be able to get back in.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:29` | `Once in, they can see your open trades, chat as you and change the wallets your coins are paid to.` |
