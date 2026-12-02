@@ -3,6 +3,7 @@ import { canonicalJson, type Participants, type PublicKeys } from '@x2f/protocol
 import sodium from 'libsodium-wrappers';
 import { channelFor, CHANNEL_KINDS, type ChannelKind } from './channels.js';
 import { MAX_PAY_WINDOW_MIN } from './machine.js';
+import { checkFeeOwed } from './feeOwed.js';
 import { LIEN_RECOVERY_MIN_ATOMIC, buyerProceeds, lienRecoveryCap, sellerLienRecoveryCap } from './payouts.js';
 
 /**
@@ -75,6 +76,17 @@ export interface AttestedTerms {
    * liens). Absent otherwise, so terms without one keep their exact bytes.
    */
   sellerLienRecovery?: { address: string; amountAtomic: string };
+  /**
+   * Owed fee (Revision 2026-10-29c; feeOwed.ts): present only when the BUYER owes an earlier trade's
+   * 1% and this trade collects part of it, out of the buyer's proceeds, paid with the 1% to X2F's
+   * fee outputs (`payoutsFor`). Absent otherwise, so terms without one keep their exact bytes.
+   */
+  buyerFeeOwedAtomic?: string;
+  /**
+   * Owed fee the SELLER funds on top of amount + fee (`escrowPlan`), paid with the 1% on a completed
+   * trade and returned on every refund. Absent otherwise.
+   */
+  sellerFeeOwedAtomic?: string;
 }
 
 /** The deal as the user confirmed it on the device (bigints): the amount at take, the poster, and the locked rate and offer maximum fixed at take (OD-5). */
@@ -95,6 +107,16 @@ export interface ConfirmedDeal {
    * buyer's device ignores it (the buyer is never asked, and loses nothing by it).
    */
   sellerLienRecoveryAtomic?: bigint;
+  /**
+   * Owed fee the buyer confirmed at take (the buyer's device only; absent = none). The buyer's check
+   * requires the attested `buyerFeeOwedAtomic` to equal it; the seller's device ignores it.
+   */
+  buyerFeeOwedAtomic?: bigint;
+  /**
+   * Owed fee the seller confirmed before committing (the seller's device only; absent = none). The
+   * seller's check requires the attested `sellerFeeOwedAtomic` to equal it; the buyer's device ignores it.
+   */
+  sellerFeeOwedAtomic?: bigint;
 }
 
 const DECIMAL = /^[1-9]\d{0,30}$/;
@@ -139,7 +161,9 @@ export function isAttestedTerms(t: unknown): t is AttestedTerms {
   const base = ['deal', 'payWindowMin', 'buyerPayout', 'sellerRefund'];
   if (!isRecord(t)) return false;
   const optional = ['lienRecovery', 'sellerLienRecovery'].filter((k) => Object.hasOwn(t, k));
-  if (!exactKeys(t, [...base, ...optional])) return false;
+  const owed = ['buyerFeeOwedAtomic', 'sellerFeeOwedAtomic'].filter((k) => Object.hasOwn(t, k));
+  if (!exactKeys(t, [...base, ...optional, ...owed])) return false;
+  for (const k of owed) if (typeof t[k] !== 'string' || !DECIMAL.test(t[k] as string)) return false;
   if (!isPayWindowMin(t.payWindowMin)) return false;
   for (const k of optional) {
     const r = t[k];
@@ -483,6 +507,26 @@ export async function verifyAttestation(
       const amount = BigInt(r.amountAtomic);
       if (amount < LIEN_RECOVERY_MIN_ATOMIC || amount > sellerLienRecoveryCap(BigInt(t.deal.takeAmountAtomic))) throw new AttestationError('wrong-terms');
       if (r.address === t.buyerPayout || r.address === t.sellerRefund || r.address === t.lienRecovery?.address) throw new AttestationError('wrong-terms');
+    }
+    // Owed fees (feeOwed.ts): together with a lien recovery within the same caps, in either order.
+    try {
+      checkFeeOwed({
+        proceedsAtomic: buyerProceeds(t.deal), takeAmountAtomic: BigInt(t.deal.takeAmountAtomic),
+        lienRecoveryAtomic: t.lienRecovery === undefined ? 0n : BigInt(t.lienRecovery.amountAtomic),
+        sellerLienRecoveryAtomic: t.sellerLienRecovery === undefined ? 0n : BigInt(t.sellerLienRecovery.amountAtomic),
+        buyerFeeOwedAtomic: t.buyerFeeOwedAtomic === undefined ? 0n : BigInt(t.buyerFeeOwedAtomic),
+        sellerFeeOwedAtomic: t.sellerFeeOwedAtomic === undefined ? 0n : BigInt(t.sellerFeeOwedAtomic),
+      });
+    } catch {
+      throw new AttestationError('wrong-terms');
+    }
+    // Owed fee: each debtor accepts exactly the figure it confirmed before committing, and none when it
+    // confirmed none (fail closed). The other party loses nothing by it and is not asked.
+    {
+      const confirmed = me.role === 'buyer' ? (me.deal.buyerFeeOwedAtomic ?? 0n) : (me.deal.sellerFeeOwedAtomic ?? 0n);
+      if (typeof confirmed !== 'bigint') throw new AttestationError('wrong-terms');
+      const raw = me.role === 'buyer' ? t.buyerFeeOwedAtomic : t.sellerFeeOwedAtomic;
+      if ((raw === undefined ? 0n : BigInt(raw)) !== confirmed) throw new AttestationError('wrong-terms');
     }
     // Lien recovery: the buyer (the debtor) accepts exactly the recovery it confirmed at take, and none
     // when it confirmed none (fail closed). The seller loses nothing by it and is not asked.

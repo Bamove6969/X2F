@@ -42,6 +42,11 @@ export interface Trade {
    * never changes it. Absent: none (every trade without one keeps its exact shape).
    */
   sellerLienRecoveryAtomic?: bigint;
+  /**
+   * Owed fee the seller funds (feeOwed.ts; the signed terms' `sellerFeeOwedAtomic`), fixed at take.
+   * Included in `sellerFundsAtomic`; growth never counts it and never changes it. Absent: none.
+   */
+  sellerFeeOwedAtomic?: bigint;
   /** Fixed at take (OD-5). */
   lockedRate: Price;
   /** Fixed at take (OD-5). */
@@ -276,6 +281,8 @@ export function newTrade(
     maxFiatCents: bigint;
     /** Seller lien recovery reserved at take (absent or 0: none). */
     sellerLienRecoveryAtomic?: bigint;
+    /** Owed fee the seller funds, reserved at take (absent or 0: none). */
+    sellerFeeOwedAtomic?: bigint;
   },
   now: Date,
 ): Trade {
@@ -289,7 +296,8 @@ export function newTrade(
   }
   if (a.sellerId === a.buyerId) throw new RangeError('seller and buyer must differ');
   const extra = a.sellerLienRecoveryAtomic ?? 0n;
-  const plan = escrowPlan({ amountAtomic: a.amountAtomic, poster: a.poster, sellerLienRecoveryAtomic: extra });
+  const owed = a.sellerFeeOwedAtomic ?? 0n;
+  const plan = escrowPlan({ amountAtomic: a.amountAtomic, poster: a.poster, sellerLienRecoveryAtomic: extra, sellerFeeOwedAtomic: owed });
   const fiat = fiatFor(a.amountAtomic, a.lockedRate);
   if (fiat <= 0n) throw new RangeError('fiat total must be positive');
   if (a.minFiatCents <= 0n || a.minFiatCents > a.maxFiatCents) throw new RangeError('bad offer limits');
@@ -305,6 +313,7 @@ export function newTrade(
     feeAtomic: plan.feeAtomic,
     sellerFundsAtomic: plan.sellerFundsAtomic,
     ...(extra > 0n ? { sellerLienRecoveryAtomic: extra } : {}),
+    ...(owed > 0n ? { sellerFeeOwedAtomic: owed } : {}),
     lockedRate: { currency: a.lockedRate.currency, centsPerXmr: a.lockedRate.centsPerXmr },
     fiatCents: fiat,
     confirmWindowMin: a.confirmWindowMin,
@@ -437,10 +446,11 @@ function grow(t: Trade, now: Date): Trade {
   if (!GROW_STATES.includes(t.state) || t.paidAt !== null) return t;
   const fromAtomic = t.grown?.fromAtomic ?? t.amountAtomic;
   const fromFiatCents = t.grown?.fromFiatCents ?? t.fiatCents;
-  // A seller's lien recovery is never extra XMR: growth works on what is left above it.
+  // A seller's lien recovery and owed fee are never extra XMR: growth works on what is left above them.
   const extra = t.sellerLienRecoveryAtomic ?? 0n;
+  const owed = t.sellerFeeOwedAtomic ?? 0n;
   const held = t.releasable ? t.receivedAtomic : t.receivedAtomic < t.sellerFundsAtomic ? t.receivedAtomic : t.sellerFundsAtomic;
-  const basis = held - extra;
+  const basis = held - extra - owed;
   let amountAtomic = fromAtomic;
   if (basis > escrowPlan({ amountAtomic: fromAtomic, poster: t.poster }).sellerFundsAtomic) {
     const candidate = amountForFunds(basis, t.poster);
@@ -448,7 +458,7 @@ function grow(t: Trade, now: Date): Trade {
     if (candidate > fromAtomic) amountAtomic = fiatFor(candidate, t.lockedRate) <= t.maxFiatCents ? candidate : t.amountAtomic;
   }
   if (amountAtomic === t.amountAtomic) return t;
-  const plan = escrowPlan({ amountAtomic, poster: t.poster, sellerLienRecoveryAtomic: extra });
+  const plan = escrowPlan({ amountAtomic, poster: t.poster, sellerLienRecoveryAtomic: extra, sellerFeeOwedAtomic: owed });
   const back = amountAtomic === fromAtomic;
   return {
     ...t,

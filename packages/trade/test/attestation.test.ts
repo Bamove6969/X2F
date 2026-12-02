@@ -737,3 +737,61 @@ describe('attested seller lien recovery', () => {
     await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'seller', { deal: sellerDeal(100_000_000_000n) }))).resolves.toBeUndefined();
   });
 });
+
+// Owed fees (Revision 2026-10-29c; feeOwed.ts): optional `buyerFeeOwedAtomic` / `sellerFeeOwedAtomic`;
+// each debtor accepts exactly the figure it confirmed, the other party is not asked, and both devices
+// refuse a figure an honest release could not pay (with a lien recovery, within the same caps).
+describe('attested owed fees', () => {
+  const signed = async (terms: AttestedTerms) => {
+    const t = await buildTrade();
+    const a: Attestation = { ...t.attestation, terms };
+    return { t, a, sig: resign(t, a) };
+  };
+  const take = DEAL.takeAmountAtomic; // seller's ad: the buyer's proceeds are the amount
+  const keep = 10_000_000_001n; // LIEN_BUYER_KEEPS_ATOMIC: MAX_NETWORK_FEE + 1
+
+  it('isAttestedTerms accepts each alone and both, and refuses a malformed figure', () => {
+    expect(isAttestedTerms({ ...TERMS, buyerFeeOwedAtomic: '2500000000' })).toBe(true);
+    expect(isAttestedTerms({ ...TERMS, sellerFeeOwedAtomic: '2500000000' })).toBe(true);
+    expect(isAttestedTerms({ ...TERMS, buyerFeeOwedAtomic: '1', sellerFeeOwedAtomic: '2' })).toBe(true);
+    for (const bad of ['0', '', '-1', '01', 5, null, {}]) {
+      expect(isAttestedTerms({ ...TERMS, buyerFeeOwedAtomic: bad })).toBe(false);
+      expect(isAttestedTerms({ ...TERMS, sellerFeeOwedAtomic: bad })).toBe(false);
+    }
+    expect(Object.keys(TERMS)).not.toContain('buyerFeeOwedAtomic');
+  });
+
+  it('the buyer accepts only the figure it confirmed; the seller is not asked', async () => {
+    const s = await signed({ ...TERMS, buyerFeeOwedAtomic: '2500000000' });
+    await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'buyer'))).rejects.toMatchObject({ code: 'wrong-terms' });
+    await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'buyer', { deal: { ...DEAL, buyerFeeOwedAtomic: 2_499_999_999n } }))).rejects.toMatchObject({ code: 'wrong-terms' });
+    await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'buyer', { deal: { ...DEAL, buyerFeeOwedAtomic: 2_500_000_000n } }))).resolves.toBeUndefined();
+    await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'seller'))).resolves.toBeUndefined();
+    const t = await buildTrade();
+    await expect(verifyAttestation(t.attestation, t.sig, t.modSign.public, meOf(t, 'buyer', { deal: { ...DEAL, buyerFeeOwedAtomic: 1n } }))).rejects.toMatchObject({ code: 'wrong-terms' });
+  });
+
+  it('the seller accepts only the figure it confirmed; the buyer is not asked', async () => {
+    const s = await signed({ ...TERMS, sellerFeeOwedAtomic: '2500000000' });
+    await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'seller'))).rejects.toMatchObject({ code: 'wrong-terms' });
+    await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'seller', { deal: { ...DEAL, sellerFeeOwedAtomic: 2_500_000_000n } }))).resolves.toBeUndefined();
+    await expect(verifyAttestation(s.a, s.sig, s.t.modSign.public, meOf(s.t, 'buyer'))).resolves.toBeUndefined();
+  });
+
+  it('both devices refuse more than the caps, alone or with a lien recovery', async () => {
+    const buyerMax = take - keep;
+    const ok = await signed({ ...TERMS, buyerFeeOwedAtomic: buyerMax.toString() });
+    await expect(verifyAttestation(ok.a, ok.sig, ok.t.modSign.public, meOf(ok.t, 'seller'))).resolves.toBeUndefined();
+    const over = await signed({ ...TERMS, buyerFeeOwedAtomic: (buyerMax + 1n).toString() });
+    await expect(verifyAttestation(over.a, over.sig, over.t.modSign.public, meOf(over.t, 'seller'))).rejects.toMatchObject({ code: 'wrong-terms' });
+    const rec = 100_000_000_000n;
+    const withLien = await signed({ ...TERMS, lienRecovery: { address: '4'.padEnd(95, 'C'), amountAtomic: rec.toString() }, buyerFeeOwedAtomic: (buyerMax - rec + 1n).toString() });
+    await expect(verifyAttestation(withLien.a, withLien.sig, withLien.t.modSign.public, meOf(withLien.t, 'seller'))).rejects.toMatchObject({ code: 'wrong-terms' });
+    const sellerOver = await signed({ ...TERMS, sellerFeeOwedAtomic: (take + 1n).toString() });
+    await expect(verifyAttestation(sellerOver.a, sellerOver.sig, sellerOver.t.modSign.public, meOf(sellerOver.t, 'buyer'))).rejects.toMatchObject({ code: 'wrong-terms' });
+    const sellerWithLien = await signed({ ...TERMS, sellerLienRecovery: { address: '4'.padEnd(95, 'C'), amountAtomic: rec.toString() }, sellerFeeOwedAtomic: (take - rec + 1n).toString() });
+    await expect(verifyAttestation(sellerWithLien.a, sellerWithLien.sig, sellerWithLien.t.modSign.public, meOf(sellerWithLien.t, 'buyer'))).rejects.toMatchObject({ code: 'wrong-terms' });
+    const sellerFull = await signed({ ...TERMS, sellerLienRecovery: { address: '4'.padEnd(95, 'C'), amountAtomic: rec.toString() }, sellerFeeOwedAtomic: (take - rec).toString() });
+    await expect(verifyAttestation(sellerFull.a, sellerFull.sig, sellerFull.t.modSign.public, meOf(sellerFull.t, 'buyer'))).resolves.toBeUndefined();
+  });
+});
