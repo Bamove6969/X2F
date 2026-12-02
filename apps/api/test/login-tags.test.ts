@@ -12,7 +12,7 @@ import {
   assertLoginNamesTagged, createAccount, loginNameLookup, loginTag, openNames, sealNames, tagLoginNames,
 } from '../src/accounts.js';
 import type { Keyring } from '../src/config.js';
-import { MIGRATIONS_DIR, migrate } from '../src/db/migrate.js';
+import { MIGRATIONS_DIR, migrate, migrationBefore } from '../src/db/migrate.js';
 import { issueConfirmToken } from '../src/auth/confirm.js';
 import { ApiError } from '../src/errors.js';
 import { accountIdByLoginName, currentLoginTag, seedAccount } from './helpers/accounts.js';
@@ -466,7 +466,7 @@ describe('migration 012 and the tag-login-names tool', () => {
     const db = await emptyDb();
     const dir = await mkdtemp(join(tmpdir(), 'x2f-mig-'));
     try {
-      for (const f of (await readdir(MIGRATIONS_DIR)).filter((f) => f < '012')) await copyFile(join(MIGRATIONS_DIR, f), join(dir, f));
+      for (const f of (await readdir(MIGRATIONS_DIR)).filter((f) => migrationBefore(f, '012'))) await copyFile(join(MIGRATIONS_DIR, f), join(dir, f));
       await migrate(db, dir);
       // As 009 left them: two accounts with private login names, and a pre-009 one (legacy: its login
       // name is its Trade Tag until it sets one).

@@ -9,14 +9,14 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import { describe, expect, it } from 'vitest';
-import { MIGRATIONS_DIR, migrate } from '../src/db/migrate.js';
+import { MIGRATIONS_DIR, migrate, migrationBefore } from '../src/db/migrate.js';
 import { emptyDb } from './helpers/db.js';
 
 /** Applies the migrations not yet applied up to (not including) `before`. */
 async function migrateUpTo(db: pg.Pool, before: string): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'x2f-mig-'));
   try {
-    for (const f of (await readdir(MIGRATIONS_DIR)).filter((f) => f < before)) await copyFile(join(MIGRATIONS_DIR, f), join(dir, f));
+    for (const f of (await readdir(MIGRATIONS_DIR)).filter((f) => migrationBefore(f, before))) await copyFile(join(MIGRATIONS_DIR, f), join(dir, f));
     await migrate(db, dir);
   } finally {
     await rm(dir, { recursive: true, force: true });
