@@ -1,12 +1,12 @@
 import { createHmac } from 'node:crypto';
-import { MANUAL_MASK, anonymizeText, applyManualMasks, offsetLabel, type AnonymizeNames, type Scrubbed } from '@x2f/staff';
+import { MANUAL_MASK, anonymizeText, can, applyManualMasks, offsetLabel, type AnonymizeNames, type Scrubbed } from '@x2f/staff';
 import type { FastifyInstance } from 'fastify';
 import { withTx } from '../auth/hold.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
 import { appendLog } from '../log/append.js';
 import { getMethod } from '../methods/profiles.js';
-import { requireStaff } from './guard.js';
+import { requireStaff, type StaffContext } from './guard.js';
 
 /**
  * Plan 4 Task 19, as Revision 2026-10-29b changed it (design reports the owner's answer): the
@@ -101,10 +101,14 @@ const MAX_MASKS = 200;
 
 /**
  * A closed dispute a curator names by its opaque id: from its curation row, else from every closed
- * dispute. TODO(re-review m3): the scan is for curators only (the owner, by role); readers always
- * go through the stored id. A stored id column on `disputes` would end it.
+ * dispute (the scan: an unmarked case has no stored id yet). Re-review m3: the scan is for curators
+ * only (`training.curate`, the owner by role, never a per-person box), checked here as well as by
+ * the route guard. Readers never reach it: every reader route (`GET /staff/v1/training`, its
+ * `before` cursor, and `GET /staff/v1/training/:id`) finds a case by the stored id on its curation
+ * row, and only while that curation still fits (`readableById`).
  */
-async function findForCurator(db: Queryable, key: Uint8Array, id: string): Promise<{ code: string; seq: number } | null> {
+async function findForCurator(db: Queryable, key: Uint8Array, staff: StaffContext, id: string): Promise<{ code: string; seq: number } | null> {
+  if (!can(staff.role, 'training.curate', staff.grants)) throw new ApiError(403, 'forbidden');
   const marked = await db.query<{ code: string; seq: number }>('select code, seq from training_cases where training_id = $1', [id]);
   if (marked.rows[0]) return marked.rows[0];
   const { rows } = await db.query<{ code: string; seq: number }>(`select code, seq from disputes where status = 'closed'`);
@@ -313,6 +317,18 @@ async function readable(db: Queryable, key: Uint8Array, r: CaseRow): Promise<Ret
   return fields === null ? null : caseView(r, key, t, fields);
 }
 
+/**
+ * Re-review m3: how every reader route finds a case. The stored id on its curation row (one indexed
+ * lookup, never the scan), a closed dispute, and a curation that still fits; else null (a 404).
+ */
+async function readableById(db: Queryable, key: Uint8Array, id: string): Promise<{ r: CaseRow; view: ReturnType<typeof caseView> } | null> {
+  const { rows } = await db.query<CaseRow>(`${MARKED_SELECT} and tc.training_id = $1`, [id]);
+  const r = rows[0];
+  if (!r) return null;
+  const view = await readable(db, key, r);
+  return view === null ? null : { r, view };
+}
+
 /** Closed cases a page of the curator's list (re-review m3: paged, newest closed first). */
 export const REVIEW_PAGE = 50;
 
@@ -328,23 +344,35 @@ export function staffTrainingRoutes(app: FastifyInstance): void {
     const before = q.before;
     if (before !== undefined && (typeof before !== 'string' || !TRAINING_ID.test(before))) throw new ApiError(400, 'bad-request');
     const { db, config } = req.server.deps;
-    const args: unknown[] = [TRAINING_PAGE + 1];
-    let after = '';
+    const key = config.trainingIdKey;
+    // Re-review m3: the cursor is a case the reader could open (stored id, curation still fits);
+    // a stale, unmarked or unknown id is a 404, as on GET /staff/v1/training/:id.
+    let from: { code: string; seq: number } | null = null;
     if (typeof before === 'string') {
-      const cur = await db.query<{ closed_at: Date; code: string; seq: number }>(
-        `select d.closed_at, d.code, d.seq from training_cases tc join disputes d on d.code = tc.code and d.seq = tc.seq where tc.training_id = $1`,
-        [before],
-      );
-      if (!cur.rows[0]) throw new ApiError(404, 'not-found');
-      args.push(cur.rows[0].closed_at, cur.rows[0].code, cur.rows[0].seq);
-      after = ` and (d.closed_at, d.code, d.seq) < ($2, $3, $4)`;
+      const cur = await readableById(db, key, before);
+      if (!cur) throw new ApiError(404, 'not-found');
+      from = { code: cur.r.code, seq: cur.r.seq };
     }
-    const { rows } = await db.query<CaseRow>(`${MARKED_SELECT}${after} order by d.closed_at desc, d.code desc, d.seq desc limit $1`, args);
-    const page = rows.slice(0, TRAINING_PAGE);
-    // A case whose curation no longer fits is left out until it is curated again.
+    // A case whose curation no longer fits is left out until it is curated again, and the page is
+    // filled past it, so `next` is always a listed (readable) case, never a hidden one.
     const items: Array<ReturnType<typeof listItem>> = [];
-    for (const r of page) if ((await readable(db, config.trainingIdKey, r)) !== null) items.push(listItem(r, config.trainingIdKey));
-    return { items, next: rows.length > TRAINING_PAGE ? listItem(page[page.length - 1]!, config.trainingIdKey).id : null };
+    for (;;) {
+      const args: unknown[] = [TRAINING_PAGE + 1];
+      let after = '';
+      if (from) {
+        // The cursor's closing is compared in SQL, never read back into a JS Date (milliseconds only).
+        args.push(from.code, from.seq);
+        after = ` and (d.closed_at, d.code, d.seq) < ((select c.closed_at from disputes c where c.code = $2 and c.seq = $3), $2, $3)`;
+      }
+      const { rows } = await db.query<CaseRow>(`${MARKED_SELECT}${after} order by d.closed_at desc, d.code desc, d.seq desc limit $1`, args);
+      for (const r of rows) {
+        if ((await readable(db, key, r)) !== null) items.push(listItem(r, key));
+        if (items.length > TRAINING_PAGE) break;
+      }
+      if (items.length > TRAINING_PAGE || rows.length <= TRAINING_PAGE) break;
+      from = { code: rows[rows.length - 1]!.code, seq: rows[rows.length - 1]!.seq };
+    }
+    return { items: items.slice(0, TRAINING_PAGE), next: items.length > TRAINING_PAGE ? items[TRAINING_PAGE - 1]!.id : null };
   });
 
   app.get('/staff/v1/training/review', { preHandler: curate, config: curateCfg }, async (req) => {
@@ -357,7 +385,7 @@ export function staffTrainingRoutes(app: FastifyInstance): void {
     let after = '';
     if (typeof before === 'string') {
       // The cursor is the last case's opaque id (never its trade code), found as review/:id finds it.
-      const found = await findForCurator(db, config.trainingIdKey, before);
+      const found = await findForCurator(db, config.trainingIdKey, req.staff, before);
       const cur = found ? await db.query(`select 1 from disputes where code = $1 and seq = $2 and status = 'closed'`, [found.code, found.seq]) : null;
       if (!found || !cur?.rows[0]) throw new ApiError(404, 'not-found');
       // The cursor's closing is compared in SQL, never read back into a JS Date (milliseconds only).
@@ -374,11 +402,11 @@ export function staffTrainingRoutes(app: FastifyInstance): void {
     return { items, next: rows.length > REVIEW_PAGE ? items[items.length - 1]!.id : null };
   });
 
-  const curatorCase = async (req: { params: unknown; server: FastifyInstance }) => {
+  const curatorCase = async (req: { params: unknown; server: FastifyInstance; staff: StaffContext }) => {
     const id = (req.params as { id?: unknown }).id;
     if (typeof id !== 'string' || !TRAINING_ID.test(id)) throw new ApiError(404, 'not-found');
     const { db, config } = req.server.deps;
-    const found = await findForCurator(db, config.trainingIdKey, id);
+    const found = await findForCurator(db, config.trainingIdKey, req.staff, id);
     if (!found) throw new ApiError(404, 'not-found');
     const { rows } = await db.query<CaseRow>(`${CLOSED_SELECT} and d.code = $1 and d.seq = $2`, [found.code, found.seq]);
     if (!rows[0]) throw new ApiError(404, 'not-found');
@@ -438,11 +466,8 @@ export function staffTrainingRoutes(app: FastifyInstance): void {
     if (typeof id !== 'string' || !TRAINING_ID.test(id)) throw new ApiError(404, 'not-found');
     const { db, config } = req.server.deps;
     // The stored id (re-review m3): one indexed lookup, never every closed dispute.
-    const { rows } = await db.query<CaseRow>(`${MARKED_SELECT} and tc.training_id = $1`, [id]);
-    const r = rows[0];
-    if (!r) throw new ApiError(404, 'not-found');
-    const view = await readable(db, config.trainingIdKey, r);
-    if (view === null) throw new ApiError(404, 'not-found');
-    return view;
+    const found = await readableById(db, config.trainingIdKey, id);
+    if (!found) throw new ApiError(404, 'not-found');
+    return found.view;
   });
 }

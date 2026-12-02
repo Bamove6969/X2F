@@ -10,7 +10,8 @@ import type { Deps } from '../../src/app.js';
 import { appendLog } from '../../src/log/append.js';
 import { verifyLogChain } from '../../src/log/verify.js';
 import { ACTIVE_PAGE } from '../../src/staff/activityLog.js';
-import { REVIEW_PAGE, trainingId } from '../../src/staff/training.js';
+import { GRANTABLE_PERMS } from '@x2f/staff';
+import { REVIEW_PAGE, TRAINING_PAGE, trainingId } from '../../src/staff/training.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { StaffBrowser, insertSession, seedStaff, staffApps } from '../helpers/staffApp.js';
 import { seedTrade, type SeededTrade } from '../helpers/trades.js';
@@ -288,5 +289,93 @@ describe("the training curator's list, paged newest closed first (re-review m3)"
     expect((await owner.get(`/staff/v1/training/review?before=${'0'.repeat(32)}`)).statusCode).toBe(404);
     for (const qs of ['before=xyz', `before=${'A'.repeat(32)}`, 'page=2']) expect((await owner.get(`/staff/v1/training/review?${qs}`)).statusCode, qs).toBe(400);
     expect((await mod.get(`/staff/v1/training/review?before=${idOf(2)}`)).statusCode).toBe(403);
+  });
+});
+
+// Re-review m3: the scan of every closed dispute (to name a case by its opaque id) is the curator's
+// only (training.curate, the owner by role). Every reader route goes through the stored id on a
+// curation row that still fits, and hands out no id a reader could not open.
+describe('readers go through the stored id only; the scan is the curator\'s (re-review m3)', () => {
+  type Items = { items: Array<{ id: string }>; next: string | null };
+  const idOf = (seq: number) => trainingId(deps.config.trainingIdKey, closed.code, seq);
+  /** Seq 4 is the last row of the reader's first page (newest closed first): it goes stale. Seq 3 is left unmarked. */
+  const STALE = 4;
+  const UNMARKED = 3;
+  let reader: StaffBrowser;
+  let senior: StaffBrowser;
+
+  beforeAll(async () => {
+    expect(CLOSED_ROUNDS - (TRAINING_PAGE - 1)).toBe(STALE);
+    for (let seq = 1; seq <= CLOSED_ROUNDS; seq++) {
+      if (seq === UNMARKED) continue;
+      const r = (await owner.get(`/staff/v1/training/review/${idOf(seq)}`)).json() as { reviewTag: string };
+      expect((await owner.send('PUT', `/staff/v1/training/review/${idOf(seq)}`, { masks: [], reviewTag: r.reviewTag })).statusCode).toBe(200);
+    }
+    // A field the curator never saw: the curation no longer fits, so the case is hidden (stale).
+    await deps.db.query('update disputes set note = $3 where code = $1 and seq = $2', [closed.code, STALE, 'STALE-SENTINEL added after curation']);
+    // Every per-person box on a moderator and a senior (training.curate is not one: the store refuses it).
+    const grants = [...GRANTABLE_PERMS];
+    const m = await seedStaff(deps, { role: 'mod', grants });
+    const s = await seedStaff(deps, { role: 'senior', grants });
+    reader = new StaffBrowser(app).withSession((await insertSession(deps, m.id, 'staff')).token);
+    senior = new StaffBrowser(app).withSession((await insertSession(deps, s.id, 'staff')).token);
+  });
+
+  it('GET /staff/v1/training: full pages of readable cases; the cursor is never a hidden case', async () => {
+    const one = (await reader.get('/staff/v1/training')).json() as Items;
+    expect(one.items).toHaveLength(TRAINING_PAGE);
+    expect(one.next).toBe(one.items[TRAINING_PAGE - 1]!.id);
+    const two = (await reader.get(`/staff/v1/training?before=${one.next}`)).json() as Items;
+    expect(two.next).toBeNull();
+    const seen = [...one.items, ...two.items].map((i) => i.id);
+    const readable = Array.from({ length: CLOSED_ROUNDS }, (_, i) => CLOSED_ROUNDS - i).filter((s) => s !== STALE && s !== UNMARKED).map(idOf);
+    expect(seen).toEqual(readable);
+    const body = JSON.stringify([one, two]);
+    for (const hidden of [idOf(STALE), idOf(UNMARKED), closed.code, 'STALE-SENTINEL']) expect(body).not.toContain(hidden);
+  });
+
+  it('GET /staff/v1/training?before=: a stale, unmarked or unknown case is not a cursor (404); the curator\'s list takes the unmarked one', async () => {
+    for (const id of [idOf(STALE), idOf(UNMARKED), '0'.repeat(32)]) {
+      for (const b of [reader, mod, senior]) expect((await b.get(`/staff/v1/training?before=${id}`)).statusCode, id).toBe(404);
+    }
+    expect((await owner.get(`/staff/v1/training?before=${idOf(UNMARKED)}`)).statusCode).toBe(404);
+    expect((await owner.get(`/staff/v1/training/review?before=${idOf(UNMARKED)}`)).statusCode).toBe(200);
+  });
+
+  it('GET /staff/v1/training?before=: closings within one millisecond are compared in Postgres microseconds', async () => {
+    const base = new Date(T0.getTime() + 6 * MIN);
+    await deps.db.query(`update disputes set closed_at = $2::timestamptz + interval '400 microseconds' where code = $1 and seq = 7`, [closed.code, base]);
+    await deps.db.query(`update disputes set closed_at = $2::timestamptz + interval '100 microseconds' where code = $1 and seq = 6`, [closed.code, base]);
+    try {
+      const p = (await reader.get(`/staff/v1/training?before=${idOf(7)}`)).json() as Items;
+      expect(p.items.map((i) => i.id)).toEqual([6, 5, 2, 1].map(idOf));
+    } finally {
+      for (const seq of [6, 7]) await deps.db.query('update disputes set closed_at = $3 where code = $1 and seq = $2', [closed.code, seq, new Date(T0.getTime() + seq * MIN)]);
+    }
+  });
+
+  it('GET /staff/v1/training/:id: only a marked case whose curation fits; never a closed case found by the scan', async () => {
+    expect((await reader.get(`/staff/v1/training/${idOf(5)}`)).statusCode).toBe(200);
+    for (const id of [idOf(STALE), idOf(UNMARKED)]) {
+      for (const b of [reader, mod, senior, owner]) expect((await b.get(`/staff/v1/training/${id}`)).statusCode, id).toBe(404);
+    }
+  });
+
+  it('the curator routes (GET /review, GET, PUT and DELETE /review/:id) refuse every reader, whatever boxes they hold', async () => {
+    const tag = ((await owner.get(`/staff/v1/training/review/${idOf(UNMARKED)}`)).json() as { reviewTag: string; status: string });
+    expect(tag.status).toBe('unmarked');
+    for (const b of [reader, mod, senior]) {
+      expect((await b.get('/staff/v1/training/review')).statusCode).toBe(403);
+      expect((await b.get(`/staff/v1/training/review?before=${idOf(5)}`)).statusCode).toBe(403);
+      for (const id of [idOf(UNMARKED), idOf(STALE), idOf(5)]) {
+        expect((await b.get(`/staff/v1/training/review/${id}`)).statusCode, id).toBe(403);
+        expect((await b.send('PUT', `/staff/v1/training/review/${id}`, { masks: [], reviewTag: tag.reviewTag })).statusCode, id).toBe(403);
+        expect((await b.send('DELETE', `/staff/v1/training/review/${id}`)).statusCode, id).toBe(403);
+      }
+    }
+    // Nothing changed: the unmarked case is still unmarked, the marked one still readable.
+    expect((await deps.db.query('select 1 from training_cases where code = $1 and seq = $2', [closed.code, UNMARKED])).rowCount).toBe(0);
+    expect((await reader.get(`/staff/v1/training/${idOf(5)}`)).statusCode).toBe(200);
+    expect(((await owner.get(`/staff/v1/training/review/${idOf(STALE)}`)).json() as { status: string }).status).toBe('stale');
   });
 });
