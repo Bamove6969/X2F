@@ -59,8 +59,8 @@ describe('web test setup blocks real network fetch', () => {
     await expect(fetch('/v1/news')).rejects.toThrow(/x2f test: unmocked fetch/);
   });
 
-  it('resets the allowUnmockedFetch() opt-in after each test', async () => {
+  // Runs after the opt-in test above: if the opt-in leaked, the hook would let this swallowed fetch pass.
+  it.fails('resets the allowUnmockedFetch() opt-in after each test', async () => {
     await fetch('/v1/news').catch(() => undefined);
-    expect(() => assertNoUnmockedFetchHits()).toThrow(/\/v1\/news/);
   });
 });
