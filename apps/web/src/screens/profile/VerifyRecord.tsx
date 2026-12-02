@@ -1,7 +1,7 @@
 /**
  * Plan 5 Task 12: `/verify`, checking a pasted portable reputation record against X2F's key pinned
  * in the build (`VITE_X2F_PGP_FINGERPRINT`). No board: kit parts only, every line COPY-UNSIGNED
- * (profileCopy.ts VERIFY_COPY). The checks themselves are in verifyRecord.ts.
+ * (verifyCopy.ts VERIFY_COPY). The checks themselves are in verifyRecord.ts.
  *
  * Fail closed: with no pinned fingerprint the screen says checking is unavailable and offers no
  * check at all; a key the API serves that does not match the pin, a fault fetching it, or any text
