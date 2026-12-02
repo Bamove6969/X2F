@@ -1,8 +1,13 @@
 import type { Outcome, Payout } from '@x2f/escrow';
 import { escrowPlan, payoutsFor, rulingStatementBytes, type RulingKind, type RulingStatement, type SettleKind, type TradeState } from '@x2f/trade';
 import sodium from 'libsodium-wrappers';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { cosignPolicy, deviceAmount, outcomeFor, rulingOutcomeFor, type Deal, type PolicyContext } from '../src/escrow/policy.js';
+
+vi.mock('@x2f/trade', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@x2f/trade')>();
+  return { ...actual, payoutsFor: vi.fn(actual.payoutsFor) };
+});
 
 const BUYER = '4BuyerPayoutAddress';
 const SELLER = '4SellerRefundAddress';
@@ -342,6 +347,24 @@ describe('cosignPolicy refuses', () => {
     expect(cosignPolicy(c, out(expected('release', c), 'seller', 'mod'))).toBe(false);
     expect(cosignPolicy({ ...c, role: 'mod' as never }, rel)).toBe(false);
     expect(cosignPolicy(c, { ...rel, kind: 'other' as never })).toBe(false);
+  });
+
+  it.each(['buyer', 'seller'] as const)('an empty signed own address on its own even when payoutsFor returns a matching set (%s)', (role) => {
+    const c = ctx(role, { state: 'paid' });
+    const to = expected('release', c);
+    const outcome = out(to, 'seller', 'buyer');
+    expect(cosignPolicy(c, outcome)).toBe(true);
+
+    const emptyOwn = role === 'buyer' ? { ...c.signedTerms, payout: '' } : { ...c.signedTerms, refund: '' };
+    const spy = vi.mocked(payoutsFor);
+    const prev = spy.getMockImplementation();
+    spy.mockReturnValue(to);
+    try {
+      expect(cosignPolicy({ ...c, signedTerms: emptyOwn }, outcome)).toBe(false);
+    } finally {
+      if (prev) spy.mockImplementation(prev);
+      else spy.mockReset();
+    }
   });
 
   it('outputs in another order (the order sets which outputs bear the network fee)', () => {
