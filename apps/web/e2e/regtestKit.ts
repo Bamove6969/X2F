@@ -181,6 +181,18 @@ export async function feeWallet(): Promise<Wallet> {
   }));
 }
 
+/** The payroll wallet (wallet 2), restored from its seed as a view-and-spend wallet on the stack's node. */
+export async function payrollWallet(): Promise<Wallet> {
+  const s = stack();
+  return MoneroWalletFull.createWallet(new MoneroWalletConfig({
+    networkType: MoneroNetworkType.MAINNET,
+    regtest: true,
+    server: { uri: s.monerod },
+    seed: s.payrollWallet.seed,
+    restoreHeight: 0,
+  }));
+}
+
 /** The network fee a transaction paid, from the node itself (atomic). */
 export async function txFee(txHash: string): Promise<bigint> {
   const res = await fetch(`${stack().monerod}/get_transactions`, {
