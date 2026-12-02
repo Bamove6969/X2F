@@ -5,8 +5,10 @@ import { createECDH, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PushCall, PushTransport } from '../../src/push/send.js';
 import { addAlert } from '../../src/alerts.js';
+import { SESSION_COOKIE } from '../../src/auth/sessions.js';
+import { seedAccount } from '../helpers/accounts.js';
 import { codeOf, decrypt, genKey } from '../helpers/pgpKeys.js';
-import { errorOf, insertSession, logEntries } from '../helpers/staffApp.js';
+import { StaffBrowser, errorOf, insertSession, logEntries, uniqueName } from '../helpers/staffApp.js';
 import { addPgpKey, attestedStaffApps, staffWithKeys, tap, type AttestedStaffApps } from '../helpers/staffKeys.js';
 
 const MON_NOON = new Date('2026-11-02T12:00:00Z');
@@ -144,6 +146,63 @@ describe('one\'s own PGP keys on the staff site', () => {
     expect((await mod.browser.send('DELETE', '/staff/v1/account/methods/pgp/nope', { tapId: randomUUID() })).statusCode).toBe(404);
     expect((await mod.browser.post('/staff/v1/taps/start', { kind: 'add-pgp-key', fingerprint: 'xyz' })).statusCode).toBe(400);
     expect((await mod.browser.post('/staff/v1/taps/start', { kind: 'remove-method', methodType: 'totp', methodId: randomUUID() })).statusCode).toBe(400);
+  });
+
+  it('GET /staff/v1/account/methods returns exact fields without secrets, reflects live PGP add/remove, and rejects unauthenticated or trader-cookie callers', async () => {
+    const mod = await staffWithKeys(t, { role: 'mod' });
+    const initialPgp = await addPgpKey(t.deps, mod.id);
+
+    const r1 = await mod.browser.get('/staff/v1/account/methods');
+    expect(r1.statusCode, r1.body).toBe(200);
+    const list1 = r1.json() as Array<Record<string, unknown>>;
+    expect(list1).toHaveLength(2);
+    for (const entry of list1) {
+      expect(Object.keys(entry).sort()).toEqual(['createdAt', 'id', 'label', 'lastUsedAt', 'type']);
+    }
+    expect(list1.map((m) => m.type)).toEqual(['pgp', 'security-key']);
+    expect(list1[0]!.label).toBe(initialPgp.fingerprint.slice(-16));
+    // No secret/private material, full fingerprint, armoured key, or credential IDs leaked.
+    expect(r1.body).not.toContain(initialPgp.fingerprint);
+    expect(r1.body).not.toContain('BEGIN PGP');
+    expect(r1.body).not.toContain(mod.keys[0]!.credentialId);
+
+    // Live reflection after adding a second PGP key.
+    const fresh = await genKey();
+    const start = await mod.browser.post('/staff/v1/account/pgp/start', { publicKey: fresh.publicKey });
+    expect(start.statusCode, start.body).toBe(200);
+    const code = codeOf(await decrypt(start.json().encryptedMessage, fresh.privateKey, undefined, t.deps.clock()));
+    const addTap = await tap(mod, { kind: 'add-pgp-key', fingerprint: fresh.fingerprint.toLowerCase() });
+    expect((await mod.browser.post('/staff/v1/account/pgp/finish', { challengeId: start.json().challengeId, code, tapId: addTap })).statusCode).toBe(200);
+
+    const r2 = await mod.browser.get('/staff/v1/account/methods');
+    expect(r2.statusCode, r2.body).toBe(200);
+    const list2 = r2.json() as Array<{ id: string; type: string; label: string }>;
+    const added = list2.find((m) => m.type === 'pgp' && m.label === fresh.fingerprint.slice(-16));
+    expect(added).toBeDefined();
+    expect(list2).toHaveLength(3);
+    expect(r2.body).not.toContain(fresh.fingerprint);
+
+    // Live reflection after removing the second PGP key.
+    const delTap = await tap(mod, { kind: 'remove-method', methodType: 'pgp', methodId: added!.id });
+    expect((await mod.browser.send('DELETE', `/staff/v1/account/methods/pgp/${added!.id}`, { tapId: delTap })).statusCode).toBe(204);
+    const r3 = await mod.browser.get('/staff/v1/account/methods');
+    expect(r3.statusCode, r3.body).toBe(200);
+    const list3 = r3.json() as Array<{ id: string; type: string; label: string }>;
+    expect(list3.map((m) => [m.type, m.label])).toEqual([['pgp', initialPgp.fingerprint.slice(-16)], ['security-key', list1[1]!.label]]);
+
+    // Unauthenticated caller -> 401.
+    const anon = await new StaffBrowser(t.app).get('/staff/v1/account/methods');
+    expect([anon.statusCode, errorOf(anon)]).toEqual([401, 'not-authenticated']);
+
+    // Trader-cookie caller (both SESSION_COOKIE and trader token in staff cookie) -> 401.
+    const traderId = await seedAccount(t.deps, { loginName: uniqueName('tr') });
+    const traderSess = await insertSession(t.deps, traderId, 'trader');
+    const traderCookieBrowser = new StaffBrowser(t.app);
+    traderCookieBrowser.cookies[SESSION_COOKIE] = traderSess.token;
+    const withTraderCookie = await traderCookieBrowser.get('/staff/v1/account/methods');
+    expect([withTraderCookie.statusCode, errorOf(withTraderCookie)]).toEqual([401, 'not-authenticated']);
+    const withStaffCookie = await new StaffBrowser(t.app).withSession(traderSess.token).get('/staff/v1/account/methods');
+    expect([withStaffCookie.statusCode, errorOf(withStaffCookie)]).toEqual([401, 'not-authenticated']);
   });
 });
 

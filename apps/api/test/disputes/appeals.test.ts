@@ -6,11 +6,15 @@
 // - D-010: one appeal only, filed within 48 h of the ruling, decided within ~48 h, final.
 // - D-011 (lead default, 28 Oct): no eligible reviewer (every senior moderator and the owner was
 //   involved in round 1, or there is none): the appeal waits, the owner is alerted, the trader is told.
+import { randomUUID } from 'node:crypto';
+import { applyDispute, type Actor } from '@x2f/staff';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../../src/app.js';
 import { buildStaffApi } from '../../src/staff/app.js';
 import { NO_MODERATION } from '../../src/disputes/moderationClient.js';
+import { DISPUTE_DEFAULTS } from '../../src/disputes/settings.js';
+import { withDispute } from '../../src/disputes/store.js';
 import { disputeTimerJob } from '../../src/disputes/timers.js';
 import { appendLog } from '../../src/log/append.js';
 import { rolesToAbilities } from '../../src/team/abilities.js';
@@ -378,5 +382,71 @@ describe('D-011: no eligible reviewer', () => {
     expect(body.reviewers.map((r) => r.name).sort()).toEqual([await nameOf(ownerId), await nameOf(freshSenior.id)].sort());
     expect(body.reviewers.map((r) => r.name)).not.toContain(await nameOf(involvedSenior.id));
     expect(Number((await deps.db.query<{ n: string }>('select count(*) as n from activity_log where trade_code = $1', [other.code])).rows[0]!.n)).toBe(n);
+  });
+
+  it('appeal-reviewers returns 404 for malformed/unknown codes, empty list before appeal, and excludes both round-1 proposer and approver', async () => {
+    const owner = await staff('owner', ownerId);
+
+    // Malformed trade code and unknown valid-format trade code -> 404 not-found.
+    for (const bad of ['not-a-code', 'T-9999-9999']) {
+      const res = await owner.b.get(`/staff/v1/disputes/${bad}/appeal-reviewers`);
+      expect([res.statusCode, res.json()]).toEqual([404, { error: 'not-found' }]);
+    }
+
+    // Round-1 two-person ruling (senior proposer + senior approver) with a third eligible senior.
+    setNow(new Date(START.getTime() - 120 * MIN));
+    const seller = await trader();
+    const buyer = await trader();
+    const { trade } = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'seller' });
+    const t = await driveTo(deps, trade, 'paid');
+    setNow(START);
+    await relogin(seller, buyer);
+    expect((await buyer.browser.post(disputeOf(t.code), { reason: 'paid', note: '' })).statusCode).toBe(200);
+
+    const proposer = await staff('senior');
+    const approver = await staff('senior');
+    const eligibleSenior = await staff('senior');
+    const S = { appealWindowH: DISPUTE_DEFAULTS.appealWindowH, firstResponseH: DISPUTE_DEFAULTS.firstResponseH };
+    setNow(at(H));
+    await withDispute(deps, { code: t.code }, async (d, client, now) => {
+      const pActor: Actor = { kind: 'staff', id: proposer.id, role: 'senior' };
+      const aActor: Actor = { kind: 'staff', id: approver.id, role: 'senior' };
+      let x = applyDispute(d, { type: 'assign', staffId: proposer.id, role: 'senior' }, pActor, now, S);
+      // Force two-person approval by setting gate above limitUsdCents.
+      x = applyDispute(
+        x,
+        { type: 'propose', gate: { usdCents: x.limitUsdCents + 100n, limitUsdCents: x.limitUsdCents }, ruling: { id: randomUUID(), outcome: 'release-to-buyer', accountAction: { kind: 'none' }, proposer: proposer.id } },
+        pActor,
+        now,
+        S,
+      );
+      x = applyDispute(x, { type: 'approve' }, aActor, now, S);
+      await client.query(
+        `insert into dispute_rulings (code, seq, round, outcome, reason, evidence, moderator_name, ruled_at, appeal_until)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [x.code, x.seq, x.round, 'release-to-buyer', 'Confirmed payment.', JSON.stringify(['The trade chat']), 'senior.p', now, x.appealEndsAt],
+      );
+      return x;
+    });
+
+    // Non-appealed dispute (round 1): returns 200 with empty reviewers and waiting: false.
+    const preAppeal = await (await staff('owner', ownerId)).b.get(`/staff/v1/disputes/${t.code}/appeal-reviewers`);
+    expect([preAppeal.statusCode, preAppeal.json()]).toEqual([200, { reviewers: [], waiting: false }]);
+
+    // After appeal: round-1 proposer and approver are both excluded; uninvolved senior + owner are included.
+    setNow(at(2 * H));
+    await relogin(seller, buyer);
+    expect((await seller.browser.post(appealOf(t.code), { why: WHY })).statusCode).toBe(200);
+
+    const postAppeal = await (await staff('owner', ownerId)).b.get(`/staff/v1/disputes/${t.code}/appeal-reviewers`);
+    expect(postAppeal.statusCode, postAppeal.body).toBe(200);
+    const nameOf = async (id: string) =>
+      (await deps.db.query<{ display_name: string }>('select display_name from accounts where id = $1', [id])).rows[0]!.display_name;
+    const body = postAppeal.json() as { reviewers: Array<{ name: string }>; waiting: boolean };
+    expect(body.waiting).toBe(false);
+    const names = body.reviewers.map((r) => r.name);
+    expect(names.sort()).toEqual([await nameOf(ownerId), await nameOf(eligibleSenior.id)].sort());
+    expect(names).not.toContain(await nameOf(proposer.id));
+    expect(names).not.toContain(await nameOf(approver.id));
   });
 });

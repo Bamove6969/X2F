@@ -7,7 +7,7 @@ import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequest
 import { WEEKDAYS } from '@x2f/staff';
 import { CLIENT_EVENTS, fiatCents } from '@x2f/trade';
 import type { FastifyInstance, RouteOptions } from 'fastify';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { fileAttestationPolicy } from '../src/auth/attestation.js';
@@ -2065,6 +2065,38 @@ describe('notes on traders (S-094, p7-8)', () => {
       expect(err(await owner.browser.post('/v1/account/notes', { about: subjectName, text: bad })), JSON.stringify(bad)).toEqual({ status: 400, error: 'bad-request' });
     }
     expect((await owner.browser.post('/v1/account/notes', { about: subjectName, text: 'one\ntwo' })).statusCode).toBe(201);
+  });
+
+  it('DELETE /v1/account/notes/:id removes the owner\'s note, returns 404 on repeat/non-UUID/unknown IDs, and isolates other accounts', async () => {
+    const owner = await team();
+    const other = await team();
+    const subject = await team();
+    const subjectName = ((await subject.browser.get('/v1/account/me')).json() as { displayName: string }).displayName;
+
+    const first = await owner.browser.post('/v1/account/notes', { about: subjectName, text: 'First note.' });
+    const second = await owner.browser.post('/v1/account/notes', { about: subjectName, text: 'Keep this note.' });
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    const firstId = (first.json() as { id: string }).id;
+    const secondId = (second.json() as { id: string }).id;
+
+    // Non-UUID and unknown UUID -> 404 not-found.
+    expect(err(await owner.browser.delete('/v1/account/notes/not-a-uuid'))).toEqual({ status: 404, error: 'not-found' });
+    expect(err(await owner.browser.delete(`/v1/account/notes/${randomUUID()}`))).toEqual({ status: 404, error: 'not-found' });
+
+    // Cross-account delete attempt -> 404 and original owner's notes remain intact.
+    expect(err(await other.browser.delete(`/v1/account/notes/${firstId}`))).toEqual({ status: 404, error: 'not-found' });
+    const before = (await owner.browser.get(`/v1/account/notes/${subjectName}`)).json() as Array<{ id: string }>;
+    expect(before.map((n) => n.id)).toEqual([secondId, firstId]);
+
+    // Owner delete -> 204 and removes only the deleted note.
+    const del = await owner.browser.delete(`/v1/account/notes/${firstId}`);
+    expect(del.statusCode, del.body).toBe(204);
+    const after = (await owner.browser.get(`/v1/account/notes/${subjectName}`)).json() as Array<{ id: string; text: string }>;
+    expect(after.map((n) => ({ id: n.id, text: n.text }))).toEqual([{ id: secondId, text: 'Keep this note.' }]);
+
+    // Second delete of the same ID -> 404 not-found.
+    expect(err(await owner.browser.delete(`/v1/account/notes/${firstId}`))).toEqual({ status: 404, error: 'not-found' });
   });
 });
 
