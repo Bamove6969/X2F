@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { rolesToAbilities } from '../src/team/abilities.js';
+import { DISPUTE_DEFAULTS } from '../src/disputes/settings.js';
 import { makeVendor, seedAccount } from './helpers/accounts.js';
 import { appealDirect, publishRuling } from './helpers/disputes.js';
 import { Browser } from './helpers/totp.js';
@@ -352,7 +353,7 @@ describe('D-005: a closed row carries the File appeal deadline', () => {
 
   /**
    * A trade the buyer disputed (marked paid two hours earlier), a round-1 ruling published an hour
-   * later and paid out (the trade closed, as round 1 executes at once): the appeal window ends 48 h
+   * later and paid out (the trade closed, as round 1 executes at once): the appeal window ends appealWindowH h
    * after the ruling. `seller` may be a given account.
    */
   async function ruledAndClosed(seller: { id: string; browser: Browser }) {
@@ -369,7 +370,7 @@ describe('D-005: a closed row carries the File appeal deadline', () => {
     await publishRuling(deps, t.code, { outcome: 'release-to-buyer' });
     const ruledAt = at;
     await deps.db.query(`update trades set state = 'released', closed_at = $2 where code = $1`, [t.code, new Date(at)]);
-    return { buyer, code: t.code, until: new Date(ruledAt + 48 * H).toISOString() };
+    return { buyer, code: t.code, until: new Date(ruledAt + DISPUTE_DEFAULTS.appealWindowH * H).toISOString() };
   }
 
   it('the same deadline as the trade view, to both sides, until it passes; null without a ruling; never on an open row', async () => {
