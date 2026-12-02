@@ -381,7 +381,7 @@ export async function openDesk(o: DeskOptions): Promise<Desk> {
 
   /** The refund in flight in this process: re-sent to the party when its payouts change. */
   let inFlight: string | null = null;
-  /** Item 34 (UNBUILDABLE): outcome keys party.settle() refused as unbuildable in this process (not retried; a different payout set still tries). */
+  /** Item 34 (UNBUILDABLE): outcome keys the party refused as unbuildable in this process (not retried; a different payout set still tries). */
   const unbuildable = new Set<string>();
   const lastLogged = new Map<string, string>();
   const logOnce = (topic: string, reason: string): void => {
