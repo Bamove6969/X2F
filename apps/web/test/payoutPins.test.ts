@@ -203,6 +203,31 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
     expect(t.buyer.last()?.refusal).not.toBe('payout-not-confirmed');
   });
 
+  // Nothing pays the buyer while a cancel or refund to the seller settles, so the room never asks
+  // for the payout wallet then ("Don't send any money until you have" during a mutual cancel).
+  for (const settling of ['mutual-cancel', 'buyer-cancel', 'auto-refund'] as const) {
+    it(`no prompt and no payout-not-confirmed while settling ${settling}`, async () => {
+      const t = await ready({ pinBuyer: false });
+      t.parties.funds = funded();
+      t.state.view = tradeView({ state: 'secured' });
+      await t.buyer.status((x) => x.refusal === 'payout-not-confirmed' && x.payoutToConfirm === ADDR.buyer);
+      t.state.view = tradeView({ state: 'settling', settling });
+      await t.buyer.status((x) => (x.payoutToConfirm ?? null) === null);
+      await t.parties.ticks('buyer', 3);
+      expect(t.buyer.last()?.refusal).not.toBe('payout-not-confirmed');
+      expect(t.buyer.last()?.payoutToConfirm ?? null).toBeNull();
+    });
+  }
+
+  it('still asks while the release settles, and co-signs nothing unconfirmed', async () => {
+    const t = await ready({ pinBuyer: false });
+    t.parties.funds = funded();
+    t.state.view = tradeView({ state: 'settling', settling: 'release', paidAt: '2026-10-23T12:30:00.000Z' });
+    await t.parties.ticks('buyer', 3);
+    expect(t.buyer.last()?.payoutToConfirm).toBe(ADDR.buyer);
+    expect(buyerSettles(t.parties)).toEqual([]);
+  });
+
   // Security review: the worker refuses "I've paid" itself while the payout is unconfirmed, beside
   // the screen's payBlock, so a page that skips the gate still fixes no amount and sends no trade.paid.
   it('refuses "I\'ve paid" while the payout address is not confirmed; takes it once confirmed', async () => {
