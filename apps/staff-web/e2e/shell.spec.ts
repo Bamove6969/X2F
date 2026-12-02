@@ -214,16 +214,16 @@ test('staff page and solo titles compute to their board sizes, tracking, weight,
   expect(loginStyle.fontWeight).toBe('700');
   expect(loginStyle.letterSpacing).toBe('-0.28px');
 
-  // OwnerSetup (.x2f-staff-solo__title--setup): 34/40 px bold display, -0.01em.
+  // OwnerSetup (.x2f-staff-solo__title): 28/32 px bold display, -0.01em.
   await page.goto('/setup');
-  const setupStyle = await readStyle('.x2f-staff-solo__title--setup');
+  const setupStyle = await readStyle('.x2f-staff-solo__title');
   expect(setupStyle.fontFamily).toContain('DM Sans');
-  expect(setupStyle.fontSize).toBe('34px');
-  expect(setupStyle.lineHeight).toBe('40px');
+  expect(setupStyle.fontSize).toBe('28px');
+  expect(setupStyle.lineHeight).toBe('32px');
   expect(setupStyle.fontWeight).toBe('700');
-  expect(setupStyle.letterSpacing).toBe('-0.34px');
+  expect(setupStyle.letterSpacing).toBe('-0.28px');
 
-  // Invite (.x2f-staff-solo__title--invite): 32/38 px bold display, -0.01em.
+  // StaffInvite (.x2f-staff-solo__title--invite): 32/38 px bold display, -0.01em.
   await page.goto('/invite/good-token');
   const inviteStyle = await readStyle('.x2f-staff-solo__title--invite');
   expect(inviteStyle.fontFamily).toContain('DM Sans');
@@ -232,14 +232,14 @@ test('staff page and solo titles compute to their board sizes, tracking, weight,
   expect(inviteStyle.fontWeight).toBe('700');
   expect(inviteStyle.letterSpacing).toBe('-0.32px');
 
-  // InviteInvalid (.x2f-staff-solo__title--invite-invalid): 32/36 px bold display, -0.02em.
+  // StaffInvite gone (.x2f-staff-solo__title--invite): 32/38 px bold display, -0.01em.
   await page.goto('/invite/bad-token');
-  const invalidStyle = await readStyle('.x2f-staff-solo__title--invite-invalid');
+  const invalidStyle = await readStyle('.x2f-staff-solo__title--invite');
   expect(invalidStyle.fontFamily).toContain('DM Sans');
   expect(invalidStyle.fontSize).toBe('32px');
-  expect(invalidStyle.lineHeight).toBe('36px');
+  expect(invalidStyle.lineHeight).toBe('38px');
   expect(invalidStyle.fontWeight).toBe('700');
-  expect(invalidStyle.letterSpacing).toBe('-0.64px');
+  expect(invalidStyle.letterSpacing).toBe('-0.32px');
 
   // Signed-in shell page (.x2f-staff-page__title): 28/32 px bold display, -0.01em.
   await page.goto('/log');

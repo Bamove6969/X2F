@@ -225,7 +225,7 @@ export function Invite() {
       {step === 'loading' ? <div aria-busy="true" /> : null}
       {step === 'gone' ? (
         <>
-          <h1 className="x2f-staff-solo__title x2f-staff-solo__title--invite-invalid">This invite link does not work</h1>
+          <h1 className="x2f-staff-solo__title x2f-staff-solo__title--invite">This invite link does not work</h1>
           <Notice tone="caution" data-part="invite-gone">
             {INVITE_GONE}
           </Notice>

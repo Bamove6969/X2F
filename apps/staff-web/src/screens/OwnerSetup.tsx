@@ -99,7 +99,7 @@ function Locked({ codes }: { codes: string[] | null }) {
         <Icon name="shield" size={16} />
         First-time setup
       </p>
-      <h1 className="x2f-staff-solo__title x2f-staff-solo__title--setup">{LOCKED_TITLE}</h1>
+      <h1 className="x2f-staff-solo__title">{LOCKED_TITLE}</h1>
       <p className="x2f-staff-step__text">{LOCKED_TEXT}</p>
       {codes !== null && codes.length > 0 ? (
         <section className="x2f-staff-step" aria-label="Key check codes">
@@ -227,7 +227,7 @@ function SetupForm({ fault: initialFault, onFinished }: { fault: string | null; 
         <Icon name="shield" size={16} />
         First-time setup
       </p>
-      <h1 className="x2f-staff-solo__title x2f-staff-solo__title--setup">Create the owner account</h1>
+      <h1 className="x2f-staff-solo__title">Create the owner account</h1>
       <p className="x2f-staff-step__text">
         The owner adds and removes staff, sets the rules for large trades and sees every action taken. This page works once. After you finish, it locks for good.
       </p>
