@@ -267,6 +267,16 @@ describe('a later release from a paid-out escrow, on regtest', () => {
     const refund = await wallet();
     const seller = await wallet();
     const first = await firstRelease(t, { kind: 'release', to: [{ address: refund.address, amountAtomic: amount }], builder: 'buyer', cosigner: 'mod' });
+    // Settled-without-device proof, phase 2: the seller took no part in that sweep. Its own wallet
+    // never sees the escrow spent (no key images), so its balance is no proof; with the tx key the
+    // moderator signs into the settled statement, its own daemon proves where the tx paid (check_tx_key).
+    await mine(node.rpcUri, 2, funderAddress);
+    expect((await t.parties.seller.funds()).balance).toBe(amount);
+    const statedKey = await t.parties.mod.txKeyOf!(first);
+    expect(await t.parties.seller.keyPays!(first, statedKey!, [{ address: refund.address, amountAtomic: amount }])).toBe(true);
+    expect(await t.parties.seller.keyPays!(first, statedKey!, [{ address: refund.address, amountAtomic: amount + MAX_NET_FEE }])).toBe(false); // more than it paid
+    expect(await t.parties.seller.keyPays!(first, statedKey!, [{ address: seller.address, amountAtomic: amount }])).toBe(false); // another address
+    expect(await t.parties.seller.keyPays!(first, '1'.repeat(64), [{ address: refund.address, amountAtomic: amount }])).toBe(false); // another key
     const lateAmount = 350_000_000_000n;
     // The seller never saw the first spend; the moderator signed it and reads the late coins exactly.
     await late(t, escrow, lateAmount, ['mod']);
