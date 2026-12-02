@@ -382,7 +382,9 @@ transaction, never during a hold; refused for another account's wallet or X2F's 
 device, or past the 30-day keep) cannot sign and says so (NEEDS_OWNER_RECOVERY_ADDRESS_DEVICE: no
 other way to set it, see Q2 below). The buyer's quote and the poster-buyer's accepted sheet show each
 purchase's recovery before the take (NEEDS_DESIGN_LIEN_NOTICE: placed as a quote row and a note until
-design draws it; a link to the screen from Settings is still missing).
+design draws it; the Lien-Notice boards in docs/design-boards draw only the debtor's "Trading paused"
+notice, superseded now that liens no longer pause trading; a link to the screen from Settings is
+still missing).
 
 ## Owner questions
 

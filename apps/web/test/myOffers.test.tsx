@@ -236,6 +236,8 @@ describe('the model', () => {
 });
 
 describe('the My offers screen', () => {
+  // A phone (the test window is otherwise 1024 px wide, the Desktop layout: see the Desktop block below).
+  beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
   it('lists every offer with its tick box and switch; a switch turns one offer on or off', async () => {
     const host = await mount();
     expect([...host.querySelectorAll('[data-part="offer"]')].map((r) => r.getAttribute('data-offer'))).toEqual([A, B, C]);
@@ -561,6 +563,40 @@ describe('My offers on a fold: two panes (Fold-MyOffers)', () => {
     const host = await mount();
     expect(host.querySelector('[data-pane="side"]')).toBeNull();
     expect(host.querySelector('button[aria-pressed]')).toBeNull();
+  });
+});
+
+describe('My offers on Desktop: the MyOffers-Wide table', () => {
+  const desktop = (q: string) => ({ matches: q === '(min-width: 600px)' || q === '(min-width: 1000px)', addEventListener() {}, removeEventListener() {} });
+  beforeEach(() => vi.stubGlobal('matchMedia', desktop));
+
+  it('count over the title, stat tiles, Post an offer in the header; a table with the same names; the selection bar above it', async () => {
+    const host = await mount();
+    const screen = q(host, '[data-screen="my-offers"]');
+    expect(screen.getAttribute('data-wide')).toBe('true');
+    const head = q(host, '.x2f-offers-wide__head');
+    expect(q(head, '[data-part="count"]').textContent).toBe('1 of 3 offers on');
+    expect([...head.querySelectorAll('.x2f-stat')].map((t) => `${t.querySelector('dd')!.textContent} ${t.querySelector('dt')!.textContent}`)).toEqual(['1 on', '2 selling', '1 buying']);
+    expect(q(head, '[data-part="post"]').getAttribute('href')).toBe('/post');
+    expect(host.querySelector('.x2f-action-bar')).toBeNull();
+    const table = q(host, '[role="table"][data-part="offer-table"]');
+    expect([...table.querySelectorAll('[role="columnheader"]')].map((c) => c.textContent)).toEqual(['', 'On', `Select all${allHint(0, 3)}`, 'Price', 'Per trade', 'Status']);
+    expect([...table.querySelectorAll('[role="row"][data-offer]')].map((r) => r.getAttribute('data-offer'))).toEqual([A, B, C]);
+    // The same names as the phone cards (review M2).
+    expect(nameOf(sw(host, A))).toBe('Selling XMR · USD Zelle 0.5% above market · follows the market $50 – $2,000 per trade');
+    expect(nameOf(tick(host, A))).toBe('Select Selling XMR · USD Zelle 0.5% above market · follows the market $50 – $2,000 per trade');
+    expect(q(host, '[data-part="bar"]')).toBeNull();
+    await click(tick(host, B));
+    const bar = q(host, '.x2f-offers-wide__bar[data-part="bar"]');
+    expect(bar.getAttribute('role')).toBe('region');
+    expect(bar.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row(host, B).getAttribute('data-selected')).toBe('true');
+    await click(q(bar, '[data-part="turn-on"]'));
+    expect(posts().map((c) => c.body)).toEqual([{ ids: [B], status: 'live' }]);
+    expect(isOn(host, B)).toBe(true);
+    // Select all ticks every row.
+    await click(selectAll(host));
+    expect([A, B, C].map((id) => isTicked(host, id))).toEqual([true, true, true]);
   });
 });
 

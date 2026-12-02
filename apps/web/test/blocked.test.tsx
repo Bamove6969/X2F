@@ -83,7 +83,7 @@ describe('Blocked (settings)', () => {
     await settle();
     const names = [...host.querySelectorAll('[data-part="blocked-list"] [data-username]')].map((e) => e.textContent);
     expect(names).toEqual(['mira.k', 'Bob']);
-    expect(byPart(host, 'blocked-count')?.textContent).toBe('2 blocked traders');
+    expect(byPart(host, 'blocked-count')?.textContent).toBe('2 blocked users');
     // S-093 (owner p7-6): the date and the time they were blocked.
     expect(host.textContent).toContain('Blocked 29 Oct 2026, 10:00 UTC');
     const first = host.querySelector<HTMLButtonElement>('[data-part="unblock"]')!;
@@ -103,7 +103,7 @@ describe('Blocked (settings)', () => {
     expect(host.textContent).toContain('Unblocked. They can see your offers again.');
     expect(byPart(host, 'blocked-said')?.getAttribute('role')).toBe('status');
     expect(byPart(host, 'blocked-said')?.textContent).toBe('Unblocked mira.k.');
-    expect(byPart(host, 'blocked-count')?.textContent).toBe('1 blocked trader');
+    expect(byPart(host, 'blocked-count')?.textContent).toBe('1 blocked user');
     // Undo blocks again.
     fire(again, new MouseEvent('click', { bubbles: true }));
     await settle();
@@ -147,14 +147,14 @@ describe('Blocked (settings)', () => {
     failNext = 500;
     const { host } = render(<MemoryRouter><Blocked /></MemoryRouter>);
     await settle();
-    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/Could not load your blocked traders/);
+    expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/Could not load your blocked users/);
   });
 
   it('logged out: asks to log in and never calls the list', async () => {
     signedIn = false;
     const { host } = render(<MemoryRouter><Blocked /></MemoryRouter>);
     await settle();
-    expect(host.textContent).toContain('Log in to see the traders you blocked.');
+    expect(host.textContent).toContain('Log in to see the people you blocked.');
     expect(calls.some((c) => c.url === '/v1/account/blocks')).toBe(false);
   });
 
@@ -275,6 +275,42 @@ describe('BlockAction', () => {
     const done = byPart(host, 'block-done')!;
     expect(done.querySelector('a')?.getAttribute('href')).toBe('/settings/blocked');
     expect(document.activeElement).toBe(done.querySelector('[role="status"]'));
+  });
+
+  it("the Block board's sheet note (owner p7-6): optional, saved after the block; a failed note keeps the block", async () => {
+    const type = (el: HTMLInputElement, v: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v);
+      fire(el, new Event('input', { bubbles: true }));
+    };
+    const { host } = render(<MemoryRouter><BlockAction tradeTag="nightowl_44" /></MemoryRouter>);
+    fire(byPart(host, 'block-open')!, new MouseEvent('click', { bubbles: true }));
+    const box = byPart(document.body, 'block-note') as HTMLInputElement;
+    expect(box.labels?.[0]?.textContent).toBe('Note (only you see it)');
+    expect(box.placeholder).toBe('Optional: why you blocked them');
+    expect(box.maxLength).toBe(500);
+    expect(byPart(document.body, 'block-ask')?.textContent).toContain('You can unblock them any time in Settings, Blocked users.');
+    type(box, 'Asked for my phone number in chat.');
+    fire(byPart(document.body, 'block-confirm')!, new MouseEvent('click', { bubbles: true }));
+    await settle();
+    expect(calls.slice(-2)).toEqual([
+      { url: '/v1/account/blocks', method: 'POST', body: { tradeTag: 'nightowl_44' } },
+      { url: '/v1/account/blocks/nightowl_44/note', method: 'PUT', body: { note: 'Asked for my phone number in chat.' } },
+    ]);
+    expect(byPart(host, 'block-done')?.textContent).not.toContain("wasn't saved");
+    expect(byPart(host, 'block-done')?.querySelector('a')?.textContent).toBe('Blocked users');
+  });
+
+  it('a note that fails to save leaves the block done and says so', async () => {
+    const inner = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string, init: RequestInit = {}) => (init.method === 'PUT' ? Promise.resolve(json(500, { error: 'internal' })) : inner(input, init)));
+    const { host } = render(<MemoryRouter><BlockAction tradeTag="nightowl_44" /></MemoryRouter>);
+    fire(byPart(host, 'block-open')!, new MouseEvent('click', { bubbles: true }));
+    const box = byPart(document.body, 'block-note') as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'x');
+    fire(box, new Event('input', { bubbles: true }));
+    fire(byPart(document.body, 'block-confirm')!, new MouseEvent('click', { bubbles: true }));
+    await settle();
+    expect(byPart(host, 'block-done')?.textContent).toContain("The note wasn't saved. Add it in Blocked users.");
   });
 
   it('review I1: while the block is in flight the sheet cannot be closed (Esc, close, Cancel), so it never looks cancelled and then lands', async () => {

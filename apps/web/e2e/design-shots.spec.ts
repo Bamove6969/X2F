@@ -977,7 +977,7 @@ async function blockApi(page: Page): Promise<void> {
   });
 }
 
-test('64-65 block a trader from the quote; Blocked traders', async ({ page }) => {
+test('64-65 block a trader from the quote; Blocked users', async ({ page }) => {
   await blockApi(page);
   await page.goto(`/buy/${B.method.id}/${B.offer.id}?currency=${B.currency}&amount=${B.amount}`);
   await page.getByRole('button', { name: `Block ${B.offer.poster.tradeTag}` }).click();
@@ -985,7 +985,7 @@ test('64-65 block a trader from the quote; Blocked traders', async ({ page }) =>
   await shot(page, '64-block-ask-on-quote');
   await page.locator('[data-part="block-confirm"]').click();
   await expect(page.locator('[data-part="block-done"]')).toBeVisible();
-  await page.getByRole('link', { name: 'Blocked traders' }).click();
+  await page.getByRole('link', { name: 'Blocked users' }).click();
   await expect(page.locator('[data-part="blocked-list"] [data-username]')).toHaveCount(1);
   await shot(page, '65-blocked-traders');
 });

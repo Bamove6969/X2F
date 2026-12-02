@@ -183,7 +183,7 @@ export function AccountSettings() {
             <SettingsRow to={TEAM_PATH} part="team-link">
               {TEAM_COPY.title}
             </SettingsRow>
-            {/* Task 37: the Blocked list (Block board's Settings, Blocked traders). */}
+            {/* Task 37: the Blocked list (Block board's Settings, Blocked users). */}
             <SettingsRow to={BLOCKED_PATH} part="blocked-link">
               {BLOCK_COPY.title}
             </SettingsRow>

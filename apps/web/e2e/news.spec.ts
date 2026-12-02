@@ -1,7 +1,7 @@
 // Plan 4 Task 28: the News page (owner, 2026-10-29; spec 6.6). Newest first with posted dates, new
 // versus seen kept on this device, opening after login when something is new, and working logged
-// out. No board yet (Claude Design owns the look; test/news-tripwire.test.ts NEEDS_DESIGN_NEWS),
-// so there is no expectParity here: the phone layout rule and the one-primary rule still apply.
+// out. The News board is in docs/design-boards but not yet in design/x2f-app (Claude Design owns
+// the look; test/news-tripwire.test.ts NEEDS_DESIGN_NEWS), so there is no expectParity here: the phone layout rule and the one-primary rule still apply.
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
 import { signedIn } from './session.js';

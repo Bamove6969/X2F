@@ -1,6 +1,7 @@
 // Plan 5 Task 21 (owner, 2026-10-29; spec 5.2): a refusal opens CantDoThat with the owner's
-// feedback line; "feedback" opens the form; sending shows the owner's thank-you. No Claude Design
-// boards exist yet for either (tripwire NEEDS_DESIGN_CANTDOTHAT), so there is no parity check here:
+// feedback line; "feedback" opens the form; sending shows the owner's thank-you. The boards for
+// both are in docs/design-boards but not in design/x2f-app yet (tripwire NEEDS_DESIGN_CANTDOTHAT),
+// so there is no parity check here:
 // only behaviour, copy and the page rules (one data-primary, no horizontal scroll).
 // The API is stubbed with page.route in the shapes of Task 3 (methods, price), Plan 3 Task 4's
 // guessed POST /v1/offers refusal (post-tripwires.test.ts) and this task's POST /v1/feedback/form.

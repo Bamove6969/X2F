@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { Link } from 'react-router';
 import { Button } from './Button.js';
 import { Icon } from './icons.js';
+import { MonoDigits } from './Identity.js';
 import { BAN_NOTICE_PATH, CANT_DO_TITLE, TRADE_BAN_CODE, TRADE_BAN_NOTICE_LINE, feedbackHref } from './cantDoCodes.js';
 import { Sheet } from './Sheet.js';
 
@@ -22,10 +23,11 @@ import { Sheet } from './Sheet.js';
  * review's X2 note): the one shared refusal dialog. Phone: a bottom sheet with a grab handle;
  * Desktop: a centred dialog (`wide="dialog"`). An info tile above the title, the title defaulting
  * to the board's "You can't do that yet", the message as the dialog's description, the feedback
- * line in an info block, and OK the one orange button. No X: OK, a tap on the scrim, a swipe down
- * and Escape close it. Built from the kit's Sheet, Button and classes only. The board is not in
- * design/x2f-app yet, so there is no parity entry (tripwire NEEDS_DESIGN_CANTDOTHAT in
- * test/cantDoThat-lint.test.ts).
+ * line in an info block led by an 18 px chat icon, and OK the one orange button. No X: OK, a tap on
+ * the scrim, a swipe down and Escape close it. Digits in the message are set in mono (the boards'
+ * craft pass, 7 Nov). Built from the kit's Sheet, Button and classes only. The boards are in
+ * docs/design-boards/CantDoThat*.dc.html but not in design/x2f-app yet, so there is no parity entry
+ * (tripwire NEEDS_DESIGN_CANTDOTHAT in test/cantDoThat-lint.test.ts).
  *
  * Design 12 Nov (the boards' `example` tweak = trade-ban): a `trade-ban` refusal on take or on post
  * (the screens pass `banNotice`) is titled "You can't trade right now" whatever title the screen
@@ -83,7 +85,7 @@ export function CantDoThat({
         {/* Review N1: the dialog's description, read with the title when it opens; not also an
             alert, or a screen reader reads it twice. */}
         <p id={msgId} data-part="cant-do-message">
-          {body}
+          <MonoDigits text={body} />
         </p>
         {items && items.length > 0 ? (
           <ul className="x2f-list" data-part="cant-do-items">
@@ -93,20 +95,26 @@ export function CantDoThat({
           </ul>
         ) : null}
         {tradeBan ? (
-          <p className="x2f-info-block" data-part="ban-notice-line">
-            {TRADE_BAN_NOTICE_LINE.before}
-            <Link className="x2f-link" to={BAN_NOTICE_PATH}>
-              {TRADE_BAN_NOTICE_LINE.link}
-            </Link>
-            {TRADE_BAN_NOTICE_LINE.after}
+          <p className="x2f-info-block x2f-info-block--icon" data-part="ban-notice-line">
+            <Icon name="chat" size={18} />
+            <span>
+              {TRADE_BAN_NOTICE_LINE.before}
+              <Link className="x2f-link" to={BAN_NOTICE_PATH}>
+                {TRADE_BAN_NOTICE_LINE.link}
+              </Link>
+              {TRADE_BAN_NOTICE_LINE.after}
+            </span>
           </p>
         ) : (
-          <p className="x2f-info-block" data-part="feedback-line">
-            {FEEDBACK_LINE.before}
-            <Link className="x2f-link" to={feedbackHref(from)}>
-              {FEEDBACK_LINE.link}
-            </Link>
-            {FEEDBACK_LINE.after}
+          <p className="x2f-info-block x2f-info-block--icon" data-part="feedback-line">
+            <Icon name="chat" size={18} />
+            <span>
+              {FEEDBACK_LINE.before}
+              <Link className="x2f-link" to={feedbackHref(from)}>
+                {FEEDBACK_LINE.link}
+              </Link>
+              {FEEDBACK_LINE.after}
+            </span>
           </p>
         )}
         <Button variant="primary" onClick={onClose}>
@@ -116,3 +124,4 @@ export function CantDoThat({
     </Sheet>
   );
 }
+

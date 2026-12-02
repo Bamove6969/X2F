@@ -16,7 +16,7 @@ Build: main @ cbf8e50e (`apps/web/src`, paths below are relative to it). Boards:
 | FlexOffer-Post / -Wide | — | not built (bands, per-method instructions, "N of 3 offers used") |
 | FlexOffer-Quote / -Wide | — | not built (You pay / Pay with hero filter, band cards, "Not available to you" callouts) |
 | MyOffers | `screens/MyOffers.tsx` (`/profile/offers`) | partial — no stat tiles, no currency chips, no Edit link, no side tiles |
-| MyOffers-Wide | — (MyOffers.tsx:15 "tripwire NEEDS_DESIGN_MYOFFERS") | not built (table layout, Post an offer top-right, selection bar) |
+| MyOffers-Wide | `screens/MyOffers.tsx` + `myoffers/OfferTable.tsx` (Desktop) | partial (2 Dec 2026) — table, Post an offer top-right, selection bar and stat tiles built; no Edit column, currency chips or payment-types drop-down |
 | Profile | — (`/profile` tab → `App.tsx:196` redirects to `/sell`) | not built |
 | ProfileVisibility | — | not built |
 | Reviews / Reviews-Wide | — (`trade/Released.tsx:26` `reviewSlot` placeholder, Plan 5) | not built |

@@ -1,5 +1,5 @@
 /**
- * Settings → Blocked traders (Plan 3 Task 37, spec 2.4), after Claude Design's Block board (the
+ * Settings → Blocked users (Plan 3 Task 37, spec 2.4), after Claude Design's Block board (the
  * settings view): what blocking does, then the people I blocked, newest first. Unblock keeps the
  * row ("Unblocked. They can see your offers again.") with "Block <name> again" as the undo, and
  * announces the change (role="status"); the row's one button stays in place, so focus stays on it
@@ -9,8 +9,8 @@
  * S-093 (owner p7-6, 8 Nov 2026): each row shows when the person was blocked (date and time) and my
  * own private note, which I add, change or clear in place ("Add a note" / "Edit note", Save,
  * Cancel). Only I ever see it, and unblocking deletes it (the row says so). After Undo the row
- * shows the server's new block, with no note (review M1). DESIGN: not drawn (the Block board has no
- * note); COPY-UNSIGNED.
+ * shows the server's new block, with no note (review M1). The Block board's settings view (8 Nov)
+ * draws the date, the note and Add a note / Edit note with Save; COPY-UNSIGNED.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';

@@ -76,6 +76,12 @@ describe('CantDoThat', () => {
     expect(dialog.querySelector('[role="alert"]')).toBeNull();
     expect(dialog.querySelector('[data-part="feedback-line"]')?.classList.contains('x2f-info-block')).toBe(true);
     expect(document.querySelector('.x2f-sheet-layer')?.getAttribute('data-wide')).toBe('dialog');
+    // The boards' craft pass (7 Nov): digits in the message are mono; the feedback callout leads with
+    // an 18 px chat icon, hidden from assistive tech.
+    expect([...msg.querySelectorAll('.x2f-digits')].map((d) => d.textContent)).toEqual(['2']);
+    const icon = dialog.querySelector('[data-part="feedback-line"] > svg')!;
+    expect(icon.getAttribute('width')).toBe('18');
+    expect(icon.getAttribute('aria-hidden')).toBe('true');
   });
 
   // Review M1/M2: a swipe down from the grab handle closes the sheet on a touch screen (the handle

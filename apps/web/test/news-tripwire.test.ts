@@ -1,13 +1,13 @@
 // TRIPWIRE for Plan 4 Task 28 (News): the owner's rule of 2026-10-29 is that Claude Design owns all
-// aesthetics, and there is no News board yet (design brief 2026-10-29, item 13). So News.tsx is
-// built from existing UI-kit classes and components only, has no stylesheet of its own, no
-// expectParity entry, and the menu shows no count of new messages yet (`useNewsUnseen` in
-// news-model.ts is ready for it). This looks at this checkout only and fails once a News board
-// appears: then restyle News.tsx to the board (copy from the board wins over the // COPY-UNSIGNED
-// text), add the menu count where the board puts it, add `expectParity(page, 'News')` at
-// PHONE_VIEWPORTS to e2e/news.spec.ts, and delete this test. If the board shows the optional
-// "Don't show me this again" variant, it still stays off until the owner decides
-// (NEWS_DISMISS_ENABLED).
+// aesthetics. The News boards are in docs/design-boards/News.dc.html and News-Wide.dc.html (the
+// design record, merged onto main 26 Nov 2026), and News.tsx / NewsPost.tsx are built to them from
+// UI-kit parts: Close News, "3 new · 4 posts", Mark all as read, "Newest first", collapsible posts
+// (new on surface with "New", read outlined with "Read"), "Don't show me this again" after a login,
+// Continue, and Site news (ui/NewsBell.tsx, the bell with its dot). Not built: the board's 40 px
+// icon tile per post, whose glyph says what the post is about (a post has no topic to pick it from).
+// Like the other design tripwires, this waits for the board to be taken onto the line (the parity
+// boards in design/x2f-app/): then add `expectParity(page, 'News')` at PHONE_VIEWPORTS to
+// e2e/news.spec.ts, restyle to the board's pixels if parity says so, and delete this test.
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -16,10 +16,10 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const BOARDS = `${ROOT}design/x2f-app/`;
 
 describe('Task 28 stand-ins', () => {
-  it('NEEDS_DESIGN_NEWS: no News board yet, so News.tsx carries no styling of its own', () => {
+  it('NEEDS_DESIGN_NEWS: the News board is not in design/x2f-app yet, so News.tsx carries no styling of its own', () => {
     const canvas = JSON.parse(readFileSync(`${BOARDS}canvas.json`, 'utf8')) as { boards: Record<string, unknown> };
     const board = Object.keys(canvas.boards).some((b) => /^News/i.test(b)) || existsSync(`${BOARDS}News.dc.html`);
-    expect(board, 'Claude Design delivered a News board: style News.tsx to it (see this test)').toBe(false);
+    expect(board, 'The News board landed in design/x2f-app: add parity for News.tsx (see this test)').toBe(false);
     // Until then: no News stylesheet and no inline styles.
     expect(existsSync(`${ROOT}apps/web/src/screens/news.css`) || existsSync(`${ROOT}apps/web/src/screens/News.css`)).toBe(false);
     expect(readFileSync(`${ROOT}apps/web/src/screens/News.tsx`, 'utf8')).not.toMatch(/style=\{/);

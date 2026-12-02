@@ -1,8 +1,8 @@
 // Plan 3 Task 37: the trader-to-trader block in the browser. Block the poster from the quote, then
-// unblock them from Settings → Blocked traders. The API is stubbed in the shapes of
-// apps/api/src/nudge/routes.ts (POST, GET, DELETE /v1/account/blocks). There is no board yet
-// (NEEDS_DESIGN_BLOCK, apps/web/test/block-tripwires.test.ts): the layout half of the phone rule
-// runs, parity waits for the board.
+// unblock them from Settings → Blocked users. The API is stubbed in the shapes of
+// apps/api/src/nudge/routes.ts (POST, GET, DELETE /v1/account/blocks). The Block board is in
+// docs/design-boards but not in design/x2f-app yet (NEEDS_DESIGN_BLOCK,
+// apps/web/test/block-tripwires.test.ts): the layout half of the phone rule runs, parity waits.
 import { expect, test, type Page } from '@playwright/test';
 import { BOARD_BUY_QUOTE as B } from '../src/fixtures/quoteBoard.js';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
@@ -60,7 +60,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       await setPhone(page, viewport);
     });
 
-    test('block the poster from the quote, then unblock them from Blocked traders', async ({ page }) => {
+    test('block the poster from the quote, then unblock them from Blocked users', async ({ page }) => {
       const seen = await stubApi(page, { signedIn: true });
       await page.goto(`${BUY}&amount=${B.amount}`);
       const open = page.getByRole('button', { name: `Block ${poster}` });
@@ -81,7 +81,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       await expect(page.locator('[data-primary]')).toBeDisabled();
 
       await expectPhoneLayout(page);
-      await page.getByRole('link', { name: 'Blocked traders' }).click();
+      await page.getByRole('link', { name: 'Blocked users' }).click();
       await expect(page).toHaveURL('/settings/blocked');
       await expect(page.locator('[data-part="blocked-list"] [data-username]')).toHaveText([poster]);
       await expectPhoneLayout(page);
@@ -98,7 +98,7 @@ for (const viewport of PHONE_VIEWPORTS) {
       await expect(page.getByRole('button', { name: `Block ${poster}` })).toBeVisible();
     });
 
-    test('Settings, Security links to Blocked traders (review M3)', async ({ page }) => {
+    test('Settings, Security links to Blocked users (review M3)', async ({ page }) => {
       await stubApi(page, { signedIn: true });
       for (const [path, body] of [
         ['**/v1/account/methods', [{ type: 'pgp', id: 'pgp-1', label: 'PGP key', createdAt: null, lastUsedAt: null }, { type: 'passkey', id: 'pk-1', label: 'Passkey', createdAt: null, lastUsedAt: null }]],
@@ -110,13 +110,13 @@ for (const viewport of PHONE_VIEWPORTS) {
       await page.goto('/settings/account');
       // Settings split into tabs (owner note #101): the row link itself carries data-part (SettingsRow).
       const blocked = page.locator('a[data-part="blocked-link"]');
-      await expect(blocked).toHaveText('Blocked traders');
+      await expect(blocked).toHaveText('Blocked users');
       await blocked.click();
       await expect(page).toHaveURL('/settings/blocked');
       await expect(page.locator('[data-part="blocked-empty"]')).toHaveText("You haven't blocked anyone.");
     });
 
-    test('logged out: neither the quote nor Blocked traders opens; both go to the Landing board (the front door, owner 8 Nov 2026)', async ({ page }) => {
+    test('logged out: neither the quote nor Blocked users opens; both go to the Landing board (the front door, owner 8 Nov 2026)', async ({ page }) => {
       const seen = await stubApi(page, { signedIn: false });
       await page.goto(`${BUY}&amount=${B.amount}`);
       await expect(page).toHaveURL(`/?returnTo=${encodeURIComponent(`${BUY}&amount=${B.amount}`)}`);

@@ -71,7 +71,9 @@ export function pctOf(bps: number): string {
 /**
  * Review B1 (lien recovery): the buyer's quote shows what this purchase pays to the person they owe,
  * before the take. COPY-UNSIGNED. DESIGN: not drawn (NEEDS_DESIGN_LIEN_NOTICE: placed as a quote row
- * and a note until design draws it).
+ * and a note until design draws it). The Lien-Notice boards (docs/design-boards/Lien-Notice*.dc.html)
+ * draw only the debtor's "Trading paused" notice, which is superseded (liens no longer pause
+ * trading); no board draws this quote row.
  */
 export const LIEN_QUOTE_COPY = {
   row: 'Paid to the person you owe',
@@ -86,7 +88,8 @@ export const LIEN_QUOTE_COPY = {
  * who owes a lien sends extra on top of the sale, and sees and accepts the figure before the trade
  * starts (the quote for a buy ad, the accept sheet for their own sell ad) and again on the funding
  * screen. Only the seller ever sees it. COPY-UNSIGNED. DESIGN: not drawn (NEEDS_DESIGN_SELLER_LIEN:
- * placed as a quote row and a note until design draws it).
+ * placed as a quote row and a note until design draws it; the Lien-Notice boards draw only the
+ * superseded "Trading paused" notice).
  */
 export const SELLER_LIEN_COPY = {
   row: 'Extra for what you owe',

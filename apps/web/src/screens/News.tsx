@@ -4,9 +4,9 @@
  * when something is new (authApi.afterLogin) and works logged out, because the emergency-stop
  * message sends everyone here ("Check the News section").
  *
- * Laid out from the News board (origin/wip/design-brief docs/design-boards/News.dc.html; design
- * review 1 Nov shot 60) with UI-kit parts only, no stylesheet of its own (NEEDS_DESIGN_NEWS still
- * waits for the board in design/x2f-app): Close News, "3 new · 4 posts", Mark all as read,
+ * Laid out from the News board (docs/design-boards/News.dc.html; design review 1 Nov shot 60) with
+ * UI-kit parts only, no stylesheet of its own (NEEDS_DESIGN_NEWS waits for the board's parity copy
+ * in design/x2f-app): Close News, "3 new · 4 posts", Mark all as read,
  * "Newest first", collapsible posts (a new one on surface with the escrow edge and "New", a read
  * one outlined with "Read"), dates in the one format (ui/dates.ts). Board copy is used as drawn;
  * the rest is // COPY-UNSIGNED.

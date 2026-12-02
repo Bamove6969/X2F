@@ -1,6 +1,7 @@
 // Plan 3 Task 37: the block's words, following Claude Design's Block board
-// (origin/wip/design-brief docs/design-boards/Block.dc.html). // COPY-UNSIGNED: the owner signs
-// it off with the board. Softened where the build cannot promise more (review M7): a blocked
+// (docs/design-boards/Block.dc.html and Block-Wide.dc.html). // COPY-UNSIGNED: the owner signs it
+// off with the board. The board's 8 Nov note (owner p7-6) renames "Blocked traders" to "Blocked
+// users" (the owner's words) and lists its own new lines as COPY-UNSIGNED. Softened where the build cannot promise more (review M7): a blocked
 // person who logs out sees what any stranger sees, so the promises are "while they're signed in".
 // Blocking is silent (the blocked person is never told) and open trades finish normally. The one
 // refusal (a block the API refuses) is CantDoThat's, worded in ui/cantDoCodes.ts (CANNOT_BLOCK).
@@ -15,18 +16,23 @@ export const BLOCK_COPY = {
   cant: ['see or take your offers', 'message you or nudge you', "see when you're online"] as const,
   silent: "They won't be told you blocked them.",
   openTrades: "Open trades with them aren't affected. They finish normally.",
-  later: 'You can unblock them any time in Settings, Blocked traders.',
+  later: 'You can unblock them any time in Settings, Blocked users.',
+  // The Block board's sheet (owner p7-6): an optional note, saved after the block. COPY-UNSIGNED
+  sheetNoteLabel: 'Note (only you see it)',
+  sheetNotePlaceholder: 'Optional: why you blocked them',
+  // COPY-UNSIGNED: the block worked, the note did not save.
+  sheetNoteFailed: "The note wasn't saved. Add it in Blocked users.",
   cancel: 'Cancel',
   // not-a-refusal: confirms what the block now stops the other trader doing
   done: (name: string) => `You blocked ${name}. While signed in, they can't see or take your offers, message you, or see when you're online.`,
-  manage: 'Blocked traders',
+  manage: 'Blocked users',
   failed: (name: string) => `Could not block ${name}. Try again.`,
-  title: 'Blocked traders',
+  title: 'Blocked users',
   whatTitle: 'What blocking does',
   // not-a-refusal: explains what a block stops the blocked trader doing
   what: ["They can't see or take your offers.", "They can't message you or nudge you.", "They can't see when you're online."] as const,
   whatNote: "This applies while they're signed in. To block someone, open one of their offers and tap Block.",
-  count: (n: number) => (n === 1 ? '1 blocked trader' : `${n} blocked traders`),
+  count: (n: number) => (n === 1 ? '1 blocked user' : `${n} blocked users`),
   // S-093 (owner p7-6): the date and the time they were blocked.
   blockedOn: (iso: string) => `Blocked ${formatDateTime(iso)}`,
   // S-093: my private note on a blocked person (the owner's "optional notes"). COPY-UNSIGNED
@@ -36,7 +42,7 @@ export const BLOCK_COPY = {
   notePrivate: 'Only you can see this note.',
   // Review Q1: unblocking deletes the row and its note (migration 362). COPY-UNSIGNED
   noteGoesOnUnblock: 'Unblocking deletes your note.',
-  noteSave: 'Save note',
+  noteSave: 'Save',
   noteCancel: 'Cancel',
   noteSaved: (name: string) => `Note saved for ${name}.`,
   noteRemoved: (name: string) => `Note removed for ${name}.`,
@@ -51,7 +57,7 @@ export const BLOCK_COPY = {
   unblocked: (name: string) => `Unblocked ${name}.`,
   reblocked: (name: string) => `Blocked ${name} again.`,
   empty: "You haven't blocked anyone.",
-  loadFailed: 'Could not load your blocked traders. Reload the page to try again.',
+  loadFailed: 'Could not load your blocked users. Reload the page to try again.',
   unblockFailed: (name: string) => `Could not unblock ${name}. Try again.`,
-  signedOut: 'Log in to see the traders you blocked.',
+  signedOut: 'Log in to see the people you blocked.',
 } as const;
