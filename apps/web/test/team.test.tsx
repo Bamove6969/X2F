@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { catalogueView } from '../../api/src/team/abilities.js';
 import { MemberInvite, inviteFromHash } from '../src/screens/auth/MemberInvite.js';
 import { Team, inviteLink } from '../src/screens/settings/Team.js';
+import { INVITE_INVALID_COPY } from '../src/screens/auth/InviteInvalid.js';
+import { refreshSession } from '../src/session/useSession.js';
 import { JOIN_COPY, rolesText } from '../src/screens/settings/teamCopy.js';
 import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { fire, render } from './render.js';
@@ -23,6 +25,7 @@ let teamStatus: number;
 let meMember: unknown;
 let teamMe: { status: number; body: unknown };
 let inviteReply: { status: number; body: unknown };
+let signedIn: boolean;
 
 const CODE = 'A'.repeat(43);
 
@@ -32,6 +35,8 @@ function json(status: number, body: unknown): Response {
 
 beforeEach(() => {
   calls = [];
+  signedIn = true;
+  refreshSession();
   teamStatus = 200;
   meMember = null;
   teamMe = { status: 403, body: { error: 'forbidden' } };
@@ -45,6 +50,7 @@ beforeEach(() => {
     const method = init.method ?? 'GET';
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ url: input, method, body });
+    if (input === '/v1/account/me' && !signedIn) return json(401, { error: 'not-authenticated' });
     if (input === '/v1/account/me') return json(200, { kind: 'trader', level: 'full', displayName: 'Calcium', methods: ['pgp'], member: meMember });
     if (input === '/v1/team' && method === 'GET') return teamStatus === 200 ? json(200, { members, max: 3 }) : json(teamStatus, { error: 'owner-only' });
     if (input === '/v1/team/audit') return teamStatus === 200 ? json(200, audit) : json(teamStatus, { error: 'owner-only' });
@@ -401,6 +407,45 @@ describe('MemberInvite (join)', () => {
     expect(byPart(host, 'invite-gone')).not.toBeNull();
     expect(byPart(host, 'invite-who')).toBeNull();
     expect(host.textContent).not.toContain('Calcium');
+  });
+
+  it('board InviteInvalid, logged out: one message for every reason, naming nobody, with Log in and Create account', async () => {
+    signedIn = false;
+    for (const hash of [`#${CODE.replace(/.$/, 'B')}`, '#nope']) {
+      refreshSession();
+      window.history.replaceState(null, '', `/team/join${hash}`);
+      const { host } = render(<MemoryRouter><MemberInvite /></MemoryRouter>);
+      await settle();
+      const screen = host.querySelector('[data-screen="invite-invalid"]')!;
+      expect(screen.getAttribute('data-session'), hash).toBe('out');
+      expect(screen.getAttribute('data-reason'), hash).toBe('any');
+      expect(host.querySelector('h1')?.textContent).toBe(INVITE_INVALID_COPY.title);
+      expect(host.textContent).toContain(INVITE_INVALID_COPY.outLead);
+      expect(host.textContent).toContain(INVITE_INVALID_COPY.outChip);
+      expect(host.textContent).not.toContain(INVITE_INVALID_COPY.incompleteHeadline);
+      expect(byPart(host, 'invite-invalid-login')?.textContent).toBe('Log in');
+      expect(byPart(host, 'invite-invalid-create')?.textContent).toBe('Create account');
+      expect(byPart(host, 'invite-invalid-trade')).toBeNull();
+    }
+  });
+
+  it('board InviteInvalid, logged in: a cut-short link is named as incomplete; a refused one keeps the general words, with Go to Trade', async () => {
+    window.history.replaceState(null, '', '/team/join#nope');
+    const cut = render(<MemoryRouter><MemberInvite /></MemoryRouter>);
+    await settle();
+    expect(cut.host.querySelector('[data-screen="invite-invalid"]')?.getAttribute('data-reason')).toBe('incomplete');
+    expect(byPart(cut.host, 'invite-invalid-headline')?.textContent).toBe(INVITE_INVALID_COPY.incompleteHeadline);
+    expect(byPart(cut.host, 'invite-invalid-ask')?.textContent).toContain(INVITE_INVALID_COPY.incompleteAskTitle);
+    expect(byPart(cut.host, 'invite-invalid-trade')?.textContent).toBe('Go to Trade');
+    expect(byPart(cut.host, 'invite-invalid-login')).toBeNull();
+
+    window.history.replaceState(null, '', `/team/join#${CODE.replace(/.$/, 'B')}`);
+    const refused = render(<MemoryRouter><MemberInvite /></MemoryRouter>);
+    await settle();
+    expect(refused.host.querySelector('[data-screen="invite-invalid"]')?.getAttribute('data-reason')).toBe('any');
+    expect(refused.host.textContent).toContain(INVITE_INVALID_COPY.outLead);
+    expect(byPart(refused.host, 'invite-invalid-trade')).not.toBeNull();
+    expect(refused.host.textContent).not.toContain('Calcium');
   });
 
   it('a link without a usable code says so and calls nothing', async () => {

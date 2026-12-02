@@ -124,7 +124,7 @@ const SCREEN_GROUPS: readonly { test: RegExp; group: ScreenGroup }[] = [
     },
   },
   {
-    test: /^(?:apps\/web\/src\/screens\/settings\/(?:accountTypeCopy|AccountType|teamCopy|Team)|packages\/accounts\/src\/confirmAction\.ts$)/,
+    test: /^(?:apps\/web\/src\/screens\/settings\/(?:accountTypeCopy|AccountType|teamCopy|Team)|apps\/web\/src\/screens\/auth\/InviteInvalid\.|packages\/accounts\/src\/confirmAction\.ts$)/,
     group: {
       id: 'settings-account-team',
       order: 22,

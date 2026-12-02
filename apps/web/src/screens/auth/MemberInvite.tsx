@@ -19,7 +19,8 @@ import { HelpLinks } from '../../ui/HelpLinks.js';
 import { Button } from '../../ui/Button.js';
 import { JOIN_COPY as C } from '../settings/teamCopy.js';
 import { TermsScreen } from '../setup/Terms.js';
-import { refreshSession } from '../../session/useSession.js';
+import { refreshSession, useSession } from '../../session/useSession.js';
+import { InviteInvalid } from './InviteInvalid.js';
 import { authApi, deviceLabel } from './authApi.js';
 import { isExpired, refusalText } from './refusals.js';
 import '../screens.css';
@@ -145,6 +146,7 @@ type Second = 'choose' | 'pgp';
 
 export function MemberInvite() {
   const navigate = useNavigate();
+  const session = useSession();
   const [code] = useState(() => (typeof window === 'undefined' ? null : inviteFromHash(window.location.hash)));
   const [invite, setInvite] = useState<TeamInviteView | null | 'gone'>(null);
   const [loginName, setLoginName] = useState('');
@@ -196,8 +198,11 @@ export function MemberInvite() {
     }
   };
 
+  // Board InviteInvalid: a link that does not work, logged out (one message for every reason) or in.
+  if (invite === 'gone') return <InviteInvalid signedIn={session.status === 'signed-in'} reason={code === null ? 'incomplete' : 'refused'} />;
+
   // A live invite: the Terms come first, before any name or key.
-  if (invite !== null && invite !== 'gone' && code !== null && terms === null) {
+  if (invite !== null && code !== null && terms === null) {
     return (
       <TermsScreen
         screen="team-join-terms"
@@ -216,12 +221,7 @@ export function MemberInvite() {
     <main className="x2f-screen" data-screen="team-join">
       <h1 className="x2f-screen__title">{C.title}</h1>
       {invite === null ? <p className="x2f-note">{C.loading}</p> : null}
-      {invite === 'gone' ? (
-        <p className="x2f-note" data-part="invite-gone">
-          {C.gone}
-        </p>
-      ) : null}
-      {invite !== null && invite !== 'gone' && code !== null ? (
+      {invite !== null && code !== null ? (
         <>
           <section className="x2f-card" data-part="invite">
             <p className="x2f-sheet__body" data-part="invite-who">
