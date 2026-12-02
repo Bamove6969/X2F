@@ -327,7 +327,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'trading',
     q: 'What does "I\'ve paid" do?',
     a: 'It tells the seller your payment was sent. After you tap it, neither side can cancel the trade, so a dispute is the way to sort out a problem.',
-    sources: [`${M}:617 No cancel after "I've paid"`, `${M}:203 CANCEL_STATES`, `${M}:476-480 case 'paid':`],
+    sources: [`${M}:617 No cancel after "I've paid"`, `${M}:203 CANCEL_STATES`, `${M}:524-528 case 'paid':`],
   },
   {
     id: 'buyer-cancel',
@@ -539,7 +539,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'disputes',
     q: 'When can I open a dispute?',
     a: 'After "I\'ve paid", either side can open one once the wait for that payment method has passed; the trade shows when. Before "I\'ve paid", only the seller can open one, once the escrow is funded. A buyer who paid late can open one at once if the seller cancels.',
-    sources: [`${M}:477-480 case 'paid':`, `${M}:470-476 if (by === 'buyer') return fail('too-early');`, `${M}:489 t.settling === 'auto-refund'`, 'apps/api/src/methods/profiles.ts:27-31 dispute (machine.ts `confirmBy`'],
+    sources: [`${M}:524-528 case 'paid':`, `${M}:470-476 if (by === 'buyer') return fail('too-early');`, `${M}:489 t.settling === 'auto-refund'`, 'apps/api/src/methods/profiles.ts:27-31 dispute (machine.ts `confirmBy`'],
   },
   {
     id: 'dispute-opened',
@@ -719,8 +719,8 @@ const ENTRIES: readonly Entry[] = [
     id: 'bans',
     topic: 'safety',
     q: 'Can my account be banned?',
-    a: 'Account bans are not in the app yet. This answer will say how they work once they are.',
-    sources: ['apps/api/src/bans.ts:29-30 nothing calls `recordBan` yet', 'apps/api/src/disputes/rulings.ts:59-63 Account actions on the ruling card are refused'],
+    a: 'Yes. X2F can ban an account from the site. Its names, its PGP keys and its secure Jabber address are then put on a ban list and can never be used on X2F again.',
+    sources: ['apps/api/src/bans.ts:2-4 none of them can be used again', 'apps/api/src/bans.ts:33 calls `recordBan`', 'apps/api/src/disputes/rulings.ts:59-63 Account actions on the ruling card are refused'],
   },
   {
     id: 'release-scam',
