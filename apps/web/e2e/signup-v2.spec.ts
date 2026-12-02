@@ -163,12 +163,10 @@ for (const v of VIEWPORTS) {
     await expect(tick(page, 'pgp')).toBeChecked();
     for (const id of ['pgp', 'security-key']) {
       await expect(page.locator(`[data-method="${id}"] [data-part="recommended"]`)).toHaveText('Recommended');
-      await expect(page.locator(`[data-method="${id}"] [data-part="strength"]`)).toHaveText('RATED-STRONG');
-      // Lead call (12 Nov 2026): green, its own token (not the escrow teal).
-      expect(await colour(page, `[data-method="${id}"] [data-part="strength"]`, 'color')).toBe(await token(page, '--x2f-good'));
-      expect(await token(page, '--x2f-good')).not.toBe(await token(page, '--x2f-escrow'));
     }
-    await expect(page.locator('[data-method="totp"] [data-part="strength"]')).toHaveText('RATED-MEDIUM');
+    // Owner decision (2 Dec 2026): no strength labels on any login method.
+    await expect(page.locator('[data-screen="setup-login"] [data-part="strength"]')).toHaveCount(0);
+    await expect(page.locator('[data-screen="setup-login"]')).not.toContainText('RATED-');
     await expect(page.locator('[data-method="totp"]')).toContainText('6-digit code');
     // No passwords (owner, 26 Nov 2026); PGP and passkey are ticked by default.
     await expect(page.locator('[data-method="password"]')).toHaveCount(0);

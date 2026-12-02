@@ -21,8 +21,6 @@ import { KEY_SAVED_COPY } from '../auth/KeySaved.js';
 import { RegisterError, SIGNUP_ORDER, SetupFrame, SetupIntro, useSetup, type LoginMethod, type SignupMethod } from './kit.js';
 import { errorCode, registerWebAuthn, setupError, termsChanged, type SetupError } from './register.js';
 
-export type Strength = 'strong' | 'medium' | 'weak';
-
 interface MethodDef {
   id: SignupMethod;
   name: string;
@@ -30,17 +28,13 @@ interface MethodDef {
   desc: string;
   /** A second paragraph under the description (owner demo note #137). */
   more?: string;
-  strength: Strength;
   rec?: boolean;
   /** A sentence of warning under the description. */
   warn?: string;
   later?: string;
 }
 
-// COPY-UNSIGNED: the strength words are the owner's (12 Nov 2026), their colours are for design.
-// Owner demo note #129 (23 Nov): "I want it to say RATED-STRONG". COPY-UNSIGNED.
-// Owner demo note #140 (23 Nov): Weak and Medium follow suit, on the right like RATED-STRONG.
-const STRENGTH_WORDS: Record<Strength, string> = { strong: 'RATED-STRONG', medium: 'RATED-MEDIUM', weak: 'RATED-WEAK' };
+// Owner decision (2 Dec 2026): no strength labels on the login methods; the Recommended badges stay.
 
 /** The methods in the order shown (and set up). */
 export const METHODS: MethodDef[] = [
@@ -48,7 +42,6 @@ export const METHODS: MethodDef[] = [
     id: 'pgp',
     name: 'PGP key',
     rec: true,
-    strength: 'strong',
     cta: 'Continue with PGP key',
     desc: 'Log in with a PGP key. X2F stores only your public key, so there is nothing secret for anyone to steal from us.',
     // COPY-UNSIGNED: owner demo note #130 (23 Nov), his words, replacing the 13 Nov line.
@@ -60,7 +53,6 @@ export const METHODS: MethodDef[] = [
     name: 'Security key',
     // COPY-UNSIGNED: "Recommended" and "Strong" on the security key (owner, 12 Nov 2026).
     rec: true,
-    strength: 'strong',
     cta: 'Continue with security key',
     // COPY-UNSIGNED (signup round 3, from the owner's words, 13 Nov 2026; brands named in text only)
     // Owner demo note #131 (23 Nov), his words ("Yubikey" kept as the brand writes it: YubiKey).
@@ -71,7 +63,6 @@ export const METHODS: MethodDef[] = [
     name: 'Passkey',
     // Owner demo note #134 (23 Nov): passkeys rated strong and recommended, like PGP and the security key.
     rec: true,
-    strength: 'strong',
     cta: 'Continue with passkey',
     // Owner demo note #133 (23 Nov), his words; "Passkeys people are" made "People are" and "pin" made "PIN".
     desc: 'People are pretty familiar with passkeys by now. They allow you to log in with your face, fingerprint, or personal PIN. You can save them in your favorite password manager and also sync them across your devices.',
@@ -80,7 +71,6 @@ export const METHODS: MethodDef[] = [
     id: 'totp',
     // COPY-UNSIGNED (owner, 12 Nov 2026: "Where is OTP and it's explanation - medium").
     name: 'Authenticator app (OTP)',
-    strength: 'medium',
     cta: 'Continue',
     // Owner demo note #135 (23 Nov), his words; "below" made "on the next screen", since the code box is there.
     // not-a-refusal: explains how authenticator-app setup works
@@ -223,9 +213,6 @@ export function Login() {
                     Recommended
                   </span>
                 ) : null}
-                <span className="x2f-start__strength" data-part="strength" data-strength={m.strength}>
-                  {STRENGTH_WORDS[m.strength]}
-                </span>
               </span>
               <span className="x2f-start__choice-desc" id={`${id}-${m.id}`}>
                 {m.desc}

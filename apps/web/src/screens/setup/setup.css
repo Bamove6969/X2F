@@ -444,30 +444,6 @@
   accent-color: var(--x2f-ink);
 }
 
-/*
- * The strength words (owner, 12 Nov 2026: "strong in green letters"; lead call: its own green
- * token, --x2f-good). Medium and Weak take the caution and danger colours (for design to confirm).
- */
-.x2f-start__strength {
-  /* Owner demo note #129: moved over to the right of the row. */
-  margin-left: auto;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.x2f-start__strength[data-strength='strong'] {
-  color: var(--x2f-good);
-}
-
-.x2f-start__strength[data-strength='medium'] {
-  color: var(--x2f-caution);
-}
-
-.x2f-start__strength[data-strength='weak'] {
-  color: var(--x2f-danger);
-}
-
 .x2f-start__choice-warn {
   color: var(--x2f-ink);
   font-weight: 600;

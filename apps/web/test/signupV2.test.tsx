@@ -100,19 +100,16 @@ describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026)',
     expect(host.textContent).not.toContain('RATED-WEAK');
   });
 
-  it('labels PGP, the security key and the passkey Recommended and Strong (#134), the authenticator app Medium', () => {
+  it('labels PGP, the security key and the passkey Recommended, with no strength label on any method (owner, 2 Dec 2026)', () => {
     const host = show(<Login />, setup());
-    const chip = (id: string) => host.querySelector(`[data-method="${id}"] [data-part="strength"]`)!;
     for (const id of ['pgp', 'security-key', 'passkey']) {
       expect(host.querySelector(`[data-method="${id}"] [data-part="recommended"]`)!.textContent).toBe('Recommended');
-      expect(chip(id).textContent).toBe('RATED-STRONG');
-      expect(chip(id).getAttribute('data-strength')).toBe('strong');
     }
-    expect(chip('totp').textContent).toBe('RATED-MEDIUM');
+    expect(host.querySelector('[data-part="strength"]')).toBeNull();
+    expect(host.textContent).not.toMatch(/RATED-/);
     expect(host.querySelector('[data-method="totp"] [data-part="recommended"]')).toBeNull();
     // The authenticator app is there with its explanation.
     expect(host.querySelector('[data-method="totp"]')!.textContent).toMatch(/6-digit code/);
-    expect(METHODS.find((m) => m.id === 'totp')!.strength).toBe('medium');
     // Owner, 26 Nov 2026: it counts as one of the two; 27 Nov: it logs in with the username, but never
     // confirms, and no "Security Level" sentence (no low, medium and high security any more).
     expect(host.querySelector('[data-method="totp"] [data-part="method-more"]')!.textContent).not.toMatch(/Security Level/i);
