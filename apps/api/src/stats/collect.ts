@@ -37,8 +37,9 @@ import type { RetentionJob } from '../retention.js';
  * (after downtime) has no `offers_live` rows rather than wrong ones.
  *
  * Safe to run twice at once: one transaction under a transaction-level advisory lock, taken with a
- * try (a second collector that finds it held writes nothing and returns 0, the way payrollSend.ts
- * and feeSweep.ts step aside), and the unique key refuses a second row.
+ * try (a collector that finds it held by a second collector, or by a trade purge holding
+ * `STATS_LOCK` shared, writes nothing and returns 0, stepping aside for that tick the way
+ * payrollSend.ts and feeSweep.ts do), and the unique key refuses a second row.
  */
 
 export const STATS_METRICS = [
