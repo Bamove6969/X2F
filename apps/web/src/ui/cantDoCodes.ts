@@ -428,6 +428,9 @@ export const CANT_DO_TITLE = {
   compromised: "This report can't be sent yet",
   // Owner 30 Nov 2026 (review N3): a video over a side's evidence allowance. COPY-UNSIGNED
   evidence: "This video can't be added",
+  // Design 12 Nov (CantDoThat board, example trade-ban; D-020's trade-ban headline): every
+  // `trade-ban` popup, on take and on post (CantDoThat sets it). COPY-UNSIGNED
+  tradeBan: "You can't trade right now",
 } as const;
 
 /**
@@ -441,11 +444,23 @@ export const EVIDENCE_TOO_MANY_TEXT =
   'Each side can add up to 5 pieces of evidence to a dispute, and at most 2 of them can be videos. You have reached that. You can still write to the moderator in the chat.';
 
 /**
- * Plan 4 Task 27: a trade ban on take and post. COPY-UNSIGNED. The plan wants the ban's reason and
- * end on this popup too; the popup texts take only the code today (lead question), so it points to
- * the notice that has them.
+ * Plan 4 Task 27: a trade ban on take and post, when the refusal carries no reason or end (an older
+ * API). The board's words (design 12 Nov, CantDoThat example trade-ban); the popup's ban-notice line
+ * points to the notice that has them. COPY-UNSIGNED
  */
-export const TRADE_BAN_TEXT = 'Your account has been banned from trading for now. Trades you already started carry on. See Account banned for the reason and when it ends.';
+export const TRADE_BAN_TEXT = 'Your account is banned from trading for now. Trades you already started carry on.';
+
+/** The trade-ban refusal code: CantDoThat gives it the ban's title and the ban-notice line. */
+export const TRADE_BAN_CODE = 'trade-ban' satisfies CantDoCode;
+
+/** The ban notice's address (screens/account/AccountBanned.tsx BANNED_PATH; a test keeps them equal). */
+export const BAN_NOTICE_PATH = '/account/banned';
+
+/**
+ * Design 12 Nov (CantDoThat board, example trade-ban): a trade ban swaps the feedback line for this
+ * one, "ban notice" linking to the notice (a ban isn't a feature to improve). COPY-UNSIGNED
+ */
+export const TRADE_BAN_NOTICE_LINE = { before: 'Think this is a mistake? See your ', link: 'ban notice', after: ' to reach a moderator.' } as const;
 
 /** The general reasons a ban shows (Revision 2026-10-29b, lead default list). COPY-UNSIGNED */
 export const BAN_REASON_TEXT = {
