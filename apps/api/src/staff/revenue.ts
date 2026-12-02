@@ -310,7 +310,8 @@ const DAY_MS = 86_400_000;
 /** The longest range per request: about a year by day, ten years by month. */
 const MAX_DAYS: Readonly<Record<RevenuePeriod, number>> = { day: 366, month: 3660 };
 
-function parseDay(v: unknown, field: string): number {
+/** A `YYYY-MM-DD` UTC day as its midnight in ms, or `bad-request` naming `field` (also the stats route's). */
+export function parseDay(v: unknown, field: string): number {
   if (typeof v !== 'string' || !DAY.test(v)) throw new ApiError(400, 'bad-request', { field });
   const t = Date.parse(`${v}T00:00:00Z`);
   if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== v) throw new ApiError(400, 'bad-request', { field });

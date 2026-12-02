@@ -13,11 +13,12 @@
  * fixed-prices.mjs, loaded into the API so the price feed never reaches the public exchanges.
  * Only apps/web/e2e (the specs) imports it; no app or package source does.
  */
+import { createRequire } from 'node:module';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createECDH, createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sodium from 'libsodium-wrappers';
 import { MoneroNetworkType, MoneroWalletKeys } from 'monero-ts';
@@ -379,7 +380,7 @@ export async function startStack(o: { logDir: string; staff?: boolean }): Promis
     const origin = `http://localhost:${ports.api}`;
     const relayUrl = `ws://${HOST}:${ports.relay}`;
     const proxyUrl = `http://${HOST}:${ports.proxy}`;
-    execFileSync(process.execPath, [join(ROOT, 'apps/web/node_modules/vite/bin/vite.js'), 'build', '--outDir', webDist, '--emptyOutDir', '--logLevel', 'warn'], {
+    execFileSync(process.execPath, [join(dirname(createRequire(join(ROOT, 'apps/web/package.json')).resolve('vite/package.json')), 'bin', 'vite.js'), 'build', '--outDir', webDist, '--emptyOutDir', '--logLevel', 'warn'], {
       cwd: join(ROOT, 'apps/web'),
       stdio: ['ignore', openSync(join(logDir, 'web-build.log'), 'a'), openSync(join(logDir, 'web-build.log'), 'a')],
       env: {

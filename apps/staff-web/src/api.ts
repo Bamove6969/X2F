@@ -182,6 +182,11 @@ export interface InviteView {
   expiresAt: string;
   /** A return visit: the account is made; what was added so far (null before the names). */
   resume: { keys: number; passkeys: number; pgp: number; keyCheckCode: string | null } | null;
+  /**
+   * D-032: a security-reset link for an existing staff member (apps/api/src/staff/invites.ts sends
+   * `reset: true` only then; absent on an invite). The page shows "Set up your login again", never the invite.
+   */
+  reset?: true;
 }
 
 const invitePath = (token: string, rest = '') => `/staff/v1/invites/accept/${encodeURIComponent(token)}${rest}`;
@@ -752,6 +757,36 @@ export interface RevenueReport {
   treasuryNetworkFeesRecorded: boolean;
   owedOutstandingAtomic: string | null;
 }
+/**
+ * Mirrors apps/api `StatsReport` (Plan 7 Task 14, `GET /staff/v1/stats`, stats.read: the owner's
+ * alone): the daily aggregate figures for UTC days `from` to `to`. `currency` and `method` are null
+ * for the site-wide figure (new accounts); `value` is a whole number as a decimal string (the XMR
+ * volume in atomic units).
+ */
+export type StatsMetric =
+  | 'offers_live'
+  | 'trades_started'
+  | 'trades_completed'
+  | 'trades_refunded_or_cancelled'
+  | 'disputes_opened'
+  | 'disputes_closed'
+  | 'xmr_volume_atomic'
+  | 'accounts_new';
+export interface StatsRow {
+  day: string;
+  metric: StatsMetric;
+  currency: string | null;
+  method: string | null;
+  value: string;
+}
+export interface StatsReport {
+  from: string;
+  to: string;
+  rows: StatsRow[];
+}
+/** Without a range, the API's default: the 30 days up to yesterday. */
+export const stats = (q?: { from: string; to: string }) => staffApi<StatsReport>(q === undefined ? '/staff/v1/stats' : `/staff/v1/stats?from=${q.from}&to=${q.to}`);
+
 /** Without a range, by month over the API's default range (the twelve months to today). */
 export const revenue = (q?: { by: 'day' | 'month'; from: string; to: string }) =>
   staffApi<RevenueReport>(q === undefined ? '/staff/v1/revenue?by=month' : `/staff/v1/revenue?by=${q.by}&from=${q.from}&to=${q.to}`);
@@ -839,6 +874,8 @@ export interface QueueRow {
    * time; listed for senior moderators and the owner, who decide the suspension. Absent from an older API.
    */
   complyLapsed?: boolean;
+  /** Owner 26 Nov 2026: a lien's 7 days to pay the agreed way passed; its moderator (or, once sent up, a senior) decides. Absent from an older API. */
+  graceLapsed?: boolean;
   /**
    * Owner 26 Nov 2026 ("Pool first, auto-assign if untaken"): when the timer gives this free case to
    * the least-busy moderator on shift (later if nobody eligible is on shift); null when taken or
@@ -861,7 +898,7 @@ export interface CaseTrader {
   positivePct: number | null;
 }
 export interface CaseRuling {
-  proposal: { rulingId: string; reason: string; evidence: string[]; proposer: string; proposedAt: string } | null;
+  proposal: { rulingId: string; reason: string; evidence: string[]; proposer: string; proposedAt: string; lienPlan?: LienPlanView } | null;
   sentBack: { rulingId: string; note: string | null; at: string } | null;
   draft: { id: string; outcome: import('@x2f/staff').RulingOutcome } | null;
   /** Round 1's ruling once there is an appeal (the API's `round1`): a round-2 tap names its id. */
@@ -929,8 +966,48 @@ export interface DisputeCase {
   escrow: { state: string; amountAtomic: string; methodId: string; methodName: string; currency: string; centsPerXmr: string; fiatCents: string; confirmations: number };
   ruling: CaseRuling;
   freezes: { buyer: boolean; seller: boolean };
+  /** Owner 26 Nov 2026: the dispute's liens (grace, share, pending rate request). Absent from an older API. */
+  liens?: CaseLien[];
 }
 export type Side = 'buyer' | 'seller';
+
+/** Owner 26 Nov 2026 (5:43 and 5:51 PM): how a lien a ruling places is paid. */
+export type LienPlanView = { mode: 'collect'; rateBps: number; rateReason: string | null } | { mode: 'grace'; method: string };
+export interface LienGraceView {
+  mode: 'collect' | 'grace';
+  method: string | null;
+  graceUntil: string | null;
+  lapsedAt: string | null;
+  escalatedAt: string | null;
+  collectStartedAt: string | null;
+  repaidOffPlatformAt: string | null;
+}
+export interface CaseLien {
+  id: string;
+  status: string;
+  debtor: Side;
+  amountAtomic: string;
+  recoveredAtomic: string;
+  remainingAtomic: string;
+  rateBps: number;
+  createdAt: string;
+  ruledByYou: boolean;
+  grace: LienGraceView | null;
+  pendingRate: { id: string; rateBps: number; reason: string; proposedByYou: boolean } | null;
+}
+/** Owner 26 Nov 2026: switch a grace lien to collecting (tap `lien-collect` bound to the lien and the share). */
+export const collectLien = (lienId: string, b: { tapId: string; rateBps: number; rateReason?: string }) =>
+  staffApi<{ mode: 'collect'; rateRequest: 'pending' | null }>(`/staff/v1/liens/${encodeURIComponent(lienId)}/collect`, { method: 'POST', body: b });
+/** Owner 26 Nov 2026: send a lapsed grace lien to a senior moderator or the owner. */
+export const escalateLien = (lienId: string) => staffApi<unknown>(`/staff/v1/liens/${encodeURIComponent(lienId)}/escalate`, { method: 'POST', body: {} });
+/** Review item 3: end a lien as paid outside X2F (tap `lien-paid-off-platform` bound to the lien). */
+export const paidOffPlatformLien = (lienId: string, tapId: string) =>
+  staffApi<{ status: string }>(`/staff/v1/liens/${encodeURIComponent(lienId)}/paid-off-platform`, { method: 'POST', body: { tapId } });
+/** Opens the lien (a senior's open of a pending lower-rate request is logged, owner 5:53 PM). */
+export const lienView = (lienId: string) => staffApi<{ chat: { code: string; disputeOpen: boolean } }>(`/staff/v1/liens/${encodeURIComponent(lienId)}`);
+/** Owner change 5:53 PM: a senior or the owner decides a lower-rate request without a key tap, never its proposer. */
+export const decideLienRate = (lienId: string, requestId: string, approve: boolean) =>
+  staffApi<unknown>(`/staff/v1/liens/${encodeURIComponent(lienId)}/rate/${encodeURIComponent(requestId)}/${approve ? 'approve' : 'reject'}`, { method: 'POST', body: {} });
 
 const casePath = (code: string, rest = '') => `/staff/v1/disputes/${encodeURIComponent(code)}${rest}`;
 
@@ -944,12 +1021,67 @@ export const disputeCase = (code: string) => staffApi<DisputeCase>(casePath(code
  * A private message carries `to` (that trader's lane); a message to both has no `to` at all.
  */
 export const messageTraders = (code: string, sealed: import('./chat/types.js').SealedModMessage) => {
-  const { to, ...rest } = sealed;
-  return staffApi<{ id: string }>(casePath(code, '/messages'), { method: 'POST', body: to === undefined ? rest : { ...rest, to } });
+  const { to, mode, ...rest } = sealed;
+  return staffApi<{ id: string }>(casePath(code, '/messages'), {
+    method: 'POST',
+    body: { ...rest, ...(to === undefined ? {} : { to }), ...(mode === true ? { mode: true } : {}) },
+  });
 };
 /** Design build task 9: the moderator's read: the chat key re-wrapped to this device, and the chat's ciphertext. Logged (`chat.read`). */
 export const readCaseChat = (code: string, deviceKeyId: string) =>
   staffApi<import('./chat/types.js').CaseChatAnswer>(casePath(code, '/chat'), { method: 'POST', body: { deviceKeyId } });
+/**
+ * Owner 30 Nov 2026: a piece of the case's evidence as the API stores it, ciphertext only
+ * (`GET /staff/v1/disputes/:code/proofs/:id`, proofs/staffRoutes.ts), at most `cap` bytes: a stated
+ * length over it is refused unread, and a body is cut as soon as it passes it. The chat key worker
+ * decrypts it (ChatKeys.openVideo).
+ */
+export async function readCaseEvidence(code: string, proofId: string, cap: number): Promise<import('./chat/types.js').CaseEvidence> {
+  const res = await fetch(casePath(code, `/proofs/${encodeURIComponent(proofId)}`), { method: 'GET', credentials: 'same-origin', headers: { accept: 'application/octet-stream' } });
+  noteServerDate(res.headers.get('date'));
+  if (!res.ok) {
+    let error = 'internal';
+    try {
+      const b = (await res.json()) as { error?: unknown };
+      if (typeof b?.error === 'string') error = b.error;
+    } catch {
+      // no body
+    }
+    throw new StaffApiError(res.status, error);
+  }
+  // Review N5: who uploaded it, checked in the chat key worker against the envelope's sender.
+  const uploader = res.headers.get('x-x2f-uploader');
+  if (uploader !== 'buyer' && uploader !== 'seller') {
+    void res.body?.cancel().catch(() => undefined);
+    throw new StaffApiError(502, 'internal');
+  }
+  const stated = res.headers.get('content-length');
+  if (stated !== null && !(Number(stated) <= cap)) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new StaffApiError(413, 'too-large');
+  }
+  if (res.body === null) return { ciphertext: new Uint8Array(0), uploader };
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > cap) {
+      void reader.cancel().catch(() => undefined);
+      throw new StaffApiError(413, 'too-large');
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return { ciphertext: out, uploader };
+}
 export const requestProof = (code: string, side: Side) => staffApi<unknown>(casePath(code, '/proof-request'), { method: 'POST', body: { side } });
 // Plan 4 Task 26: recommended account limits. A cap in whole US dollars or a stage, exactly one.
 export type LimitWhat = { capUsd: number } | { stage: import('@x2f/staff').LimitStage };
@@ -1031,7 +1163,7 @@ export const setFreeze = (code: string, b: { side: Side; on: true; reason: 'no-r
   staffApi<{ freezes: { buyer: boolean; seller: boolean } }>(casePath(code, '/freeze'), { method: 'POST', body: b });
 export const proposeRuling = (
   code: string,
-  b: { rulingId: string; outcome: import('@x2f/staff').RulingOutcome; reason: string; evidence: string[]; tapId: string },
+  b: { rulingId: string; outcome: import('@x2f/staff').RulingOutcome; reason: string; evidence: string[]; tapId: string; lienPlan?: import('@x2f/staff').LienPlan },
 ) => staffApi<{ code: string; ruling: CaseRuling }>(casePath(code, '/rulings'), { method: 'POST', body: { ...b, accountAction: { kind: 'none' } } });
 export const approveRuling = (code: string, rulingId: string, tapId: string) =>
   staffApi<unknown>(casePath(code, `/rulings/${encodeURIComponent(rulingId)}/approve`), { method: 'POST', body: { tapId } });
@@ -1042,7 +1174,7 @@ export const secondApproveRuling = (code: string, rulingId: string, tapId: strin
 export const reProposeRuling = (
   code: string,
   replaces: string,
-  b: { rulingId: string; outcome: import('@x2f/staff').RulingOutcome; reason: string; evidence: string[]; tapId: string },
+  b: { rulingId: string; outcome: import('@x2f/staff').RulingOutcome; reason: string; evidence: string[]; tapId: string; lienPlan?: import('@x2f/staff').LienPlan },
 ) => staffApi<unknown>(casePath(code, `/rulings/${encodeURIComponent(replaces)}/re-propose`), { method: 'POST', body: { ...b, accountAction: { kind: 'none' } } });
 export const sendBackRuling = (code: string, rulingId: string, note: string) =>
   staffApi<unknown>(casePath(code, `/rulings/${encodeURIComponent(rulingId)}/send-back`), { method: 'POST', body: { note } });
@@ -1086,6 +1218,43 @@ export const clockOut = (quote: string, addressId: string | null) =>
 /** Adds a payout address; `tapId` is a tap of intent `payout-address` for exactly this address. */
 export const addPayoutAddress = (address: string, tapId: string) =>
   staffApi<PayoutAddress>('/staff/v1/pay/addresses', { method: 'POST', body: { address, tapId } });
+/** Removes one of one's own payout addresses (404 `address-unknown`: not one of theirs, or already removed). */
+export const removePayoutAddress = (id: string) =>
+  staffApi<{ ok: true }>(`/staff/v1/pay/addresses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** One unpaid pay item: dollar items carry `usdCents`, XMR items `atomic` (decimal strings; a clawback is negative). */
+export interface MyPayItem {
+  kind: 'dispute' | 'large-trade' | 'fee-share' | 'clawback' | (string & {});
+  code: string | null;
+  seq: number | null;
+  usdCents: string | null;
+  atomic: string | null;
+  earnedAt: string;
+}
+export interface MyPayout {
+  id: string;
+  at: string;
+  amountAtomic: string;
+  usdCents: string;
+  atomic: string;
+  usdCentsPerXmr: string | null;
+  status: 'waiting-send' | 'sent' | 'failed' | (string & {});
+  addressId: string;
+}
+/** One shift: `ended` is null while it runs, else `clock-out`, `auto-logout` or `ended` (logged out). */
+export interface MyShift {
+  clockedInAt: string;
+  endedAt: string | null;
+  ended: 'clock-out' | 'auto-logout' | 'ended' | null | (string & {});
+}
+/** One's own pay page (`GET /staff/v1/pay`, perm self): unpaid items, the last 50 payouts and shifts, live addresses. */
+export interface MyPay {
+  unpaid: { items: MyPayItem[]; usdCents: string; atomic: string };
+  payouts: MyPayout[];
+  shifts: MyShift[];
+  addresses: PayoutAddress[];
+}
+export const myPay = () => staffApi<MyPay>('/staff/v1/pay');
 // The owner's notifications (O-040, owner Q35; perm self, the owner only)
 
 export interface OwnerAlert {

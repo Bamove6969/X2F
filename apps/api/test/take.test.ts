@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { GIFT_CARD_TERMS_VERSION, LAUNCH_TRADE_CAP_USD_CENTS, LIEN_BUYER_KEEPS_ATOMIC, LIEN_RECOVERY_MAX_BPS, WATCH_CLOSED_DAYS, atomicForFiat, escrowPlan, fiatCents, lienRecoveryCap, rateFor } from '@x2f/trade';
+import { GIFT_CARD_TERMS_VERSION, LAUNCH_TRADE_CAP_USD_CENTS, LIEN_BUYER_KEEPS_ATOMIC, LIEN_RECOVERY_MAX_BPS, WATCH_CLOSED_DAYS, atomicForFiat, escrowPlan, expectedRecovery, fiatCents, lienRecoveryCap, rateFor } from '@x2f/trade';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../src/app.js';
 import type { MarketPrices, MarketQuote } from '../src/price/market.js';
@@ -15,6 +15,8 @@ import { LIVE_SESSION_TRADING_ROUTES } from '../src/auth/liveSession.js';
 import { issueConfirmToken } from '../src/auth/confirm.js';
 import { addressEnd, addressHash } from '@x2f/accounts';
 import { insertBan } from './helpers/bans.js';
+import { pickRecovery, pickSellerRecovery } from '../src/disputes/recovery.js';
+import { FIRST_WALLET_TRIES_PER_DAY, insertWallets } from '../src/wallets/routes.js';
 import { flexBody, insertOffer, renameOfferMethod } from './helpers/offers.js';
 
 // Plan 3 Task 5: taking an offer, and the poster's wallet route. Real Postgres (one database per
@@ -1634,6 +1636,32 @@ describe('lien recovery at take', () => {
     expect((await seller.browser.get(`/v1/trades/${out.code}`)).json()).not.toHaveProperty('lienRecoveryAtomic');
   });
 
+  // Owner 26 Nov 2026 (lien grace; review of feat/lien-grace): a lien in its 7 days to pay the agreed
+  // way, or ended as paid off the platform, reserves nothing at take; once switched to collecting it does.
+  it('grace: nothing is reserved at take while the lien waits for payment the agreed way; after the switch it is', async () => {
+    const debtor = await person();
+    const creditor = await person();
+    const lien = await lienOn(debtor, creditor, 2n * XMR);
+    await deps.db.query(`update liens set grace_method = 'PayPal again', grace_until = $2 where id = $1`, [lien, new Date(deps.clock().getTime() + 7 * 86_400_000)]);
+    const during = await take(debtor, await postOffer(await person()), body(debtor, XMR));
+    expect(during.statusCode, during.body).toBe(200);
+    const d = during.json() as { code: string; lienRecoveryAtomic?: string };
+    expect(d.lienRecoveryAtomic).toBeUndefined();
+    expect(await holds(d.code)).toEqual([]);
+    await deps.db.query('update liens set collect_started_at = $2 where id = $1', [lien, deps.clock()]);
+    const after = (await take(debtor, await postOffer(await person()), body(debtor, XMR))).json() as { code: string; lienRecoveryAtomic?: string };
+    expect(after.lienRecoveryAtomic).toBe((XMR / 2n).toString());
+    expect(await holds(after.code)).toEqual([{ lien, amount: (XMR / 2n).toString(), address: creditor.address, status: 'open' }]);
+    // Ended as paid off the platform (the lien carries a fee, so it stays active): nothing more.
+    const debtor2 = await person();
+    const other = await lienOn(debtor2, creditor, 2n * XMR, { fee: 1n });
+    await deps.db.query('update liens set repaid_off_platform_at = $2 where id = $1', [other, deps.clock()]);
+    const none = await take(debtor2, await postOffer(await person()), body(debtor2, XMR));
+    expect(none.statusCode, none.body).toBe(200);
+    expect((none.json() as { lienRecoveryAtomic?: string }).lienRecoveryAtomic).toBeUndefined();
+    expect(await holds((none.json() as { code: string }).code)).toEqual([]);
+  });
+
   it('partial: a second trade in progress reserves only what is not already reserved; nothing past the amount', async () => {
     const seller = await person();
     const debtor = await person();
@@ -1650,6 +1678,34 @@ describe('lien recovery at take', () => {
     const rc = await take(debtor, offer3, body(debtor, XMR));
     expect(rc.statusCode, rc.body).toBe(200);
     expect((rc.json() as { lienRecoveryAtomic?: string }).lienRecoveryAtomic).toBeUndefined();
+  });
+
+  // fix-lien-reserve-order (audit, medium): the API side of the A/B story apps/moderation attest.test.ts
+  // signs in both orders. A trade taken while another is still unsigned reserves against that one's
+  // hold; the moderation service counts only what it signed, so it accepts any figure up to its own
+  // (never more). Here: the figures the takes reserve, what each work item will carry (its hold), and
+  // that cancelling A before it is signed frees A's share for the next trade while B keeps its own.
+  it('fix-lien-reserve-order: B, taken before A is signed, reserves the rest; A cancelled in setup frees its share and B keeps its figure', async () => {
+    const debtor = await person();
+    const creditor = await person();
+    const owed = XMR;
+    const amount = (8n * XMR) / 10n; // each buy: 0.8 XMR on a seller's ad, all of it the buyer's proceeds
+    const lien = await lienOn(debtor, creditor, owed, { rate: LIEN_RECOVERY_MAX_BPS });
+    const holdA = expectedRecovery({ proceedsAtomic: amount, rateBps: LIEN_RECOVERY_MAX_BPS, leftAtomic: owed });
+    const holdB = expectedRecovery({ proceedsAtomic: amount, rateBps: LIEN_RECOVERY_MAX_BPS, leftAtomic: owed - holdA });
+    expect(holdA).toBe(lienRecoveryCap(amount));
+    expect(holdB).toBe(owed - holdA);
+    const a = await taken(debtor, await postOffer(await person()), body(debtor, amount));
+    const b = await taken(debtor, await postOffer(await person()), body(debtor, amount));
+    expect(await holds(a)).toEqual([{ lien, amount: holdA.toString(), address: creditor.address, status: 'open' }]);
+    expect(await holds(b)).toEqual([{ lien, amount: holdB.toString(), address: creditor.address, status: 'open' }]);
+    // A is cancelled before its terms are signed: its hold is released, B's is untouched.
+    expect((await applyEvent(deps, a, { type: 'buyer-cancel' }, 'buyer')).state).toBe('cancelled');
+    expect(await holds(a)).toMatchObject([{ status: 'released' }]);
+    expect(await holds(b)).toEqual([{ lien, amount: holdB.toString(), address: creditor.address, status: 'open' }]);
+    // The next trade reserves what A had: owed less B's hold, as the moderation service counts it once B is signed.
+    const c = await taken(debtor, await postOffer(await person()), body(debtor, amount));
+    expect(await holds(c)).toEqual([{ lien, amount: holdA.toString(), address: creditor.address, status: 'open' }]);
   });
 
   it('nothing is reserved when the lien has no creditor address, the creditor is the seller, or liens are off', async () => {
@@ -1778,6 +1834,32 @@ describe('lien recovery at take', () => {
       expect(plain.statusCode, plain.body).toBe(200);
     });
 
+    // Owner 26 Nov 2026 (lien grace; coordinator, after #43): a selling debtor whose lien waits in its
+    // 7 days to pay the agreed way, or was paid off the platform, funds no extra; after the switch it does.
+    it('grace: a selling debtor whose lien is in grace reserves no extra and funds only amount + fee; after the switch the extra is back', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const lien = await lienOn(debtor, creditor, 2n * XMR);
+      await deps.db.query(`update liens set grace_method = 'PayPal again', grace_until = $2 where id = $1`, [lien, new Date(deps.clock().getTime() + 7 * 86_400_000)]);
+      const plan = escrowPlan({ amountAtomic: XMR, poster: 'seller' });
+      const during = await sellerPosts(debtor, await person());
+      expect(await sideHolds(during)).toEqual([]);
+      const t = await tradeOf(during);
+      expect(t.sellerLienRecoveryAtomic ?? 0n).toBe(0n);
+      expect(t.sellerFundsAtomic).toBe(plan.sellerFundsAtomic);
+      await deps.db.query('update liens set collect_started_at = $2 where id = $1', [lien, deps.clock()]);
+      const after = await sellerPosts(debtor, await person());
+      expect(await sideHolds(after)).toEqual([{ lien, side: 'seller', amount: (XMR / 2n).toString(), status: 'open' }]);
+      expect((await tradeOf(after)).sellerFundsAtomic).toBe(plan.sellerFundsAtomic + XMR / 2n);
+      // Paid off the platform (a lien with a fee stays active): no extra again.
+      const debtor2 = await person();
+      const other = await lienOn(debtor2, creditor, 2n * XMR, { fee: 1n });
+      await deps.db.query('update liens set repaid_off_platform_at = $2 where id = $1', [other, deps.clock()]);
+      const off = await sellerPosts(debtor2, await person());
+      expect(await sideHolds(off)).toEqual([]);
+      expect((await tradeOf(off)).sellerFundsAtomic).toBe(plan.sellerFundsAtomic);
+    });
+
     it('at the 100% default the extra is the whole trade amount, capped by what is still owed; under 0.01 XMR nothing (carried forward)', async () => {
       const debtor = await person();
       const creditor = await person();
@@ -1832,6 +1914,58 @@ describe('lien recovery at take', () => {
       await applyEvent(deps, code2, { type: 'settled', kind: 'buyer-cancel', txHash: 'cd'.repeat(32) }, 'system');
       expect(await sideHolds(code2)).toMatchObject([{ side: 'seller', status: 'released' }]);
       expect(await recovered(lien)).toBe((XMR / 2n).toString());
+    });
+
+    // PR #43 tests: a lien paid across several sales, open at once, sharing one remainder; never more
+    // than is owed reaches the creditor, and the lien is repaid on the sale that clears it.
+    it('a lien paid across several sales: open sales share the remainder, the last funds only what is left, none over-collects', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const owed = XMR + XMR / 5n; // 1.2 XMR at 50% (these tests' rate) over 1 XMR sales
+      const lien = await lienOn(debtor, creditor, owed);
+      const codes = [await sellerPosts(debtor, await person()), await sellerPosts(debtor, await person()), await sellerPosts(debtor, await person())];
+      const extras = await Promise.all(codes.map(async (c) => (await tradeOf(c)).sellerLienRecoveryAtomic ?? 0n));
+      // 0.5 + 0.5 are held; the third sale funds only the 0.2 XMR left.
+      expect(extras).toEqual([XMR / 2n, XMR / 2n, XMR / 5n]);
+      expect(extras.reduce((s, e) => s + e, 0n)).toBe(owed);
+      // Each extra goes to the address the creditor signed for the lien.
+      for (const code of codes) {
+        expect((await deps.db.query<{ address: string }>(`select address from lien_recovery_holds where trade_code = $1 and debtor_side = 'seller'`, [code])).rows).toEqual([{ address: creditor.address }]);
+      }
+      // A fourth sale while those are open (the debtor takes a buy ad) funds nothing extra.
+      const buyAd = await postOffer(await person(), { side: 'buy' });
+      expect(await sellerPreview(debtor, buyAd, body(debtor, XMR))).toBe('0');
+      const fourth = await debtor.browser.post(`/v1/offers/${buyAd}/take`, { ...body(debtor, XMR), sellerLienRecoveryAtomic: '0' });
+      expect(fourth.statusCode, fourth.body).toBe(200);
+      const fourthCode = (fourth.json() as { code: string }).code;
+      expect(await sideHolds(fourthCode)).toEqual([]);
+      expect((await tradeOf(fourthCode)).sellerFundsAtomic).toBe(XMR);
+      // Each completed sale records its own extra; the last one repays the lien.
+      let total = 0n;
+      for (const [i, code] of codes.entries()) {
+        await driveTo(deps, await tradeOf(code), 'settling');
+        await applyEvent(deps, code, { type: 'settled', kind: 'release', txHash: `${i}f`.repeat(32) }, 'system');
+        total += extras[i]!;
+        expect(await recovered(lien)).toBe(total.toString());
+        expect(BigInt(await recovered(lien))).toBeLessThanOrEqual(owed);
+      }
+      expect((await deps.db.query('select status, repayment_code from liens where id = $1', [lien])).rows[0]).toEqual({ status: 'repaid', repayment_code: codes[2] });
+      // Once recorded the hold forgets the address (as the buyer side does).
+      for (const code of codes) expect(await sideHolds(code)).toMatchObject([{ side: 'seller', status: 'recovered' }]);
+    });
+
+    it('a lien smaller than one sale\'s extra: the sale funds exactly what is owed, and that sale repays it', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const owed = 123_456_789_012n; // 0.123456789012 XMR, under 50% of a 1 XMR sale
+      const lien = await lienOn(debtor, creditor, owed);
+      const code = await sellerPosts(debtor, await person());
+      expect(await sideHolds(code)).toEqual([{ lien, side: 'seller', amount: owed.toString(), status: 'open' }]);
+      expect((await tradeOf(code)).sellerFundsAtomic).toBe(escrowPlan({ amountAtomic: XMR, poster: 'seller' }).sellerFundsAtomic + owed);
+      await driveTo(deps, await tradeOf(code), 'settling');
+      await applyEvent(deps, code, { type: 'settled', kind: 'release', txHash: 'ee'.repeat(32) }, 'system');
+      expect(await recovered(lien)).toBe(owed.toString());
+      expect((await deps.db.query('select status from liens where id = $1', [lien])).rows[0]).toEqual({ status: 'repaid' });
     });
 
     it('a ruling for the seller (a full reversal) releases the extra; one for the buyer records it', async () => {
@@ -1893,7 +2027,7 @@ describe('lien recovery at take', () => {
     });
 
     it('review item 3: a lien voided or written off before a sale is signed releases the extra and the sale is closed as a no-fault system cancel; a signed sale is untouched', async () => {
-      const { applyLienVoid, applyLienUncollectible } = await import('../src/disputes/lien.js');
+      const { applyLienVoid, applyLienUncollectible, lockLienHoldTrades } = await import('../src/disputes/lien.js');
       const { startTimers, stalledSellerLienSales } = await import('../src/trades/timers.js');
       const inTx = async (f: (c: import('pg').PoolClient) => Promise<unknown>) => {
         const c = await deps.db.connect();
@@ -1913,8 +2047,8 @@ describe('lien recovery at take', () => {
         const unsigned = await sellerPosts(debtor, await person());
         const signedCode = await sellerPosts(debtor, await person());
         await deps.db.query(`insert into trade_attestations (code, attestation, sig, created_at) values ($1, '{}'::jsonb, 'x', now())`, [signedCode]);
-        if (end === 'void') await inTx((c) => applyLienVoid(c, lien, deps.clock(), unsigned));
-        else await inTx((c) => applyLienUncollectible(c, lien, creditor.id, '00000000-0000-4000-8000-000000000000', deps.clock()));
+        if (end === 'void') await inTx(async (c) => applyLienVoid(c, lien, await lockLienHoldTrades(c, lien), deps.clock(), unsigned));
+        else await inTx(async (c) => applyLienUncollectible(c, lien, await lockLienHoldTrades(c, lien), creditor.id, '00000000-0000-4000-8000-000000000000', deps.clock()));
         expect(await sideHolds(unsigned)).toMatchObject([{ side: 'seller', status: 'released' }]);
         expect(await stalledSellerLienSales(deps.db)).toContain(unsigned);
         const pass = await timers.tick();
@@ -1989,6 +2123,99 @@ describe('lien recovery at take', () => {
       expect(res.statusCode, res.body).toBe(409);
       expect(res.json()).toMatchObject({ error: 'wallet-not-ready' });
       expect(await sideHolds(code)).toMatchObject([{ side: 'seller', status: 'open' }]);
+    });
+
+    it('concurrent takes against a selling debtor never over-reserve the remaining debt (#43)', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const buyer1 = await person();
+      const buyer2 = await person();
+      const lien = await lienOn(debtor, creditor, (3n * XMR) / 4n);
+      const offer = await postOffer(debtor);
+      // Both 1 XMR takes at 50% would want 0.5 XMR each (1.0 XMR total), but only 0.75 XMR is owed.
+      const results = await allAtOnce([`select 1 from accounts where id = '${debtor.id}' for update`], 2, () => [
+        take(buyer1, offer, body(buyer1, XMR)),
+        take(buyer2, offer, body(buyer2, XMR)),
+      ]);
+      expect(results.map((r) => r.statusCode)).toEqual([200, 200]);
+      const codes = results.map((r) => (r.json() as { code: string }).code);
+      const amounts = (await Promise.all(codes.map(async (c) => (await sideHolds(c))[0]?.amount ?? '0'))).map((a) => BigInt(a)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      expect(amounts).toEqual([XMR / 4n, XMR / 2n]);
+      expect(amounts[0]! + amounts[1]!).toBe((3n * XMR) / 4n);
+      expect((await deps.db.query<{ sum: string }>(`select coalesce(sum(amount_atomic), 0)::text as sum from lien_recovery_holds where lien_id = $1 and status = 'open'`, [lien])).rows[0]!.sum).toBe(((3n * XMR) / 4n).toString());
+    });
+
+    it('cancelling a seller-lien sale in setup releases the hold immediately so the next sale reserves it (#43)', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const b1 = await person();
+      const b2 = await person();
+      const lien = await lienOn(debtor, creditor, XMR / 2n);
+      const first = await taken(b1, await postOffer(debtor), body(b1, XMR));
+      expect(await sideHolds(first)).toEqual([{ lien, side: 'seller', amount: (XMR / 2n).toString(), status: 'open' }]);
+      // While `first` holds the entire 0.5 XMR debt, another sale reserves nothing.
+      const whileHeld = await taken(b2, await postOffer(debtor), body(b2, XMR));
+      expect(await sideHolds(whileHeld)).toEqual([]);
+      // Cancelling `first` in setup frees the 0.5 XMR hold at once.
+      expect((await applyEvent(deps, first, { type: 'buyer-cancel' }, 'buyer')).state).toBe('cancelled');
+      expect(await sideHolds(first)).toMatchObject([{ side: 'seller', status: 'released' }]);
+      const afterCancel = await sellerPosts(debtor, await person());
+      expect(await sideHolds(afterCancel)).toEqual([{ lien, side: 'seller', amount: (XMR / 2n).toString(), status: 'open' }]);
+    });
+
+    it('buyer view hides sellerLienRecoveryAtomic across setup, funding, secured, paid and released states (#43)', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const buyer = await person();
+      await lienOn(debtor, creditor, 2n * XMR);
+      const code = await sellerPosts(debtor, buyer);
+      const plan = escrowPlan({ amountAtomic: XMR, poster: 'seller' });
+      const extra = XMR / 2n;
+
+      const checkHidden = async (expectedBuyerReceived: bigint, expectedSellerReceived: bigint) => {
+        const bv = (await buyer.browser.get(`/v1/trades/${code}`)).json() as Record<string, unknown>;
+        const sv = (await debtor.browser.get(`/v1/trades/${code}`)).json() as Record<string, unknown>;
+        expect(bv).not.toHaveProperty('sellerLienRecoveryAtomic');
+        expect(bv.receivedAtomic).toBe(expectedBuyerReceived.toString());
+        expect(sv.sellerLienRecoveryAtomic).toBe(extra.toString());
+        expect(sv.receivedAtomic).toBe(expectedSellerReceived.toString());
+      };
+
+      await checkHidden(0n, 0n);
+      await applyEvent(deps, code, { type: 'setup-done', escrowAddress: fakeAddress() }, 'system');
+      await checkHidden(0n, 0n);
+      // Partial funding equal to the extra: buyer still sees 0 received.
+      await applyEvent(deps, code, { type: 'chain', receivedAtomic: extra, unlockedAtomic: extra, confirmations: 10 }, 'system');
+      await checkHidden(0n, extra);
+      // Full funding: buyer sees only amount + fee, seller sees amount + fee + extra.
+      const full = plan.sellerFundsAtomic + extra;
+      await applyEvent(deps, code, { type: 'chain', receivedAtomic: full, unlockedAtomic: full, confirmations: 10 }, 'system');
+      await checkHidden(plan.sellerFundsAtomic, full);
+      await applyEvent(deps, code, { type: 'mark-paid', fiatCents: (await tradeOf(code)).fiatCents }, 'buyer');
+      await checkHidden(plan.sellerFundsAtomic, full);
+      await applyEvent(deps, code, { type: 'release-started' }, 'seller');
+      await checkHidden(plan.sellerFundsAtomic, full);
+      await applyEvent(deps, code, { type: 'settled', kind: 'release', txHash: 'ab'.repeat(32) }, 'system');
+      // After release the hold is recovered, so buyer still never sees sellerLienRecoveryAtomic.
+      expect((await buyer.browser.get(`/v1/trades/${code}`)).json()).not.toHaveProperty('sellerLienRecoveryAtomic');
+    });
+
+    it('two completed seller-lien sales repay the lien in full and mark it repaid (#43)', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const lien = await lienOn(debtor, creditor, XMR);
+      const sale1 = await sellerPosts(debtor, await person());
+      await driveTo(deps, await tradeOf(sale1), 'released');
+      expect(await recovered(lien)).toBe((XMR / 2n).toString());
+      expect((await deps.db.query('select status from liens where id = $1', [lien])).rows[0]).toEqual({ status: 'active' });
+
+      await seedReviews(deps, sale1);
+      const sale2 = await sellerPosts(debtor, await person());
+      await driveTo(deps, await tradeOf(sale2), 'released');
+      expect(await recovered(lien)).toBe(XMR.toString());
+      expect((await deps.db.query('select status, repayment_code from liens where id = $1', [lien])).rows[0]).toEqual({ status: 'repaid', repayment_code: sale2 });
+      const log = await deps.db.query<{ action: string }>(`select action from activity_log where trade_code = $1 and action like 'lien.%' order by id`, [sale2]);
+      expect(log.rows.map((r) => r.action)).toEqual(['lien.recovery-reserved', 'lien.recovered', 'lien.repaid']);
     });
   });
 
@@ -2353,6 +2580,281 @@ describe('lien recovery at take', () => {
         else deps.config.feeWallet = before;
       }
     });
+
+    // Audit 28 Nov 2026: a debtor who saw the creditor's address in a trade's signed terms saved it as
+    // a wallet (and removed it again), and every later recovery skipped the lien for good.
+    /** The creditor signs `address` through the route; returns the statement in force. */
+    const signed = async (creditor: Who, src: { code: string; secret: Uint8Array; lien: string }, address: string, at = deps.clock()) => {
+      const s = statement(src.code, address, at.toISOString());
+      const res = await creditor.browser.post(`/v1/account/liens/${src.lien}/recovery-address`, { statement: s, sig: await signRecoveryAddress(s, src.secret) });
+      return res;
+    };
+    /** A wallet add through the route, confirmed with a passkey. */
+    const add = async (who: Who, a: string) => {
+      const sessionId = (await deps.db.query<{ id: string }>('select id from sessions where account_id = $1 and revoked_at is null', [who.id])).rows[0]!.id;
+      const confirmToken = await issueConfirmToken(deps, { sessionId, accountId: who.id, method: 'passkey', action: { kind: 'add-wallet', addressHash: await addressHash(a), addressEnd: addressEnd(a) } });
+      return who.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: a, confirmToken });
+    };
+    const plant = async (accountId: string, address: string, at: Date, removed: boolean) =>
+      deps.db.query(
+        `insert into wallets (account_id, app, label, address, created_at, usable_from, removed_at) values ($1, 'cake', 'x', $2, $3, $3, $4)`,
+        [accountId, address, at, removed ? at : null],
+      );
+
+    it('audit: a wallet someone saves with the signed address after it was signed (kept or removed) never stops the recovery, buyer or seller side', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const partner = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      // Rows the wallet add now refuses (written straight to the table, as before the fix): the
+      // debtor's removed one, a trade partner's live one, a second account's live one.
+      const later = new Date(deps.clock().getTime() + 1000);
+      await plant(debtor.id, address, later, true);
+      await plant(partner.id, address, later, false);
+      await plant((await person()).id, address, later, false);
+      const offer = await postOffer(await person());
+      expect(await preview(debtor, offer, body(debtor, XMR))).toBe((XMR / 2n).toString());
+      const code = await taken(debtor, offer, body(debtor, XMR));
+      expect(await holds(code)).toMatchObject([{ lien: src.lien, address, amount: (XMR / 2n).toString(), status: 'open' }]);
+      // The same lien when the debtor sells (one remainder: 2 XMR owed, 0.5 held).
+      const s = await pickSellerRecovery(deps.db, { buyerId: partner.id, sellerId: debtor.id, takeAmountAtomic: XMR, ownAddresses: [debtor.address], now: deps.clock() }, false);
+      expect(s).toMatchObject({ lienId: src.lien, address, amountAtomic: XMR / 2n });
+      // The trade's own addresses still never take it (review B2): the payout could not be built.
+      expect(await pickRecovery(deps.db, { buyerId: debtor.id, sellerId: partner.id, proceedsAtomic: XMR, ownAddresses: [address], now: deps.clock() }, false)).toBeNull();
+    });
+
+    it('audit: the wallet add refuses another account\'s recovery address (signed, or still in an open hold), checked again in the transaction; the creditor may save its own', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      const stranger = await person();
+      for (const who of [debtor, stranger]) {
+        const res = await add(who, address);
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({ error: 'recovery-address-refused' });
+      }
+      // Review item 3: decided after the confirm was redeemed (no answer about the address without one),
+      // and the refusal rolls it back: the token is not burned.
+      const bare = await stranger.browser.post('/v1/wallets', { app: 'cake', label: 'New', address });
+      expect(bare.statusCode, bare.body).toBe(403);
+      expect(bare.json()).toMatchObject({ error: 'confirm-required' });
+      expect((await deps.db.query('select count(*)::int as n from confirm_tokens where account_id = $1 and used_at is not null', [stranger.id])).rows[0]).toEqual({ n: 0 });
+      expect((await deps.db.query('select count(*)::int as n from confirm_tokens where account_id = $1 and used_at is null', [stranger.id])).rows[0]).toEqual({ n: 1 });
+      expect((await deps.db.query('select 1 from wallets where address = $1', [address])).rows).toEqual([]);
+      // In the insert's transaction too (an add racing the signature).
+      const client = await deps.db.connect();
+      try {
+        await client.query('begin');
+        await expect(insertWallets(client, debtor.id, [{ app: 'cake', label: 'x', address }], deps.clock(), 'passkey', deps.clock())).rejects.toMatchObject({ status: 409, code: 'recovery-address-refused' });
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+      // A trade reserved to it keeps it out of reach after the creditor moves to a newer address.
+      const code = await taken(debtor, await postOffer(await person()), body(debtor, XMR));
+      expect(await holds(code)).toMatchObject([{ address, status: 'open' }]);
+      expect((await signed(creditor, src, fakeAddress(), new Date(deps.clock().getTime() + 1000))).statusCode).toBe(204);
+      expect((await add(stranger, address)).statusCode).toBe(409);
+      // The creditor itself may save its own recovery address as a wallet.
+      const own = await add(creditor, address);
+      expect(own.statusCode, own.body).toBe(201);
+      expect(own.json()).toMatchObject({ address });
+    });
+
+    it('review item 4: a suspended lien\'s signed address is refused to a wallet add as an active one is; a lien that is over is not', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      await deps.db.query(`update liens set status = 'suspended' where id = $1`, [src.lien]);
+      const res = await add(debtor, address);
+      expect(res.statusCode, res.body).toBe(409);
+      expect(res.json()).toMatchObject({ error: 'recovery-address-refused' });
+      await deps.db.query(`update liens set status = 'void', lifted_at = $2 where id = $1`, [src.lien, deps.clock()]);
+      expect((await add(debtor, address)).statusCode).toBe(201);
+    });
+
+    it('review item 1: a one-time wallet used up by a trade in setup does not come back as the creditor\'s address, and holds that address against the signature meanwhile', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const accomplice = await person();
+      const address = fakeAddress();
+      const once = await addWallet(accomplice.id);
+      await deps.db.query('update wallets set one_time = true, address = $2 where id = $1', [once.id, address]);
+      const code = await taken(accomplice, await postOffer(await person()), body(accomplice, tenth, undefined, { walletId: once.id }));
+      // Used up (removed) by the trade in setup, which may give it back: it still refuses the signature.
+      const refused = await signed(creditor, src, address);
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ error: 'recovery-address-refused' });
+      // A lien that carries it anyway (signed before this rule): the cancel in setup does not re-list it.
+      await deps.db.query(`update liens set creditor_address = $2, creditor_address_statement = '{}'::jsonb, creditor_address_sig = repeat('0', 128) where id = $1`, [src.lien, address]);
+      expect((await accomplice.browser.post(`/v1/trades/${code}/events`, { type: 'buyer-cancel' })).statusCode).toBe(200);
+      expect((await loadTradeRow(deps.db, code))!.state).toBe('cancelled');
+      expect((await deps.db.query('select removed_at is not null as removed, used_by_trade from wallets where id = $1', [once.id])).rows[0]).toEqual({ removed: true, used_by_trade: null });
+      expect((await deps.db.query(`select 1 from alerts where account_id = $1 and kind = 'wallet-restored'`, [accomplice.id])).rows).toEqual([]);
+    });
+
+    it('review item 2: a wallet add and the creditor\'s signature of one address serialise on its lock (each sees the other)', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const lock = (a: string) => `select pg_advisory_xact_lock(hashtextextended('x2f-wallet-address/' || '${a}', 0))`;
+      // A wallet add of A commits while the creditor's signature of A waits: the signature sees it.
+      const a = fakeAddress();
+      const [sig] = await allAtOnce(
+        [lock(a), `insert into wallets (account_id, app, label, address, created_at, usable_from) values ('${debtor.id}', 'cake', 'x', '${a}', now(), now())`],
+        1, () => [signed(creditor, src, a)],
+      );
+      expect(sig!.statusCode, sig!.body).toBe(409);
+      // The creditor's signature of B commits while a wallet add of B waits: the add sees it.
+      const b = fakeAddress();
+      const [res] = await allAtOnce(
+        [lock(b), `update liens set creditor_address = '${b}', creditor_address_statement = '{}'::jsonb, creditor_address_sig = repeat('0', 128) where id = '${src.lien}'`],
+        1, () => [add(debtor, b)],
+      );
+      expect(res!.statusCode, res!.body).toBe(409);
+      expect(res!.json()).toMatchObject({ error: 'recovery-address-refused' });
+    });
+
+    it('follow-up (a): a brand-new account under the onboarding exemption is daily-capped from probing recovery addresses without a confirm token', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      expect((await signed(creditor, src, address)).statusCode).toBe(204);
+      // Brand-new account in its signup session (`onboarding_until` set, `had_wallet = false`).
+      const prober = await trader();
+      await deps.db.query('update sessions set onboarding_until = $2 where account_id = $1', [prober.id, new Date(deps.clock().getTime() + 10 * 60_000)]);
+      for (let i = 0; i < FIRST_WALLET_TRIES_PER_DAY; i++) {
+        const res = await prober.browser.post('/v1/wallets', { app: 'cake', label: 'New', address });
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json()).toMatchObject({ error: 'recovery-address-refused' });
+      }
+      // Past the daily cap: 429 slow-down before checking `refuseLienAddresses`, for both a lien
+      // address and an unrelated address (leaking nothing).
+      for (const candidate of [address, fakeAddress()]) {
+        const capped = await prober.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: candidate });
+        expect(capped.statusCode, capped.body).toBe(429);
+        expect(capped.json()).toMatchObject({ error: 'slow-down', retryAfterSeconds: expect.any(Number) });
+      }
+      // A confirmed add (with a confirm token) is not blocked by the tokenless onboarding cap.
+      const fresh = fakeAddress();
+      const sessionId = (await deps.db.query<{ id: string }>('select id from sessions where account_id = $1 and revoked_at is null', [prober.id])).rows[0]!.id;
+      const confirmToken = await issueConfirmToken(deps, {
+        sessionId,
+        accountId: prober.id,
+        method: 'passkey',
+        action: { kind: 'add-wallet', addressHash: await addressHash(fresh), addressEnd: addressEnd(fresh) },
+      });
+      const confirmed = await prober.browser.post('/v1/wallets', { app: 'cake', label: 'New', address: fresh, confirmToken });
+      expect(confirmed.statusCode, confirmed.body).toBe(201);
+    });
+
+    it('follow-up (c): restoreOneTimeWallets serialises on lockAddresses with a concurrent creditor recovery-address write', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const accomplice = await person();
+      const address = fakeAddress();
+      const once = await addWallet(accomplice.id);
+      await deps.db.query('update wallets set one_time = true, address = $2 where id = $1', [once.id, address]);
+      const code = await taken(accomplice, await postOffer(await person()), body(accomplice, tenth, undefined, { walletId: once.id }));
+
+      const waitUntilBlockedBy = async (holderPid: number, what: string, done: () => boolean, timeoutMs = 5000): Promise<void> => {
+        const holderQuery = async (): Promise<string> =>
+          (await deps.db.query<{ query: string }>('select query from pg_stat_activity where pid = $1', [holderPid])).rows[0]?.query ?? '(gone)';
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          if (done()) throw new Error(`${what} finished without blocking on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
+          const { rows } = await deps.db.query(
+            'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [holderPid],
+          );
+          if (rows.length > 0) return;
+          await new Promise((res) => setTimeout(res, 10));
+        }
+        throw new Error(`timed out after ${timeoutMs} ms waiting for ${what} to block on holder pid ${holderPid} (holder's last query: ${await holderQuery()})`);
+      };
+
+      const holder = await deps.db.connect();
+      let cancelPromise: ReturnType<typeof accomplice.browser.post> | undefined;
+      let finished = false;
+      try {
+        await holder.query('begin');
+        const holderPid = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid;
+        // Hold the exact advisory lock taken by `lockAddresses` and write the creditor's recovery address uncommitted.
+        await holder.query("select pg_advisory_xact_lock(hashtextextended('x2f-wallet-address/' || $1, 0))", [address]);
+        await holder.query(
+          `update liens set creditor_address = $2, creditor_address_statement = '{}'::jsonb, creditor_address_sig = repeat('0', 128) where id = $1`,
+          [src.lien, address],
+        );
+        cancelPromise = accomplice.browser.post(`/v1/trades/${code}/events`, { type: 'buyer-cancel' }).finally(() => {
+          finished = true;
+        });
+        await waitUntilBlockedBy(holderPid, 'buyer-cancel restoreOneTimeWallets', () => finished);
+        await holder.query('commit');
+      } catch (err) {
+        await holder.query('rollback').catch(() => {});
+        await cancelPromise?.catch(() => {});
+        throw err;
+      } finally {
+        holder.release();
+      }
+
+      const res = await cancelPromise;
+      expect(res.statusCode, res.body).toBe(200);
+      expect((await loadTradeRow(deps.db, code))!.state).toBe('cancelled');
+      expect((await deps.db.query('select removed_at is not null as removed, used_by_trade from wallets where id = $1', [once.id])).rows[0]).toEqual({ removed: true, used_by_trade: null });
+      expect((await deps.db.query(`select 1 from alerts where account_id = $1 and kind = 'wallet-restored'`, [accomplice.id])).rows).toEqual([]);
+    });
+
+    it('review item 5: the signed address must be a plain address on this network, as a wallet add takes it', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const integrated = fakeAddress();
+      const wrong = fakeAddress();
+      const check = deps.addresses.check;
+      deps.addresses.check = async (x: string) => (x === integrated ? 'integrated' : x === wrong ? 'invalid' : check(x));
+      try {
+        expect((await signed(creditor, src, integrated)).json()).toMatchObject({ error: 'address-integrated' });
+        expect((await signed(creditor, src, wrong)).json()).toMatchObject({ error: 'address-invalid' });
+        const padded = await signed(creditor, src, ` ${fakeAddress()}`);
+        expect(padded.statusCode).toBe(400);
+        expect((await deps.db.query('select creditor_address from liens where id = $1', [src.lien])).rows[0]).toEqual({ creditor_address: null });
+      } finally {
+        deps.addresses.check = check;
+      }
+    });
+
+    it('audit: a wallet saved after the address was signed, or removed, never locks the creditor out of signing it again; a listed one of another account from before still does', async () => {
+      const debtor = await person();
+      const creditor = await person();
+      const src = await sourceTrade(debtor, creditor);
+      const address = fakeAddress();
+      const t0 = deps.clock();
+      expect((await signed(creditor, src, address, t0)).statusCode).toBe(204);
+      await plant(debtor.id, address, new Date(t0.getTime() + 1000), false);
+      // A newer statement for the same address: the debtor's later wallet is not the creditor's problem.
+      const again = await signed(creditor, src, address, new Date(t0.getTime() + 2000));
+      expect(again.statusCode, again.body).toBe(204);
+      // A removed wallet of another account refuses nothing.
+      const gone = fakeAddress();
+      await plant(debtor.id, gone, t0, true);
+      expect((await signed(creditor, src, gone, new Date(t0.getTime() + 3000))).statusCode).toBe(204);
+      // A listed wallet of another account, saved before the address was ever signed for this lien: refused (B2).
+      const theirs = fakeAddress();
+      await plant(debtor.id, theirs, t0, false);
+      const refused = await signed(creditor, src, theirs, new Date(t0.getTime() + 4000));
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ error: 'recovery-address-refused' });
+    });
   });
 
   it('a rate approved after the take changes nothing the trade carries: the hold keeps the rate and the creditor\'s statement it was reserved at', async () => {
@@ -2376,11 +2878,11 @@ describe('lien recovery at take', () => {
     const signedCode = await taken(debtor, await postOffer(await person()), body(debtor, XMR));
     await deps.db.query(`insert into trade_attestations (code, attestation, sig, created_at) values ($1, '{}'::jsonb, 'x', now())`, [signedCode]);
     // The void step as applyLienRules runs it (a round-2 overturn), through the same code.
-    const { applyLienVoid } = await import('../src/disputes/lien.js');
+    const { applyLienVoid, lockLienHoldTrades } = await import('../src/disputes/lien.js');
     const c = await deps.db.connect();
     try {
       await c.query('begin');
-      expect(await applyLienVoid(c, lien, deps.clock())).toBe(true);
+      expect(await applyLienVoid(c, lien, await lockLienHoldTrades(c, lien), deps.clock())).toBe(true);
       await c.query('commit');
     } finally {
       c.release();

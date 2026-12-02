@@ -333,8 +333,14 @@ export function DisputeRuling({
         ) : null}
         {proofDue ? <TxProofForm payTo={payTo!} onTxProof={onTxProof!} /> : null}
         <AppealSection dispute={dispute} me={trade.role} other={trade.counterparty} serverClock={serverClock} onAppeal={onAppeal} quiet={proofDue} />
-        {/* Plan 5 Task 6: rate the trade once its dispute is closed (the API says when: reviewable). */}
-        <TradeReview code={trade.code} counterparty={trade.counterparty} rated={trade.role === 'buyer' ? 'seller' : 'buyer'} />
+        {/* Plan 5 Task 6: rate the trade once its dispute is closed (the API says when: reviewable).
+            Review 18 Nov m5: read again when this screen's re-read changes what decides it. */}
+        <TradeReview
+          code={trade.code}
+          counterparty={trade.counterparty}
+          rated={trade.role === 'buyer' ? 'seller' : 'buyer'}
+          watch={[dispute.status, r.round, r.outcome, trade.state, trade.closedAt ?? ''].join('|')}
+        />
         <p className="dispute-footnote">{copy.footer}</p>
       </div>
     </div>

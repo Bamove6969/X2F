@@ -3,7 +3,7 @@ import { noticePass } from './notices.js';
 import { normalizeTradeCode, type Role } from '@x2f/core';
 import { generateIdentity, type Identity, type Participants } from '@x2f/protocol';
 import type { PartyHandle, Transport } from '@x2f/escrow';
-import { CHAT_AFTER_DISPUTE_DAYS, CHAT_PRETRADE_IDLE_DAYS, CLOSED_STATES, channelFor, TRADE_KEEP_DAYS, WATCH_INTERVAL_MS, watchShowsEmpty, type Attestation, type ModPartyArgs, type Trade } from '@x2f/trade';
+import { CHAT_AFTER_DISPUTE_DAYS, CHAT_PRETRADE_IDLE_DAYS, channelFor, isClosed, TRADE_KEEP_DAYS, WATCH_INTERVAL_MS, watchShowsEmpty, type Attestation, type ModPartyArgs, type Trade } from '@x2f/trade';
 import sodium from 'libsodium-wrappers';
 import type pg from 'pg';
 import { AttestRefused, attestChat, attestTrade, BadTerms, checkWork } from './attest.js';
@@ -41,8 +41,8 @@ export const TRADE_SHRED_MIN_AGE_DAYS = TRADE_KEEP_DAYS;
  * Every moderation table with a `trade` column whose rows the trade shred deletes (tradeShredTick),
  * in one transaction: the signed terms (both addresses and the deal), the sealed party state (the
  * moderator's trade identity), the wallet password (R27), the escrow state (the multisig wallet),
- * the watch state, the desk record, the counted sweeps, the dispute record and the chat links of the
- * trade (whose chats the chat shred has already destroyed). test/tradeShred.test.ts holds this list
+ * the watch state, the desk record, the counted sweeps, the settled statements (with the sweep's tx
+ * key), the dispute record and the chat links of the trade (whose chats the chat shred has already destroyed). test/tradeShred.test.ts holds this list
  * and TRADE_SHRED_KEPT to the schema.
  */
 export const TRADE_SHRED_TABLES = [
@@ -57,6 +57,7 @@ export const TRADE_SHRED_TABLES = [
   'mod_chat_trade',
   'mod_chat_access',
   'mod_chat_notices',
+  'mod_settled_statements',
 ] as const;
 /**
  * Moderation tables with a `trade` column the trade shred keeps, each by a rule:
@@ -81,6 +82,9 @@ const DAY_MS = 86_400_000;
 export const MOD_INSTANCE_LOCK = 0x7832_6d69;
 /** How long the per-pass lock check waits for the lock connection (re-verify R3: a half-open one never answers). */
 export const LOCK_CHECK_TIMEOUT_MS = 5_000;
+/** Backoff for a `409 lien-mismatch` refusal on `lien-statement` (F4): starts at 1 min, doubles up to 1 h. */
+const LIEN_STATEMENT_BACKOFF_MS = 60_000;
+const LIEN_STATEMENT_BACKOFF_MAX_MS = 3_600_000;
 
 /**
  * Does this connection still hold the instance lock (re-verify R3)? Asked every watch pass: a
@@ -401,6 +405,8 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
   const watcher = createWatcher({
     db: o.db,
     keystoreKey: o.keystoreKey,
+    // Settled-without-device proof (phase 1): the watcher signs the settled statement of each sweep it counted.
+    signingSecret: o.signingSecret,
     link,
     startParty,
     argsFor: (code) => partyArgsFor(o, code),
@@ -476,7 +482,12 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
       await client.query('begin');
       // Stamped with this service's clock (review lead-mod-purge m3): the trade shred's `young` compares it with the same clock.
       await client.query('insert into signed_terms (trade, attestation, sig, created_at) values ($1, $2, $3, $4)', [code, a.attestation, a.sig, now()]);
-      for (const recovery of recoveries) await recordLienRecovery(client, code, recovery, { signingSecret: o.signingSecret, now: now() });
+      const ordered = [...recoveries].sort((x, y) => {
+        const kx = `${x.source}:${x.creditor}`;
+        const ky = `${y.source}:${y.creditor}`;
+        return kx < ky ? -1 : kx > ky ? 1 : 0;
+      });
+      for (const recovery of ordered) await recordLienRecovery(client, code, recovery, { signingSecret: o.signingSecret, now: now() });
       await saveParty(client, o.keystoreKey, code, sealed);
       await walletPassword(client, o.keystoreKey, code);
       await client.query('commit');
@@ -489,19 +500,62 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
     return { attestation: a.attestation, sig: a.sig, party: sealed };
   };
 
+  const lienStatementBackoff = new Map<string, { sig: string; until: number; delayMs: number }>();
+  const lienStatementLogged = new Map<string, string>();
+  /** The unposted-statements read failed last pass and was logged; cleared by the next read that works. */
+  let lienStatementsReadFailed = false;
+
   /**
    * Review B1: the lien statements this service signed and the API has not taken yet, posted over
    * the signed link (`lien-statement`); one the API refuses stays unposted and is logged.
+   * A permanent `409 lien-mismatch` backs off per lien (reset on a new signature); any other refusal
+   * or a network error is retried on the next pass. Refusals are logged only on change so repeated
+   * ticks do not spam the API or logs. It never throws: a database error is logged
+   * (`lien-statements-failed`, once until it clears) so the pass goes on to the other ticks, and a
+   * failure on one lien does not stop the others being tried.
    */
   const postLienStatements = async (): Promise<void> => {
-    for (const l of await unpostedLienStatements(o.db)) {
+    const at = now().getTime();
+    let unposted: Awaited<ReturnType<typeof unpostedLienStatements>>;
+    try {
+      unposted = await unpostedLienStatements(o.db);
+      lienStatementsReadFailed = false;
+    } catch {
+      if (!lienStatementsReadFailed) log({ reason: 'lien-statements-failed' });
+      lienStatementsReadFailed = true;
+      return;
+    }
+    const logOnce = (lienId: string, key: string, reason: string): void => {
+      if (lienStatementLogged.get(lienId) === key) return;
+      lienStatementLogged.set(lienId, key);
+      log({ reason });
+    };
+    for (const l of unposted) {
+      const b = lienStatementBackoff.get(l.lienId);
+      if (b && b.sig === l.sig && at < b.until) continue;
       const res = await link.report({ kind: 'lien-statement', statement: l.statement, sig: l.sig }).catch(() => ({ status: 0, error: null }));
-      if (res.status === 201) await markLienStatementPosted(o.db, l.lienId, l.sig);
-      else log({ reason: `lien-statement-refused-${res.status}` });
+      if (res.status === 201) {
+        lienStatementBackoff.delete(l.lienId);
+        try {
+          await markLienStatementPosted(o.db, l.lienId, l.sig);
+          lienStatementLogged.delete(l.lienId);
+        } catch {
+          // Stays unposted; the next pass posts it again (the API takes the same statement again).
+          logOnce(l.lienId, `${l.sig}:lien-statements-failed`, 'lien-statements-failed');
+        }
+      } else {
+        if (res.status === 409 && res.error === 'lien-mismatch') {
+          const prev = b && b.sig === l.sig ? b : undefined;
+          const delayMs = prev ? Math.min(prev.delayMs * 2, LIEN_STATEMENT_BACKOFF_MAX_MS) : LIEN_STATEMENT_BACKOFF_MS;
+          lienStatementBackoff.set(l.lienId, { sig: l.sig, until: at + delayMs, delayMs });
+        }
+        const reason = `lien-statement-refused-${res.status}`;
+        logOnce(l.lienId, `${l.sig}:${reason}:${res.error ?? ''}`, reason);
+      }
     }
   };
 
-  const tick = async (): Promise<string[]> => {
+  const workTick = async (): Promise<string[]> => {
     const done: string[] = [];
     let work: WorkItem[];
     try {
@@ -536,7 +590,6 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
           continue;
         }
         await o.db.query('update signed_terms set posted_at = now() where trade = $1', [code]);
-        await postLienStatements();
         const terms = attestation.terms;
         if (terms === undefined) {
           // Unreachable: the API stores no attestation without terms (400). A pre-terms record.
@@ -585,6 +638,18 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
       }
     }
     return done;
+  };
+
+  /**
+   * The work pass, then the unposted lien statements (F4): every pass, also one whose work list
+   * could not be pulled, and after the work so a statement signed this pass is posted this pass.
+   */
+  const tick = async (): Promise<string[]> => {
+    try {
+      return await workTick();
+    } finally {
+      await postLienStatements();
+    }
   };
 
   /**
@@ -662,7 +727,8 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
    *   trade this service recorded the chat linked to, or the order's trade. Looked up by the chat
    *   (review I1), so an order naming no trade, or another one, does not skip the hold;
    * - the order's trade not the one this service recorded the chat linked to (`chat-shred-held-mismatch`);
-   * - its trade on the watch list in an open state, anything but CLOSED_STATES (`chat-shred-held-open`),
+   * - its trade on the watch list in an open state, anything isClosed(state, closed) does not count as
+   *   closed: a lapsed trade only when its record is closed, i.e. it lapsed with no coin (`chat-shred-held-open`),
    *   or the watch list unreadable this pass (`chat-shred-held-unknown`).
    * A held order is skipped, never a stop: the orders after it are still done this pass, and the API
    * serves the least recently served first (review M4).
@@ -1068,7 +1134,7 @@ async function shredHold(db: pg.Pool, chat: string, trade: string | null, watch:
   if (trade === null) return null;
   if (watch === null) return 'unknown';
   const item = watch.get(trade);
-  if (item !== undefined && !CLOSED_STATES.includes(item.state as (typeof CLOSED_STATES)[number])) return 'open';
+  if (item !== undefined && !isClosed(item.state, item.closed)) return 'open';
   return null;
 }
 

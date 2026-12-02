@@ -5,6 +5,7 @@ import { subkey, type Config } from './config.js';
 import type { Queryable } from './db/pool.js';
 import { ApiError } from './errors.js';
 import { bannedTagSql, tradeTagBanned } from './bans.js';
+import { burnedTagSql, tradeTagBurned } from './account/burned.js';
 import { checkTermsSignature, optionalTermsSignature, sealTermsSignature, type TermsSignature } from './termsSignature.js';
 
 /**
@@ -119,6 +120,10 @@ export async function assertTradeTagFree(db: Queryable, n: NewNames, config?: Co
   // The ban list (owner 2 Nov 2026, bans.ts): a banned Trade Tag reads as taken, early. Only
   // banned Trade Tags: a banned private login name is found by `createAccount`, generically.
   if (config !== undefined && (await tradeTagBanned(db, config, n.displayKey))) throw new ApiError(409, 'trade-tag-taken');
+  // Plan 7 Task 18 (owner 2026-10-29b): a deleted account's names are burned forever; a burned
+  // Trade Tag reads as taken, early, as a banned one does (a burned login name is found by
+  // `createAccount`, generically).
+  if (config !== undefined && (await tradeTagBurned(db, config, n.displayKey))) throw new ApiError(409, 'trade-tag-taken');
 }
 
 /** Domain separation of the login-name tag (FU-D). */
@@ -253,7 +258,9 @@ export async function lockNames(db: Queryable): Promise<void> {
  * equals it (review I1 A), and no other account holds its tag under any key of the ring. With
  * `displayKey`, also that no account's login tag is that Trade Tag's (review I1 B: a Trade
  * Tag may never be someone's private login name). A name on the ban list (owner 2 Nov 2026, bans.ts: a banned
- * display or login name, in either namespace). One query; the tags are computed by the caller.
+ * display or login name, in either namespace), and a burned name (Plan 7 Task 18: a deleted
+ * account's Trade Tag or login name, in either namespace; account/burned.ts). One query; the tags
+ * are computed by the caller.
  */
 /** Every banned name is out of both namespaces (owner 2 Nov 2026, the ban list; bans.ts). */
 const BANNED_NAMES = ['trade-tag', 'login-name'] as const;
@@ -268,7 +275,8 @@ async function namesTaken(
     `select exists (select 1 from accounts where display_key = $1)
          or exists (select 1 from accounts a where ${loginTagMatch('a', 2)} and a.id is distinct from $4)
          or exists (select 1 from accounts a where ${loginTagMatch('a', 5)} and a.id is distinct from $4)
-         or ${bannedTagSql(BANNED_NAMES, 2)} or ${bannedTagSql(BANNED_NAMES, 5)} as taken`,
+         or ${bannedTagSql(BANNED_NAMES, 2)} or ${bannedTagSql(BANNED_NAMES, 5)}
+         or ${burnedTagSql(2)} or ${burnedTagSql(5)} as taken`,
     [q.loginKey, q.login.ids, q.login.tags, q.self, q.display?.ids ?? [], q.display?.tags ?? []],
   );
   return rows[0]!.taken;
@@ -376,11 +384,13 @@ const NAME_CONSTRAINTS: ReadonlySet<string> = new Set(['accounts_display_key_key
  * account has the version and time, and the signature when one was given (always for a member or
  * staff; for a trader only if an older page sent one, owner demo note #187), sealed to the account
  * (so its id is chosen here, not by the database); nothing else about the signing is stored.
+ * `secondMethodOwed` (migration 930): a trader account made without a password, held to two login
+ * methods (auth/setupOnly.ts).
  */
 export async function createAccount(
   db: Queryable,
   config: Config,
-  a: NewNames & NewAccountTerms & { now: Date },
+  a: NewNames & NewAccountTerms & { now: Date; secondMethodOwed?: boolean },
 ): Promise<string> {
   if (a.loginKey === a.displayKey) throw new ApiError(400, 'names-same');
   const login = loginTags(config, a.loginKey);
@@ -389,12 +399,13 @@ export async function createAccount(
   const id = randomUUID();
   try {
     await db.query(
-      `insert into accounts (id, trade_tag, display_key, login_tag, login_tag_key_id, kind, webauthn_user_id, terms_version, terms_accepted_at, terms_signature, created_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      `insert into accounts (id, trade_tag, display_key, login_tag, login_tag_key_id, kind, webauthn_user_id, terms_version, terms_accepted_at, terms_signature, created_at, second_method_owed)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         id, a.tradeTag, a.displayKey, login.current, config.loginNameKeys.current, a.kind, randomBytes(32),
         a.termsVersion, a.termsVersion === null ? null : a.now,
         a.kind === 'owner' || a.termsSignature === null ? null : sealTermsSignature(config, a.termsSignature, id), a.now,
+        a.secondMethodOwed === true,
       ],
     );
     return id;

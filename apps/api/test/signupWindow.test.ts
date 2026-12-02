@@ -105,7 +105,7 @@ describe('M1(a): the window closes when sign-up ends', () => {
   it('POST /v1/account/onboarding/end closes it: after that even a first method needs confirmation', async () => {
     const { id, b } = await signedUp();
     // Owner 26 Nov 2026: with fewer than two kinds sign-up does not end (409, the window stays open).
-    expect((await b.post('/v1/account/onboarding/end', {})).json()).toEqual({ error: 'two-methods-required' });
+    expect((await b.post('/v1/account/onboarding/end', {})).json()).toEqual({ error: 'second-method-required' });
     await withKinds(id, ['totp', 'security-key']);
     const res = await b.post('/v1/account/onboarding/end', {});
     expect(res.statusCode).toBe(200);

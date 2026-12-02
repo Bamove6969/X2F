@@ -28,20 +28,37 @@ export function whoName(e: Pick<LogEntry, 'actor'>): string {
 }
 
 /** The board's setting names: "the large-trade limit". */
-const SETTING_WORDS: Readonly<Record<string, { name: string; unit?: string }>> = {
-  large_trade_limit_usd: { name: 'the large-trade limit', unit: 'USD' },
-  first_response_h: { name: 'the first-reply time', unit: 'hours' },
-  appeal_window_h: { name: 'the appeal window', unit: 'hours' },
+const SETTING_WORDS: Readonly<Record<string, { name: string; unit?: string; xmr?: boolean; empty?: string }>> = {
+  largeTradeLimitUsd: { name: 'the large-trade limit', unit: 'USD' },
+  firstResponseH: { name: 'the first-reply time', unit: 'hours' },
+  appealWindowH: { name: 'the appeal window', unit: 'hours' },
+  moderatorContactUrl: { name: 'the moderator contact link' },
+  communityMatrixUrl: { name: 'the community Matrix link' },
+  communityTelegramUrl: { name: 'the community Telegram link' },
+  autoAssignOn: { name: 'automatic case assignment' },
+  autoAssignMin: { name: 'the automatic case assignment wait', unit: 'minutes' },
   payModFeeBp: { name: "a moderator's share of the fee", unit: 'basis points (100 = 1% of the fee)' },
   paySeniorFeeBp: { name: "a senior moderator's share of the fee", unit: 'basis points (100 = 1% of the fee)' },
   payModDisputeUsdCents: { name: "a moderator's minimum per dispute", unit: 'US cents' },
   paySeniorDisputeUsdCents: { name: "a senior moderator's minimum per dispute", unit: 'US cents' },
   payModFlatUsdCents: { name: "a moderator's flat amount per dispute", unit: 'US cents' },
   paySeniorFlatUsdCents: { name: "a senior moderator's flat amount per dispute", unit: 'US cents' },
+  seniorLargeTradeBp: { name: "a senior moderator's share of large-trade fees", unit: 'basis points (100 = 1% of the fee)' },
+  largeTradeBonusThresholdUsd: { name: 'the large-trade bonus threshold', unit: 'USD' },
+  feeSweepThresholdAtomic: { name: 'the payroll wallet cap', xmr: true, empty: 'off' },
+  feeSweepFloatAtomic: { name: 'the amount to keep in the payroll wallet', xmr: true },
+  feeSweepColdAddress: { name: 'the fee wallet address' },
+  starterCapUsd: { name: "Starter's largest trade", unit: 'USD' },
+  starterMaxOpenTrades: { name: "Starter's open trades limit", unit: 'trades' },
+  buildingCapUsd: { name: "Building's largest trade", unit: 'USD' },
+  buildingMinTrades: { name: 'completed trades for Building', unit: 'trades' },
+  buildingMinDays: { name: 'account age for Building', unit: 'days' },
+  graduatedMinTrades: { name: 'completed trades for Graduated', unit: 'trades' },
+  graduatedMinDays: { name: 'account age for Graduated', unit: 'days' },
 };
 
 const groups = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-const num = (v: unknown) => (typeof v === 'number' ? groups(String(v)) : typeof v === 'string' ? groups(v) : 'not set');
+const num = (v: unknown) => (typeof v === 'boolean' ? (v ? 'on' : 'off') : typeof v === 'number' ? groups(String(v)) : typeof v === 'string' ? groups(v) : 'not set');
 /** Basis points of the fee as a percent of the fee; null = the role's default. */
 const pct = (v: unknown) => (typeof v === 'number' ? `${String(v / 100)}%` : "the role's default");
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -121,8 +138,16 @@ function sentence(
     case 'dispute.complied': return 'The seller sent the XMR the ruling asked for';
     case 'case.opened': return 'Opened the case';
     case 'chat.read': return 'Opened the trade chat';
-    case 'chat.message-requested': return 'Wrote to both traders';
-    case 'chat.message-sent': return 'The message to both traders was sent';
+    case 'chat.message-requested': {
+      const target = d.to === 'buyer' || d.to === 'seller' ? `the ${d.to}` : null;
+      if (d.mode === true) return target ? `Asked to change private mode for ${target}` : 'Asked to change private mode';
+      return target ? `Wrote privately to ${target}` : 'Wrote to both traders';
+    }
+    case 'chat.message-sent': {
+      const target = d.to === 'buyer' || d.to === 'seller' ? `the ${d.to}` : null;
+      if (d.mode === true) return target ? `Changed private mode for ${target}` : 'Changed private mode';
+      return target ? `The private message to ${target} was sent` : 'The message to both traders was sent';
+    }
     case 'proof.unblurred-requested': return `Requested the unblurred payment proof from ${side()}`;
     case 'proof.unblurred-opened': return 'Opened the unblurred payment proof';
     // Rulings and appeals.
@@ -156,8 +181,8 @@ function sentence(
     case 'hold.ended': return d.via === 'secure-jabber' ? 'Ended a trading hold after reaching the owner of the account on Jabber' : 'Ended a trading hold';
     case 'account.frozen': return `Froze ${side()}'s account`;
     case 'account.freeze-lifted': return `Lifted the freeze on ${side()}'s account`;
-    case 'account.trade-banned': return d.permanent === true ? 'Banned an account from trading for good' : 'Banned an account from trading for a set time';
-    case 'account.site-banned': return d.permanent === true ? 'Banned an account from X2F for good' : 'Banned an account from X2F for a set time';
+    case 'account.trade-banned': return d.permanent === true ? 'Placed a trade ban on an account, for good' : 'Placed a trade ban on an account, for a set time';
+    case 'account.site-banned': return d.permanent === true ? 'Placed a lifetime ban on an account' : 'Suspended an account for a set time';
     case 'account.ban-lifted': return 'Lifted a ban';
     case 'account.reinstated': return 'An account was reinstated at the end of its ban';
     // The Accounts page's lookup (spec 6.6). COPY-UNSIGNED
@@ -171,6 +196,13 @@ function sentence(
     case 'lien.voided': return 'A lien was cancelled';
     case 'lien.uncollectible': return 'Wrote a lien off as uncollectible';
     case 'lien.repaid': return 'A lien was repaid';
+    // Owner 26 Nov 2026: 7 days to pay the agreed way. COPY-UNSIGNED
+    case 'lien.grace-started': return 'Gave the person at fault 7 days to pay the agreed way';
+    case 'lien.grace-lapsed': return 'The 7 days to pay passed without the person owed confirming payment';
+    case 'lien.grace-escalated': return 'Sent an unpaid lien to a senior moderator';
+    case 'lien.collect-started': return 'Started collecting a lien from the later trades of the person at fault';
+    case 'lien.repaid-off-platform': return 'The person owed confirmed they were paid the agreed way';
+    case 'lien.rate-review-opened': return 'Opened a request for a lower lien rate to review the case';
     case 'fee.owed': return `An account owes the 1% fee: ${xmr(d.amountAtomic) || 'the fee'}`;
     case 'limits.recommended': return `Recommended account limits${typeof d.capUsd === 'number' ? ` of ${num(d.capUsd)} USD` : ''}`;
     case 'limits.decided': return d.approved === true ? 'Approved the recommended limits' : 'Turned down the recommended limits';
@@ -217,8 +249,15 @@ function sentence(
     case 'owner.key-removed': return 'Removed an owner security key';
     case 'settings.changed': {
       const s = SETTING_WORDS[str(d.field)];
+      const name = s?.name ?? `the setting ${str(d.field) || ''}`.trim();
+      if (d.from === undefined && d.to === undefined) return `Changed ${name}`;
+      if (s?.xmr) {
+        const empty = s.empty ?? 'not set';
+        const val = (v: unknown) => (v === null || v === undefined ? empty : xmr(v) || num(v));
+        return `Changed ${name} from ${val(d.from)} to ${val(d.to)}`;
+      }
       const unit = s?.unit ? ` ${s.unit}` : '';
-      return `Changed ${s?.name ?? `the setting ${str(d.field) || ''}`.trim()} from ${num(d.from)} to ${num(d.to)}${unit}`;
+      return `Changed ${name} from ${num(d.from)} to ${num(d.to)}${unit}`;
     }
     case 'treasury.swept': return `Swept ${xmr(d.amountAtomic) || 'the fees'} to the cold wallet`;
     case 'treasury.sweep-failed': return 'The sweep to the cold wallet failed';

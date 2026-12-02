@@ -1,9 +1,13 @@
 import { useContext, useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { markAllOwnerAlertsRead, markOwnerAlertRead, ownerAlerts, type OwnerAlert } from '../api.js';
 import { faultText } from '../refusals.js';
 import { AlertsCountContext } from '../ui/alertsCount.js';
 import { Button, EmptyState, Notice } from '../ui/kit.js';
 import { PageTitle } from '../ui/StaffShell.js';
+import { FaultLine } from '../ui/FaultLine.js';
+
+const ALERTS_LOAD_FAULT = 'Your notifications could not be loaded. Try again.';
 
 /**
  * The owner's notifications page (O-040, owner Q35: "Owner notification when a currency drops or
@@ -19,6 +23,8 @@ export const ALERT_TITLES: Readonly<Record<string, string>> = {
   'price-source-recovered': 'A price source is back',
   'market-prices-paused': 'Market prices paused',
   'market-prices-resumed': 'Market prices back',
+  'price-route-backup': 'A currency is priced by a backup route',
+  'price-route-primary': 'A currency is priced by its first route again',
   'auto-close-capped': 'Inactive accounts: the automatic close stopped at its limit for this run',
   'dispute-refund-after-ruling': 'A refund landed after a ruling: the case needs a new ruling',
   'dispute-comply-lapsed': 'A seller did not prove the payment a ruling ordered: the case needs a senior moderator',
@@ -38,8 +44,25 @@ export const ALERT_TITLES: Readonly<Record<string, string>> = {
   'login-method-added': 'Login method added',
   'login-method-removed': 'Login method removed',
   'sessions-ended': 'Sessions ended',
+  // COPY-UNSIGNED (owner 26 Nov 2026, lien grace and shares).
+  'lien-grace-lapsed': 'The 7 days to pay the agreed way passed without the person owed confirming',
+  'lien-grace-escalated': 'A lien whose 7 days to pay passed waits for a senior moderator',
+  'lien-rate-requested': 'A lower share for a lien waits for your approval',
+  'lien-over-recovered': 'A lien recovery payout exceeded what was still owed on the lien',
 };
 export const alertTitle = (kind: string): string => ALERT_TITLES[kind] ?? 'Notice';
+
+/**
+ * Coordinator follow-up 26 Nov 2026: a lien alert links to its case, where the lien panel is (the
+ * case of the trade the lien came from). Null for any other alert or a malformed trade code.
+ */
+export function alertCaseLink(kind: string, detail: unknown): string | null {
+  if (!kind.startsWith('lien-') || detail === null || typeof detail !== 'object') return null;
+  const t = (detail as Record<string, unknown>).trade;
+  return typeof t === 'string' && /^[A-Za-z0-9-]{4,64}$/.test(t) ? `/disputes/${encodeURIComponent(t)}` : null;
+}
+
+export const CASE_LINK_TEXT = 'Open the case';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -56,7 +79,7 @@ export function OwnerAlerts() {
       setNext(r.next);
       setFault(null);
     } catch (e) {
-      setFault(faultText(e, 'Your notifications could not be loaded. Try again.'));
+      setFault(faultText(e, ALERTS_LOAD_FAULT));
     }
   };
   useEffect(() => {
@@ -96,7 +119,8 @@ export function OwnerAlerts() {
       </PageTitle>
       {fault !== null ? (
         <Notice tone="danger" data-part="owner-alerts-fault">
-          {fault}
+          {/* DESIGN: owner 17 Nov black+orange rule: the load fault's retry is the orange text button. */}
+          <FaultLine text={fault} reload={fault === ALERTS_LOAD_FAULT} />
         </Notice>
       ) : null}
       {items !== null && items.length === 0 ? (
@@ -113,6 +137,13 @@ export function OwnerAlerts() {
                 {a.seenAt === null ? <span data-part="alert-unread"> · New</span> : null}
               </p>
               {a.message !== null ? <p>{a.message}</p> : null}
+              {alertCaseLink(a.kind, a.detail) !== null ? (
+                <p>
+                  <Link className="x2f-link" data-part="alert-case" to={alertCaseLink(a.kind, a.detail)!}>
+                    {CASE_LINK_TEXT}
+                  </Link>
+                </p>
+              ) : null}
               <p className="x2f-staff-page__lead">{when(a.createdAt)}</p>
               {a.seenAt === null ? (
                 <Button variant="quiet" onClick={() => void act(() => markOwnerAlertRead(a.id))}>

@@ -635,7 +635,7 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
           // rating the same take goes again only at the quote tapped (onRateFirstCleared).
           <RateFirstSheet open={cantDoOpen} onCleared={onRateFirstCleared} onClose={() => keep({ closedError: state.error })} />
         ) : cantDo !== null && refusal !== null ? (
-          <CantDoThat open={cantDoOpen} title={TAKE_CANT_TITLE} body={refusal} from={cantDo} onClose={() => keep({ closedError: state.error })} />
+          <CantDoThat open={cantDoOpen} title={TAKE_CANT_TITLE} body={refusal} from={cantDo} banNotice onClose={() => keep({ closedError: state.error })} />
         ) : null}
         {noWallet ? (
           <Button variant="primary" onClick={() => void navigate(addWalletHref(true))}>

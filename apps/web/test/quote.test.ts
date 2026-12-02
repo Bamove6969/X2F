@@ -7,7 +7,7 @@ import { parseOffers } from '../src/screens/browse/api.js';
 import { quoteOffer } from '../src/screens/quote/api.js';
 import { amountText, currencyExponent, dealMaxFiat, fiatWhole, formatMinor, maxText, parseAmount, quote, quoteExponent, rangeText, xmrText, type QuoteOffer } from '../src/screens/quote/quoteModel.js';
 import { takeRefusal } from '../src/screens/quote/takeErrors.js';
-import { ApiCallError } from '../src/api/client.js';
+import { ApiCallError, type ApiErrorCode } from '../src/api/client.js';
 
 const MARKET_USD = { centsPerXmr: 33_000n, usdCentsPerXmr: 33_000n, exponent: 2 };
 
@@ -392,7 +392,7 @@ describe('take refusals', () => {
   });
 
   it('every known refusal has its own words, and none carries "!"', () => {
-    const codes = ['own-offer', 'out-of-range', 'not-enough-trades', 'trading-hold', 'trading-paused', 'price-unavailable', 'price-changed', 'method-unavailable', 'wallet-not-ready', 'already-waiting', 'ad-busy', 'offer-busy', 'starter-limit'];
+    const codes: ApiErrorCode[] = ['own-offer', 'out-of-range', 'not-enough-trades', 'trading-hold', 'trading-paused', 'price-unavailable', 'price-changed', 'method-unavailable', 'wallet-not-ready', 'already-waiting', 'ad-busy', 'offer-busy', 'starter-limit'];
     const seen = new Set<string>();
     for (const c of codes) {
       const m = takeRefusal(new ApiCallError(409, c, { stage: 'starter' }), SELL_AD);

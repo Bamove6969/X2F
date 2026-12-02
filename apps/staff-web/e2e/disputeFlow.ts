@@ -108,7 +108,10 @@ export async function proposeRuling(page: Page, outcome: string, reason = REASON
 
 /** A senior moderator or the owner approves the waiting ruling with a tap. */
 export async function approveRuling(page: Page): Promise<void> {
-  const approve = page.getByRole('button', { name: 'Approve ruling' });
+  const card = page.locator('[data-part="approve"]');
+  await expect(card).toBeVisible({ timeout: LONG });
+  await card.locator('[data-part="video-seen"] input[value="video"]').check();
+  const approve = card.getByRole('button', { name: 'Approve ruling' });
   await expect(approve).toBeVisible({ timeout: LONG });
   await approve.click();
   await tapKey(page);

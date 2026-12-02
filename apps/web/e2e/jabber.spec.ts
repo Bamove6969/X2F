@@ -147,7 +147,9 @@ for (const viewport of PHONE_VIEWPORTS) {
     await setPhone(page, viewport);
     await page.goto('/settings/jabber/events');
     const list = page.locator('[data-part="jabber-events"]');
+    const trades = page.locator('[data-part="jabber-events-trades"]');
     await expect(list).toBeVisible();
+    await expect(trades).toBeVisible();
     await expectPhoneLayout(page);
     await expectAtLeast44(page, '[aria-label="Back to alerts"]');
 
@@ -156,9 +158,9 @@ for (const viewport of PHONE_VIEWPORTS) {
     await expect(account).toBeDisabled();
     await expect(page.locator('[data-part="jabber-events-always-on"]')).toHaveText("Security alerts can't be turned off.");
 
-    const trade = list.getByRole('checkbox', { name: 'A trade needs your attention' });
+    const trade = trades.getByRole('checkbox', { name: 'A dispute is opened' });
     await expect(trade).not.toBeChecked();
-    await list.getByText('A trade needs your attention', { exact: true }).click();
+    await trades.getByText('A dispute is opened', { exact: true }).click();
     await expect(trade).toBeChecked();
     // The boxes are disabled while a change is on its way.
     await expect(trade).toBeEnabled();

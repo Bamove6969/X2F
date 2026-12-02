@@ -11,12 +11,32 @@ import { PgpProof } from '../ui/PgpProof.js';
 import { ROLE_LABELS } from '../ui/RoleChip.js';
 import { TermsStep } from '../ui/TermsStep.js';
 import { TRADE_TAG_SPACES, hasSpace } from '../ui/noSpaces.js';
+import { dayMinuteUtc } from './staffFormat.js';
 import '../ui/staff.css';
 
 // Every sentence on this screen is draft copy (no board: DESIGNER-REVIEW). COPY-UNSIGNED
 
 /** The plan's words for an invite link that no longer works (any invalid, used, cancelled or expired token). */
 export const INVITE_GONE = 'This invite has already been used or has expired.';
+
+/**
+ * D-032's reset page (board StaffInvite, link = reset; docs/design-12nov/backlog.md section 3): an
+ * existing member whose security the owner reset adds new keys on the same `/invite/:token` page.
+ * There are no Terms or names steps, and it never says "You're invited as ...". COPY-UNSIGNED
+ */
+export const RESET_COPY = {
+  title: 'Set up your login again',
+  sub: 'The owner reset your login. Add new keys to get back in. Your names, role, login hours and signed Terms stay as they were.',
+  // not-a-refusal: says what the owner's reset already did, before the keys are added.
+  cautionTitle: 'Your old keys no longer work',
+  cautionBody: 'Your passkeys, security keys and PGP keys were removed and you were logged out everywhere. Your open cases went back to the queue.',
+  /** The screen name beside the logo. */
+  screen: 'Reset your login',
+  /** Before the expiry (mono, UTC): "This reset link works once. It ends on 13 Nov 2026, 14:05 UTC." */
+  linkLine: 'This reset link works once. It ends on',
+  keysTitle: 'Your login keys',
+  done: 'Your login is set up again',
+} as const;
 
 /** The plan's result line (A8). */
 export const keyCheckLine = (code: string) => `Your key check code: ${code}. Read it to the owner.`;
@@ -83,6 +103,15 @@ export function Invite() {
       (v) => {
         if (!live) return;
         setInvite(v);
+        if (v.reset === true) {
+          // D-032: the member's names and signed Terms stay; straight to the keys, with what is in.
+          if (v.resume !== null) {
+            setAdded({ keys: v.resume.keys, passkeys: v.resume.passkeys, pgp: v.resume.pgp });
+            setCheckCode(v.resume.keyCheckCode);
+          }
+          setStep('keys');
+          return;
+        }
         if (v.resume === null) {
           setStep('terms');
           return;
@@ -177,13 +206,21 @@ export function Invite() {
     }, 'X2F could not finish just now. Try again.');
 
   const role = invite?.role ?? 'helper';
+  const reset = invite?.reset === true;
+  /** The link's end, from the API's `expiresAt`; the line is left out when it is missing or not a date. */
+  const resetEnds = reset && typeof invite?.expiresAt === 'string' ? dayMinuteUtc(invite.expiresAt) : null;
   const moderator = role === 'mod' || role === 'senior';
 
   return (
-    <main className="x2f-staff-solo" data-screen="invite">
+    <main className="x2f-staff-solo" data-screen={reset ? 'invite-reset' : 'invite'}>
       <p className="x2f-staff-eyebrow">
         <Icon name="shield" size={16} />
         X2F Staff
+        {reset ? (
+          <span className="x2f-staff-eyebrow__screen" data-part="screen-name">
+            {RESET_COPY.screen}
+          </span>
+        ) : null}
       </p>
       {step === 'loading' ? <div aria-busy="true" /> : null}
       {step === 'gone' ? (
@@ -195,7 +232,24 @@ export function Invite() {
           <p className="x2f-staff-step__text">Ask the owner for a new invite link.</p>
         </>
       ) : null}
-      {invite !== null && (step === 'terms' || step === 'name' || step === 'keys') ? (
+      {invite !== null && reset && step === 'keys' ? (
+        <>
+          <h1 className="x2f-staff-solo__title">{RESET_COPY.title}</h1>
+          <p className="x2f-staff-step__text" data-part="reset-sub">
+            {RESET_COPY.sub}
+          </p>
+          <Notice tone="caution" title={RESET_COPY.cautionTitle} live="off" data-part="reset-caution">
+            {RESET_COPY.cautionBody}
+          </Notice>
+          {resetEnds !== null ? (
+            <p className="x2f-staff-step__text" data-part="reset-link-line">
+              {`${RESET_COPY.linkLine} `}
+              <span className="x2f-staff-mono">{resetEnds}</span>.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+      {invite !== null && !reset && (step === 'terms' || step === 'name' || step === 'keys') ? (
         <>
           <h1 className="x2f-staff-solo__title">Join the X2F staff</h1>
           <p className="x2f-staff-step__text" data-part="invite-role">
@@ -203,7 +257,7 @@ export function Invite() {
           </p>
         </>
       ) : null}
-      {step === 'terms' ? (
+      {step === 'terms' && !reset ? (
         <TermsStep
           // The step numbers follow the Terms coming first (no board: DESIGNER-REVIEW). COPY-UNSIGNED
           heading="1. Terms of Service"
@@ -215,7 +269,7 @@ export function Invite() {
           }}
         />
       ) : null}
-      {step === 'name' ? (
+      {step === 'name' && !reset ? (
         <section className="x2f-staff-step" aria-labelledby={`${userId}-h`}>
           <h2 id={`${userId}-h`} className="x2f-staff-step__title">
             2. Your names
@@ -256,7 +310,7 @@ export function Invite() {
       {step === 'keys' ? (
         <section className="x2f-staff-step" aria-labelledby={`${loginId}-k`}>
           <h2 id={`${loginId}-k`} className="x2f-staff-step__title">
-            3. Your login keys
+            {reset ? RESET_COPY.keysTitle : '3. Your login keys'}
           </h2>
           <p className="x2f-staff-step__text">
             {moderator
@@ -301,7 +355,7 @@ export function Invite() {
       ) : null}
       {step === 'done' ? (
         <>
-          <h1 className="x2f-staff-solo__title">You're on the staff</h1>
+          <h1 className="x2f-staff-solo__title">{reset ? RESET_COPY.done : "You're on the staff"}</h1>
           {checkCode !== null ? (
             <p className="x2f-staff-code" data-part="key-check">
               {keyCheckLine(checkCode)}

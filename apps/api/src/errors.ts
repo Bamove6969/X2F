@@ -39,10 +39,12 @@ export type ApiErrorCode =
   | 'too-many-notes'
   | 'method-not-allowed'
   | 'last-login-method'
-  // Owner, 26 Nov 2026 (no passwords): a trader account holds at least two kinds of login method
-  // (@x2f/accounts enoughMethods). Removing one below that, ending sign-up without two, and every
-  // route but the ones that add a method once sign-up is over.
-  | 'two-methods-required'
+  // Owner, 26 Nov 2026 (restated 2 Dec 2026: at least two kinds of login method, `enoughMethods`):
+  // a trader may not remove one that would leave fewer (auth/methods.ts `removable`); carries `min`.
+  | 'methods-minimum'
+  // An account short of two kinds: ending sign-up, and every route but the ones that add a method
+  // once sign-up is over (auth/setupOnly.ts).
+  | 'second-method-required'
   | 'webauthn-failed'
   // Owner 25 Nov security-key report: a key name outside checkKeyName (@x2f/accounts), with its `reason`.
   | 'key-name-invalid'
@@ -71,11 +73,19 @@ export type ApiErrorCode =
   | 'lien'
   // Lien recovery (owner 16 Nov 2026): a lien already has a rate change request waiting.
   | 'request-pending'
+  // Review of feat/lien-grace item 4: approve a lower lien share only after reading the open dispute's chat.
+  | 'review-chat-first'
+  // Review item 5: a lien in its 7 days to pay the agreed way takes its share with the switch to collecting.
+  | 'lien-in-grace'
   // Review M2: complied (a lien repaid directly) while a trade still carries a signed recovery for it.
   | 'lien-recovery-in-flight'
   // Review B1: the take would reserve a lien recovery other than the one the buyer's quote showed.
   | 'lien-recovery-changed'
-  // Q2/B2: a creditor's recovery address another account holds as a wallet.
+  // A dispute or lien change raced takes adding recovery holds on its liens LIEN_HOLD_LOCK_ATTEMPTS
+  // times (disputes/lien.ts LienHoldsGrew): 503 with retryAfterSeconds, nothing written.
+  | 'lien-busy'
+  // Q2/B2: a creditor's recovery address another account holds as a wallet; and (audit 28 Nov 2026)
+  // a wallet add of an address that is another account's lien recovery address.
   | 'recovery-address-refused'
   | 'trading-paused'
   | 'too-many-offers'
@@ -307,7 +317,17 @@ export type ApiErrorCode =
   // D-059 (J-14, ported): a trade one of whose accounts is locked by a compromised report takes no
   // trader or moderator event (409); a compromised report does not close while its lock holds (409).
   | 'trade-held'
-  | 'account-locked';
+  | 'account-locked'
+  // Plan 7 Task 18 (owner Q7; P7-A12, lead default, Revision 2026-10-29c): Delete my account is
+  // refused (409) while a trade is open, a dispute is open, a ruling's 48-hour appeal window runs,
+  // the buyer's window to dispute a refund runs, or the account still has a team member (lead
+  // default, fail closed: deleting a team would strand its members' own logins). An unpaid lien or
+  // owed fee, either side, or a moderator's freeze answers the existing 'lien'.
+  | 'trade-open'
+  | 'dispute-open'
+  | 'appeal-window'
+  | 'refund-dispute-window'
+  | 'team-not-empty';
 
 /** An error the client may see: the handler replies `{ error: code, ...extra }` with `status`. */
 export class ApiError extends Error {

@@ -57,7 +57,7 @@ import {
   readInputHeader,
   redact,
 } from '@x2f/proof';
-import { ApiCallError } from '../api/client.js';
+import { ApiCallError, type ApiErrorCode } from '../api/client.js';
 import { photoTakenAt } from './photoDate.js';
 
 // COPY-UNSIGNED: Review Focus 3's line, as the plan words it.
@@ -263,17 +263,29 @@ export async function finishProof(
 
 /** `PUT /v1/trades/:code/proofs/:id?kind=` (Task 14): the ciphertext alone, as octet-stream. */
 export async function putProof(code: string, proofId: string, kind: ProofKind, ciphertext: Uint8Array, f: typeof fetch = globalThis.fetch): Promise<void> {
-  const res = await f(`/v1/trades/${encodeURIComponent(code)}/proofs/${encodeURIComponent(proofId)}?kind=${kind}`, {
+  return putTo(code, proofId, `kind=${kind}`, ciphertext, f);
+}
+
+/**
+ * Owner 30 Nov 2026: a video's ciphertext, `PUT ...?kind=evidence&media=video` (dispute evidence
+ * only; the API's video cap and count, apps/api/src/proofs/routes.ts). proof/video.ts sends it.
+ */
+export async function putVideoEvidence(code: string, proofId: string, ciphertext: Uint8Array, f: typeof fetch = globalThis.fetch): Promise<void> {
+  return putTo(code, proofId, 'kind=evidence&media=video', ciphertext, f);
+}
+
+async function putTo(code: string, proofId: string, query: string, ciphertext: Uint8Array, f: typeof fetch): Promise<void> {
+  const res = await f(`/v1/trades/${encodeURIComponent(code)}/proofs/${encodeURIComponent(proofId)}?${query}`, {
     method: 'PUT',
     credentials: 'same-origin',
     headers: { accept: 'application/json', 'content-type': 'application/octet-stream' },
     body: ciphertext as Uint8Array<ArrayBuffer>,
   });
   if (res.ok) return;
-  let code_ = 'internal';
+  let code_: ApiErrorCode = 'internal';
   try {
     const b = (await res.json()) as { error?: unknown };
-    if (typeof b?.error === 'string') code_ = b.error;
+    if (typeof b?.error === 'string') code_ = b.error as ApiErrorCode;
   } catch {
     // no body
   }

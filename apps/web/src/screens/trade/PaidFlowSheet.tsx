@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { formatFiat, formatXmr } from '@x2f/trade';
-import { ApiCallError } from '../../api/client.js';
+import { ApiCallError, type ApiErrorCode } from '../../api/client.js';
 import { Button } from '../../ui/Button.js';
 import { Sheet } from '../../ui/Sheet.js';
 import { confirmSkipped, skipConfirm } from './confirmSkip.js';
@@ -91,7 +91,7 @@ export function payBlockText(b: PayBlock, escrow: Pick<TradeEscrow, 'error' | 'r
   }
 }
 
-const REFUSALS: Record<string, string> = {
+const REFUSALS: Partial<Record<ApiErrorCode, string>> = {
   'too-late': "It's too late for that now.",
   // not-a-refusal: the trade state machine (see NOT_REFUSAL_CODES)
   'wrong-state': "The trade has moved on. It can't do that now.",

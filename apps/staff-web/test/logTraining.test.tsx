@@ -28,7 +28,7 @@ const ENTRIES: LogEntry[] = [
   entry({ id: '9', action: 'chat.read', actor: { kind: 'staff', role: 'mod', id: MOD_ID, name: 'dmitri_k' } }),
   entry({ id: '8', action: 'trade.mark-paid', actor: { kind: 'trader', role: 'buyer', id: null, name: 'mira.k' } }),
   entry({ id: '7', action: 'trade.chain', detail: { receivedAtomic: '1250000000000', unlockedAtomic: '1250000000000', confirmations: 10 } }),
-  entry({ id: '6', tradeCode: null, action: 'settings.changed', actor: { kind: 'staff', role: 'owner', id: 'o', name: 'lumen.k' }, detail: { field: 'large_trade_limit_usd', from: 500, to: 1000 } }),
+  entry({ id: '6', tradeCode: null, action: 'settings.changed', actor: { kind: 'staff', role: 'owner', id: 'o', name: 'lumen.k' }, detail: { field: 'largeTradeLimitUsd', from: 500, to: 1000 } }),
 ];
 
 async function open(path: string) {
@@ -197,6 +197,60 @@ describe('describeLog', () => {
     expect(d('ruling.payout-waiting', { reason: 'none' })).toBe("The winner's app is taking part in the ruling's payout");
     // A withheld entry says so.
     expect(describeLog({ action: 'chat.read', detail: {}, actor: { kind: 'system', role: null, id: null, name: null }, withheld: true })).toMatch(/not shown\)$/);
+  });
+
+  it('renders boolean settings as on/off instead of not set', () => {
+    const d = (detail: Record<string, unknown>) => describeLog({ action: 'settings.changed', detail, actor: { kind: 'staff', role: 'owner', id: 'o', name: 'lumen.k' } });
+    expect(d({ field: 'autoAssignOn', from: true, to: false })).toBe('Changed automatic case assignment from on to off');
+    expect(d({ field: 'autoAssignOn', from: false, to: true })).toBe('Changed automatic case assignment from off to on');
+    expect(d({ field: 'autoAssignMin', from: 15, to: 30 })).toBe('Changed the automatic case assignment wait from 15 to 30 minutes');
+    expect(d({ field: 'otherFlag', from: true, to: false })).toBe('Changed the setting otherFlag from on to off');
+  });
+
+  it('uses camelCase API setting keys and renders link-only fields without from/to', () => {
+    const d = (detail: Record<string, unknown>) => describeLog({ action: 'settings.changed', detail, actor: { kind: 'staff', role: 'owner', id: 'o', name: 'lumen.k' } });
+    expect(d({ field: 'largeTradeLimitUsd', from: 500, to: 1000 })).toBe('Changed the large-trade limit from 500 to 1,000 USD');
+    expect(d({ field: 'firstResponseH', from: 2, to: 4 })).toBe('Changed the first-reply time from 2 to 4 hours');
+    expect(d({ field: 'appealWindowH', from: 24, to: 48 })).toBe('Changed the appeal window from 24 to 48 hours');
+    expect(d({ field: 'moderatorContactUrl' })).toBe('Changed the moderator contact link');
+    expect(d({ field: 'communityMatrixUrl' })).toBe('Changed the community Matrix link');
+    expect(d({ field: 'communityTelegramUrl' })).toBe('Changed the community Telegram link');
+    expect(d({ field: 'unknownFutureSetting' })).toBe('Changed the setting unknownFutureSetting');
+  });
+
+  it('labels pay-bonus, fee-sweep (in XMR), and starter-limit settings', () => {
+    const d = (detail: Record<string, unknown>) => describeLog({ action: 'settings.changed', detail, actor: { kind: 'staff', role: 'owner', id: 'o', name: 'lumen.k' } });
+    expect(d({ field: 'seniorLargeTradeBp', from: 500, to: 1000 })).toBe("Changed a senior moderator's share of large-trade fees from 500 to 1,000 basis points (100 = 1% of the fee)");
+    expect(d({ field: 'largeTradeBonusThresholdUsd', from: 500, to: 1000 })).toBe('Changed the large-trade bonus threshold from 500 to 1,000 USD');
+    expect(d({ field: 'feeSweepThresholdAtomic', from: '5000000000000', to: '10000000000000' })).toBe('Changed the payroll wallet cap from 5.00 XMR to 10.00 XMR');
+    expect(d({ field: 'feeSweepThresholdAtomic', from: null, to: '5000000000000' })).toBe('Changed the payroll wallet cap from off to 5.00 XMR');
+    expect(d({ field: 'feeSweepFloatAtomic', from: '500000000000', to: '1250000000000' })).toBe('Changed the amount to keep in the payroll wallet from 0.50 XMR to 1.25 XMR');
+    expect(d({ field: 'feeSweepFloatAtomic', from: null, to: '500000000000' })).toBe('Changed the amount to keep in the payroll wallet from not set to 0.50 XMR');
+    expect(d({ field: 'feeSweepColdAddress' })).toBe('Changed the fee wallet address');
+    expect(d({ field: 'starterCapUsd', from: 200, to: 500 })).toBe("Changed Starter's largest trade from 200 to 500 USD");
+    expect(d({ field: 'starterMaxOpenTrades', from: 1, to: 2 })).toBe("Changed Starter's open trades limit from 1 to 2 trades");
+    expect(d({ field: 'buildingCapUsd', from: 1000, to: 2000 })).toBe("Changed Building's largest trade from 1,000 to 2,000 USD");
+    expect(d({ field: 'buildingMinTrades', from: 3, to: 5 })).toBe('Changed completed trades for Building from 3 to 5 trades');
+    expect(d({ field: 'buildingMinDays', from: 7, to: 14 })).toBe('Changed account age for Building from 7 to 14 days');
+    expect(d({ field: 'graduatedMinTrades', from: 10, to: 20 })).toBe('Changed completed trades for Graduated from 10 to 20 trades');
+    expect(d({ field: 'graduatedMinDays', from: 30, to: 60 })).toBe('Changed account age for Graduated from 30 to 60 days');
+  });
+
+  it('describes chat.message-requested and chat.message-sent for shared, private-lane, and mode-toggle entries', () => {
+    const req = (detail: Record<string, unknown>) => describeLog({ action: 'chat.message-requested', detail, actor: { kind: 'staff', role: 'mod', id: MOD_ID, name: 'dmitri_k' } });
+    expect(req({})).toBe('Wrote to both traders');
+    expect(req({ to: 'buyer' })).toBe('Wrote privately to the buyer');
+    expect(req({ to: 'seller' })).toBe('Wrote privately to the seller');
+    expect(req({ to: 'buyer', mode: true })).toBe('Asked to change private mode for the buyer');
+    expect(req({ to: 'seller', mode: true })).toBe('Asked to change private mode for the seller');
+    expect(req({ mode: true })).toBe('Asked to change private mode');
+
+    const sent = (detail: Record<string, unknown>) => describeLog({ action: 'chat.message-sent', detail, actor: { kind: 'staff', role: 'mod', id: MOD_ID, name: 'dmitri_k' } });
+    expect(sent({ envelopeId: 'e1' })).toBe('The message to both traders was sent');
+    expect(sent({ envelopeId: 'e2', to: 'buyer' })).toBe('The private message to the buyer was sent');
+    expect(sent({ envelopeId: 'e3', to: 'seller' })).toBe('The private message to the seller was sent');
+    expect(sent({ envelopeId: 'e4', to: 'buyer', mode: true })).toBe('Changed private mode for the buyer');
+    expect(sent({ envelopeId: 'e5', to: 'seller', mode: true })).toBe('Changed private mode for the seller');
   });
 
   it('"When" is today, yesterday or the day', () => {

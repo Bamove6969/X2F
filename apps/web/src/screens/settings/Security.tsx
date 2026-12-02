@@ -22,7 +22,7 @@ import { MovedSectionRedirect, SettingsPage, SettingsRow, useKnownMember } from 
 import { SETTINGS_COPY } from './settingsCopy.js';
 import { PRIVACY_COPY, PRIVACY_PATH } from './privacyCopy.js';
 import { useSession } from '../../session/useSession.js';
-import { SECOND_METHOD_MESSAGE, SECOND_METHOD_TITLE } from '../../ui/cantDoCodes.js';
+import { SECOND_METHOD_TITLE, secondMethodWords } from '../../ui/cantDoCodes.js';
 import '../screens.css';
 import { WELCOME_PATH } from '../../tour/welcomeSeen.js';
 import { FIRST_TRADE_TOUR } from '../../tour/firstTradeTour.js';
@@ -108,6 +108,7 @@ function SecurityScreen() {
   const session = useSession();
   // Fewer than two kinds of login method, its sign-up over: this session may only add a way to log in.
   const setupOnly = session.status === 'signed-in' && (session.me as { setupOnly?: unknown }).setupOnly === true;
+  const words = secondMethodWords();
 
   return (
     <ConfirmOpenProvider value={open}>
@@ -120,7 +121,7 @@ function SecurityScreen() {
                 <h2 className="x2f-card__title" id="setup-only-h">
                   {SECOND_METHOD_TITLE}
                 </h2>
-                <p className="x2f-note">{SECOND_METHOD_MESSAGE}</p>
+                <p className="x2f-note">{words.message}</p>
               </section>
             ) : null}
             {/* A team member lands here (no Account tab): their own access, read only (MyAccess.tsx). */}

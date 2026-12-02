@@ -163,7 +163,7 @@ describe('marketplace reads are behind the front door', () => {
 
       const rec = await (await setupOnlyBrowser()).get(url);
       expect(rec.statusCode).toBe(403);
-      expect(rec.json()).toEqual({ error: 'two-methods-required' });
+      expect(rec.json()).toEqual({ error: 'second-method-required' });
     });
   }
 

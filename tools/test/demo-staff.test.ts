@@ -221,6 +221,9 @@ describe('the staff gateway', () => {
     expect(r.headers['content-security-policy']).toBe(STAFF_DEMO_CSP);
     expect(STAFF_DEMO_CSP).toContain("form-action 'self'");
     for (const p of STAFF_CAST) expect(r.body).toContain(`value="${p.loginName}"`);
+    // same-origin, not no-referrer: under no-referrer the form's POST carries `Origin: null`, which
+    // the login refuses.
+    expect(r.headers['referrer-policy']).toBe('same-origin');
     expect(hits).toEqual([]);
     expect((await raw(`${base}/__demo/notes.js`, { headers: { host: 'localhost:4402' } })).status).toBe(404);
     expect((await raw(`${base}/__demo/guide`, { headers: { host: 'localhost:4402' } })).status).toBe(404);
@@ -249,11 +252,19 @@ describe('the staff gateway', () => {
     const post = (origin: string, body: string) => raw(`${base}/__demo/staff/login`, { method: 'POST', headers: { host: 'localhost:4402', origin, 'content-type': 'application/x-www-form-urlencoded' }, body });
     expect((await post('https://evil.example', 'as=lumen-demo')).status).toBe(403);
     expect((await post('http://localhost:4400', 'as=lumen-demo')).status).toBe(403);
-    expect((await post('http://localhost:4402', 'as=ana-demo')).status).toBe(400);
+    // An opaque origin (a no-referrer page's form) and no Origin at all are refused too.
+    expect((await post('null', 'as=lumen-demo')).status).toBe(403);
+    const bare = await raw(`${base}/__demo/staff/login`, { method: 'POST', headers: { host: 'localhost:4402', 'content-type': 'application/x-www-form-urlencoded' }, body: 'as=lumen-demo' });
+    expect(bare.status).toBe(403);
+    const unseeded = await post('http://localhost:4402', 'as=ana-demo');
+    expect(unseeded.status).toBe(400);
+    // The re-rendered login page is same-origin too, so retrying from it is not refused as Origin: null.
+    expect(unseeded.headers['referrer-policy']).toBe('same-origin');
     expect((await raw(`${base}/__demo/staff/login`, { headers: { host: 'localhost:4402' } })).status).toBe(405);
     const failed = await post('http://localhost:4402', 'as=wren-demo');
     expect(failed.status).toBe(502);
     expect(failed.body).toContain('the key was refused');
+    expect(failed.headers['referrer-policy']).toBe('same-origin');
     expect(logins.map((l) => l.as)).toEqual(['wren-demo']);
   });
 

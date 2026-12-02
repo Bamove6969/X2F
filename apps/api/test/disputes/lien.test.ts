@@ -5,7 +5,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../../src/app.js';
-import { hasActiveLien } from '../../src/disputes/lien.js';
+import { applyLienVoid, hasActiveLien, LIEN_HOLD_LOCK_ATTEMPTS, LienHoldsGrew, retryLienHolds } from '../../src/disputes/lien.js';
 import { applyDispute } from '@x2f/staff';
 import { WATCH_CLOSED_DAYS } from '@x2f/trade';
 import { DISPUTE_DEFAULTS } from '../../src/disputes/settings.js';
@@ -13,6 +13,7 @@ import { startDispute, withDispute } from '../../src/disputes/store.js';
 import { disputeTimerJob } from '../../src/disputes/timers.js';
 import { revenueReport } from '../../src/staff/revenue.js';
 import { appealDirect, executeDirect, publishRuling } from '../helpers/disputes.js';
+import { lockFree, sideClient, waitBlockedBy } from '../helpers/locks.js';
 import { insertOffer } from '../helpers/offers.js';
 import { AMOUNT, driveTo, seedTrade } from '../helpers/trades.js';
 import { tradeApp } from '../helpers/tradeApp.js';
@@ -500,5 +501,124 @@ describe('owner option b (16 Nov 2026): a lien no longer blocks trading', () => 
     const take = await seller.browser.post(`/v1/offers/${offerId}/take`, body);
     expect(errorOf(take)).not.toBe('lien');
     expect(await hasActiveLien(deps.db, seller.id)).toBe(true);
+  });
+});
+
+// fix-attest-void-lock: a lien void releases the holds of the debtor's unsigned trades, which
+// POST /internal/v1/reports attests under the trade row lock. withDispute locks those trades with
+// the dispute's own, first (trade -> dispute -> totals -> accounts -> liens), and never a trade
+// after the liens: a hold added between the two is a fresh try, before `fn` runs.
+describe('withDispute locks the trades holding a recovery for its liens first (fix-attest-void-lock)', () => {
+  const holdOn = (c: { query: (sql: string, p: unknown[]) => Promise<unknown> }, lien: string, code: string) =>
+    c.query(`insert into lien_recovery_holds (lien_id, trade_code, amount_atomic, rate_bps, address, created_at) values ($1, $2, 1000, 5000, 'creditor-address', now())`, [lien, code]);
+  const LIEN_FREE = 'select 1 from liens where id = $1 for update nowait';
+  const DISPUTE_FREE = 'select 1 from disputes where code = $1 for update nowait';
+
+  async function liened() {
+    const { seller, code } = await disputed({ afterRefund: true, poster: 'buyer' });
+    await publishRuling(deps, code, { outcome: 'seller-sends-xmr' });
+    const lien = (await deps.db.query<{ id: string }>('select id::text from liens where from_code = $1', [code])).rows[0]!.id;
+    const other = await trader();
+    const { code: next } = await seedTrade(deps, { sellerId: other.id, buyerId: seller.id, poster: 'seller' });
+    return { code, lien, next };
+  }
+
+  it('waits on a held trade before it locks the dispute or its liens', async () => {
+    const { code, lien, next } = await liened();
+    await holdOn(deps.db, lien, next);
+    const holder = await sideClient(deps.db);
+    let done = false;
+    let calls = 0;
+    let run: Promise<unknown> | undefined;
+    try {
+      await holder.c.query('begin');
+      await holder.c.query('select 1 from trades where code = $1 for update', [next]);
+      run = withDispute(deps, { code }, async (d) => (calls++, d)).finally(() => (done = true));
+      await waitBlockedBy(deps.db, holder.pid, 'withDispute', () => done);
+      expect(await lockFree(deps.db, DISPUTE_FREE, [code])).toBe(true);
+      expect(await lockFree(deps.db, LIEN_FREE, [lien])).toBe(true);
+      await holder.c.query('commit');
+    } finally {
+      await holder.c.query('rollback').catch(() => undefined);
+      await holder.c.end();
+    }
+    await run;
+    expect(calls).toBe(1);
+  });
+
+  it('tries again, before fn, when a hold is added on one of its liens between the trade lock and the lien lock', async () => {
+    const { code, lien, next } = await liened();
+    const take = await sideClient(deps.db);
+    const holder = await sideClient(deps.db);
+    let done = false;
+    let calls = 0;
+    let run: Promise<unknown> | undefined;
+    try {
+      await take.c.query('begin');
+      await holdOn(take.c, lien, next);
+      await holder.c.query('begin');
+      await holder.c.query('select 1 from trades where code = $1 for update', [next]);
+      run = withDispute(deps, { code }, async (d) => (calls++, d)).finally(() => (done = true));
+      // First try: no hold on `next` seen upfront; the liens lock waits for the take's insert.
+      await waitBlockedBy(deps.db, take.pid, 'withDispute (liens lock)', () => done);
+      await take.c.query('commit');
+      // Rolled back and tried again: `next` is now locked upfront, the dispute and lien rows free.
+      await waitBlockedBy(deps.db, holder.pid, 'withDispute (retry, trade lock)', () => done);
+      expect(await lockFree(deps.db, DISPUTE_FREE, [code])).toBe(true);
+      expect(await lockFree(deps.db, LIEN_FREE, [lien])).toBe(true);
+      expect(calls).toBe(0);
+      await holder.c.query('commit');
+    } finally {
+      await take.c.query('rollback').catch(() => undefined);
+      await holder.c.query('rollback').catch(() => undefined);
+      await take.c.end();
+      await holder.c.end();
+    }
+    await run;
+    expect(calls).toBe(1);
+  });
+
+  it('a hold whose trade row was purged (releaseStaleRecoveryHoldsJob releases it later) is not a grown set: withDispute goes through at once', async () => {
+    const { code, lien, next } = await liened();
+    await holdOn(deps.db, lien, next);
+    await deps.db.query('delete from trades where code = $1', [next]);
+    let calls = 0;
+    await withDispute(deps, { code }, async (d) => (calls++, d));
+    expect(calls).toBe(1);
+    expect((await deps.db.query('select status from lien_recovery_holds where trade_code = $1', [next])).rows).toEqual([{ status: 'open' }]);
+  });
+
+  it('a hold release never takes a trade lock after the lien lock: an open hold on a trade not locked upfront is LienHoldsGrew', async () => {
+    const { lien, next } = await liened();
+    await holdOn(deps.db, lien, next);
+    const holder = await sideClient(deps.db);
+    const c = await deps.db.connect();
+    try {
+      await holder.c.query('begin');
+      await holder.c.query('select 1 from trades where code = $1 for update', [next]);
+      await c.query('begin');
+      // A lock wait here would be a new trade lock; it would time out instead of LienHoldsGrew.
+      await c.query(`set local lock_timeout = '2s'`);
+      await c.query('select 1 from liens where id = $1 for update', [lien]);
+      await expect(applyLienVoid(c, lien, new Set(), deps.clock())).rejects.toBeInstanceOf(LienHoldsGrew);
+    } finally {
+      await c.query('rollback').catch(() => undefined);
+      c.release();
+      await holder.c.query('rollback').catch(() => undefined);
+      await holder.c.end();
+    }
+    expect((await deps.db.query('select status from lien_recovery_holds where trade_code = $1', [next])).rows).toEqual([{ status: 'open' }]);
+  });
+
+  it(`retryLienHolds tries ${LIEN_HOLD_LOCK_ATTEMPTS} times in all, and never again on any other error`, async () => {
+    let n = 0;
+    await expect(retryLienHolds(async () => { n++; throw new LienHoldsGrew(['X']); })).rejects.toBeInstanceOf(LienHoldsGrew);
+    expect(n).toBe(LIEN_HOLD_LOCK_ATTEMPTS);
+    n = 0;
+    await expect(retryLienHolds(async () => { n++; throw new Error('other'); })).rejects.toThrow('other');
+    expect(n).toBe(1);
+    n = 0;
+    expect(await retryLienHolds(async () => (++n < 2 ? Promise.reject(new LienHoldsGrew(['X'])) : 'ok'))).toBe('ok');
+    expect(n).toBe(2);
   });
 });

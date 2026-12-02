@@ -13,6 +13,7 @@ import { traderSummary } from '../src/traders/summary.js';
 import { seedAccount } from './helpers/accounts.js';
 import { StaffBrowser, TRADER_ORIGIN, errorOf, insertSession, logEntries, seedStaff, staffApps } from './helpers/staffApp.js';
 import { driveTo, seedTrade } from './helpers/trades.js';
+import { markStatsCollected } from './helpers/stats.js';
 
 let app: FastifyInstance;
 let trader: FastifyInstance;
@@ -29,6 +30,7 @@ const DECISION = 'The review is fair and matches the trade chat.';
 
 beforeAll(async () => {
   ({ app, trader, deps, setNow, close, logs } = await staffApps());
+  await markStatsCollected(deps.db);
   setNow(T0);
   mod = new StaffBrowser(app).withSession((await insertSession(deps, (await seedStaff(deps, { role: 'mod' })).id, 'staff')).token);
   helper = new StaffBrowser(app).withSession((await insertSession(deps, (await seedStaff(deps, { role: 'helper' })).id, 'staff')).token);

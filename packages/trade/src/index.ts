@@ -39,6 +39,18 @@ export {
   type RulingStatementExpect,
   type RulingStatementRefusal,
 } from './rulingStatement.js';
+export {
+  isSettledKind,
+  isSettledStatement,
+  settledStatementBytes,
+  settledStatementValid,
+  signSettledStatement,
+  verifySettledStatement,
+  type SettledStatement,
+  type SettledStatementCheck,
+  type SettledStatementExpect,
+  type SettledStatementRefusal,
+} from './settledStatement.js';
 export { escrowCheckWords } from './checkWords.js';
 export { WORDLIST } from './wordlist.js';
 export {
@@ -110,6 +122,7 @@ export { LAUNCH_TRADE_CAP_USD_CENTS } from './limits.js';
 export {
   CLIENT_EVENTS,
   CLOSED_STATES,
+  isClosed,
   MAX_CONFIRM_WINDOW_MIN,
   MAX_PAY_WINDOW_MIN,
   SYSTEM_EVENTS,
@@ -265,3 +278,18 @@ export {
   type GiftCardRole,
   type GiftCardTermKey,
 } from './giftCards.js';
+export {
+  BAN_END_UNKNOWN,
+  BAN_NOTICE_LEAD,
+  BAN_REASON_LABEL,
+  BAN_REASON_TEXT,
+  BAN_REASON_UNKNOWN,
+  BAN_TIER_COPY,
+  SUSPENSION_NOTICE_LEAD,
+  banEndLabel,
+  banEndText,
+  banReasonText,
+  banTier,
+  type BanReasonCode,
+  type BanTier,
+} from './banNotice.js';

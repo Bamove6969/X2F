@@ -1,7 +1,6 @@
 // Buy browse (Task 17): /buy (BuyMain board) and /buy/:methodId (BuyOffers board), the Task 16
 // components with side="buy". The API is stubbed with the boards' example data
-// (src/fixtures/boards.ts) in the Task 3/4 shapes that src/screens/browse/api.ts reads (see
-// test/browse-tripwire.test.ts). A buyer browses sell ads, so every list call says side=sell.
+// (src/fixtures/boards.ts) in the Task 3/4 shapes that src/screens/browse/api.ts reads. A buyer browses sell ads, so every list call says side=sell.
 import { expect, test, type Page } from '@playwright/test';
 import { BOARD_BUY_LIVE_USD, BOARD_BUY_OFFERS, boardBuyOffers } from '../src/fixtures/boards.js';
 import { CATALOG, stubBrowseApi } from './browse-stub.js';

@@ -11,10 +11,12 @@ import {
   unwrapChatKey,
   unwrapPrivateKey,
   verifyChatKeyRecord,
+  verifyPrivateLaneRecord,
   type Participants,
 } from '@x2f/protocol';
 import { CHAT_MSG_TYPE, channelFor, verifyAttestationSignature, type Attestation, type AttestationKey } from '@x2f/trade';
-import { CASE_CHAT_READ_MAX, modTextOk, type CaseChatAnswer, type CaseChatLine, type Lane, type SealedModMessage } from '../chat/types.js';
+import { type ProofAttachedPayload, decryptProof, isVideoPayload, parseProofPayload, proofKeyFromBase64, receiveVideo } from '@x2f/proof';
+import { CASE_CHAT_READ_MAX, CHAT_MODE_TYPE, modTextOk, type CaseChatAnswer, type CaseChatLine, type EvidenceUploader, type Lane, type OpenedVideo, type SealedModMessage } from '../chat/types.js';
 import type { StaffDeviceKey } from './deviceKey.js';
 
 export { CASE_CHAT_READ_MAX, modTextOk, type CaseChatAnswer, type CaseChatLine };
@@ -34,11 +36,21 @@ export { CASE_CHAT_READ_MAX, modTextOk, type CaseChatAnswer, type CaseChatLine }
  *   next line of that sender carries how many are missing before it (`missingBefore`), and a
  *   sender's first line above seq 0 follows missing ones. Only envelopes that verified count (a seq
  *   the API wrote on one that did not is its word). The API can still cut the end of the chat.
- * Private lanes (owner 27 Nov, docs/security/private-mod-chat-2026-11-27.md): each lane key PK the
- * answer names is opened with the same device key and must hash to its `pkh` (else the security
- * failure, as for TK); a v3 envelope is opened under its lane's PK with that lane's own replay
+ * Private lanes (owner 27 Nov, docs/security/private-mod-chat-2026-11-27.md): each lane the answer
+ * names must carry its lane record, signed by the attested moderator for this channel and naming the
+ * same lane and `pkh`; the lane key PK is then opened with the same device key and must hash to that
+ * `pkh` (else the security failure, as for TK); a v3 envelope is opened under its lane's PK with that lane's own replay
  * guard, and its gaps are counted per lane and sender as the shared chat's are. A lane envelope
- * with no PK here (or not opening) is unreadable, never shown.
+ * with no PK here (or not opening) is unreadable, never shown. Owner 27 Nov (follow-up): a lane's
+ * `chat.mode` envelope from the moderator (payload exactly `{on}`) is a line of kind 'mode'; a
+ * mode anywhere else (the shared chat, from a trader) is unreadable.
+ * Owner 30 Nov 2026 (video evidence): a trader's `proof.attached` in the shared chat (decision 16
+ * item 1: v2 under TK) is a line of kind 'proof' when its payload passes @x2f/proof's
+ * `parseProofPayload`, its sender is the trader the API names, and a payment proof comes from the
+ * buyer; anything else is unreadable. The line carries the proof's facts only; its key stays here
+ * (`OpenedChat.proofs`) and `openVideo` decrypts a video with it (the AAD binds the trade code, proof
+ * id and kind; the SHA-256 is checked) and checks the bytes' type (`receiveVideo`) before the page
+ * gets them to play.
  * The chat key and lane keys are held in memory only (`OpenedChat.tk`, `.lanes`); `forget` wipes
  * them. Nothing is stored.
  * Design build task 10: this module runs only inside the chat key worker (keys/chatWorker.ts,
@@ -56,6 +68,8 @@ export interface OpenedChat {
   /** Each private lane's key PK, its pinned pkh (checked again before every seal) and the moderator's next seq there. */
   lanes: Partial<Record<Lane, { pk: Uint8Array; pkh: string; nextSeq: number }>>;
   lines: CaseChatLine[];
+  /** Owner 30 Nov 2026: each proof line's payload (its key included) and its verified sender, by proof id. Never sent to the page. */
+  proofs: Map<string, { payload: ProofAttachedPayload; from: 'buyer' | 'seller' }>;
   /** Envelopes that did not verify or open (shown as a count, never as text). */
   unreadable: number;
   /** Review N2: messages missing in all (the sum of the lines' `missingBefore`, and any after the last line). */
@@ -108,12 +122,16 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
   };
   const rawLanes: unknown = a.lanes ?? [];
   if (!Array.isArray(rawLanes)) throw refuse();
-  for (const l of rawLanes as Array<{ to?: unknown; pkh?: unknown; wrap?: unknown; nextSeq?: unknown } | null>) {
+  for (const l of rawLanes as Array<{ to?: unknown; pkh?: unknown; wrap?: unknown; nextSeq?: unknown; record?: unknown } | null>) {
     const to = l?.to;
     if (l === null || !isLane(to) || lanes[to] !== undefined || typeof l.pkh !== 'string' || !Number.isSafeInteger(l.nextSeq) || (l.nextSeq as number) < 0) throw refuse();
     try {
-      // Pinned: the key opened (by the device's non-extractable X25519 key, as TK) must hash to the
-      // pkh named, so a key the API made up, or a wrap of another lane's, is refused.
+      // The pkh is the API's word until the attested moderator's signed lane record names it for
+      // this lane: a hash check alone would take a key the API made up with a pkh of its own.
+      const rec = await verifyPrivateLaneRecord(l.record, { chat: channel, participants });
+      if (rec.to !== to || rec.pkh !== l.pkh) throw security();
+      // Then pinned: the key opened (by the device's non-extractable X25519 key, as TK) must hash to
+      // that signed pkh, so a key the API made up, or a wrap of another lane's, is refused.
       lanes[to] = { pk: await unwrapPrivateKey(device.opener, l.wrap, l.pkh), pkh: l.pkh, nextSeq: l.nextSeq as number };
     } catch {
       throw refuse();
@@ -122,6 +140,7 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
   // One replay guard per lane: seq runs per (from, lane).
   const guards = { shared: new ReplayGuard(channel), buyer: new ReplayGuard(channel), seller: new ReplayGuard(channel) };
   const lines: CaseChatLine[] = [];
+  const proofs = new Map<string, { payload: ProofAttachedPayload; from: 'buyer' | 'seller' }>();
   let unreadable = 0;
   let missing = 0;
   // Review N2: the last verified seq per lane and sender; a gap found on an envelope that is not a
@@ -154,6 +173,37 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
     last.set(key, seq);
     missing += gap;
     carried += gap;
+    // Owner 27 Nov (follow-up): a lane's mode, signed by the moderator inside that lane; anywhere
+    // else (the shared chat, from a trader, any other payload) it is not a line.
+    if (o.type === CHAT_MODE_TYPE) {
+      const on = modeOf(o.payload);
+      if (lane === null || o.from !== 'mod' || e.senderRole !== 'mod' || on === null) {
+        unreadable += 1;
+        continue;
+      }
+      lines.push({ kind: 'mode', id: e.id, from: 'mod', to: lane, on, at: e.at, missingBefore: carried });
+      carried = 0;
+      continue;
+    }
+    // Owner 30 Nov 2026: a trader's proof or evidence in the shared chat, its facts only.
+    if (o.type === PROOF_ATTACHED_TYPE) {
+      let proof: ProofAttachedPayload | null = null;
+      try {
+        const parsed = parseProofPayload(o.type, o.payload);
+        if (parsed.type === 'proof.attached') proof = parsed.payload;
+      } catch {
+        proof = null;
+      }
+      const from = o.from;
+      if (proof === null || lane !== null || from !== e.senderRole || (from !== 'buyer' && from !== 'seller') || (proof.kind === 'proof' && from !== 'buyer') || proofs.has(proof.proofId)) {
+        unreadable += 1;
+        continue;
+      }
+      proofs.set(proof.proofId, { payload: proof, from });
+      lines.push({ kind: 'proof', id: e.id, from, at: e.at, missingBefore: carried, proofId: proof.proofId, proofKind: proof.kind, video: isVideoPayload(proof) });
+      carried = 0;
+      continue;
+    }
     const p = o.payload as { text?: unknown } | null;
     if (o.type !== CHAT_MSG_TYPE || typeof p?.text !== 'string' || o.from !== e.senderRole) {
       unreadable += 1;
@@ -162,10 +212,51 @@ export async function openCaseChat(a: CaseChatAnswer, device: StaffDeviceKey, mo
     lines.push({ id: e.id, from: o.from as CaseChatLine['from'], text: p.text, at: e.at, missingBefore: carried, ...(lane !== null ? { to: lane } : {}) });
     carried = 0;
   }
-  return { chat: a.chat, channel, participants, tk, tkh: a.tkh, nextSeq: a.nextSeq, lanes, lines, unreadable, missing, olderNotShown };
+  return { chat: a.chat, channel, participants, tk, tkh: a.tkh, nextSeq: a.nextSeq, lanes, lines, proofs, unreadable, missing, olderNotShown };
+}
+
+/** The proof envelope's type (@x2f/proof, decision 16 item 1). */
+const PROOF_ATTACHED_TYPE = 'proof.attached';
+
+/**
+ * Owner 30 Nov 2026: decrypts a video piece of evidence this opened chat names, with the key its
+ * `proof.attached` sealed, bound to the trade code (`code`), proof id and kind (AAD) and checked
+ * against its SHA-256 (`decryptProof`, under the video cap), then checks the bytes are the declared
+ * video type (`receiveVideo`). Throws CaseChatError('unreadable') for anything else: no such line, a
+ * picture, a ciphertext that does not open, bytes of another type. The key is zeroed after use.
+ * Review N5 (30 Nov 2026): and a ciphertext the API says another side uploaded (`uploader`) than the
+ * trader whose signed envelope carries its key.
+ */
+export async function openVideo(c: OpenedChat, code: string, proofId: string, ciphertext: Uint8Array, uploader: EvidenceUploader): Promise<OpenedVideo> {
+  const line = typeof proofId === 'string' ? c.proofs.get(proofId) : undefined;
+  const p = line?.payload;
+  if (line === undefined || p === undefined || line.from !== uploader || !isVideoPayload(p) || !(ciphertext instanceof Uint8Array) || typeof code !== 'string') throw new CaseChatError('unreadable');
+  let plain: Uint8Array;
+  const key = await proofKeyFromBase64(p.key);
+  try {
+    plain = await decryptProof(ciphertext, key, { code, proofId: p.proofId, kind: p.kind, sha256: p.sha256, video: true });
+  } catch {
+    throw new CaseChatError('unreadable');
+  } finally {
+    key.fill(0);
+  }
+  try {
+    return { bytes: plain, mime: receiveVideo(plain, p.mime) };
+  } catch {
+    plain.fill(0);
+    throw new CaseChatError('unreadable');
+  }
 }
 
 const isLane = (v: unknown): v is Lane => v === 'buyer' || v === 'seller';
+
+/** A mode payload is exactly `{on: boolean}`; anything else is null. */
+function modeOf(p: unknown): boolean | null {
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) return null;
+  const keys = Object.keys(p);
+  const on = (p as { on?: unknown }).on;
+  return keys.length === 1 && keys[0] === 'on' && typeof on === 'boolean' ? on : null;
+}
 
 /** The moderator's next seq in each lane the opened chat has. */
 export function nextSeqByLane(c: OpenedChat): { buyer?: number; seller?: number } {
@@ -177,10 +268,11 @@ export function nextSeqByLane(c: OpenedChat): { buyer?: number; seller?: number 
   return out;
 }
 
-/** Wipes the chat key held for an opened chat. */
+/** Wipes the chat key held for an opened chat (and drops its proof keys, strings that cannot be zeroed). */
 export function forget(c: OpenedChat): void {
   c.tk.fill(0);
   for (const l of Object.values(c.lanes)) l?.pk.fill(0);
+  c.proofs.clear();
 }
 
 /**
@@ -190,24 +282,40 @@ export function forget(c: OpenedChat): void {
  */
 export async function sealModMessage(c: OpenedChat, text: string, device: StaffDeviceKey, now: Date, seq = c.nextSeq, to?: Lane): Promise<SealedModMessage> {
   if (!modTextOk(text)) throw new CaseChatError('unreadable');
-  const rid = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(rid);
-  const requestId = Array.from(rid, (x) => x.toString(16).padStart(2, '0')).join('');
-  if (to !== undefined) {
-    if (!isLane(to)) throw new CaseChatError('unreadable');
-    const lane = c.lanes[to];
-    // The lane must exist here and its key still be the one pinned (never sealed under a wiped key).
-    if (lane === undefined || lane.pk.every((x) => x === 0)) throw security();
-    if ((await privateKeyHash(lane.pk)) !== lane.pkh) throw security();
-    const body = await encryptPrivate({ trade: c.channel, from: 'mod', to, seq, type: CHAT_MSG_TYPE, payload: { text }, pk: lane.pk });
-    const cs = await makeModPrivateCountersign({ body, requestId, issuedAt: now.toISOString(), me: device.signer });
-    return { deviceKeyId: device.deviceKeyId, seq, nonce: body.nonce, ct: body.ct, ctSha256: cs.ctSha256, requestId: cs.requestId, issuedAt: cs.issuedAt, sig: cs.sig, to };
-  }
+  if (to !== undefined) return sealInLane(c, to, CHAT_MSG_TYPE, { text }, device, now, seq);
   // The key must still be the chat's (never sealed under a wiped key).
   if (c.tk.every((x) => x === 0)) throw security();
   if ((await chatKeyHash(c.tk)) !== c.tkh) throw security();
   const body = await encryptChat({ trade: c.channel, from: 'mod', seq, type: CHAT_MSG_TYPE, payload: { text }, tk: c.tk });
   // Signed by the device's non-extractable Ed25519 key (review B1: subtle.sign).
-  const cs = await makeModCountersign({ body, requestId, issuedAt: now.toISOString(), me: device.signer });
+  const cs = await makeModCountersign({ body, requestId: newRequestId(), issuedAt: now.toISOString(), me: device.signer });
   return { deviceKeyId: device.deviceKeyId, seq, nonce: body.nonce, ct: body.ct, ctSha256: cs.ctSha256, requestId: cs.requestId, issuedAt: cs.issuedAt, sig: cs.sig };
+}
+
+/**
+ * Owner 27 Nov (follow-up): the lane control message `{type: 'chat.mode', payload: {on}}`, sealed as
+ * any lane message (v3 under lane `to`'s key, from 'mod', the lane countersign), so a trader's mode
+ * is the moderator's signed word in its own lane and the API cannot fake, flip or move it.
+ */
+export async function sealModeMessage(c: OpenedChat, to: Lane, on: boolean, device: StaffDeviceKey, now: Date, seq: number): Promise<SealedModMessage> {
+  if (typeof on !== 'boolean') throw new CaseChatError('unreadable');
+  return { ...(await sealInLane(c, to, CHAT_MODE_TYPE, { on }, device, now, seq)), mode: true };
+}
+
+function newRequestId(): string {
+  const rid = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(rid);
+  return Array.from(rid, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** Seals `{type, payload}` as v3 in lane `to` (from 'mod'), with the lane countersign. */
+async function sealInLane(c: OpenedChat, to: Lane, type: string, payload: unknown, device: StaffDeviceKey, now: Date, seq: number): Promise<SealedModMessage> {
+  if (!isLane(to)) throw new CaseChatError('unreadable');
+  const lane = c.lanes[to];
+  // The lane must exist here and its key still be the one pinned (never sealed under a wiped key).
+  if (lane === undefined || lane.pk.every((x) => x === 0)) throw security();
+  if ((await privateKeyHash(lane.pk)) !== lane.pkh) throw security();
+  const body = await encryptPrivate({ trade: c.channel, from: 'mod', to, seq, type, payload, pk: lane.pk });
+  const cs = await makeModPrivateCountersign({ body, requestId: newRequestId(), issuedAt: now.toISOString(), me: device.signer });
+  return { deviceKeyId: device.deviceKeyId, seq, nonce: body.nonce, ct: body.ct, ctSha256: cs.ctSha256, requestId: cs.requestId, issuedAt: cs.issuedAt, sig: cs.sig, to };
 }

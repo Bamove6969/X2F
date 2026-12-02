@@ -1,7 +1,7 @@
 // Owner demo note #6 (16 Nov 2026; docs/trade-wallet-note6.md) and his answers of 17 Nov: the words above the wallet list on
 // the quote (the screen where the amount is entered), and on the new-address sheet. Owner, 26 Nov
 // 2026: no passwords and no waits, so a new address works as soon as it is confirmed. Owner, 27 Nov
-// 2026: no security rating any more (every trader account holds two kinds of login method, one a
+// 2026: no security rating any more (every trader account holds two login methods, one a
 // key), so every account owner may add a new address right on the quote; only a team member, who
 // never adds wallets (`wallets-manage` is the lead's), is pointed to Settings.
 //

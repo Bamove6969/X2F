@@ -20,6 +20,7 @@ import { seedAccount } from './helpers/accounts.js';
 import { testConfig } from './helpers/app.js';
 import { testDb } from './helpers/db.js';
 import { driveTo, seedReviews, seedTrade } from './helpers/trades.js';
+import { markStatsCollected } from './helpers/stats.js';
 
 const DAY = 86_400_000;
 let now = new Date('2026-06-01T12:00:00Z');
@@ -28,6 +29,7 @@ let n = 0;
 
 beforeAll(async () => {
   deps = { db: await testDb(), clock: () => now, config: testConfig() };
+  await markStatsCollected(deps.db);
 });
 afterAll(async () => {
   await deps.db.end();

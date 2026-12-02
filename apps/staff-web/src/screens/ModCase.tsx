@@ -1,4 +1,4 @@
-import { can, type KeyTapIntent, type RulingOutcome, type StaffRole } from '@x2f/staff';
+import { can, rulingMayPlaceLien, type KeyTapIntent, type RulingOutcome, type StaffRole } from '@x2f/staff';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import {
@@ -25,8 +25,10 @@ import {
 } from '../api.js';
 import { AccountCard } from './AccountActions.js';
 import { browserChatKeys, type ChatKeys } from '../chat/client.js';
-import { ChatKeyError, modTextOk, type CaseChatLine, type ChatView, type DevicePublic, type Lane } from '../chat/types.js';
+import { ChatKeyError, modTextOk, type CaseChatLine, type ChatView, type DevicePublic, type Lane, type SealedModMessage } from '../chat/types.js';
+import { MentionTextarea, mentionNodes } from '../ui/mentions.js';
 import { DeviceCard } from '../ui/DeviceCard.js';
+import { EvidenceVideo } from '../ui/EvidenceVideo.js';
 import { faultText } from '../refusals.js';
 import { KeyTapDialog } from '../ui/KeyTapDialog.js';
 import { Button, ChoiceGroup, Notice } from '../ui/kit.js';
@@ -48,10 +50,15 @@ import {
   rulingIntent,
   span,
   usdText,
+  VIDEO_EVIDENCE_CHOICES,
+  VIDEO_RULE_LINE,
+  videoEvidenceReady,
   xmrShort,
   xmrSix,
+  type VideoEvidence,
 } from './modModel.js';
 import { takeable } from './ModQueue.js';
+import { EMPTY_PLAN, LienPanel, LienPlanFields, planOf, planWords, type PlanDraft } from './LienPlan.js';
 import '../ui/staff.css';
 import { ProofLookFor } from '../ui/ProofCard.js';
 
@@ -125,7 +132,13 @@ function rulingLabels(c: DisputeCase, outcome: RulingOutcome): Record<string, st
  * trader lines (disputes, cancel rate, last ratings) are not in the case answer. DESIGNER-REVIEW.
  * Sentences the board does not word are COPY-UNSIGNED.
  */
-export function ModCase({ role, keys: given }: { role: StaffRole; /** The chat key worker (the page's own by default; tests give one). */ keys?: ChatKeys }) {
+export function ModCase({ role, keys: given, me }: {
+  role: StaffRole;
+  /** The chat key worker (the page's own by default; tests give one). */
+  keys?: ChatKeys;
+  /** The signed-in member's display name (for @mentions). */
+  me?: string;
+}) {
   const { code = '' } = useParams();
   const [c, setC] = useState<DisputeCase | null>(null);
   const [fault, setFault] = useState<string | null>(null);
@@ -165,6 +178,8 @@ export function ModCase({ role, keys: given }: { role: StaffRole; /** The chat k
 
   const buyer = nameOf(c.traders.buyer, 'buyer');
   const seller = nameOf(c.traders.seller, 'seller');
+  // Owner 27 Nov (follow-up): who can be @mentioned: the moderator's own name and both traders' usernames.
+  const names = [me, c.traders.seller?.tradeTag, c.traders.buyer?.tradeTag].filter((n): n is string => typeof n === 'string' && n !== '');
   const live = c.status !== 'closed';
   const work = c.mayWork && live;
   const proposing = c.assignedToYou && ((c.round === 1 && c.status === 'open') || (c.round === 2 && c.status === 'appealed'));
@@ -207,8 +222,8 @@ export function ModCase({ role, keys: given }: { role: StaffRole; /** The chat k
 
       <div className="x2f-staff-case">
         <div className="x2f-stack">
-          <ChatCard code={c.code} work={work} keys={keys} device={device} onDevice={setDevice} opened={opened} onOpened={setOpened} buyer={buyer} seller={seller} />
-          {work ? <MessageCard code={c.code} keys={keys} device={device} opened={opened} onSent={(o) => setOpened(o)} buyer={buyer} seller={seller} /> : null}
+          <ChatCard code={c.code} work={work} keys={keys} device={device} onDevice={setDevice} opened={opened} onOpened={setOpened} buyer={buyer} seller={seller} names={names} />
+          {work ? <MessageCard code={c.code} keys={keys} device={device} opened={opened} onSent={(o) => setOpened(o)} buyer={buyer} seller={seller} names={names} /> : null}
         </div>
         <div className="x2f-stack">
           <TradersCard c={c} />
@@ -218,6 +233,7 @@ export function ModCase({ role, keys: given }: { role: StaffRole; /** The chat k
           {c.mayWork ? <LimitsCard c={c} buyer={buyer} seller={seller} /> : null}
           {can(role, 'accounts.freeze') ? <AccountActionsCard code={c.code} role={role} /> : null}
           <RulingCard c={c} proposing={proposing} approving={approving} rescuing={rescuing} reProposing={reProposing} buyer={buyer} seller={seller} setTap={openTap} reload={load} />
+          <LienPanel c={c} role={role} setTap={openTap} reload={load} />
         </div>
       </div>
 
@@ -306,7 +322,8 @@ function CaseChips({ c, role, onTaken }: { c: DisputeCase; role: StaffRole; onTa
  * Design build task 9: the full chat, opened on this certified device. No board copy for these
  * states yet (A8): every string is COPY-UNSIGNED, DESIGNER-REVIEW.
  */
-function ChatCard({ code, work, keys, device, onDevice, opened, onOpened, buyer, seller }: {
+function ChatCard({ code, work, keys, device, onDevice, opened, onOpened, buyer, seller, names }: {
+  names: readonly string[];
   code: string;
   work: boolean;
   keys: ChatKeys;
@@ -362,10 +379,32 @@ function ChatCard({ code, work, keys, device, onDevice, opened, onOpened, buyer,
             <Fragment key={l.id}>
               {/* COPY-UNSIGNED. Review N2: where the server dropped or held back messages, shown where it happened. */}
               {l.missingBefore > 0 ? <li data-part="chat-missing">{`${l.missingBefore} message(s) missing here`}</li> : null}
-              {l.to === undefined ? (
+              {l.kind === 'proof' ? (
+                // Owner 30 Nov 2026: a trader's proof or evidence. A video plays here (decrypted in the
+                // chat key worker); a picture is not shown in the staff app yet. COPY-UNSIGNED.
+                <li data-from={l.from} data-part="chat-proof" data-proof-kind={l.proofKind} data-video={String(l.video)}>
+                  <span className="x2f-staff-chat__who">{`${who(l.from)}: `}</span>
+                  {l.video ? (
+                    <>
+                      {'Video evidence'}
+                      <EvidenceVideo code={code} handle={opened.handle} proofId={l.proofId} keys={keys} label={`Video evidence from ${who(l.from)}`} />
+                    </>
+                  ) : l.proofKind === 'evidence' ? (
+                    'Picture evidence (pictures are not shown in the staff app yet)'
+                  ) : (
+                    'Payment proof (pictures are not shown in the staff app yet)'
+                  )}
+                </li>
+              ) : l.kind === 'mode' ? (
+                // Owner 27 Nov (follow-up): the moderator switched private mode, a system line (the owner's words).
+                <li data-part="chat-mode" data-private={l.to} data-on={String(l.on)} className="x2f-staff-chat__system">
+                  <LockIcon />
+                  {modeLine(l.on, l.to === 'buyer' ? buyer : seller)}
+                </li>
+              ) : l.to === undefined ? (
                 <li data-from={l.from}>
                   <span className="x2f-staff-chat__who">{`${who(l.from)}: `}</span>
-                  {l.text}
+                  {mentionNodes(l.text, names)}
                 </li>
               ) : (
                 // Private lanes (owner 27 Nov): the private colour and marker, for the moderator and every audit reader alike.
@@ -375,7 +414,7 @@ function ChatCard({ code, work, keys, device, onDevice, opened, onOpened, buyer,
                     {privateMarker(l.to === 'buyer' ? buyer : seller)}
                   </span>
                   <span className="x2f-staff-chat__who">{`${who(l.from)}: `}</span>
-                  {l.text}
+                  {mentionNodes(l.text, names)}
                 </li>
               )}
             </Fragment>
@@ -391,6 +430,39 @@ function ChatCard({ code, work, keys, device, onDevice, opened, onOpened, buyer,
 /** Private lanes (owner 27 Nov): the marker on a private line. COPY-UNSIGNED (the owner's words). */
 export const privateMarker = (name: string) => `Private · only ${name} sees this`;
 
+/** Owner 27 Nov (follow-up): a mode line in the staff (audit) view. The owner's words. */
+export const modeLine = (on: boolean, name: string) => (on ? `Private mode on with ${name}` : `Private mode off with ${name}`);
+
+/**
+ * Owner 27 Nov (follow-up): what "Talking to" starts at when the chat opens: a lane whose latest mode
+ * line is on (the latest such, should both be), else both.
+ */
+export function modeFromLines(lines: readonly CaseChatLine[], has: (l: Lane) => boolean): TalkTo {
+  const latest: Partial<Record<Lane, { on: boolean; i: number }>> = {};
+  lines.forEach((l, i) => {
+    if (l.kind === 'mode') latest[l.to] = { on: l.on, i };
+  });
+  let pick: TalkTo = 'both';
+  let at = -1;
+  for (const l of ['buyer', 'seller'] as const) {
+    const m = latest[l];
+    if (m !== undefined && m.on && m.i > at && has(l)) {
+      pick = l;
+      at = m.i;
+    }
+  }
+  return pick;
+}
+
+/** Every lane whose latest mode line is on. */
+export function lanesOn(lines: readonly CaseChatLine[], has: (l: Lane) => boolean): Lane[] {
+  const latest: Partial<Record<Lane, boolean>> = {};
+  for (const l of lines) {
+    if (l.kind === 'mode') latest[l.to] = l.on;
+  }
+  return (['buyer', 'seller'] as const).filter((l) => latest[l] === true && has(l));
+}
+
 function LockIcon() {
   return (
     <svg className="x2f-staff-chat__lock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -402,7 +474,21 @@ function LockIcon() {
 
 type TalkTo = 'both' | Lane;
 
-function MessageCard({ code, keys, device, opened, onSent, buyer, seller }: { code: string; keys: ChatKeys; device: DevicePublic | null; opened: ChatView | null; onSent: (o: ChatView) => void; buyer: string; seller: string }) {
+/**
+ * Seals at `seq` and posts; where another moderator message went first (409 stale-seq), seals again
+ * once at the seq the moderation process names. Answers the id and the seq it went at.
+ */
+async function postSealed(code: string, seal: (seq: number) => Promise<SealedModMessage>, seq: number): Promise<{ id: string; seq: number }> {
+  try {
+    return { id: (await messageTraders(code, await seal(seq))).id, seq };
+  } catch (e) {
+    const next = e instanceof StaffApiError ? e.extra.nextSeq : undefined;
+    if (codeOf(e) !== 'stale-seq' || typeof next !== 'number') throw e;
+    return { id: (await messageTraders(code, await seal(next))).id, seq: next };
+  }
+}
+
+function MessageCard({ code, keys, device, opened, onSent, buyer, seller, names }: { code: string; keys: ChatKeys; device: DevicePublic | null; opened: ChatView | null; onSent: (o: ChatView) => void; buyer: string; seller: string; names: readonly string[] }) {
   const id = useId();
   const toId = useId();
   const [text, setText] = useState('');
@@ -417,22 +503,57 @@ function MessageCard({ code, keys, device, opened, onSent, buyer, seller }: { co
   const name = lane === 'buyer' ? buyer : seller;
   const other = lane === 'buyer' ? seller : buyer;
 
+  // Owner 27 Nov (follow-up): on open, "Talking to" starts where the chat's latest mode lines left it.
+  const handle = opened?.handle ?? null;
+  useEffect(() => {
+    if (opened !== null) setTalkTo(modeFromLines(opened.lines, hasLane));
+  }, [handle]);
+
+  /**
+   * Owner 27 Nov (follow-up): the mode travels inside the lane, sealed by this device. Before the
+   * change takes effect: off to the lane left (if it was one), then on to the lane chosen (if one).
+   * Where a send fails, "Talking to" goes back to what the traders were last told: the lane left
+   * when nothing went out, both once its off went out.
+   */
+  const change = async (next: TalkTo) => {
+    if (device === null || opened === null || busy || next === talkTo) return;
+    const onLanes = lanesOn(opened.lines, hasLane);
+    const steps: Array<[Lane, boolean]> = onLanes.filter((l) => l !== next).map((l) => [l, false]);
+    if (next !== 'both' && !onLanes.includes(next)) steps.push([next, true]);
+    if (steps.length === 0) return;
+    setBusy(true);
+    setNote(null);
+    let view = opened;
+    try {
+      for (const [l, on] of steps) {
+        const from = view.nextSeqByLane[l];
+        if (from === undefined) throw new ChatKeyError('security');
+        const h = view.handle;
+        const res = await postSealed(code, (seq) => keys.sealMode(h, l, on, serverNow(), seq), from);
+        view = {
+          ...view,
+          nextSeqByLane: { ...view.nextSeqByLane, [l]: res.seq + 1 },
+          lines: [...view.lines, { kind: 'mode', id: res.id, from: 'mod', to: l, on, at: serverNow().toISOString(), missingBefore: 0 }],
+        };
+        onSent(view);
+      }
+      setTalkTo(next);
+    } catch (e) {
+      setTalkTo(modeFromLines(view.lines, hasLane));
+      setNote({ tone: 'danger', text: faultText(e, 'The change could not be sent just now. Try again.') });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const send = async () => {
     if (device === null || opened === null || !laneReady) return;
     setBusy(true);
     setNote(null);
     try {
-      let seq = lane === undefined ? opened.nextSeq : opened.nextSeqByLane[lane]!;
-      let res: { id: string };
-      try {
-        res = await messageTraders(code, await keys.seal(opened.handle, text, serverNow(), seq, lane));
-      } catch (e) {
-        // Another moderator message went first: seal again at the seq the moderation process names, once.
-        const next = e instanceof StaffApiError ? e.extra.nextSeq : undefined;
-        if (codeOf(e) !== 'stale-seq' || typeof next !== 'number') throw e;
-        seq = next;
-        res = await messageTraders(code, await keys.seal(opened.handle, text, serverNow(), seq, lane));
-      }
+      const h = opened.handle;
+      const res = await postSealed(code, (s) => keys.seal(h, text, serverNow(), s, lane), lane === undefined ? opened.nextSeq : opened.nextSeqByLane[lane]!);
+      const seq = res.seq;
       const line = { id: res.id, from: 'mod' as const, text, at: serverNow().toISOString(), missingBefore: 0, ...(lane !== undefined ? { to: lane } : {}) };
       onSent(
         lane === undefined
@@ -455,7 +576,8 @@ function MessageCard({ code, keys, device, opened, onSent, buyer, seller }: { co
         <label className="x2f-label" htmlFor={toId}>
           Who sees it
         </label>
-        <select id={toId} className="x2f-input x2f-staff-select" data-part="talking-to" value={talkTo} disabled={busy} onChange={(e) => setTalkTo(e.target.value as TalkTo)}>
+        {/* Owner 27 Nov (follow-up): a change is sent to the traders first, so only with the chat open. */}
+        <select id={toId} className="x2f-input x2f-staff-select" data-part="talking-to" value={talkTo} disabled={busy || !ready} onChange={(e) => void change(e.target.value as TalkTo)}>
           <option value="both">Talking to both</option>
           <option value="seller" disabled={opened !== null && !hasLane('seller')}>{`Talking to ${seller}`}</option>
           <option value="buyer" disabled={opened !== null && !hasLane('buyer')}>{`Talking to ${buyer}`}</option>
@@ -472,9 +594,9 @@ function MessageCard({ code, keys, device, opened, onSent, buyer, seller }: { co
         <label className="x2f-label" htmlFor={id}>
           {lane === undefined ? 'Message both traders' : `Message ${name} privately`}
         </label>
-        <textarea id={id} className="x2f-textarea" rows={3} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
+        <MentionTextarea id={id} names={names} className="x2f-textarea" rows={3} maxLength={2000} value={text} onChange={setText} />
       </div>
-      <Button variant="secondary" disabled={busy || !ready || !laneReady || !modTextOk(text)} onClick={() => void send()}>
+      <Button className="x2f-staff-button--names" variant="secondary" disabled={busy || !ready || !laneReady || !modTextOk(text)} onClick={() => void send()}>
         {lane === undefined ? 'Send' : `Send to ${name} only`}
       </Button>
       {/* Board ModCase's line, always shown (parity); until the chat is open, how to write (COPY-UNSIGNED). */}
@@ -494,7 +616,7 @@ function TradersCard({ c }: { c: DisputeCase }) {
       {(['buyer', 'seller'] as const).map((side) => {
         const t = c.traders[side];
         return (
-          <div key={side} className="x2f-staff-key-row">
+          <div key={side} className="x2f-staff-key-row x2f-staff-key-row--trader">
             <span className="x2f-staff-eyebrow">{side === 'buyer' ? 'Buyer' : 'Seller'}</span>
             <span className="x2f-staff-key-row__name">{nameOf(t, side)}</span>
             {t !== null ? <span className="x2f-staff-key-row__note">{traderLine(t)}</span> : null}
@@ -524,12 +646,16 @@ function ProofCard({ c, buyer, seller, work }: { c: DisputeCase; buyer: string; 
       {/* not-a-refusal: an explanation: viewing the proof is not built yet */}
       <p className="x2f-staff-hint">The proof can't be viewed here yet. You can still ask a trader for the unblurred copy.</p>
       <ProofLookFor fiatCents={c.escrow.fiatCents} currency={c.escrow.currency} code={codeText(c.code)} />
+      {/* Owner rule 28 Nov: video evidence, not only photos (modModel VIDEO_RULE_LINE). COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}
+      <p className="x2f-staff-hint" data-part="video-evidence">
+        {VIDEO_RULE_LINE}
+      </p>
       {work && asked === null ? (
         <div className="x2f-stack" data-part="proof-actions">
-          <Button variant="secondary" onClick={() => void ask('buyer')}>
+          <Button className="x2f-staff-button--names" variant="secondary" onClick={() => void ask('buyer')}>
             {`Request unblurred proof from ${buyer}`}
           </Button>
-          <Button variant="secondary" onClick={() => void ask('seller')}>
+          <Button className="x2f-staff-button--names" variant="secondary" onClick={() => void ask('seller')}>
             {`Request unblurred proof from ${seller}`}
           </Button>
           <p className="x2f-staff-hint">The request is written to the activity log. Only you will see the copy.</p>
@@ -589,7 +715,7 @@ function FreezeCard({ c, buyer, seller, onChange }: { c: DisputeCase; buyer: str
           return (
             <div key={side} className="x2f-stack">
               <p>{`${name} is frozen.`}</p>
-              <Button variant="secondary" disabled={busy} onClick={() => void act({ side, on: false })}>
+              <Button className="x2f-staff-button--names" variant="secondary" disabled={busy} onClick={() => void act({ side, on: false })}>
                 {`Lift the freeze on ${name}`}
               </Button>
             </div>
@@ -598,11 +724,11 @@ function FreezeCard({ c, buyer, seller, onChange }: { c: DisputeCase; buyer: str
         if (!live) return null;
         return (
           <div key={side} className="x2f-stack">
-            <Button variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'no-reply' })}>
+            <Button className="x2f-staff-button--names" variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'no-reply' })}>
               {`Freeze ${name}`}
             </Button>
             {side === 'seller' && c.status === 'complying' ? (
-              <Button variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'ignored-ruling' })}>
+              <Button className="x2f-staff-button--names" variant="danger-outline" disabled={busy} onClick={() => void act({ side, on: true, reason: 'ignored-ruling' })}>
                 {`Freeze ${name} for ignoring the ruling`}
               </Button>
             ) : null}
@@ -664,6 +790,11 @@ const LIMIT_CAP_USD_MAX = 1_000_000;
  * case, a cap on one trade or a stage the account is held to, with a reason for the decider. A
  * senior moderator or the owner decides; a lost dispute alone never limits anyone. Whoever may work
  * the case, open or closed. COPY-UNSIGNED, DESIGNER-REVIEW
+ *
+ * Its choices are the kit's `card` look, as the board ModCase draws the ruling's outcome (16 px
+ * names in full-width raised cards), not the `tile` look's three-up 28 px number tiles: at 390 px a
+ * 20-character trader name ran out of its tile and over the other name. `.x2f-modcase-limits`
+ * (staff.css) breaks a name that is longer than the card is wide.
  */
 function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; seller: string }) {
   const headId = useId();
@@ -702,7 +833,7 @@ function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; selle
   };
 
   return (
-    <section className="x2f-card" data-part="limits">
+    <section className="x2f-card x2f-modcase-limits" data-part="limits">
       <h2 className="x2f-h2" id={headId}>
         Recommend limits
       </h2>
@@ -712,11 +843,11 @@ function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; selle
         <Notice tone="info">Sent to a senior moderator or the owner to decide.</Notice>
       ) : (
         <>
-          <ChoiceGroup look="tile" labelledBy={headId} options={[{ value: 'buyer', label: buyer }, { value: 'seller', label: seller }]} value={side} onChange={setSide} part="limits-side" />
+          <ChoiceGroup look="card" labelledBy={headId} options={[{ value: 'buyer', label: buyer }, { value: 'seller', label: seller }]} value={side} onChange={setSide} part="limits-side" />
           <p className="x2f-staff-eyebrow" id={kindId}>
             Limit
           </p>
-          <ChoiceGroup look="tile" labelledBy={kindId} options={[{ value: 'cap', label: 'A cap per trade' }, { value: 'stage', label: 'A stage' }]} value={kind} onChange={setKind} part="limits-kind" />
+          <ChoiceGroup look="card" labelledBy={kindId} options={[{ value: 'cap', label: 'A cap per trade' }, { value: 'stage', label: 'A stage' }]} value={kind} onChange={setKind} part="limits-kind" />
           {kind === 'cap' ? (
             <div className="x2f-field">
               <label className="x2f-label" htmlFor={capId}>
@@ -730,7 +861,7 @@ function LimitsCard({ c, buyer, seller }: { c: DisputeCase; buyer: string; selle
               <p className="x2f-staff-eyebrow" id={stageId}>
                 Hold to
               </p>
-              <ChoiceGroup look="tile" labelledBy={stageId} options={[{ value: 'starter', label: 'Starter limits' }, { value: 'building', label: 'Building limits' }]} value={stage} onChange={setStage} part="limits-stage" />
+              <ChoiceGroup look="card" labelledBy={stageId} options={[{ value: 'starter', label: 'Starter limits' }, { value: 'building', label: 'Building limits' }]} value={stage} onChange={setStage} part="limits-stage" />
             </>
           ) : null}
           <div className="x2f-field">
@@ -855,13 +986,22 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
   const evidenceId = useId();
   const headId = useId();
   const [outcome, setOutcome] = useState<RulingOutcome | null>(null);
+  // Owner rule 28 Nov: what evidence the moderator saw; photos only needs its own tick (modModel videoEvidenceReady).
+  const [seen, setSeen] = useState<VideoEvidence | null>(null);
+  const [ruleOnPhotos, setRuleOnPhotos] = useState(false);
   const [reason, setReason] = useState('');
   const [evidence, setEvidence] = useState('');
   const [fault, setFault] = useState<string | null>(null);
+  // Owner 26 Nov 2026: how a lien this ruling places is paid (asked only when it may place one).
+  const [planDraft, setPlanDraft] = useState<PlanDraft>(EMPTY_PLAN);
 
   const lines = evidenceLines(evidence);
   const evidenceOk = lines.length <= EVIDENCE_MAX && lines.every((l) => l.length <= EVIDENCE_LINE_MAX);
-  const ready = outcome !== null && reason.trim().length >= REASON_MIN && evidenceOk;
+  const asksPlan = outcome !== null && rulingMayPlaceLien({ round: replaces !== undefined ? 1 : c.round, afterRefund: c.afterRefund, round1: replaces !== undefined ? null : (c.ruling.round1 ?? null) }, outcome);
+  const plan = asksPlan ? planOf(planDraft) : null;
+  const filled = outcome !== null && reason.trim().length >= REASON_MIN && evidenceOk && (!asksPlan || plan !== null);
+  const videoOk = videoEvidenceReady(seen, ruleOnPhotos);
+  const ready = filled && videoOk;
   const label = replaces !== undefined ? (c.overLimit ? 'Send new ruling for approval' : 'Send new ruling') : c.overLimit ? 'Send ruling for approval' : 'Send ruling';
   // A re-proposal is always a round 1 (review p4t22 N1).
   const round = replaces !== undefined ? 1 : c.round;
@@ -874,6 +1014,7 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
     const rulingId = crypto.randomUUID();
     const text = reason;
     const ev = lines;
+    const lienPlan = plan ?? undefined;
     setTap({
       intent: rulingIntent('propose', { rulingId, code: c.code, round, round1Id, outcome, amountAtomic: c.escrow.amountAtomic, reason: text, evidence: ev }),
       title: label,
@@ -881,8 +1022,9 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
       labels: rulingLabels(c, outcome),
       onDone: async (tapId) => {
         try {
-          if (replaces !== undefined) await reProposeRuling(c.code, replaces, { rulingId, outcome, reason: text, evidence: ev, tapId });
-          else await proposeRuling(c.code, { rulingId, outcome, reason: text, evidence: ev, tapId });
+          const extra = lienPlan !== undefined ? { lienPlan } : {};
+          if (replaces !== undefined) await reProposeRuling(c.code, replaces, { rulingId, outcome, reason: text, evidence: ev, tapId, ...extra });
+          else await proposeRuling(c.code, { rulingId, outcome, reason: text, evidence: ev, tapId, ...extra });
           await reload();
         } catch (e) {
           setFault(rulingFault(e, 'The ruling could not be sent just now. Try again.'));
@@ -919,6 +1061,8 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
         {/* not-a-refusal: an input check on the evidence lines */}
         {!evidenceOk ? <p className="x2f-staff-hint">{`At most ${EVIDENCE_MAX} lines, each up to ${EVIDENCE_LINE_MAX} characters.`}</p> : null}
       </div>
+      <VideoEvidenceField seen={seen} onSeen={setSeen} ruleOnPhotos={ruleOnPhotos} onRuleOnPhotos={setRuleOnPhotos} />
+      {asksPlan ? <LienPlanFields value={planDraft} onChange={setPlanDraft} /> : null}
       {c.overLimit && c.secondReason === 'non-usd' ? (
         // Review p4t22 M1 (lead default, owner question OQ1). COPY-UNSIGNED
         <Notice tone="caution" title="Sent to a senior moderator or the owner for approval.">
@@ -937,9 +1081,13 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
           ? c.overLimit
             ? 'The traders see the ruling once it is approved.'
             : 'The traders see the ruling as soon as you tap.'
-          : outcome !== null
-            ? 'Write the reason to continue.'
-            : 'Pick an outcome and write the reason.'}
+          : filled
+            ? seen === null
+              ? 'Say what evidence you saw to continue.'
+              : 'Tick "Rule on photos only" to continue.'
+            : outcome !== null
+              ? 'Write the reason to continue.'
+              : 'Pick an outcome and write the reason.'}
       </p>
       {fault !== null ? <Notice tone="danger">{fault}</Notice> : null}
     </section>
@@ -954,8 +1102,13 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
  */
 function SecondApprovalPanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) => void; reload: () => Promise<void> }) {
   const p = c.ruling.gateRefusal!.secondApproval!;
+  // Owner rule 28 Nov: the rescue second approver also says what evidence they saw; photos only needs its own tick.
+  const [seen, setSeen] = useState<VideoEvidence | null>(null);
+  const [ruleOnPhotos, setRuleOnPhotos] = useState(false);
   const [fault, setFault] = useState<string | null>(null);
+  const videoOk = videoEvidenceReady(seen, ruleOnPhotos);
   const approve = () => {
+    if (!videoOk) return;
     setFault(null);
     setTap({
       intent: rulingIntent('approve', { rulingId: p.rulingId, code: c.code, round: 1, round1Id: null, outcome: p.outcome, amountAtomic: c.escrow.amountAtomic, reason: p.reason, evidence: p.evidence }),
@@ -984,11 +1137,54 @@ function SecondApprovalPanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t
           ))}
         </ul>
       ) : null}
-      <Button variant="primary" onClick={approve}>
+      <VideoEvidenceField seen={seen} onSeen={setSeen} ruleOnPhotos={ruleOnPhotos} onRuleOnPhotos={setRuleOnPhotos} />
+      <Button variant="primary" disabled={!videoOk} onClick={approve}>
         Add the second approval
       </Button>
+      {!videoOk ? (
+        // Owner rule 28 Nov: what is still needed to add the second approval. COPY-UNSIGNED
+        <p className="x2f-staff-hint" data-part="approve-video-hint">
+          {seen === null ? 'Say what evidence you saw to continue.' : 'Tick "Rule on photos only" to continue.'}
+        </p>
+      ) : null}
       {fault !== null ? <Notice tone="danger">{fault}</Notice> : null}
     </section>
+  );
+}
+
+/**
+ * Owner rule 28 Nov: what evidence the moderator or second approver saw; photos only shows a clear
+ * warning with its own tick, never a hard block. COPY-UNSIGNED; DESIGNER-REVIEW (no board).
+ */
+function VideoEvidenceField({
+  seen,
+  onSeen,
+  ruleOnPhotos,
+  onRuleOnPhotos,
+}: {
+  seen: VideoEvidence | null;
+  onSeen: (v: VideoEvidence) => void;
+  ruleOnPhotos: boolean;
+  onRuleOnPhotos: (v: boolean) => void;
+}) {
+  const videoId = useId();
+  return (
+    <>
+      <h3 className="x2f-staff-eyebrow" id={videoId}>
+        What evidence did you see?
+      </h3>
+      <ChoiceGroup look="card" labelledBy={videoId} options={VIDEO_EVIDENCE_CHOICES} value={seen} onChange={onSeen} part="video-seen" />
+      {seen === 'photos-only' ? (
+        // Owner rule 28 Nov: a clear warning, never a hard block. COPY-UNSIGNED; DESIGNER-REVIEW (no board).
+        <Notice tone="caution" title="No video evidence" data-part="photos-only-warning">
+          The rule is video evidence, not only photos: photos and screenshots can be faked. Rule on photos only when nothing better can be had.
+          <label className="x2f-check">
+            <input type="checkbox" checked={ruleOnPhotos} onChange={(e) => onRuleOnPhotos(e.target.checked)} data-part="rule-on-photos" />
+            <span>Rule on photos only</span>
+          </label>
+        </Notice>
+      ) : null}
+    </>
   );
 }
 
@@ -996,13 +1192,18 @@ function ApprovePanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) 
   const noteId = useId();
   const p = c.ruling.proposal!;
   const outcome = c.ruling.draft?.outcome ?? null;
+  // Owner rule 28 Nov: the second approver also says what evidence they saw; photos only needs its own tick.
+  const [seen, setSeen] = useState<VideoEvidence | null>(null);
+  const [ruleOnPhotos, setRuleOnPhotos] = useState(false);
   const [back, setBack] = useState(false);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [fault, setFault] = useState<string | null>(null);
+  const videoOk = videoEvidenceReady(seen, ruleOnPhotos);
+  const ready = outcome !== null && videoOk;
 
   const approve = () => {
-    if (outcome === null) return;
+    if (!ready || outcome === null) return;
     setFault(null);
     setTap({
       intent: rulingIntent('approve', { rulingId: p.rulingId, code: c.code, round: c.round, round1Id: c.ruling.round1?.id ?? null, outcome, amountAtomic: c.escrow.amountAtomic, reason: p.reason, evidence: p.evidence }),
@@ -1039,6 +1240,9 @@ function ApprovePanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) 
       <p>{outcome !== null ? OUTCOME_LABELS[outcome] : ''}</p>
       <p className="x2f-staff-hint">{`Proposed at ${hhmm(p.proposedAt)}.`}</p>
       <p>{p.reason}</p>
+      {outcome !== null && rulingMayPlaceLien({ round: c.round, afterRefund: c.afterRefund, round1: c.ruling.round1 ?? null }, outcome) ? (
+        <p data-part="approve-lien-plan">{`If it places a lien: ${planWords(p.lienPlan)}`}</p>
+      ) : null}
       {p.evidence.length > 0 ? (
         <ul>
           {p.evidence.map((e, i) => (
@@ -1046,12 +1250,19 @@ function ApprovePanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) 
           ))}
         </ul>
       ) : null}
-      <Button variant="primary" disabled={outcome === null} onClick={approve}>
+      <VideoEvidenceField seen={seen} onSeen={setSeen} ruleOnPhotos={ruleOnPhotos} onRuleOnPhotos={setRuleOnPhotos} />
+      <Button variant="primary" disabled={!ready} onClick={approve}>
         Approve ruling
       </Button>
       <Button variant="secondary" onClick={() => setBack(true)}>
         Send back
       </Button>
+      {outcome !== null && !videoOk ? (
+        // Owner rule 28 Nov: what is still needed to approve. COPY-UNSIGNED
+        <p className="x2f-staff-hint" data-part="approve-video-hint">
+          {seen === null ? 'Say what evidence you saw to continue.' : 'Tick "Rule on photos only" to continue.'}
+        </p>
+      ) : null}
       {back ? (
         <div className="x2f-field" data-part="send-back-form">
           <label className="x2f-label" htmlFor={noteId}>

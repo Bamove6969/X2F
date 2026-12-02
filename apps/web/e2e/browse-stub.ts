@@ -1,6 +1,6 @@
 // The browse API stub the sell and buy browse specs share: `GET /v1/methods`, `/v1/offers`,
 // `/v1/price`, `POST /v1/method-suggestions` and the session probe, in the Task 3/4 shapes that
-// src/screens/browse/api.ts reads (see test/browse-tripwire.test.ts).
+// src/screens/browse/api.ts reads.
 import { readFileSync } from 'node:fs';
 import type { Page, Request } from '@playwright/test';
 import { INSIDE } from './session.js';

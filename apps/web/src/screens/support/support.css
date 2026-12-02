@@ -32,3 +32,21 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* DESIGN: owner 17 Nov black+orange rule and floating button: the new ticket's long form pushed its
+   one orange button below the fold, so Send floats at the bottom, over the page's own ground (the
+   Post offer footer's fade: no bar, no top line, no shadow). */
+[data-screen='ticket-new'] .x2f-flow__footer {
+  position: sticky;
+  bottom: 0;
+  padding-top: 32px;
+  border-top: 0;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--x2f-ground) 0%, transparent), var(--x2f-ground) 16px);
+}
+
+/* Desktop card look sets background: transparent at (0,4,0) over var(--x2f-surface); match the card
+   surface at (0,5,0) so scrolling form content does not bleed behind the sticky Send button. */
+[data-shell='desktop'] .x2f-flow[data-look='card'][data-screen='ticket-new'] .x2f-flow__footer {
+  border-radius: 0 0 var(--x2f-radius-lg) var(--x2f-radius-lg);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--x2f-surface) 0%, transparent), var(--x2f-surface) 16px);
+}

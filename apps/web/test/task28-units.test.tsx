@@ -66,10 +66,11 @@ describe('register errors', () => {
     expect(nameError(new AuthApiError(400, 'login-name-invalid'))).toBe('That username cannot be used. Pick another.');
     expect(nameError(new AuthApiError(400, 'names-same'))).toBe('Your Trade Tag must be different from your username.');
     expect(nameError(new AuthApiError(409, 'names-unavailable'))).toBe('Those names cannot be used. Pick others.');
-    expect(nameError(new ApiCallError(409, 'username-taken'))).toBeNull();
-    expect(nameError(new ApiCallError(400, 'password-weak'))).toBeNull();
+    // Codes the API does not send, as from an older or newer build: still not a name refusal.
+    expect(nameError(new ApiCallError(409, 'username-taken' as never))).toBeNull();
+    expect(nameError(new ApiCallError(400, 'password-weak' as never))).toBeNull();
     expect(nameError(new TypeError('network'))).toBeNull();
-    expect(nameError(new ApiCallError(400, 'constructor'))).toBeNull();
+    expect(nameError(new ApiCallError(400, 'constructor' as never))).toBeNull();
   });
 
   it('spots Terms that changed during setup', () => {

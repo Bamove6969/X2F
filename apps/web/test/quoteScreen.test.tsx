@@ -652,6 +652,22 @@ describe('BuyQuote', () => {
     expect(where(host)).toBeNull();
   });
 
+  // Design 12 Nov (CantDoThat board, example trade-ban): take opts in to the ban popup (banNotice),
+  // so a trade-ban refusal gets the ban's title and the way to the ban notice, not feedback.
+  it('a trade-ban refusal opens the ban popup: "You can\'t trade right now" and the ban-notice line', async () => {
+    stub.take = () => ({ status: 403, json: { error: 'trade-ban', reasonCode: 'trade-problems', until: '2026-11-14T14:05:00.000Z' } });
+    const { host } = await open(`${BUY}&amount=412.50`);
+    await pick(host, 'w-cake');
+    fire(primary(host), new MouseEvent('click', { bubbles: true }));
+    await settle();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('h2')?.textContent).toBe("You can't trade right now");
+    expect(dialog.querySelector('[data-part="cant-do-message"]')?.textContent).toContain('Your account is banned from trading until');
+    expect(dialog.querySelector('[data-part="ban-notice-line"]')?.textContent).toBe('Think this is a mistake? See your ban notice to reach a moderator.');
+    expect(dialog.querySelector('[data-part="feedback-line"]')).toBeNull();
+    expect(where(host)).toBeNull();
+  });
+
   it('an offer the API marks opensAt is greyed with "Opens at Building"', async () => {
     stub.offers = [{ ...GHOST, opensAt: 'building' }];
     const { host } = await open(`${BUY}&amount=412.50`);
@@ -849,7 +865,7 @@ describe("This offer's bands (BuyQuote board, canvas v142; owner 2026-11-08)", (
     // Design final call (10 Nov 2026): the one price wording, ui/margin.ts (was the board's "+2.50% markup").
     expect(part(row, 'band-markup')).toBe('2.5% above market');
     expect(row.querySelector('[data-part="band-markup"] .x2f-quote__mono')?.textContent).toBe('2.5%');
-    expect(part(row, 'band-xmr')).toBe('≈ 0.147819 – 4.434589');
+    expect(part(row, 'band-xmr')).toBe('≈ 0.147820 – 4.434589');
   });
 
   it("the range is the offer card's own (the same words on the offers screen)", async () => {
@@ -907,7 +923,7 @@ describe("This offer's bands (BuyQuote board, canvas v142; owner 2026-11-08)", (
     fire(view(host, 'Without'), new MouseEvent('click', { bubbles: true }));
     expect(view(host, 'Without').getAttribute('aria-checked')).toBe('true');
     const row = rows(host)[0]!;
-    expect(part(row, 'band-xmr')).toBe('≈ 0.151515 – 4.545454');
+    expect(part(row, 'band-xmr')).toBe('≈ 0.151516 – 4.545454');
     expect(part(row, 'band-rate')).toBe('$330.00');
     expect(row.textContent).toContain('market rate');
     expect(part(row, 'band-markup')).toBeNull();
@@ -915,7 +931,7 @@ describe("This offer's bands (BuyQuote board, canvas v142; owner 2026-11-08)", (
     expect(part(row, 'band-range')).toBe('$50 – $1,500');
     expect(host.querySelector('section[aria-label="What you get"]')?.textContent).toContain('$412.50 USD');
     fire(view(host, 'With markup'), new MouseEvent('click', { bubbles: true }));
-    expect(part(rows(host)[0]!, 'band-xmr')).toBe('≈ 0.147819 – 4.434589');
+    expect(part(rows(host)[0]!, 'band-xmr')).toBe('≈ 0.147820 – 4.434589');
   });
 
   it('rings the band holding the amount with "Your amount", live, both edges inside; none outside the offer', async () => {

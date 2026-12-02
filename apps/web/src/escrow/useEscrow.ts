@@ -9,6 +9,7 @@ import type { UserSignal } from './signals.js';
 import type { RecoveryAddressStatement, SettleKind } from '@x2f/trade';
 import type { FromWorker, ToWorker } from './worker.js';
 import type { BoxKeyPair } from '@x2f/protocol';
+import { announceEscrowChanged } from './changed.js';
 
 export interface EscrowClient {
   start(code: string, confirmed?: ConfirmedTrade): void;
@@ -42,6 +43,8 @@ export function workerClient(w: Pick<Worker, 'postMessage' | 'addEventListener'>
     if (m?.t === 'status') {
       latest.set(m.code, m.status);
       for (const cb of subs.get(m.code) ?? []) cb(m.status);
+    } else if (m?.t === 'escrow-changed') {
+      if (typeof m.code === 'string') announceEscrowChanged(m.code);
     } else if (m?.t === 'acted') {
       waiting.get(m.id)?.(m.ok);
       waiting.delete(m.id);

@@ -13,7 +13,8 @@ import { SettingsCard } from './sectionKit.js';
  * Plan 4 Task 33 (D-041..D-045, clawback option A): what each staff member has earned and not yet
  * been paid (`GET /staff/v1/pay/staff`, earnings.read: the owner). Read only: pay moves only at a
  * correct clock-out. A member whose clawbacks are bigger than what they earned since owes X2F, and
- * the row says so. NEEDS_DESIGN_CLOCK_OUT: no board draws it. Words: COPY-UNSIGNED (all of C).
+ * the row says so. Board StaffPaySetup ("Who is owed", backlog 12 Nov section 4) draws this list;
+ * it is not restyled to the board yet (DESIGNER-REVIEW). Words: COPY-UNSIGNED (all of C).
  *
  * Owner 26 Nov 2026: each moderator's and senior moderator's share of X2F's 1% fee is shown and set
  * here per person ("Share of the fee"), with a tap bound to the person and the value (`staff-pay`).

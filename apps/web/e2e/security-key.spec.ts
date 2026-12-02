@@ -19,6 +19,18 @@ import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
 import { PORT } from './playwright.config.js';
 
 const ORIGIN = `http://localhost:${PORT}`;
+
+/**
+ * Reviewer, 28 Nov 2026: /setup/login asks the browser which kinds of key it can make
+ * (setup/deviceKeys.ts). The sign-up here ticks a passkey beside the security key, so the device
+ * answers that it has its own passkey store; the keys themselves come from the virtual authenticator.
+ */
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const pkc = (window as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } }).PublicKeyCredential;
+    if (pkc) pkc.isUserVerifyingPlatformAuthenticatorAvailable = async () => true;
+  });
+});
 const MESSAGE = '-----BEGIN PGP MESSAGE-----\nhF4DkR7c2x9mPq0SAQdA4vJ8u2Lk0aQz\nWm3n…\n-----END PGP MESSAGE-----';
 const b64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
 
@@ -136,6 +148,7 @@ async function toLoginStep(page: Page): Promise<void> {
   await expect(page.locator('[data-screen="setup-login"]')).toBeVisible();
   await page.uncheck('[data-method="pgp"] input[type="checkbox"]');
   await page.check('[data-method="security-key"] input[type="checkbox"]');
+  await page.check('[data-method="passkey"] input[type="checkbox"]');
 }
 
 /** Terms, names, PGP and security key ticked, the PGP key made: lands on /setup/security-key. */

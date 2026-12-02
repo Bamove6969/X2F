@@ -13,12 +13,15 @@ import {
   internalSignedBytes,
   type AttestedTerms,
   type ModPartyArgs,
+  verifySettledStatement,
   WATCH_RESTART_GRACE_MS,
+  watchShowsEmpty,
 } from '@x2f/trade';
 import sodium from 'libsodium-wrappers';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
-import { relayRegisterMessage, startModeration, type Fetch, type ModerationHandle, type WorkItem } from '../src/main.js';
+import { SETTLED_STATEMENT_POST_MAX_MS } from '../src/settled.js';
+import { relayRegisterMessage, reviveWatchState, startModeration, type Fetch, type ModerationHandle, type WorkItem } from '../src/main.js';
 import { MOD_TEMPLATE_DB } from './setup/postgres.js';
 
 const API = 'http://api-internal.test';
@@ -90,6 +93,10 @@ function fakeNetwork() {
     /** settleKind per trade on the watch list (default null), and the paused trades. */
     kinds: new Map<string, string>(),
     paused: new Set<string>(),
+    /** Trades whose API record is closed (`closed_at` set; finding F1: a coinless lapsed trade). */
+    recordClosed: new Set<string>(),
+    /** An API from before the watch list carried `closed`: the field is left out. */
+    legacy: false,
     reports: [] as Report[],
     closed: [] as string[],
     unsigned: [] as string[],
@@ -111,7 +118,11 @@ function fakeNetwork() {
       }
       if (init.method === 'GET' && u.pathname === '/internal/v1/work') return reply(200, { work: net.work });
       if (init.method === 'GET' && u.pathname === '/internal/v1/watch') {
-        return reply(200, { trades: [...net.states].map(([trade, state]) => ({ trade, state, settleKind: net.kinds.get(trade) ?? null, paused: net.paused.has(trade) })) });
+        return reply(200, {
+          trades: [...net.states].map(([trade, state]) => ({
+            trade, state, settleKind: net.kinds.get(trade) ?? null, paused: net.paused.has(trade), ...(net.legacy ? {} : { closed: net.recordClosed.has(trade) }),
+          })),
+        });
       }
       if (init.method === 'POST' && u.pathname === '/internal/v1/reports') {
         const body = JSON.parse(init.body ?? '{}') as Report;
@@ -162,6 +173,8 @@ interface FakeParty {
   /** proveSweep's answer (default: nothing proven); every call is recorded. */
   prove: (txHash: string, txKey: string, minimums: Payout[]) => boolean;
   proveCalls: { txHash: string; txKey: string; minimums: Payout[] }[];
+  /** txKeyOf's answers: the keys of txs this party signed (default none). */
+  txKeys: Map<string, string>;
   stopped: boolean;
   resolveReady: (a: string) => void;
   handle: PartyHandle;
@@ -176,6 +189,7 @@ function fakeParty(): FakeParty {
     resolveReady,
     prove: () => false,
     proveCalls: [],
+    txKeys: new Map(),
     handle: {
       ready: () => ready,
       settle: async () => null,
@@ -194,6 +208,7 @@ function fakeParty(): FakeParty {
         p.proveCalls.push({ txHash, txKey, minimums });
         return p.prove(txHash, txKey, minimums);
       },
+      txKeyOf: async (txHash: string) => p.txKeys.get(txHash) ?? null,
       stop: async () => {
         p.stopped = true;
       },
@@ -961,6 +976,23 @@ describe('lien recoveries signed here are freed only by what the watcher sees (r
     await m.handle.stop();
   });
 
+  it('a trade closed before any escrow existed frees its recovery even when seen after a service restart', async () => {
+    const { net, fetch } = fakeNetwork();
+    const first = await moderation(fetch);
+    const code = newTradeCode();
+    net.work = [await work(code)];
+    await first.handle.tick();
+    await owing(code);
+    await first.handle.stop();
+
+    const again = await moderation(fetch);
+    net.states.set(code, 'cancelled');
+    await again.handle.watch();
+    expect(again.logs).toContain('watch-ended-no-escrow');
+    expect(await freed(code)).toBe(true);
+    await again.handle.stop();
+  });
+
   it('a released trade keeps it (the recovery was paid); an own sweep of unknown kind keeps it too', async () => {
     const { net, fetch } = fakeNetwork();
     const m = await moderation(fetch);
@@ -1048,6 +1080,257 @@ describe('lien recoveries signed here are freed only by what the watcher sees (r
     p.funds = { ...p.funds, balance: XMR, unlocked: 0n, incoming: [incoming(hash('a'), XMR, 0, false)] };
     await m.handle.watch();
     expect(await freed(code)).toBe(false);
+    await m.handle.stop();
+  });
+  // Finding F1: a funding trade past fundBy with no coin lapses with its record closed (`closedAt`),
+  // in state `lapsed`, which is not one of CLOSED_STATES. The watch list's `closed` says so.
+  const watchRow = async (code: string) =>
+    (await db.query<{ watching: boolean; state: unknown }>('select watching, state from mod_watch where trade = $1', [code])).rows[0]!;
+
+  it("finding F1: a selling debtor's extra on a trade that lapsed with no coin is freed at once, as the API releases its hold", async () => {
+    const { net, fetch } = fakeNetwork();
+    const m = await moderation(fetch);
+    const code = await inFunding(m, net);
+    await owing(code);
+    await db.query(`update mod_lien_recoveries set debtor_side = 'seller' where trade = $1`, [code]);
+    await m.handle.watch();
+    expect(await freed(code)).toBe(false);
+    net.states.set(code, 'lapsed');
+    net.recordClosed.add(code);
+    await m.handle.watch();
+    expect(await freed(code)).toBe(true);
+    expect(reviveWatchState((await watchRow(code)).state).closedAt).not.toBeNull();
+    await m.handle.stop();
+  });
+
+  it("finding F1: a buying debtor's recovery on a trade that lapsed with no coin is kept while late coins could come, freed when the watch ends", async () => {
+    const { net, fetch } = fakeNetwork();
+    const m = await moderation(fetch);
+    const code = await inFunding(m, net);
+    await owing(code);
+    await m.handle.watch();
+    net.states.set(code, 'lapsed');
+    net.recordClosed.add(code);
+    await m.handle.watch();
+    expect(await freed(code)).toBe(false);
+    clock = new Date(clock.getTime() + 31 * 86_400_000);
+    await m.handle.watch();
+    expect(m.parties.get(code)!.stopped).toBe(true);
+    expect(await freed(code)).toBe(true);
+    expect((await watchRow(code)).watching).toBe(false);
+    await m.handle.stop();
+  });
+
+  it('finding F1: a trade that lapsed WITH coins stays open (its lapse refund must settle): nothing freed, no late-funds, the watch goes on', async () => {
+    const { net, fetch } = fakeNetwork();
+    const m = await moderation(fetch);
+    const code = await inFunding(m, net);
+    await owing(code);
+    await db.query(`update mod_lien_recoveries set debtor_side = 'seller' where trade = $1`, [code]);
+    const p = m.parties.get(code)!;
+    p.funds = { ...p.funds, balance: XMR, unlocked: XMR, incoming: [incoming(hash('a'), XMR, 50, true)] };
+    await m.handle.watch();
+    net.states.set(code, 'lapsed'); // the API record stays open: `closed` false
+    await m.handle.watch();
+    clock = new Date(clock.getTime() + 31 * 86_400_000);
+    await m.handle.watch();
+    expect(await freed(code)).toBe(false);
+    expect(net.reports.filter((r) => r.trade === code && r.kind === 'late-funds')).toEqual([]);
+    expect(reviveWatchState((await watchRow(code)).state).closedAt).toBeNull();
+    expect((await watchRow(code)).watching).toBe(true);
+    expect(p.stopped).toBe(false);
+    expect(net.closed).toEqual([]);
+    await m.handle.stop();
+  });
+
+  it('finding F1: an older API that leaves `closed` out: a lapsed trade reads as open (nothing freed early)', async () => {
+    const { net, fetch } = fakeNetwork();
+    net.legacy = true;
+    const m = await moderation(fetch);
+    const code = await inFunding(m, net);
+    await owing(code);
+    await db.query(`update mod_lien_recoveries set debtor_side = 'seller' where trade = $1`, [code]);
+    await m.handle.watch();
+    net.states.set(code, 'lapsed');
+    net.recordClosed.add(code); // not served
+    await m.handle.watch();
+    expect(await freed(code)).toBe(false);
+    expect(reviveWatchState((await watchRow(code)).state).closedAt).toBeNull();
+    await m.handle.stop();
+  });
+
+  it('finding F1: a coinless lapsed trade the API stops listing (WATCH_LIST_CLOSED_DAYS) is cleaned up: party stopped, watch ended, escrow shown empty, recovery freed', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const code = await inFunding(m, net);
+    await owing(code);
+    await m.handle.watch();
+    net.states.set(code, 'lapsed');
+    net.recordClosed.add(code);
+    await m.handle.watch();
+    // Both channels closed (the escrow never received a coin).
+    expect(net.closed.sort()).toEqual([await channelFor(code, 'escrow'), await channelFor(code, 'signals')].sort());
+    // 31 days on, the API drops it from the watch list; the watcher saw it close, so its own 30 days run out.
+    net.states.delete(code);
+    clock = new Date(clock.getTime() + 31 * 86_400_000);
+    await m.handle.watch();
+    expect(m.parties.get(code)!.stopped).toBe(true);
+    expect(logs).toContain('watch-ended');
+    const row = await watchRow(code);
+    expect(row.watching).toBe(false);
+    expect(watchShowsEmpty(reviveWatchState(row.state))).toBe(true);
+    expect(await freed(code)).toBe(true);
+    await m.handle.stop();
+  });
+});
+
+describe('the settled statement (settled-without-device proof, phase 1)', () => {
+  const KEY = '7'.repeat(64);
+  const OTHER_KEY = '3'.repeat(64);
+  const statements = (net: ReturnType<typeof fakeNetwork>['net'], code: string) => net.reports.filter((r) => r.kind === 'settled-statement' && r.trade === code);
+
+  /** A funded escrow whose sweep `tx` the mod's wallet now shows in a block, settling as `kind`. */
+  async function swept(net: ReturnType<typeof fakeNetwork>['net'], m: Awaited<ReturnType<typeof moderation>>, kind: string, own: boolean, tx = hash('b')) {
+    const code = await inFunding(m, net);
+    const p = m.parties.get(code)!;
+    p.funds = { ...p.funds, balance: XMR, unlocked: XMR, incoming: [incoming(hash('a'), XMR, 50, true)] };
+    await m.handle.watch();
+    net.states.set(code, 'settling');
+    net.kinds.set(code, kind);
+    p.funds = { ...p.funds, balance: 0n, unlocked: 0n, outgoing: [{ txHash: tx, height: 90, spentAtomic: XMR }], ownTxs: own ? [tx] : [] };
+    return { code, p };
+  }
+
+  it('a sweep the mod co-signed (a buyer cancel): signed with the key its own party holds, posted once after settled was accepted, and it verifies', async () => {
+    const { net, fetch } = fakeNetwork();
+    const m = await moderation(fetch);
+    const { code, p } = await swept(net, m, 'buyer-cancel', true);
+    p.handle.builderOf = () => 'buyer';
+    p.txKeys.set(hash('b'), KEY);
+    await m.handle.watch();
+    const kinds = net.reports.filter((r) => r.trade === code && (r.kind === 'settled' || r.kind === 'settled-statement')).map((r) => r.kind);
+    expect(kinds).toEqual(['settled', 'settled-statement']);
+    const [posted] = statements(net, code);
+    expect(posted!.statement).toEqual({ v: 1, trade: code, escrowAddress: ESCROW, kind: 'buyer-cancel', txHash: hash('b'), txKey: KEY });
+    expect(Object.keys(posted!).sort()).toEqual(['kind', 'sig', 'statement', 'trade']);
+    expect(await verifySettledStatement(posted!.statement, posted!.sig, modSign.public, { trade: code, escrowAddress: ESCROW, kinds: ['buyer-cancel'] })).toMatchObject({ ok: true });
+    // Taken: never posted again, also when a pass repeats settled.
+    net.states.set(code, 'refunded');
+    await m.handle.watch();
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(1);
+    expect(net.unsigned).toEqual([]);
+    await m.handle.stop();
+  });
+
+  it('a seller–buyer sweep shown only through an import: the statement carries the spend.info key proveSweep proved, never another', async () => {
+    const { net, fetch } = fakeNetwork();
+    const m = await moderation(fetch);
+    const { code, p } = await swept(net, m, 'release', false);
+    // The buyer's key proves nothing; the seller's does.
+    p.funds = { ...p.funds, spendProofs: [{ from: 'buyer', txHash: hash('b'), txKey: OTHER_KEY }, { from: 'seller', txHash: hash('b'), txKey: KEY }] };
+    p.prove = (_h, k) => k === KEY;
+    p.txKeys.set(hash('b'), OTHER_KEY); // not the mod's own tx: its party's keys are never asked
+    await m.handle.watch();
+    expect(net.reports.filter((r) => r.kind === 'settled' && r.trade === code)).toHaveLength(1);
+    const [posted] = statements(net, code);
+    expect(posted!.statement).toEqual({ v: 1, trade: code, escrowAddress: ESCROW, kind: 'release', txHash: hash('b'), txKey: KEY });
+    expect(await verifySettledStatement(posted!.statement, posted!.sig, modSign.public, { trade: code, escrowAddress: ESCROW })).toMatchObject({ ok: true });
+    await m.handle.stop();
+  });
+
+  it('no statement without a key the mod holds, or before the API accepted settled; the watch itself goes on either way', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    // Its own tx, but its party holds no key for it.
+    const a = await swept(net, m, 'auto-refund', true);
+    a.p.handle.builderOf = () => 'seller';
+    await m.handle.watch();
+    expect(net.reports.filter((r) => r.kind === 'settled' && r.trade === a.code)).toHaveLength(1);
+    expect(statements(net, a.code)).toEqual([]);
+    expect(logs).toContain('settled-statement-no-key');
+    expect(net.closed).toHaveLength(2);
+    // The API refuses settled (the kind changed): nothing is signed for that sweep.
+    const b = await swept(net, m, 'buyer-cancel', true, hash('c'));
+    b.p.handle.builderOf = () => 'buyer';
+    b.p.txKeys.set(hash('c'), KEY);
+    net.answer = (r) => (r.kind === 'settled' ? { status: 409, error: 'settle-kind-changed' } : { status: 201 });
+    await m.handle.watch();
+    expect(net.reports.filter((r) => r.kind === 'settled' && r.trade === b.code)).toHaveLength(1);
+    expect(statements(net, b.code)).toEqual([]);
+    expect((await db.query('select 1 from mod_settled_statements where trade = $1', [b.code])).rows).toEqual([]);
+    await m.handle.stop();
+  });
+
+  it('posting: an unavailable API (or one from before the report, bad-body) is asked again; a refusal is recorded and never asked again', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const { code, p } = await swept(net, m, 'buyer-cancel', true);
+    p.handle.builderOf = () => 'buyer';
+    p.txKeys.set(hash('b'), KEY);
+    net.answer = (r) => (r.kind === 'settled-statement' ? { status: 503 } : { status: 201 });
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(1);
+    expect(logs).toContain('settled-statement-unsent-503');
+    net.answer = (r) => (r.kind === 'settled-statement' ? { status: 400, error: 'bad-body' } : { status: 201 });
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(2);
+    net.answer = (r) => (r.kind === 'settled-statement' ? { status: 409, error: 'wrong-tx' } : { status: 201 });
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(3);
+    expect(logs).toContain('settled-statement-refused-409');
+    const { rows } = await db.query<{ refused: string | null; posted_at: Date | null }>('select refused, posted_at from mod_settled_statements where trade = $1', [code]);
+    expect(rows).toEqual([{ refused: 'wrong-tx', posted_at: null }]);
+    net.answer = () => ({ status: 201 });
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(3);
+    await m.handle.stop();
+  });
+
+  it('settled taken as wrong-state (a repeat after a crash, or a trade that moved on): the statement is still offered, and a wrong-tx refusal is recorded and never asked again', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const { code, p } = await swept(net, m, 'buyer-cancel', true);
+    p.handle.builderOf = () => 'buyer';
+    p.txKeys.set(hash('b'), KEY);
+    net.answer = (r) => (r.kind === 'settled' ? { status: 409, error: 'wrong-state' } : r.kind === 'settled-statement' ? { status: 409, error: 'wrong-tx' } : { status: 201 });
+    await m.handle.watch();
+    expect(net.reports.filter((r) => r.kind === 'settled' && r.trade === code)).toHaveLength(1);
+    expect(statements(net, code)).toHaveLength(1);
+    expect(logs).toContain('settled-statement-refused-409');
+    const { rows } = await db.query<{ refused: string | null; posted_at: Date | null }>('select refused, posted_at from mod_settled_statements where trade = $1', [code]);
+    expect(rows).toEqual([{ refused: 'wrong-tx', posted_at: null }]);
+    await m.handle.watch();
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(1);
+    await m.handle.stop();
+  });
+
+  it('an API that never answers for good: asked again for 7 days from when it was kept, then recorded expired, logged once, and never asked again', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const { code, p } = await swept(net, m, 'buyer-cancel', true);
+    p.handle.builderOf = () => 'buyer';
+    p.txKeys.set(hash('b'), KEY);
+    net.answer = (r) => (r.kind === 'settled-statement' ? { status: 503 } : { status: 201 });
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(1);
+    clock = new Date(clock.getTime() + SETTLED_STATEMENT_POST_MAX_MS - 60_000);
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(2);
+    expect(logs).not.toContain('settled-statement-expired');
+    clock = new Date(clock.getTime() + 60_000);
+    await m.handle.watch();
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(2);
+    expect(logs.filter((l) => l === 'settled-statement-expired')).toHaveLength(1);
+    const { rows } = await db.query<{ refused: string | null }>('select refused from mod_settled_statements where trade = $1', [code]);
+    expect(rows).toEqual([{ refused: 'expired' }]);
     await m.handle.stop();
   });
 });

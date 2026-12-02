@@ -22,7 +22,7 @@
  * - Each reader reads only its own wrap. A member's read needs the box (requireSession `member`).
  * - Owner Jess, 2 Dec 2026: taking a member's trade access away ends it on EVERY trade at once,
  *   including ones they already opened. Unticking the box, removing the member or disabling their
- *   login deletes every wrap sealed to them in that transaction (migration 950's triggers) and
+ *   login deletes every wrap sealed to them in that transaction (migration 970's triggers) and
  *   flags each copy that had one `reseal`; the member's next request is 403 `trade-access-ended`
  *   (requireSession reads the boxes live, nothing cached). The holder's device, on its next app
  *   load, seals each flagged trade again under a NEW content key to the readers left (`GET
@@ -52,7 +52,7 @@
  *   other reader must be an assigned member's (400 `reader-not-assigned`). Replaces every wrap.
  * - `DELETE /v1/escrow-keys/trades/:code` → 204 (also when there was none). The holder only.
  * - `GET /v1/escrow-keys/reseal` → `{ codes }`: the holder only. The trades whose copy still has the
- *   content key a revoked member could open (migration 950); a PUT of each clears it.
+ *   content key a revoked member could open (migration 970); a PUT of each clears it.
  * - `GET /v1/escrow-keys/unlock-methods` → `{ keys: [{ kind, label, credentialId }], pgp: [{
  *   fingerprint, label, publicKey }] }`: the caller's own passkeys and security keys (the credential
  *   id, base64url, to ask the authenticator for its PRF output) and own PGP public keys (armored, to
@@ -326,7 +326,7 @@ export function escrowSyncRoutes(app: FastifyInstance): void {
     };
   });
 
-  // Owner Jess, 2 Dec 2026: the copies a revoked member could still open (migration 950's flag),
+  // Owner Jess, 2 Dec 2026: the copies a revoked member could still open (migration 970's flag),
   // which the holder's device seals again under a new content key on its next app load.
   app.get('/v1/escrow-keys/reseal', { preHandler: holder }, async (req) => {
     const { rows } = await req.server.deps.db.query<{ trade_code: string }>(

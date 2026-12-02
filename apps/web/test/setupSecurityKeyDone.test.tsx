@@ -51,6 +51,8 @@ beforeEach(() => {
   gate = Promise.resolve();
   result = async () => undefined;
   testResult = async () => undefined;
+  // A browser that can make both kinds of key (setup/deviceKeys.ts).
+  vi.stubGlobal('PublicKeyCredential', { isUserVerifyingPlatformAuthenticatorAvailable: async () => true });
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/v1/account/methods') {
       return json(200, [
@@ -335,6 +337,7 @@ describe('owner 25 Nov: the key the account was made with is acknowledged and na
     await saveName(host);
     expect(byPart(host, 'key-test-run')).toBeNull();
     click(byPart(host, 'key-continue'));
-    expect(api.go).toHaveBeenCalledWith('backup', { replace: true });
+    // Owner Jess, 28 Nov 2026: one login method is not enough to finish, so a second is owed first.
+    expect(api.go).toHaveBeenCalledWith('security-key', { replace: true });
   });
 });

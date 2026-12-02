@@ -3,6 +3,7 @@
  * uploader's device encrypted and serves it to the trade's parties; it never parses, decrypts or
  * describes it, and logs nothing about it (no id, trade code or size).
  */
+import { EVIDENCE_VIDEO_MAX_PER_SIDE as PROOF_EVIDENCE_VIDEO_MAX_PER_SIDE } from '@x2f/proof';
 import { chatPurgeDue, type ChatRetentionFacts } from '@x2f/trade';
 import type pg from 'pg';
 import type { Queryable } from '../db/pool.js';
@@ -14,10 +15,18 @@ import { PURGE_ROLE } from '../trades/purge.js';
 export const PROOF_MAX_PER_SIDE = 5;
 /** Dispute evidence per side per trade, its own allowance (lead 2026-11-12, review M4). Unblurred copies never count. */
 export const EVIDENCE_MAX_PER_SIDE = 5;
+/**
+ * Owner 30 Nov 2026 (migration 940): of a side's EVIDENCE_MAX_PER_SIDE pieces of evidence, at most
+ * this many may be videos. Videos share the evidence allowance (a video is evidence like a picture)
+ * and have this cap inside it, so a trade holds at most 2 x 2 x 50 MiB of video.
+ */
+export const EVIDENCE_VIDEO_MAX_PER_SIDE: number = PROOF_EVIDENCE_VIDEO_MAX_PER_SIDE;
 /** The smallest ciphertext: a 24-byte nonce and a 16-byte tag. */
 export const PROOF_MIN_CIPHERTEXT = 40;
 
 export type StoredProofKind = 'proof' | 'evidence' | 'unblurred';
+/** What the uploader declared on the PUT (migration 940): a video is evidence only. */
+export type StoredProofMedia = 'picture' | 'video';
 
 /** SQL for an id's one-time tag (proof_id_tags). */
 const TAG = `sha256(convert_to('x2f/proof-id/v1|' || $1::text, 'UTF8'))`;
@@ -35,23 +44,24 @@ export async function claimProofId(q: Queryable, id: string, now: Date): Promise
   return (r.rowCount ?? 0) === 1;
 }
 
-export async function countProofs(q: Queryable, code: string, role: 'buyer' | 'seller', kind: StoredProofKind): Promise<number> {
+export async function countProofs(q: Queryable, code: string, role: 'buyer' | 'seller', kind: StoredProofKind, media?: StoredProofMedia): Promise<number> {
   const { rows } = await q.query<{ n: number }>(
-    'select count(*)::int as n from trade_proofs where trade_code = $1 and uploader_role = $2 and kind = $3',
-    [code, role, kind],
+    'select count(*)::int as n from trade_proofs where trade_code = $1 and uploader_role = $2 and kind = $3 and ($4::text is null or media = $4)',
+    [code, role, kind, media ?? null],
   );
   return rows[0]!.n;
 }
 
 export async function insertProof(
   q: Queryable,
-  p: { id: string; code: string; role: 'buyer' | 'seller'; kind: StoredProofKind; ciphertext: Buffer; now: Date },
+  p: { id: string; code: string; role: 'buyer' | 'seller'; kind: StoredProofKind; media?: StoredProofMedia; ciphertext: Buffer; now: Date },
 ): Promise<void> {
-  await q.query('insert into trade_proofs (id, trade_code, uploader_role, kind, ciphertext, created_at) values ($1, $2, $3, $4, $5, $6)', [
+  await q.query('insert into trade_proofs (id, trade_code, uploader_role, kind, media, ciphertext, created_at) values ($1, $2, $3, $4, $5, $6, $7)', [
     p.id,
     p.code,
     p.role,
     p.kind,
+    p.media ?? 'picture',
     p.ciphertext,
     p.now,
   ]);
@@ -77,6 +87,19 @@ export async function readableProof(q: Queryable, code: string, id: string): Pro
     [id, code],
   );
   return rows[0]?.ciphertext ?? null;
+}
+
+/**
+ * Owner 30 Nov 2026: a piece of dispute evidence (picture or video) of this trade, for the case's
+ * moderator (proofs/staffRoutes.ts); null for a payment proof, an unblurred copy or none.
+ */
+export async function readableEvidence(q: Queryable, code: string, id: string): Promise<{ ciphertext: Buffer; uploader: 'buyer' | 'seller' } | null> {
+  const { rows } = await q.query<{ ciphertext: Buffer; uploader_role: 'buyer' | 'seller' }>(
+    `select ciphertext, uploader_role from trade_proofs where id = $1 and trade_code = $2 and kind = 'evidence'`,
+    [id, code],
+  );
+  const r = rows[0];
+  return r === undefined ? null : { ciphertext: r.ciphertext, uploader: r.uploader_role };
 }
 
 interface FactRow {

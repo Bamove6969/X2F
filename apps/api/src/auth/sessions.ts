@@ -508,10 +508,10 @@ export function requireSession(
     }
     // Owner 26 Nov 2026 (at least two kinds of login method): outside its sign-up window the session
     // of an account holding fewer reaches only the routes that set up another method
-    // (setupOnly.ts); every other route is 403 `two-methods-required`.
+    // (setupOnly.ts); every other route is 403 `second-method-required`.
     const windowOpen = row.onboarding_until !== null && row.onboarding_until.getTime() > now.getTime();
     const setupOnly = row.few_methods && !windowOpen && (await shortOfMethodsNow(deps, row.account_id, now));
-    if (setupOnly && !setupOnlyAllows(req.method, req.routeOptions.url ?? '')) throw new ApiError(403, 'two-methods-required');
+    if (setupOnly && !setupOnlyAllows(req.method, req.routeOptions.url ?? '')) throw new ApiError(403, 'second-method-required');
     // Review 2026-11-08 F1 (the front door: nobody gets in without signing the agreement): a team
     // member must have accepted the current Terms on their own login account too; the team
     // account's acceptance is the account owner's and never stands in for theirs.

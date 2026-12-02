@@ -1,12 +1,13 @@
 import { DEFAULT_RECOVERY_RATE_BPS, lienRemaining } from '@x2f/staff';
-import { LIEN_RECOVERY_MAX_BPS, WATCH_CLOSED_DAYS, expectedRecovery, expectedSellerRecovery, lienRecoveryCap, sellerLienRecoveryCap } from '@x2f/trade';
+import { LIEN_RECOVERY_MAX_BPS, WATCH_CLOSED_DAYS, expectedRecovery, formatXmrExact, expectedSellerRecovery, lienRecoveryCap, sellerLienRecoveryCap } from '@x2f/trade';
 import type pg from 'pg';
+import { addOwnerAlert } from '../alerts.js';
 import type { Queryable } from '../db/pool.js';
 import type { LogAction } from '../log/actions.js';
 import { ApiError } from '../errors.js';
 import { appendLog } from '../log/append.js';
 import type { RetentionJob } from '../retention.js';
-import { LIENS_ON_SQL } from './lien.js';
+import { LIEN_COLLECTING_SQL, LIENS_ON_SQL } from './lien.js';
 
 /**
  * Lien recovery (owner rules 16 Nov 2026; docs/lien-recovery.md; arithmetic in @x2f/staff
@@ -193,7 +194,7 @@ async function pickFor(
             (select coalesce(sum(r.amount_atomic), 0) from lien_recoveries r where r.lien_id = l.id)::text as recovered,
             (select coalesce(sum(h.amount_atomic), 0) from lien_recovery_holds h where h.lien_id = l.id and ${HOLD_COUNTS_SQL('h', '$3')})::text as held
        from liens l
-      where l.debtor_account_id = $1 and l.status = 'active' and l.creditor_account_id <> $2
+      where l.debtor_account_id = $1 and l.status = 'active' and l.creditor_account_id <> $2 and ${LIEN_COLLECTING_SQL('l')}
       order by l.created_at, l.id
       ${lock ? 'for update of l' : ''}`,
     [a.debtorId, a.otherId, closedBefore],
@@ -201,10 +202,13 @@ async function pickFor(
   const own = [...a.own, a.feeWallet ?? null, a.payrollWallet ?? null, a.notAddress ?? null].filter((x): x is string => typeof x === 'string' && x !== '');
   for (const l of rows) {
     const address = l.creditor_address;
+    // Review B2 with Q2: never one of this trade's own addresses (the payout could not be built).
+    // Another account's wallet is refused where it can be decided without letting anyone else stop
+    // the recovery (audit 28 Nov 2026): when the creditor signs the address (lienRoutes.ts
+    // `recovery-address`) and when another account adds it as a wallet (`lienAddressInUse`). A wallet
+    // row is never read here: any account can save any address as a wallet (and remove it again), so
+    // reading them let a debtor who saw the address in a trade's signed terms stop every recovery.
     if (address === null || l.creditor_address_sig === null || own.includes(address)) continue;
-    // Review B2 with Q2: never an address another account holds as a wallet (the debtor's own, say).
-    const taken = await c.query('select 1 from wallets where address = $1 and account_id <> $2 limit 1', [address, l.creditor]);
-    if ((taken.rowCount ?? 0) > 0) continue;
     const remaining = lienRemaining(BigInt(l.amount_atomic), BigInt(l.recovered) > 0n ? [BigInt(l.recovered)] : []);
     const free = remaining - BigInt(l.held);
     if (free <= 0n || l.rate < 1 || l.rate > LIEN_RECOVERY_MAX_BPS) continue;
@@ -213,6 +217,48 @@ async function pickFor(
     return { lienId: l.id, amountAtomic: amount, address, rateBps: l.rate, statement: l.creditor_address_statement, sig: l.creditor_address_sig };
   }
   return null;
+}
+
+/**
+ * SQL: whether address `addr` is a lien recovery address of an account other than `acct` (both SQL
+ * expressions): the signed `creditor_address` of a lien that may still collect (active or
+ * suspended), or the address an open hold's signed terms pay. `lienAddressInUse` and the one-time
+ * wallet restore (wallets/routes.ts `restoreOneTimeWallets`) read it.
+ */
+export const LIEN_ADDRESS_IN_USE_SQL = (addr: string, acct: string) =>
+  `(exists (select 1 from liens l
+             where l.creditor_address = ${addr} and l.creditor_account_id <> ${acct} and l.status in ('active', 'suspended'))
+    or exists (select 1 from lien_recovery_holds h join liens l on l.id = h.lien_id
+                where h.status = 'open' and h.address = ${addr} and l.creditor_account_id <> ${acct}))`;
+
+/**
+ * Audit 28 Nov 2026: whether any of `addresses` is a lien recovery address of an account other than
+ * `accountId` (`LIEN_ADDRESS_IN_USE_SQL`). The wallet add refuses such an address (409
+ * `recovery-address-refused`), so no debtor, trade partner or second account can hold the
+ * creditor's address as a wallet of its own. The creditor itself may save its own address.
+ */
+export async function lienAddressInUse(c: Queryable, addresses: readonly string[], accountId: string): Promise<boolean> {
+  if (addresses.length === 0) return false;
+  const { rowCount } = await c.query(
+    `select 1 from unnest($1::text[]) as a(address) where ${LIEN_ADDRESS_IN_USE_SQL('a.address', '$2')} limit 1`,
+    [addresses, accountId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/**
+ * Audit 28 Nov 2026 (review of fix-lien-wallet-block, item 2): a transaction lock per address
+ * (`pg_advisory_xact_lock`, in sorted order), held by every write that lists an address as a wallet
+ * (`insertWallets`, the add route before it decides, `restoreOneTimeWallets`) and by the creditor's
+ * recovery-address route, so a wallet add and the creditor's signature of the same address never
+ * both pass on stale reads. It touches no table: taken last, after the account and lien row locks
+ * (trade -> dispute -> totals -> accounts -> liens -> address locks -> chats).
+ */
+export async function lockAddresses(c: Queryable, addresses: readonly string[]): Promise<void> {
+  // One statement per address, in sorted order: two batches sharing addresses never wait on each other in a cycle.
+  for (const a of [...new Set(addresses)].sort()) {
+    await c.query("select pg_advisory_xact_lock(hashtextextended('x2f-wallet-address/' || $1, 0))", [a]);
+  }
 }
 
 async function liensOn(c: Queryable): Promise<boolean> {
@@ -224,7 +270,7 @@ async function liensOn(c: Queryable): Promise<boolean> {
  * `expectedRecovery` at the lien's rate on what is left (owed − recovered − holds that still count).
  * Nothing when liens are off, the buyer owes nothing, the creditor is the trade's seller (lead
  * default), the creditor has not signed an address (Q2: the lien stays and recovery waits), that
- * address is one of this trade's own or another account's wallet (review B2), or the figure would be
+ * address is one of this trade's own (review B2), or the figure would be
  * under 0.01 XMR (Q5: carried forward). With `lock` (inside the take's transaction) the lien rows are
  * locked `for update`; the take already holds both accounts `for update`, so two takes by one debtor
  * serialise and the second sees the first's hold. Without it, a read for the buyer's quote.
@@ -244,7 +290,7 @@ export async function pickRecovery(c: Queryable, a: RecoveryFacts, lock: boolean
  * active lien that can take one: `expectedSellerRecovery` (rate × the amount at take, at most what is
  * left after every recovery and every hold that still counts, of either side; nothing under 0.01
  * XMR). The same skips as the buyer's (`pickRecovery`): liens off, the creditor is this trade's
- * buyer, no signed address, an address of this trade or another account's wallet, and here also the
+ * buyer, no signed address, an address of this trade, and here also the
  * buyer recovery's address on this trade (one output per address).
  */
 export async function pickSellerRecovery(c: Queryable, a: SellerRecoveryFacts, lock: boolean): Promise<Reserved | null> {
@@ -407,8 +453,8 @@ async function settleSide(c: pg.PoolClient, code: string, side: DebtorSide, end:
     return [{ action: 'lien.recovery-released', detail: { lienId: hold.lien_id, amountAtomic: hold.amount_atomic } }];
   }
   const lien = (
-    await c.query<{ amount_atomic: string; fee_atomic: string; status: string }>(
-      'select amount_atomic::text, fee_atomic::text, status from liens where id = $1 for update',
+    await c.query<{ amount_atomic: string; fee_atomic: string; status: string; repaid_off_platform_at: Date | null; from_code: string }>(
+      'select amount_atomic::text, fee_atomic::text, status, repaid_off_platform_at, from_code from liens where id = $1 for update',
       [hold.lien_id],
     )
   ).rows[0]!;
@@ -418,7 +464,7 @@ async function settleSide(c: pg.PoolClient, code: string, side: DebtorSide, end:
   const before = (
     await c.query<{ amount_atomic: string }>('select amount_atomic::text from lien_recoveries where lien_id = $1', [hold.lien_id])
   ).rows.map((r) => BigInt(r.amount_atomic));
-  const left = lienRemaining(BigInt(lien.amount_atomic), before);
+  const left = lien.repaid_off_platform_at !== null ? 0n : lienRemaining(BigInt(lien.amount_atomic), before);
   const paid = BigInt(hold.amount_atomic);
   // Review M2: a hold that stopped counting (its trade closed without coins for the whole watch)
   // and was paid after all, by a late-funded trade ruled for the buyer, can take the creditor past
@@ -433,7 +479,16 @@ async function settleSide(c: pg.PoolClient, code: string, side: DebtorSide, end:
   }
   const remaining = left - recorded;
   logs.push({ action: 'lien.recovered', detail: { lienId: hold.lien_id, amountAtomic: recorded.toString(), remainingAtomic: remaining.toString() } });
-  if (paid > recorded) logs.push({ action: 'lien.over-recovered', detail: { lienId: hold.lien_id, amountAtomic: (paid - recorded).toString() } });
+  if (paid > recorded) {
+    const over = paid - recorded;
+    logs.push({ action: 'lien.over-recovered', detail: { lienId: hold.lien_id, amountAtomic: over.toString() } });
+    // `trade` is the lien's own case (from_code), as every lien alert, so the staff site links to the
+    // lien panel; `paidBy` is the trade whose payout paid the excess.
+    await addOwnerAlert(c, 'lien-over-recovered', {
+      trade: lien.from_code, paidBy: code, lienId: hold.lien_id, amountAtomic: over.toString(),
+      message: `A late payout paid ${formatXmrExact(over)} XMR more than the lien still owed`,
+    }, now);
+  }
   // Q6 (provisional, 17 Nov): a lien voided, overturned or suspended while this trade's signed terms
   // carried its recovery: the money moved, so it is recorded, and flagged for staff (no clawback).
   if (lien.status !== 'active') logs.push({ action: 'lien.recovered-after-end', detail: { lienId: hold.lien_id, status: lien.status, amountAtomic: hold.amount_atomic } });

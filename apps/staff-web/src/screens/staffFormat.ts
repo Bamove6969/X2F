@@ -63,6 +63,14 @@ export function utcMinuteText(iso: string): string {
   return `${new Date(iso).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
 
+/** "13 Nov 2026, 14:05 UTC" (board StaffInvite's link line); null for a value that is not a date. */
+export function dayMinuteUtc(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const hm = d.toISOString().slice(11, 16);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hm} UTC`;
+}
+
 const ATOMIC = 1_000_000_000_000n;
 
 /** XMR from atomic units, rounded down: two decimals at least, up to four when the amount is small ("4.82", "0.0123"). */

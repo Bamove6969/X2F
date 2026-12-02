@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -11,7 +12,8 @@ import { ESCROW_WORKER_FILE_NAMES } from '../vite.config.js';
 
 const run = promisify(execFile);
 const WEB = fileURLToPath(new URL('..', import.meta.url));
-const VITE = join(WEB, 'node_modules', 'vite', 'bin', 'vite.js');
+// The vite that apps/web itself resolves (npm may hoist it to the root node_modules or nest it here).
+const VITE = join(dirname(createRequire(join(WEB, 'package.json')).resolve('vite/package.json')), 'bin', 'vite.js');
 const FORBIDDEN = ['satoshi_ghost', 'mira.k', 'fixture'];
 
 /**
@@ -157,5 +159,19 @@ describe('production bundle', () => {
     expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
     expect(html).not.toMatch(/<style|\sstyle=/);
     expect(await bundleText(dir)).not.toMatch(/url\(\s*["']?data:font|data:font\/woff/);
+  });
+
+  // Regression guard: rolldown/vite version mismatches can corrupt __vite__mapDeps preload markers
+  // (e.g. trailing hash hex in ocr-*.js), breaking dynamic imports with a browser SyntaxError.
+  it('every emitted JS chunk parses cleanly under node --check', { timeout: 200_000 }, async () => {
+    const dir = await build('production');
+    // Without a package.json declaring type: module in the temp dir, `node --check` on ESM .js files
+    // silently exits 0 without validating syntax.
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}\n');
+    const chunks = (await readdir(join(dir, 'assets'))).filter((f) => f.endsWith('.js')).sort();
+    expect(chunks.length).toBeGreaterThan(0);
+    for (const f of chunks) {
+      await run(process.execPath, ['--check', join(dir, 'assets', f)], { timeout: 30_000 });
+    }
   });
 });

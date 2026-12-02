@@ -4,24 +4,38 @@
  */
 import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import type { WalletApp } from '@x2f/auth-client';
+import { enoughMethods, type WalletApp } from '@x2f/auth-client';
 import { Icon } from '../../ui/icons.js';
 import type { RegisterPgpStart, SetupError, TermsAcceptance } from './register.js';
 import './setup.css';
 
+/**
+ * The ways to log in that sign-up offers. Owner, 26 Nov 2026 (restated 2 Dec 2026): passwords are
+ * no longer an option, and a trader sets up at least two different kinds of login method
+ * (`enoughMethods`, `MIN_METHOD_KINDS`, @x2f/accounts loginRule.ts).
+ */
 export type LoginMethod = 'pgp' | 'passkey' | 'security-key';
 /**
- * What can be ticked on the login step (owner demo notes, 12 Nov 2026; owner 26 Nov 2026, no
- * passwords): the three login keys and an authenticator app, which counts as a kind and (owner,
- * 27 Nov 2026) logs in with the username, but never confirms.
+ * What can be ticked on the login step (owner 26 Nov 2026, no passwords): the three login keys and
+ * an authenticator app, which (owner, 27 Nov 2026) logs in with the username, but never confirms.
  */
 export type SignupMethod = LoginMethod | 'totp';
 /**
  * The order the ticked methods are set up in, one after another (owner, 12 Nov 2026: "it will take
- * them to the next one of their selected security options"). The keys first, so the account is made
- * with one of them; the authenticator app last, once the account exists.
+ * them to the next one of their selected security options"). PGP first, so the account is made with
+ * it when ticked (a PGP key is added only as the account is made); the authenticator app last, once
+ * the account exists.
  */
 export const SIGNUP_ORDER: readonly SignupMethod[] = ['pgp', 'security-key', 'passkey', 'totp'];
+/**
+ * The methods a later step can add once the account exists (a PGP key is added only with the
+ * account itself), in the order offered when another kind is still owed.
+ */
+export const LATER_METHODS: readonly Exclude<SignupMethod, 'pgp'>[] = ['security-key', 'passkey', 'totp'];
+/** The two kinds of WebAuthn key. */
+export type KeyKind = 'security-key' | 'passkey';
+/** Which kinds of key this device can make (deviceKeys.ts); PGP needs nothing from the device. */
+export type DeviceKeys = Readonly<Record<KeyKind, boolean>>;
 /** No authenticator app: it is no backup login (design build gaps Job 1). */
 export type BackupChoice = 'security-key' | 'pgp' | 'recovery-codes';
 export type Step =
@@ -50,7 +64,7 @@ export interface SetupState {
   method: LoginMethod;
   /** Every method ticked on the login step, in SIGNUP_ORDER. */
   methods: SignupMethod[];
-  /** The ticked methods set up so far. */
+  /** The ticked methods set up so far (each kind once). */
   done: SignupMethod[];
   publicKey: string;
   challenge: RegisterPgpStart | null;
@@ -94,10 +108,41 @@ export function stepOf(m: SignupMethod): Step {
   return m;
 }
 
-/** The step after the ones done: the next ticked method not set up yet, else the recovery code. */
-export function nextStep(state: Pick<SetupState, 'methods' | 'done'>): Step {
+/** The flow's counts: the kinds set up and the ticked ones still to come. */
+type Counted = Pick<SetupState, 'done'>;
+type Planned = Pick<SetupState, 'methods'> & Counted;
+
+/** True while the kinds set up fall short of the rule (`enoughMethods`; owner, 26 Nov 2026). */
+export function needsMoreMethods(state: Counted): boolean {
+  return !enoughMethods(state.done);
+}
+
+/**
+ * The step after the ones done: the next ticked method not set up yet; once every ticked one is
+ * done but the rule is not met (a flow saved before it, or a method left for later), the first
+ * later kind not set up yet; else the recovery code.
+ */
+export function nextStep(state: Planned): Step {
   const next = SIGNUP_ORDER.find((m) => state.methods.includes(m) && !state.done.includes(m));
-  return next === undefined ? 'backup' : stepOf(next);
+  if (next !== undefined) return stepOf(next);
+  if (needsMoreMethods(state)) {
+    const owed = LATER_METHODS.find((m) => !state.done.includes(m));
+    if (owed !== undefined) return stepOf(owed);
+  }
+  return 'backup';
+}
+
+/** The kinds this flow will have once everything ticked is set up, without `m` when `m` is still to come. */
+function plannedWithout(state: Planned, m: SignupMethod | null): SignupMethod[] {
+  return [...state.done, ...state.methods.filter((x) => x !== m && !state.done.includes(x))];
+}
+
+/**
+ * Whether "Set up later" may leave `m` for Settings: only when the kinds set up and the others
+ * still to come meet the rule without it (`enoughMethods`).
+ */
+export function canLeaveForLater(state: Planned, m: SignupMethod): boolean {
+  return enoughMethods(plannedWithout(state, m));
 }
 
 /**
@@ -105,9 +150,51 @@ export function nextStep(state: Pick<SetupState, 'methods' | 'done'>): Step {
  * (Back never offers a step that is done).
  */
 export function finishMethod(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: SignupMethod, patch: Partial<SetupState> = {}): void {
-  const done = api.state.done.includes(m) ? api.state.done : [...api.state.done, m];
+  const s = api.state;
+  const done = s.done.includes(m) ? s.done : [...s.done, m];
   api.update({ ...patch, done });
-  api.go(nextStep({ methods: patch.methods ?? api.state.methods, done }), { replace: true });
+  api.go(nextStep({ methods: patch.methods ?? s.methods, done }), { replace: true });
+}
+
+/**
+ * Takes `m` off the methods still to set up (Settings can add it later) and goes on, with `replace`.
+ * The steps offer it only while `canLeaveForLater`.
+ */
+export function leaveForLater(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: SignupMethod): void {
+  const s = api.state;
+  const methods = s.methods.filter((x) => x !== m || s.done.includes(x));
+  api.update({ methods });
+  api.go(nextStep({ methods, done: s.done }), { replace: true });
+}
+
+/** Another way forward from a key step: another kind not set up yet (the other key, or the authenticator app). */
+export interface Alternative {
+  kind: Exclude<SignupMethod, 'pgp'>;
+}
+
+/**
+ * Reviewer, 28 Nov 2026 (no dead end once the account exists), under the kinds rule (owner, 2 Dec
+ * 2026): the other ways forward from the step for `m`: each kind not set up and not still to come
+ * that this device can make (`device`; null while unknown counts as able). The authenticator app
+ * needs nothing from the device. A second key of a kind already set up is no new kind, so it is
+ * never offered here.
+ */
+export function alternatives(state: Planned, m: KeyKind, device: DeviceKeys | null): Alternative[] {
+  return LATER_METHODS.filter(
+    (k) => k !== m && !state.done.includes(k) && !state.methods.includes(k) && (k === 'totp' || device === null || device[k]),
+  ).map((k) => ({ kind: k }));
+}
+
+/**
+ * Takes `alt` instead of `m`, still to set up, and goes on, with `replace`: the other kind is ticked
+ * in `m`'s place.
+ */
+export function takeAlternative(api: Pick<SetupApi, 'state' | 'update' | 'go'>, m: KeyKind, alt: Alternative): void {
+  const s = api.state;
+  const kept = s.methods.filter((x) => x !== m || s.done.includes(x));
+  const methods = SIGNUP_ORDER.filter((x) => x === alt.kind || kept.includes(x));
+  api.update({ methods });
+  api.go(nextStep({ methods, done: s.done }), { replace: true });
 }
 
 export interface SetupApi {

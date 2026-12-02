@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { usablePgpIds } from './methods.js';
-import { actionHash, enoughMethods, type ConfirmAction } from '@x2f/accounts';
+import { actionHash, type ConfirmAction } from '@x2f/accounts';
 import type { FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
 import type { Deps } from '../app.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
 import { personAccountId } from './sessions.js';
+import { shortOfMethodsNow } from './setupOnly.js';
 
 /** A confirm token lives 5 minutes; at exactly 5:00 it is refused. */
 export const CONFIRM_TTL_MS = 5 * 60_000;
@@ -188,33 +188,18 @@ export async function recheckWindowInTx(db: Queryable, req: FastifyRequest, kind
 }
 
 /**
- * The kinds of login method the account holds (the keys of HOLDS it has one of). A PGP key counts
- * only when it is usable now (review L4, as methods.ts's password-alone check: an expired or
- * revoked key logs no one in).
- */
-async function methodKindsOf(deps: Pick<Deps, 'db' | 'config'>, accountId: string, now: Date): Promise<NewMethodKind[]> {
-  const out: NewMethodKind[] = [];
-  for (const k of Object.keys(HOLDS) as NewMethodKind[]) {
-    if (k === 'pgp') {
-      if ((await usablePgpIds(deps.db, deps.config, accountId, now)).size > 0) out.push(k);
-    } else if ((await deps.db.query(HOLDS[k], [accountId])).rows.length > 0) out.push(k);
-  }
-  return out;
-}
-
-/**
  * Review M1(a): `POST /v1/account/onboarding/end` closes the caller's own sign-up window (the
  * web app sends it on reaching Welcome). Idempotent; any full session may call it for itself.
  * Re-verify R1: it also uses up this session's open add ceremonies that were started on the
  * window (`payload.window`), so none of them can finish after the window is closed. 409
- * `two-methods-required` while the account holds fewer than two kinds of login method (owner, 26
- * Nov 2026).
+ * `second-method-required` while a trader account holds fewer than two kinds of login method
+ * (owner, 26 Nov 2026, restated 2 Dec 2026: `enoughMethods`; auth/setupOnly.ts).
  */
 export async function endOnboarding(req: FastifyRequest): Promise<{ ok: true }> {
   const deps = req.server.deps;
   // Owner, 26 Nov 2026: sign-up does not finish with fewer than two kinds of login method (409
-  // `two-methods-required`; the window stays open to add another).
-  if (!enoughMethods(await methodKindsOf(deps, req.auth.accountId, deps.clock()))) throw new ApiError(409, 'two-methods-required');
+  // `second-method-required`; the window stays open to add another).
+  if (await owesSecondMethod(deps, req.auth.accountId, req.auth.memberId, deps.clock())) throw new ApiError(409, 'second-method-required');
   await deps.db.query('update sessions set onboarding_until = null where id = $1 and onboarding_until is not null', [req.auth.sessionId]);
   await deps.db.query(
     `update challenges set used_at = $2
@@ -222,6 +207,13 @@ export async function endOnboarding(req: FastifyRequest): Promise<{ ok: true }> 
     [req.auth.sessionId, deps.clock()],
   );
   return { ok: true };
+}
+
+/** A trader account owner's account that holds fewer than two kinds of login method (setupOnly.ts). */
+async function owesSecondMethod(deps: Pick<Deps, 'db' | 'config'>, accountId: string, memberId: string | null, now: Date): Promise<boolean> {
+  if (memberId !== null) return false;
+  const { rows } = await deps.db.query("select 1 from accounts where id = $1 and kind = 'trader'", [accountId]);
+  return rows.length > 0 && (await shortOfMethodsNow(deps, accountId, now));
 }
 
 type ActionOf = ConfirmAction | ((req: FastifyRequest) => ConfirmAction | Promise<ConfirmAction>);

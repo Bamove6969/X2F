@@ -30,7 +30,7 @@
 .x2f-staff__brand-tag {
   font-size: 13px;
   font-weight: 600;
-  color: var(--x2f-moderator);
+  color: var(--x2f-mod);
 }
 
 .x2f-staff__nav {
@@ -177,7 +177,32 @@
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--x2f-moderator);
+  color: var(--x2f-mod);
+}
+
+/* Board StaffInvite (backlog 12 Nov section 3): the screen name beside the logo, e.g. "Reset your login". */
+.x2f-staff-eyebrow__screen {
+  margin-left: var(--x2f-space-2);
+  font-weight: 400;
+  color: var(--x2f-ink-muted);
+}
+
+.x2f-staff-mono {
+  font-family: var(--x2f-font-mono);
+}
+
+/* Board StaffList (D-032): the reset link panel, on the moderator tint. */
+.x2f-staff-reset-panel {
+  padding: var(--x2f-space-4);
+  border: 1px solid color-mix(in srgb, var(--x2f-mod) 40%, transparent);
+  border-radius: var(--x2f-radius-md);
+  background: color-mix(in srgb, var(--x2f-mod) 6%, transparent);
+}
+
+/* DESIGN: owner 17 Nov black+orange rule: the eyebrow's shield is the brand orange, so the staff
+   door screens (owner setup, invite) carry orange too. An icon, not text: the label keeps its colour. */
+.x2f-staff-eyebrow svg {
+  color: var(--x2f-monero-ink);
 }
 
 .x2f-staff-solo__title {
@@ -251,6 +276,54 @@
   margin: 0;
   font-size: 13px;
   color: var(--x2f-ink-muted);
+}
+
+/*
+ * ModCase's Traders card (board ModCase): role and name share a line that wraps, and the trades line
+ * sits under them, so a 20-character name (the maximum) never pushes the page past a 390px phone.
+ * Only this card: Invite and OwnerSetup keep the key row's name-and-button layout.
+ */
+.x2f-staff-key-row--trader {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  row-gap: var(--x2f-space-1);
+  min-width: 0;
+}
+
+.x2f-staff-key-row--trader .x2f-staff-key-row__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.x2f-staff-key-row--trader .x2f-staff-key-row__note {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * ModCase buttons that carry a trader's name ("Request unblurred proof from <name>", "Freeze <name>"):
+ * a 20-character name with no break point would run out of the shared button's fixed height and
+ * width at 390px. Here the label may break anywhere and the button grows from its usual height.
+ * Only these buttons: the shared Button keeps its one-size look everywhere else.
+ */
+.x2f-button.x2f-staff-button--names {
+  height: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding-top: var(--x2f-space-2);
+  padding-bottom: var(--x2f-space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.x2f-button--secondary.x2f-staff-button--names {
+  min-height: 48px;
+}
+
+.x2f-button--danger-outline.x2f-staff-button--names {
+  min-height: 56px;
 }
 
 .x2f-staff-hint {
@@ -1056,6 +1129,11 @@
   margin: 0;
 }
 
+/* Backlog 12 Nov §6 (StaffBan): the preview's end time, in mono as the board draws it. */
+.x2f-staff-facts dd[data-mono] {
+  font-family: var(--x2f-font-mono);
+}
+
 /* Review M2: the evidence link in full, wrapping anywhere (an archive link is long). */
 .x2f-staff-url {
   margin: 0;
@@ -1222,4 +1300,128 @@
 .x2f-staff-compose--private {
   background: var(--x2f-private-bg);
   border: 1px solid var(--x2f-private);
+}
+
+/* Owner 27 Nov (follow-up): a private mode switch is a system line, not a message. DESIGNER-REVIEW */
+.x2f-staff-chat__system {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--x2f-space-1);
+  font-size: 13px;
+  font-style: italic;
+  color: var(--x2f-private);
+}
+
+/* Owner 27 Nov (follow-up): @mentions, the picker under the composer and a mention in a line. DESIGNER-REVIEW */
+.x2f-staff-mentions {
+  position: relative;
+}
+
+.x2f-staff-mentions__list {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  right: 0;
+  top: 100%;
+  max-height: 200px;
+  overflow-y: auto;
+  margin: var(--x2f-space-1) 0 0;
+  padding: var(--x2f-space-1) 0;
+  list-style: none;
+  background: var(--x2f-surface-raised);
+  border: 1px solid var(--x2f-line);
+  border-radius: var(--x2f-radius-sm);
+}
+
+.x2f-staff-mentions__option {
+  padding: var(--x2f-space-2) var(--x2f-space-3);
+  cursor: pointer;
+  color: var(--x2f-ink);
+  overflow-wrap: anywhere;
+}
+
+.x2f-staff-mentions__option--active {
+  background: var(--x2f-surface);
+  box-shadow: inset 3px 0 0 var(--x2f-mod);
+}
+
+.x2f-staff-mention {
+  background: none;
+  color: var(--x2f-mod);
+  font-weight: 600;
+}
+
+/* ModCase photos-only warning: separate the checkbox row from the warning text inside Notice (.x2f-check itself comes from setup.css via main.tsx). */
+.x2f-outcome__body .x2f-check {
+  margin-top: var(--x2f-space-3);
+  align-items: center;
+  min-height: 44px;
+}
+
+/* ModCase's Recommend limits card: its choices are the kit's card look; a trader name longer than
+   the card is wide (20 characters, wide letters, at 390 px) breaks inside its own card instead of
+   running out of it. Scoped to this card only. */
+.x2f-modcase-limits .x2f-choice__label {
+  overflow-wrap: anywhere;
+}
+
+/* Owner 30 Nov 2026: a trader's video evidence in the case's chat (EvidenceVideo). DESIGNER-REVIEW: no board.
+   The player never grows past the chat column, so a 390px phone does not scroll sideways. */
+.x2f-staff-video {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.x2f-staff-video__player {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 60vh;
+  border-radius: 8px;
+}
+
+/* My pay (board StaffMyPay, backlog 12 Nov section 4): the card head with Clock out beside its
+   title, the payout status chips (Waiting to send in caution, Sent in escrow, Not sent in danger),
+   and the payout addresses in mono, each with Remove. */
+.x2f-staff-mono {
+  font-family: var(--x2f-font-mono);
+}
+.x2f-mypay__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--x2f-space-3);
+}
+.x2f-staff-status[data-status='waiting-send'] {
+  color: var(--x2f-caution);
+}
+.x2f-staff-status[data-status='failed'] {
+  color: var(--x2f-danger);
+}
+.x2f-mypay__addresses {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.x2f-mypay__address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--x2f-space-3);
+  min-height: 56px;
+  border-bottom: 1px solid var(--x2f-line);
+}
+.x2f-mypay .x2f-staff-earnings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }

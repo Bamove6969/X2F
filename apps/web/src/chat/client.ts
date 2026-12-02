@@ -22,15 +22,19 @@ export class ChatFailed extends Error {
 
 export interface ChatClient {
   sync(chat: string): Promise<ChatSnapshot>;
-  /** `private`: a private reply to the moderator (owner D2), sealed in the worker under the lane key. */
-  send(chat: string, text: string, opts?: { private?: boolean }): Promise<ChatSnapshot>;
+  /**
+   * The worker decides where a line goes: the own private lane while the moderator's private mode is
+   * on (owner 27 Nov follow-up). `expectPrivate` is the lane the trader wrote in; if the worker now
+   * reads the other one, the line is not sent ('mode-changed').
+   */
+  send(chat: string, text: string, expectPrivate: boolean): Promise<ChatSnapshot>;
   /** The payee's packaged payment details (J-08): sealed in the worker like any line. */
   sendPay(chat: string, pay: PayDetailsPayload): Promise<ChatSnapshot>;
   /** Plan 5 Task 15: the proof's `proof.attached` (its key), sealed in the worker. */
   sendProof(chat: string, proof: ProofAttachedPayload): Promise<ChatSnapshot>;
   /** Plan 5 Task 15: the moderator's unblurred copy's `proof.unblurred` (its key), sealed in the worker to the moderator only. */
   sendUnblurred(chat: string, proof: ProofUnblurredPayload): Promise<ChatSnapshot>;
-  /** A fixed notice (P-020), sealed in the worker. NEEDS_PLAN_5_TASK_15: the BlurEditor calls it. */
+  /** A fixed notice (P-020), sealed in the worker. Plan 5 Task 15: AddProof's `sendCodeNotice` sends it with the proof. */
   sendNotice(chat: string, notice: ChatNoticeId): Promise<ChatSnapshot>;
   /** Build task 6: the trader's signed dispute grant (made in the worker), for the dispute request. */
   grant?(chat: string, disputeAt: string): Promise<unknown>;
@@ -57,7 +61,7 @@ export function workerChatClient(w: Pick<Worker, 'postMessage' | 'addEventListen
     });
   return {
     sync: (chat) => ask({ t: 'chat-sync', chat }),
-    send: (chat, text, opts) => ask({ t: 'chat-send', chat, text, ...(opts?.private === true ? { private: true } : {}) } as Omit<ToChatWorker, 'id'>),
+    send: (chat, text, expectPrivate) => ask({ t: 'chat-send', chat, text, expectPrivate } as Omit<ToChatWorker, 'id'>),
     sendPay: (chat, pay) => ask({ t: 'chat-send-pay', chat, pay } as Omit<ToChatWorker, 'id'>),
     sendProof: (chat, proof) => ask({ t: 'chat-send-proof', chat, proof } as Omit<ToChatWorker, 'id'>),
     sendUnblurred: (chat, proof) => ask({ t: 'chat-send-unblurred', chat, proof } as Omit<ToChatWorker, 'id'>),

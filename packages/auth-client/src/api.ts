@@ -116,6 +116,8 @@ export interface MethodEntry {
   label: string;
   createdAt: string | null;
   lastUsedAt: string | null;
+  /** PGP keys only: whether a login challenge can go to it now. Optional: older API builds do not send it. */
+  usable?: boolean;
 }
 
 export type Suggestion = 'add-authenticator' | 'add-backup';
@@ -486,7 +488,9 @@ export interface JabberStatus {
 }
 
 /** W-021: the Jabber notice kinds a user can turn on or off (`NOTICE_KINDS` in apps/api jabber/sender.ts; J-20 adds the first login). The page lists whatever the API answers. */
-export type JabberEventKind = 'account-change' | 'trade-attention' | 'team-member-first-login';
+export type JabberEventKind =
+  | 'account-change' | 'team-member-first-login'
+  | 'trade-started' | 'trade-funded' | 'trade-paid' | 'trade-cancel-asked' | 'trade-completed' | 'trade-cancelled' | 'trade-attention' | 'trade-ruled';
 
 /** W-021 (owner p11-27): which events send a Jabber notice (`GET /v1/account/jabber/events`), every kind in the server's order. */
 export interface JabberEvents {
@@ -536,6 +540,12 @@ export interface ChatKeyEnvelope {
   expiresAt: string;
 }
 
+/**
+ * D-059: a way into the account the person still has, as `POST /v1/tickets/compromised` takes it.
+ * Written out like the other wire shapes; the list is `COMPROMISED_METHODS` in `@x2f/core`.
+ */
+export type CompromisedMethod = 'passkey' | 'security-key' | 'pgp' | 'authenticator' | 'recovery-code';
+
 // ---------------------------------------------------------------------------------------------
 // The client
 
@@ -570,6 +580,13 @@ export interface AuthApi {
    * confirms changes with a key only.
    */
   loginTotp(b: { loginName: string; code: string; deviceLabel: string }): Promise<LoginResult>;
+  /**
+   * `POST /v1/tickets/compromised` (D-059, no login): "My account has been compromised". Locks the
+   * account the login name names, if any, and opens a ticket. 202 `{ number, moderatorUrl }`, the
+   * same for every name; 429 `slow-down` (the per-name daily cap) or 503 `busy` (the site-wide
+   * budget), both with `retryAfterSeconds`; 400 `bad-request` `{ field }`.
+   */
+  reportCompromised(b: { loginName: string; methodsLeft: CompromisedMethod[]; comment?: string }): Promise<{ number: number; moderatorUrl: string | null }>;
   registerPgpStart(b: { tradeTag: string; loginName: string; publicKey: string }): Promise<PgpChallenge & { fingerprint: string }>;
   registerPgpFinish(b: { challengeId: string; code: string; deviceLabel: string; acceptedTerms: string }): Promise<{ tradeTag: string }>;
   /**
@@ -620,6 +637,12 @@ export interface AuthApi {
   endOnboarding(): Promise<{ ok: true }>;
   /** Lien recovery: `GET /v1/account/liens`, the account's own liens, both ways. */
   listLiens(): Promise<MyLiens>;
+  /**
+   * Lien grace (owner 26 Nov 2026): `POST /v1/account/liens/:id/paid`, the person owed confirms "I've
+   * been paid" the agreed way, which ends the lien. The owner's device only, never during a hold;
+   * 404 `not-found` for a lien not owed to this account, 409 `wrong-state` once it is not waiting.
+   */
+  confirmLienPaid(id: string): Promise<void>;
   /** `GET /v1/account/methods` (Task 10). */
   listMethods(): Promise<MethodEntry[]>;
   /** `DELETE /v1/account/methods/:type/:id` (Task 10), the token in a JSON body (R17). */
@@ -665,6 +688,14 @@ export interface AuthApi {
   /** `DELETE /v1/account/chat-keys/:id`: collects (deletes) an envelope; 404 `not-found`; 429 `slow-down`. */
   collectChatKey(id: string): Promise<void>;
 
+  // Private moderator chat in disputes.
+  /**
+   * `GET /v1/chats/:chat/lane`: the caller's own private moderator lane record in one of their
+   * chats, opaque here (the chat engine checks it against the attested moderator identity); 404
+   * `no-lane` while there is none.
+   */
+  getChatLane(chat: string): Promise<{ record: unknown }>;
+
   // New-device approval (Task 16): full trader sessions only.
   /** `GET /v1/account/approvals`: the logins waiting for this account's approval. */
   listApprovals(): Promise<ApprovalView[]>;
@@ -692,8 +723,8 @@ export interface AuthApi {
   removeWallet(id: string): Promise<void>;
   /**
    * Owner, 17 Nov 2026 (note #6 Q1): makes an open saved wallet the default the trade screen picks
-   * first (`PUT /v1/wallets/:id/default`, 204). 409 `wallet-one-time` for a one-time wallet,
-   * 409 `wallet-not-ready` for a wallet still in its wait (review 17 Nov M1).
+   * first (`PUT /v1/wallets/:id/default`, 204). 409 `wallet-one-time` for a one-time wallet, 409
+   * `wallet-not-ready` for one still waiting. Applies at once from any login (owner Q12, 27 Nov 2026).
    */
   setDefaultWallet(id: string): Promise<void>;
   /**
@@ -726,6 +757,18 @@ export interface AuthApi {
    * only a passkey, security key or PGP key may confirm it). 403 `vendor-needs-key` without one.
    */
   becomeVendor(b: Token): Promise<{ accountType: 'vendor' }>;
+
+  /**
+   * Plan 7 Task 18: what would refuse Delete my account right now (an API refusal code), or null.
+   * Advice only: the delete checks again.
+   */
+  deleteAccountCheck(): Promise<{ refusal: string | null }>;
+  /**
+   * Plan 7 Task 18: delete the account for good. Confirm `delete-account` (`deleteAccountAction`).
+   * 409 `trade-open`, `dispute-open`, `appeal-window`, `lien`, `refund-dispute-window` or
+   * `team-not-empty`; 403 `recovery-hold`, `weak-session`, `owner-only`. The session ends with it.
+   */
+  deleteAccount(b: Token): Promise<{ deleted: true }>;
 
   // Team members (Plan 2 Task 18). The account owner's side: a member gets 403 `owner-only`.
   getTeam(): Promise<{ members: TeamMember[]; max: number }>;
@@ -871,6 +914,7 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     cancelLoginApproval: (id) => done(post(`/v1/login/approval/${seg(id)}/cancel`)),
     loginBackup: (b) => post('/v1/login/backup', b),
     loginTotp: (b) => post('/v1/login/totp', b),
+    reportCompromised: (b) => post('/v1/tickets/compromised', b),
     registerPgpStart: (b) => post('/v1/register/pgp/start', b),
     registerPgpFinish: (b) => post('/v1/register/pgp/finish', b),
     loginPgpStart: (b) => post('/v1/login/pgp/start', b),
@@ -898,6 +942,7 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     revealRecoveryCode: () => post('/v1/account/recovery-code/reveal'),
     endOnboarding: () => post('/v1/account/onboarding/end'),
     listLiens: () => get('/v1/account/liens'),
+    confirmLienPaid: (id) => done(post(`/v1/account/liens/${seg(id)}/paid`)),
     listMethods: () => get('/v1/account/methods'),
     removeMethod: (type, id, b) => done(call('DELETE', `/v1/account/methods/${seg(type)}/${seg(id)}`, b)),
     renameWebAuthnKey: (b) => call('PUT', '/v1/account/webauthn/label', b),
@@ -918,6 +963,7 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     listChatKeys: () => get('/v1/account/chat-keys'),
     postChatKey: (b) => post('/v1/account/chat-keys', b),
     collectChatKey: (id) => done(call('DELETE', `/v1/account/chat-keys/${seg(id)}`)),
+    getChatLane: (chat) => get(`/v1/chats/${seg(chat)}/lane`),
     listApprovals: () => get('/v1/account/approvals'),
     getApproval: (id) => get(`/v1/account/approvals/${seg(id)}`),
     decideApproval: (id, b) => post(`/v1/account/approvals/${seg(id)}`, b),
@@ -942,6 +988,8 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     setAway: (b) => call('PUT', '/v1/account/away', b),
 
     becomeVendor: (b) => call('PUT', '/v1/account/type', { type: 'vendor', ...b }),
+    deleteAccountCheck: () => get('/v1/account/delete'),
+    deleteAccount: (b) => post('/v1/account/delete', b),
 
     getTeam: () => get('/v1/team'),
     inviteMember: (b) => post('/v1/team/invites', b),

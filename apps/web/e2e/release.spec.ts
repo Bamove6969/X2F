@@ -51,16 +51,23 @@ const escrowCalls = (page: Page) => page.evaluate(() => window.__x2fEscrowCalls 
 const TX = 'ab'.repeat(32);
 const NOW = '2026-10-25T12:00:00.000Z';
 const ME = { tradeTag: 'satoshi_ghost', kind: 'trader', level: 'full', termsCurrent: true };
-/** Task 3's ZELLE profile (data/payment-method-profiles.json on wip/second-p3-t3) plus the Trade Tag. */
+/**
+ * The ZELLE profile exactly as GET /v1/trades/:code carries it: apps/api methods/profiles.ts
+ * `tradeViewProfile` on data/payment-method-profiles.json (no name: the header takes it from the
+ * bundled catalog; no times: the trade's own are fixed at take).
+ */
 const ZELLE = {
   id: 'ZELLE',
-  name: 'Zelle',
   whatItIs: 'Zelle: a US bank-to-bank instant transfer built into most US banking apps.',
   landsIn: "your bank account, checked in your bank's app",
   checkPrompt: "Open your bank's app and check that the payment arrived in your account.",
-  arrival: 'instant',
-  confirmWindowMin: 120,
-  fields: [],
+  checkPlace: 'your bank account',
+  checkPlaceMine: 'my bank account',
+  giftCard: false,
+  fields: [
+    { key: 'recipient', label: 'Email or US phone number', kind: 'email-or-phone' },
+    { key: 'name', label: 'Name on the account', kind: 'text' },
+  ],
 };
 
 type View = Record<string, unknown>;
@@ -256,6 +263,20 @@ test.describe('SellerConfirm', () => {
     await page.getByRole('button', { name: "It's in my account" }).click();
     await expect(warn).toHaveCount(0);
     await expect.poll(() => posts.map((p) => (p.postDataJSON() as { type: string }).type)).toEqual(['release-started']);
+  });
+
+  test('Cash by mail reads in the seller\'s own voice (review 2026-10-27 Minor 5; all 8 profiles in release.test.tsx)', async ({ page }) => {
+    const MAIL = {
+      ...ZELLE, id: 'PAY_BY_MAIL', whatItIs: 'Cash by mail: banknotes sent in a sealed envelope by post or courier.',
+      landsIn: 'the envelope delivered to your mailing address, checked by counting it when it arrives',
+      checkPrompt: 'Open the envelope, count the notes and check the amount before you release.',
+      checkPlace: 'the envelope delivered to your mailing address', checkPlaceMine: 'the envelope delivered to my mailing address',
+      fields: [{ key: 'address', label: 'Mailing address', kind: 'postal' }],
+    };
+    await stub(page, { trade: view({ methodId: 'PAY_BY_MAIL', profile: MAIL }) });
+    await open(page);
+    await expect(page.locator('h1')).toHaveText('Check the envelope delivered to your mailing address for $412.50 sent via Cash by mail');
+    await expect(page.getByText('I checked the envelope delivered to my mailing address myself and the $412.50 from Cash by mail is there.', { exact: true })).toBeVisible();
   });
 
   test('release is locked until the box is ticked, and while the escrow is not releasable', async ({ page }) => {

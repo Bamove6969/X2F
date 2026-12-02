@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Wallet as WalletEntry } from '@x2f/auth-client';
 import { INITIAL, SetupContext, type SetupApi, type SetupState } from '../src/screens/setup/kit.js';
 import { SUGGESTED_WALLETS, WALLET_COPY, Wallet } from '../src/screens/setup/Wallet.js';
-import { WELCOME_COPY, WELCOME_LINKS, Welcome, leavePath, methodRows, startTradingPath } from '../src/screens/setup/Welcome.js';
+import { WELCOME_COPY, WELCOME_LINKS, Welcome, leavePath, meetsLoginRule, methodRows, startTradingPath } from '../src/screens/setup/Welcome.js';
 import { render } from './render.js';
 
 const me = vi.hoisted(() => ({ current: { tradeTag: 'Lumen.K', methods: ['pgp'] } as Record<string, unknown> }));
@@ -226,6 +226,33 @@ describe('/setup/welcome (owner #97)', () => {
       ]);
       // The marks are pictures for the eye only: the words carry it for a screen reader.
       for (const m of host.querySelectorAll('[data-part^="mark-"]')) expect(m.getAttribute('aria-hidden')).toBe('true');
+      // Reviewer, 28 Nov 2026: the rule is not true of this account, so it is not said.
+      expect(host.querySelector('[data-part="login-rule"]')).toBeNull();
+    });
+
+    it('meetsLoginRule: said only of an account it is true of (two kinds, or made by this flow)', () => {
+      const flow = { registered: false, method: 'pgp' as const, backup: null };
+      expect(meetsLoginRule({ methods: ['pgp', 'passkey'] }, flow)).toBe(true);
+      expect(meetsLoginRule({ methods: ['security-key', 'totp'] }, flow)).toBe(true);
+      expect(meetsLoginRule({ methods: ['security-key', 'recovery-codes'] }, flow)).toBe(false);
+      expect(meetsLoginRule({ methods: ['totp'] }, flow)).toBe(false);
+      // This flow held sign-up until two were set up (a second key of one kind counts there).
+      expect(meetsLoginRule({ methods: ['security-key'] }, { ...flow, registered: true, method: 'security-key' })).toBe(true);
+    });
+
+    // Owner Jess, 28 Nov 2026: "they will have to select at least 2 login methods and passwords will
+    // no longer be an option".
+    it('a new account sees no password row, and the rule under the heading', async () => {
+      const host = await showWelcome(['pgp', 'passkey', 'recovery-codes'], walletList(), { registered: true, method: 'pgp', backup: 'recovery-codes' });
+      expect(rowsOf(host).map((r) => r.method)).toEqual(['pgp', 'security-key', 'passkey', 'totp', 'recovery-codes']);
+      expect(host.querySelector('[data-method="password"]')).toBeNull();
+      expect(host.textContent).not.toMatch(/Username and password/);
+      const rule = host.querySelector('[data-part="login-rule"]')!;
+      expect(rule.textContent).toBe('Every X2F account sets up at least two different kinds of login method. X2F does not offer passwords.');
+      expect(rule.textContent).toBe(WELCOME_COPY.loginRule);
+      // Right under the heading, before the rows.
+      expect(rule.previousElementSibling!.id).toBe('welcome-logins-title');
+      expect(rule.nextElementSibling!.getAttribute('data-part')).toBe('login-rows');
     });
 
     it('counts what this setup just did (the method that made the account, the backup)', () => {

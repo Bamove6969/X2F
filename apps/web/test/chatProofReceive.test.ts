@@ -6,7 +6,7 @@
 // - `proof.unblurred` is never a chat line (it is sealed to the moderator only);
 // - a malformed payload is refused.
 // A refused one is a ChatError('bad-message'): the engine marks it refused for good (no line).
-import { newProofId, proofKeyToBase64, sealProofEnvelope, type ProofAttachedPayload } from '@x2f/proof';
+import { newProofId, proofKeyToBase64, sealProofEnvelope, type PictureAttachedPayload, type ProofAttachedPayload } from '@x2f/proof';
 import { type Envelope, type Identity, type Participants, seal } from '@x2f/protocol';
 import sodium from 'libsodium-wrappers';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -35,7 +35,7 @@ beforeAll(async () => {
   channel = await chatChannel(newTradeCode());
 });
 
-export async function attached(over: Partial<ProofAttachedPayload> = {}): Promise<ProofAttachedPayload> {
+export async function attached(over: Partial<PictureAttachedPayload> = {}): Promise<PictureAttachedPayload> {
   return {
     proofId: newProofId(),
     kind: 'proof',

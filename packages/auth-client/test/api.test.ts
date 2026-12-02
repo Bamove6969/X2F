@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthApiError, createAuthApi } from '../src/index.js';
+import { COMPROMISED_METHODS, type CompromisedMethod as CoreCompromisedMethod } from '@x2f/core';
+import { AuthApiError, createAuthApi, type CompromisedMethod } from '../src/index.js';
 
 interface Sent {
   url: string;
@@ -298,5 +299,48 @@ describe('teamLogExport (team audit v2 follow-up)', () => {
     const e = await createAuthApi({ fetch: slow.fetch }).teamLogExport({}, 'csv').catch((x: unknown) => x);
     expect(e).toBeInstanceOf(AuthApiError);
     expect(e).toMatchObject({ status: 429, code: 'slow-down', retryAfterSeconds: 360 });
+  });
+});
+
+describe('the lane, lien-paid and compromised-report routes', () => {
+  it('getChatLane reads GET /v1/chats/:chat/lane with an encoded chat code and hands back the record as sent', async () => {
+    const record = { v: 1, chat: 'c', wrap: 'w', sig: 's' };
+    const { sent, fetch } = recorder(() => Response.json({ record }));
+    await expect(createAuthApi({ fetch }).getChatLane('T-1/x')).resolves.toEqual({ record });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe('/v1/chats/T-1%2Fx/lane');
+    expect(sent[0]!.init).toMatchObject({ method: 'GET', credentials: 'same-origin', redirect: 'error' });
+    expect(sent[0]!.init.body).toBeUndefined();
+    const none = recorder(() => Response.json({ error: 'no-lane' }, { status: 404 }));
+    await expect(createAuthApi({ fetch: none.fetch }).getChatLane('T-1')).rejects.toMatchObject({ status: 404, code: 'no-lane' });
+  });
+
+  it('confirmLienPaid posts an empty JSON object to POST /v1/account/liens/:id/paid and answers nothing', async () => {
+    const { sent, fetch } = recorder(() => Response.json({ status: 'repaid', repaidOffPlatformAt: '2026-11-26T00:00:00.000Z' }));
+    await expect(createAuthApi({ fetch }).confirmLienPaid('a/b')).resolves.toBeUndefined();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe('/v1/account/liens/a%2Fb/paid');
+    expect(sent[0]!.init.method).toBe('POST');
+    expect(bodyOf(sent[0]!)).toEqual({});
+    const late = recorder(() => Response.json({ error: 'wrong-state' }, { status: 409 }));
+    await expect(createAuthApi({ fetch: late.fetch }).confirmLienPaid('l1')).rejects.toMatchObject({ status: 409, code: 'wrong-state' });
+  });
+
+  it('reportCompromised posts the form to POST /v1/tickets/compromised and reads the 202 ticket number', async () => {
+    const { sent, fetch } = recorder(() => Response.json({ number: 42, moderatorUrl: null }, { status: 202 }));
+    const form = { loginName: 'mira.k', methodsLeft: ['password', 'recovery-code'] as CompromisedMethod[], comment: 'They took my phone.' };
+    await expect(createAuthApi({ fetch }).reportCompromised(form)).resolves.toEqual({ number: 42, moderatorUrl: null });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe('/v1/tickets/compromised');
+    expect(sent[0]!.init.method).toBe('POST');
+    expect(bodyOf(sent[0]!)).toEqual(form);
+    const busy = recorder(() => Response.json({ error: 'busy', retryAfterSeconds: 30 }, { status: 503 }));
+    await expect(createAuthApi({ fetch: busy.fetch }).reportCompromised({ loginName: 'x', methodsLeft: [] })).rejects.toMatchObject({ status: 503, code: 'busy', retryAfterSeconds: 30 });
+  });
+
+  it('CompromisedMethod is exactly @x2f/core COMPROMISED_METHODS', () => {
+    const same: [CompromisedMethod, CoreCompromisedMethod] extends [CoreCompromisedMethod, CompromisedMethod] ? true : false = true;
+    expect(same).toBe(true);
+    expect([...COMPROMISED_METHODS].sort()).toEqual((['passkey', 'security-key', 'pgp', 'authenticator', 'recovery-code'] satisfies CompromisedMethod[]).sort());
   });
 });

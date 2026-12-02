@@ -320,11 +320,12 @@ describe('GET /v1/account/methods', () => {
     expect(res.statusCode).toBe(200);
     const list = res.json() as Array<{ type: MethodType; id: string; label: string; createdAt: string; lastUsedAt: string | null }>;
     expect(list.map((m) => m.type)).toEqual(['pgp', 'passkey', 'totp', 'recovery-codes']);
-    expect(list[0]).toEqual({ type: 'pgp', id: pgpId, label: key.fingerprint.slice(-16), createdAt: now.toISOString(), lastUsedAt: null });
+    expect(list[0]).toEqual({ type: 'pgp', id: pgpId, label: key.fingerprint.slice(-16), createdAt: now.toISOString(), lastUsedAt: null, usable: true });
     expect(list[1]).toMatchObject({ type: 'passkey', id: pass.id, label: 'passkey label' });
     expect(list[2]).toMatchObject({ type: 'totp', id: 'totp' });
     expect(list[3]).toMatchObject({ type: 'recovery-codes', id: 'recovery-codes', label: '2 left', lastUsedAt: now.toISOString() });
-    expect(await listMethods(deps.db, id)).toEqual(list);
+    expect(await listMethods(deps.db, id, new Set([pgpId]))).toEqual(list);
+    expect((await listMethods(deps.db, id))[0]).not.toHaveProperty('usable');
     // Nothing secret: no hashes, no armored key.
     expect(res.body).not.toContain('argon2');
     expect(res.body).not.toContain('BEGIN PGP');
@@ -356,6 +357,7 @@ describe('removing a login method', () => {
     expect(refused.statusCode).toBe(409);
     expect(errorOf(refused)).toBe('last-login-method');
 
+    // Owner Jess, 28 Nov 2026: with a passkey beside them the account holds three, and may go to two.
     await addCredential(id, 'passkey', false);
     // The refusal came before the token was redeemed: the same token still works.
     const res = await b.del(`/v1/account/methods/pgp/${pgpId}`, { confirmToken: t });
@@ -369,11 +371,118 @@ describe('removing a login method', () => {
     expect((await b.get('/v1/account/methods')).statusCode).toBe(200);
   });
 
-  it('needs a confirm token bound to that exact method', async () => {
+  // Owner, 26 Nov 2026 (restated 2 Dec 2026): at least two kinds of login method (`enoughMethods`).
+  it('a trader account holding two login methods keeps both (409 methods-minimum, with min), before any token is spent', async () => {
+    const { id } = await account();
+    const pgpId = await addPgp(id, await genKey());
+    const k1 = await addCredential(id, 'security-key', false);
+    await addRecoveryCodes(id, ['abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid']);
+    const b = await loggedIn(id);
+    for (const [method, mid] of [['pgp', pgpId], ['security-key', k1.id]] as const) {
+      const t = await token(b, id, { kind: 'remove-method', method, id: mid });
+      const res = await b.del(`/v1/account/methods/${method}/${mid}`, { confirmToken: t });
+      expect(res.statusCode, method).toBe(409);
+      expect(res.json()).toEqual({ error: 'methods-minimum', min: 2 });
+    }
+    const { rows } = await deps.db.query('select used_at from confirm_tokens where account_id = $1', [id]);
+    expect(rows.every((r) => r.used_at === null)).toBe(true);
+    // Recovery codes are no login method: removing them leaves two.
+    const tr = await token(b, id, { kind: 'remove-method', method: 'recovery-codes', id: 'recovery-codes' });
+    expect((await b.del('/v1/account/methods/recovery-codes/recovery-codes', { confirmToken: tr })).statusCode).toBe(200);
+    expect((await listMethods(deps.db, id)).map((m) => m.type)).toEqual(['pgp', 'security-key']);
+  });
+
+  it('a security key and the authenticator app are two; a vendor holds to two as well', async () => {
+    const { id } = await account();
+    await addCredential(id, 'security-key', false);
+    await addTotp(id);
+    const passkey = await addCredential(id, 'passkey', false);
+    const b = await loggedIn(id);
+    // Three: the passkey may go, leaving the security key and the authenticator app (two).
+    const tp = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
+    expect((await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: tp })).statusCode).toBe(200);
+    expect((await listMethods(deps.db, id)).map((m) => m.type)).toEqual(['security-key', 'totp']);
+
+    const v = await account();
+    const v1 = await addCredential(v.id, 'passkey', false);
+    await addCredential(v.id, 'security-key', false);
+    await deps.db.query("update accounts set account_type = 'vendor', vendor_since = $2 where id = $1", [v.id, now]);
+    const bv = await loggedIn(v.id);
+    const tv = await token(bv, v.id, { kind: 'remove-method', method: 'passkey', id: v1.id });
+    expect(errorOf(await bv.del(`/v1/account/methods/passkey/${v1.id}`, { confirmToken: tv }))).toBe('methods-minimum');
+  });
+
+  it('a trader account holding three login methods may remove one, down to two', async () => {
     const { id } = await account();
     const pgpId = await addPgp(id, await genKey());
     const passkey = await addCredential(id, 'passkey', false);
-    await addTotp(id);
+    const key = await addCredential(id, 'security-key', false);
+    const b = await loggedIn(id);
+    const t = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
+    expect((await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t })).statusCode).toBe(200);
+    expect((await listMethods(deps.db, id)).map((m) => m.type)).toEqual(['pgp', 'security-key']);
+    for (const [method, mid] of [['pgp', pgpId], ['security-key', key.id]] as const) {
+      const tt = await token(b, id, { kind: 'remove-method', method, id: mid });
+      expect(errorOf(await b.del(`/v1/account/methods/${method}/${mid}`, { confirmToken: tt })), method).toBe('methods-minimum');
+    }
+  });
+
+  it('a PGP key not usable now is no login method: it never makes the count, and removing it never lowers it', async () => {
+    // A passkey, a security key and an expired PGP key hold two: neither key may go, the dead PGP key may.
+    const { id } = await account();
+    const dead = await addPgp(id, await genKey({ keyExpirationTime: 86_400 }));
+    const passkey = await addCredential(id, 'passkey', false);
+    await addCredential(id, 'security-key', false);
+    const b = await loggedIn(id);
+    // Settings reads which keys count from the list.
+    expect(((await b.get('/v1/account/methods')).json() as Array<{ id: string; usable?: boolean }>).find((m) => m.id === dead)?.usable).toBe(false);
+    const tp = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
+    expect(errorOf(await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: tp }))).toBe('methods-minimum');
+    const td = await token(b, id, { kind: 'remove-method', method: 'pgp', id: dead });
+    expect((await b.del(`/v1/account/methods/pgp/${dead}`, { confirmToken: td })).statusCode).toBe(200);
+
+    // Two passkeys and a revoked PGP key are one kind (owner, 2 Dec 2026: kinds, not keys): short of
+    // the rule, so the account's session is setup-only and removes nothing.
+    const old = await account();
+    const key = await genKey();
+    await addPgp(old.id, key);
+    await revokeStored(old.id, key);
+    const lone = await addCredential(old.id, 'passkey', false);
+    await addCredential(old.id, 'passkey', false);
+    const bo = await loggedIn(old.id);
+    const tl = await token(bo, old.id, { kind: 'remove-method', method: 'passkey', id: lone.id });
+    expect(errorOf(await bo.del(`/v1/account/methods/passkey/${lone.id}`, { confirmToken: tl }))).toBe('second-method-required');
+  });
+
+  // Owner, 26 Nov 2026 (restated 2 Dec 2026): every trader account short of two kinds is setup-only
+  // once its sign-up window is over, so it removes nothing at all.
+  it('an account short of two kinds removes nothing: its session is setup-only (403 second-method-required)', async () => {
+    const { id } = await account();
+    const passkey = await addCredential(id, 'passkey', false);
+    await addRecoveryCodes(id, ['abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid']);
+    const b = await loggedIn(id);
+    const t = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
+    const res = await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t });
+    expect([res.statusCode, errorOf(res)]).toEqual([403, 'second-method-required']);
+    const tr = await token(b, id, { kind: 'remove-method', method: 'recovery-codes', id: 'recovery-codes' });
+    expect(errorOf(await b.del('/v1/account/methods/recovery-codes/recovery-codes', { confirmToken: tr }))).toBe('second-method-required');
+  });
+
+  it('staff are not held to it: a valid pair of three may lose one, as before', async () => {
+    const { id } = await account('staff');
+    await addPgp(id, await genKey());
+    const passkey = await addCredential(id, 'passkey', false);
+    await addCredential(id, 'security-key', true);
+    const b = await loggedIn(id);
+    const t = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
+    expect((await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t })).statusCode).toBe(200);
+  });
+
+  it('needs a confirm token bound to that exact method; a full session only', async () => {
+    const { id } = await account();
+    const pgpId = await addPgp(id, await genKey());
+    const passkey = await addCredential(id, 'passkey', false);
+    await addCredential(id, 'security-key', false);
     const b = await loggedIn(id);
     const missing = await b.del(`/v1/account/methods/pgp/${pgpId}`, {});
     expect(missing.statusCode).toBe(403);
@@ -437,7 +546,7 @@ describe('removing a login method', () => {
     expect([refused.statusCode, errorOf(refused)]).toEqual([409, 'last-login-method']);
   });
 
-  // Owner, 26 Nov 2026: a trader holds two kinds of login method; recovery codes are no kind and can go.
+  // Owner Jess, 28 Nov 2026: a trader holding two login methods keeps two; recovery codes are no login method and can go.
   it('a trader with a passkey and the authenticator app keeps both; recovery codes can go', async () => {
     const { id } = await account();
     const passkey = await addCredential(id, 'passkey', false);
@@ -449,15 +558,15 @@ describe('removing a login method', () => {
     expect([res.statusCode, errorOf(res)]).toEqual([409, 'last-login-method']);
     const t2 = await token(b, id, { kind: 'remove-method', method: 'totp', id: 'totp' });
     const totp = await b.del('/v1/account/methods/totp/totp', { confirmToken: t2 });
-    expect([totp.statusCode, errorOf(totp)]).toEqual([409, 'two-methods-required']);
+    expect([totp.statusCode, errorOf(totp)]).toEqual([409, 'methods-minimum']);
     const t3 = await token(b, id, { kind: 'remove-method', method: 'recovery-codes', id: 'recovery-codes' });
     expect((await b.del('/v1/account/methods/recovery-codes/recovery-codes', { confirmToken: t3 })).statusCode).toBe(200);
     expect((await listMethods(deps.db, id)).map((m) => m.type)).toEqual(['passkey', 'totp']);
   });
 
-  // The two-kinds check counts only usable PGP keys, as G13 does (security review 8 Nov M3: an
+  // The two-method count takes only usable PGP keys, as G13 does (security review 8 Nov M3: an
   // expired or revoked key logs no one in).
-  it('two kinds: an expired PGP key does not count, so a trader with the app, one and a passkey keeps the passkey', async () => {
+  it('two methods: an expired PGP key does not count, so a trader with the app, one and a passkey keeps the passkey', async () => {
     const { id } = await account();
     await addTotp(id);
     await addPgp(id, await genKey({ keyExpirationTime: 86_400 }));
@@ -465,22 +574,22 @@ describe('removing a login method', () => {
     const b = await loggedIn(id);
     const t = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
     const refused = await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t });
-    expect([refused.statusCode, errorOf(refused)]).toEqual([409, 'two-methods-required']);
+    expect([refused.statusCode, errorOf(refused)]).toEqual([409, 'methods-minimum']);
     expect((await listMethods(deps.db, id)).map((m) => m.type).sort()).toEqual(['passkey', 'pgp', 'totp']);
   });
 
-  // Review L4: the sign-up's end counts PGP keys the same way (confirm.ts methodKindsOf).
-  it('two kinds: onboarding/end does not count an expired PGP key either (409), nor the setup-only gate', async () => {
+  // Review L4: the sign-up's end counts PGP keys the same way (setupOnly.ts methodKinds).
+  it('two methods: onboarding/end does not count an expired PGP key either (409), nor the setup-only gate', async () => {
     const { id } = await account();
     await addTotp(id);
     await addPgp(id, await genKey({ keyExpirationTime: 86_400 }));
     const b = await loggedIn(id);
     const end = await b.post('/v1/account/onboarding/end', {});
-    expect([end.statusCode, errorOf(end)]).toEqual([409, 'two-methods-required']);
+    expect([end.statusCode, errorOf(end)]).toEqual([409, 'second-method-required']);
     expect(((await b.get('/v1/account/me')).json() as { setupOnly: boolean }).setupOnly).toBe(true);
   });
 
-  it('two kinds: a revoked PGP key does not count, so a trader with the app, one and a passkey keeps the passkey', async () => {
+  it('two methods: a revoked PGP key does not count, so a trader with the app, one and a passkey keeps the passkey', async () => {
     const { id } = await account();
     await addTotp(id);
     const key = await genKey();
@@ -490,10 +599,10 @@ describe('removing a login method', () => {
     const b = await loggedIn(id);
     const t = await token(b, id, { kind: 'remove-method', method: 'passkey', id: passkey.id });
     const refused = await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t });
-    expect([refused.statusCode, errorOf(refused)]).toEqual([409, 'two-methods-required']);
+    expect([refused.statusCode, errorOf(refused)]).toEqual([409, 'methods-minimum']);
   });
 
-  it('two kinds: with a usable PGP key beside the app, the passkey can go', async () => {
+  it('two methods: with a usable PGP key beside the app, the passkey can go', async () => {
     const { id } = await account();
     await addTotp(id);
     await addPgp(id, await genKey());
@@ -625,8 +734,27 @@ describe('removing a login method', () => {
       b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t2 }),
     ]);
     expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    expect(results.map(errorOf).filter(Boolean)).toEqual(['methods-minimum']);
     expect(await listMethods(deps.db, id)).toHaveLength(2);
   });
+
+  it('owner Jess, 28 Nov 2026: two parallel removals from three leave two (methods-minimum, counted under the account lock)', async () => {
+    for (const pair of [[0, 1], [1, 2], [0, 2]] as const) {
+      const { id } = await account();
+      const pgpId = await addPgp(id, await genKey());
+      const passkey = await addCredential(id, 'passkey', false);
+      const key = await addCredential(id, 'security-key', false);
+      const b = await loggedIn(id);
+      const all = [['pgp', pgpId], ['passkey', passkey.id], ['security-key', key.id]] as const;
+      const removals = pair.map((i) => all[i]);
+      const tokens = await Promise.all(removals.map(([method, mid]) => token(b, id, { kind: 'remove-method', method, id: mid })));
+      const results = await Promise.all(removals.map(([method, mid], i) => b.del(`/v1/account/methods/${method}/${mid}`, { confirmToken: tokens[i] })));
+      expect(results.map((r) => r.statusCode).sort(), String(pair)).toEqual([200, 409]);
+      expect(results.map(errorOf).filter(Boolean)).toEqual(['methods-minimum']);
+      expect(await listMethods(deps.db, id)).toHaveLength(2);
+    }
+  });
+
 });
 
 describe('staff and owner: no TOTP or recovery codes (R2)', () => {

@@ -23,7 +23,11 @@ import {
   paidOutAtomic,
   xmrInText,
   xmrInTextExact,
+  VIDEO_EVIDENCE,
 } from '../src/screens/dispute/rules.js';
+import { setTradeProofSource, tradeProofsOfSnapshot } from '../src/screens/dispute/seams.js';
+import type { ChatSnapshot } from '../src/chat/engine.js';
+import type { ProofAttachedPayload } from '@x2f/proof';
 import { fire, render } from './render.js';
 
 const T0 = Date.parse('2026-10-15T10:00:00Z');
@@ -349,6 +353,255 @@ describe('DisputeRoom', () => {
   });
 });
 
+describe('owner rule 28 Nov: moderators require video evidence, not only photos', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const videoNote = (host: HTMLElement) => host.querySelector('section[aria-label="Evidence"] [data-part="video-evidence"]');
+
+  it('DisputeOpen says it next to the evidence, for both sides, and still offers no file input', () => {
+    for (const role of ['buyer', 'seller'] as const) {
+      const { host, unmount } = render(inRouter(<DisputeOpen trade={trade({ role })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      const note = videoNote(host);
+      expect(note, role).not.toBeNull();
+      expect(note!.textContent).toContain(VIDEO_EVIDENCE.title);
+      expect(note!.textContent).toContain(VIDEO_EVIDENCE.body);
+      expect(note!.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
+      // Part of the page, never an alert that interrupts.
+      expect(note!.getAttribute('role')).toBeNull();
+      expect(host.querySelector('input[type=file]')).toBeNull();
+      unmount();
+    }
+    expect(VIDEO_EVIDENCE.body).toMatch(/video, not only photos or screenshots/);
+    expect(VIDEO_EVIDENCE.body).toMatch(/Record your screen/);
+  });
+
+  it('DisputeRoom keeps the notice until the appeal window closes or the dispute is final', () => {
+    const t = trade({ state: 'disputed', role: 'seller', dispute: { by: 'buyer', at: iso(130) } });
+
+    // Open dispute (before any ruling): shown to the side that did not open it too.
+    const open = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
+    expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.title);
+    expect(videoNote(open.host)?.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
+    open.unmount();
+
+    // Round-1 ruling with appeal window still open (ruledAt 400, appealUntil 400 + 48h): still shown.
+    const r1Open = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={ruled()} serverClock={at(500)} />));
+    expect(videoNote(r1Open.host)?.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
+    r1Open.unmount();
+
+    // Appeal in progress (even after round-1 appealUntil has passed): still shown.
+    const appealed = ruled({}, { status: 'appealed', appeal: { by: 'seller', at: iso(450) } });
+    const inAppeal = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={appealed} serverClock={at(400 + 49 * 60)} />));
+    expect(videoNote(inAppeal.host)?.textContent).toContain(VIDEO_EVIDENCE.keepOnDevice);
+    inAppeal.unmount();
+
+    // Appeal window closed (at exact appealUntil deadline): hidden.
+    const windowClosed = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={ruled()} serverClock={at(400 + 48 * 60)} />));
+    expect(videoNote(windowClosed.host)).toBeNull();
+    windowClosed.unmount();
+
+    // Final / closed / round-2 / no-appeal-window rulings: hidden.
+    for (const [label, d] of [
+      ['round 2 final', ruled({ round: 2, appealUntil: null }, { status: 'final' })],
+      ['status final', ruled({}, { status: 'final' })],
+      ['status closed', ruled({}, { status: 'closed' })],
+      ['no appeal window', ruled({ appealUntil: null })],
+    ] as const) {
+      const done = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={d} serverClock={at(500)} />));
+      expect(videoNote(done.host), label).toBeNull();
+      done.unmount();
+    }
+  });
+});
+
+describe('owner 30 Nov 2026: video is a standard evidence upload (behind the proof-upload flag)', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } })));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+  const evidence = (host: HTMLElement) => host.querySelector('section[aria-label="Evidence"]')!;
+
+  it('the notice no longer says upload is missing: it says where to add the video, that it is sent as-is, and to remove location and edit it first', () => {
+    for (const line of [VIDEO_EVIDENCE.keep, VIDEO_EVIDENCE.keepOnDevice]) expect(line).not.toMatch(/not in the app|not available|isn['’]t available/i);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/X2F doesn't blur or remove anything from videos/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/sent exactly as it is/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/remove location with your video editor or share sheet/);
+    expect(VIDEO_EVIDENCE.keep).toMatch(/crop or cover anything you don't want seen/);
+    expect(VIDEO_EVIDENCE.keep).not.toMatch(/privacy tools work on pictures only/);
+    expect(VIDEO_EVIDENCE.keep).not.toMatch(/\u2014/);
+    const t = trade({ state: 'disputed', role: 'seller', dispute: { by: 'buyer', at: iso(130) } });
+    const r = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
+    expect(evidence(r.host).querySelector('[data-part="video-evidence"]')?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    r.unmount();
+  });
+
+  it('DisputeRoom offers "Add a video" with the no-filtering warning, a video-only picker, while the dispute is open', () => {
+    const t = trade({ state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
+    const r = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} />));
+    const add = evidence(r.host).querySelector('[data-part="add-video"]');
+    expect(add).not.toBeNull();
+    expect(add!.querySelector('[data-part="video-privacy"]')?.textContent).toMatch(/X2F doesn't blur or remove anything from videos/);
+    const input = add!.querySelector('input[type=file]') as HTMLInputElement;
+    expect(input.accept).toBe('video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm');
+    r.unmount();
+    // Closed: no upload (the API takes evidence only while the dispute is open).
+    const closed = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute({ status: 'closed' })} serverClock={at(200)} />));
+    expect(closed.host.querySelector('[data-part="add-video"]')).toBeNull();
+    closed.unmount();
+  });
+
+  it('DisputeOpen still has no file input: evidence goes up once the dispute exists', () => {
+    const r = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+    expect(r.host.querySelector('input[type=file]')).toBeNull();
+    expect(r.host.querySelector('[data-part="video-evidence"]')?.textContent).toContain(VIDEO_EVIDENCE.keep);
+    r.unmount();
+  });
+});
+
+describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slot landed with Plan 5 Task 14)', () => {
+  const p = (proofId: string, kind: 'proof' | 'evidence' = 'proof', hidden: string[] = ['name']) =>
+    ({ proofId, kind, key: 'k', sha256: 's', width: 1, height: 1, mime: 'image/png', hidden, photoTakenAt: null }) as ProofAttachedPayload;
+  type Line = ChatSnapshot['lines'][number];
+  const line = (id: string, over: Partial<Line>): Line => ({ id, from: 'buyer', text: '', at: null, mine: true, gapBefore: false, ...over }) as Line;
+  const snap = (lines: Array<Partial<ChatSnapshot['lines'][number]>>) => ({ phase: 'ready', more: false, lines }) as unknown as ChatSnapshot;
+
+  it("lists this side's own payment proofs, oldest first, once each; never evidence, the other side's or a missing line", () => {
+    const s = snap([
+      line('9', { proof: p('p-2', 'proof', []) }),
+      line('3', { proof: p('p-1') }),
+      line('4', { mine: false, from: 'seller', proof: p('theirs') }),
+      line('5', { proof: p('video-1', 'evidence') }),
+      line('6', { proof: p('gone'), missing: true }),
+      line('7', { text: 'hello' }),
+      line('12', { proof: p('p-1') }),
+    ]);
+    // A second screenshot is numbered (lead, 2 Dec 2026); `blurred` only when the blur hid something.
+    expect(tradeProofsOfSnapshot(s, 'Zelle')).toEqual([
+      { id: 'p-1', label: 'Zelle screenshot', blurred: true },
+      { id: 'p-2', label: 'Zelle screenshot 2', blurred: false },
+    ]);
+    const three = snap([line('1', { proof: p('a') }), line('2', { proof: p('b') }), line('3', { proof: p('c') })]);
+    expect(tradeProofsOfSnapshot(three, 'Wise').map((x) => x.label)).toEqual(['Wise screenshot', 'Wise screenshot 2', 'Wise screenshot 3']);
+    expect(tradeProofsOfSnapshot(null, 'Zelle')).toEqual([]);
+    expect(tradeProofsOfSnapshot(snap([]), 'Zelle')).toEqual([]);
+  });
+
+  describe('on the screens', () => {
+    let current: ChatSnapshot | null = null;
+    let push: ((s: ChatSnapshot | null) => void) | null = null;
+    beforeEach(() => {
+      current = snap([line('3', { proof: p('p-1') })]);
+      setTradeProofSource((_code, on) => {
+        push = on;
+        on(current);
+        return () => {
+          push = null;
+        };
+      });
+    });
+    afterEach(() => {
+      setTradeProofSource(null);
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    });
+    const cards = (host: HTMLElement) => [...host.querySelectorAll('.dispute-proof')].map((c) => c.textContent);
+    const chips = (host: HTMLElement) => [...host.querySelectorAll('.dispute-evidence-chip')].map((c) => c.textContent);
+
+    it('DisputeOpen shows the board card for the buyer\'s screenshot; DisputeRoom shows its chip and follows the chat', () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } })));
+      const open = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      expect(cards(open.host)).toEqual(['Zelle screenshotAlready in this trade, blurredIncluded']);
+      open.unmount();
+      // A screenshot the blur left whole: no "blurred" line (the board has none for it).
+      current = snap([line('3', { proof: p('p-1') }), line('5', { proof: p('p-whole', 'proof', []) })]);
+      const whole = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      expect(cards(whole.host)).toEqual(['Zelle screenshotAlready in this trade, blurredIncluded', 'Zelle screenshot 2Included']);
+      whole.unmount();
+      current = snap([line('3', { proof: p('p-1') })]);
+      const t = trade({ state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
+      const room = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
+      act(() => push!(snap([line('3', { proof: p('p-1') }), line('8', { proof: p('p-2') })])));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Your Zelle screenshot 2', 'Trade chat']);
+      room.unmount();
+      expect(push).toBeNull();
+    });
+
+    const A = 'K7M2-9QXA-4FTR-8WPN';
+    const B = 'B000-0000-0000-0001';
+    const disputed = (code: string) => trade({ code, state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
+    const roomFor = (code: string) => inRouter(<DisputeRoom trade={disputed(code)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />);
+
+    it("review 2 Dec 2026 (blocker): moving to another trade whose chat has no proof never keeps the first trade's proofs", () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      setTradeProofSource((code, on) => {
+        on(code === A ? snap([line('3', { proof: p('p-1') })]) : snap([]));
+        return () => undefined;
+      });
+      const room = render(roomFor(A));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
+      room.rerender(roomFor(B));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      room.unmount();
+    });
+
+    it("review 2 Dec 2026 (blocker): a trade whose chat has not answered yet shows none of the previous trade's proofs", () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      // A answers at once with a proof; B's source never calls `on` (its chat has not synced).
+      setTradeProofSource((code, on) => {
+        if (code === A) on(snap([line('3', { proof: p('p-1') })]));
+        return () => undefined;
+      });
+      const room = render(roomFor(A));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
+      room.rerender(roomFor(B));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      room.unmount();
+    });
+
+    it("review 2 Dec 2026 (blocker): a late answer for the trade left behind is ignored; the new trade's own answer shows", () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      // Neither source answers on subscribe: each callback is kept and fired by hand.
+      const ons = new Map<string, (s: ChatSnapshot | null) => void>();
+      setTradeProofSource((code, on) => {
+        ons.set(code, on);
+        return () => undefined;
+      });
+      const room = render(roomFor(A));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      room.rerender(roomFor(B));
+      act(() => ons.get(A)!(snap([line('3', { proof: p('p-1') })])));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      act(() => ons.get(B)!(snap([line('4', { proof: p('p-b') })])));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
+      room.unmount();
+    });
+
+    it('a proof posted twice is listed once, at its earliest line, whatever order the snapshot holds its lines in', () => {
+      const s = snap([line('20', { proof: p('p-b') }), line('15', { proof: p('p-a') }), line('10', { proof: p('p-b', 'proof', []) })]);
+      expect(tradeProofsOfSnapshot(s, 'Zelle')).toEqual([
+        { id: 'p-b', label: 'Zelle screenshot', blurred: false },
+        { id: 'p-a', label: 'Zelle screenshot 2', blurred: true },
+      ]);
+    });
+
+    it('none while the proof-upload flag is off (no proof can have been sent), and the chat is not read', () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '');
+      const open = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      expect(cards(open.host)).toEqual([]);
+      expect(push).toBeNull();
+      open.unmount();
+    });
+  });
+});
+
 describe('which dispute screen a trade gets (fix round I1)', () => {
   it('a disputed trade is never sent to the open form, even before its dispute record arrives', () => {
     const t = trade({ state: 'disputed', dispute: { by: 'system', at: iso(130) } });
@@ -368,6 +621,7 @@ describe('which dispute screen a trade gets (fix round I1)', () => {
 });
 
 describe('DisputeRuling appeal form', () => {
+  afterEach(() => vi.unstubAllGlobals());
   it('offers the appeal only on a ruled dispute (fix round, Minor 3)', () => {
     const t = trade({ state: 'disputed', dispute: { by: 'buyer', at: iso(130) } });
     for (const status of ['open', 'final', 'closed'] as const) {
@@ -375,6 +629,36 @@ describe('DisputeRuling appeal form', () => {
       expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Appeal this ruling'), status).toBe(false);
       expect(host.textContent, status).toContain('This ruling is final.');
     }
+  });
+
+  it('review 18 Nov m5: the rating card appears once a re-read shows the dispute final, without a reload', async () => {
+    let reviewable = false;
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        const body = { reviewable, mine: null, theirs: null, skipped: false, held: false };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+    const t = trade({ state: 'disputed', dispute: { by: 'buyer', at: iso(130) } });
+    const ui = (d: DisputeView) => inRouter(<DisputeRuling trade={t} methodName="Zelle" dispute={d} serverClock={at(400 + 48 * 60 + 5)} onAppeal={async () => undefined} />);
+    const { host, rerender } = render(ui(ruled()));
+    await act(async () => undefined);
+    expect(host.querySelector('[data-part="review-card"]')).toBeNull();
+    // The room's poll brings the same ruling again: no extra review read.
+    rerender(ui(ruled()));
+    await act(async () => undefined);
+    const reads = urls.filter((u) => u.endsWith('/review')).length;
+    expect(reads).toBe(1);
+    // The appeal window closed and the server made the dispute final; the trade is now reviewable.
+    reviewable = true;
+    rerender(ui(ruled({}, { status: 'final' })));
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(urls.filter((u) => u.endsWith('/review')).length).toBe(2);
+    expect(host.querySelector('[data-part="review-card"]')).not.toBeNull();
   });
 
   it('keeps Send appeal disabled at 9 characters and enables it at 10', async () => {

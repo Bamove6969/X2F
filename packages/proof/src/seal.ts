@@ -19,6 +19,7 @@
  */
 import sodium from 'libsodium-wrappers';
 import { normalizeTradeCode } from '@x2f/core';
+import { EVIDENCE_VIDEO_MAX_CIPHERTEXT } from './video.js';
 
 export type ProofKind = 'proof' | 'evidence' | 'unblurred';
 export const PROOF_KINDS: readonly ProofKind[] = ['proof', 'evidence', 'unblurred'];
@@ -115,24 +116,35 @@ export async function encryptProof(
 }
 
 /**
+ * The largest ciphertext of one proof: EVIDENCE_VIDEO_MAX_CIPHERTEXT for a video (dispute evidence
+ * only, video.ts), PROOF_MAX_CIPHERTEXT for every picture.
+ */
+export function proofCiphertextCap(kind: ProofKind, video: boolean): number {
+  if (video && kind !== 'evidence') throw new TypeError('proofCiphertextCap: a video is evidence only');
+  return video ? EVIDENCE_VIDEO_MAX_CIPHERTEXT : PROOF_MAX_CIPHERTEXT;
+}
+
+/**
  * Decrypt a proof ciphertext. Throws ProofError('bad-ciphertext') when the key, layout, trade
- * code, proof id or kind do not match (AEAD failure), when the ciphertext is longer than
- * PROOF_MAX_CIPHERTEXT (checked before any copy or decryption), and also when the decrypted
- * image's SHA-256 differs from `a.sha256`. Invalid arguments, including a `sha256` that is not
- * 64 lower-case hex characters, throw TypeError.
+ * code, proof id or kind do not match (AEAD failure), when the ciphertext is longer than its cap
+ * (`proofCiphertextCap`: PROOF_MAX_CIPHERTEXT, or EVIDENCE_VIDEO_MAX_CIPHERTEXT with `video` set;
+ * checked before any copy or decryption), and also when the decrypted file's SHA-256 differs from
+ * `a.sha256`. Invalid arguments, including a `sha256` that is not 64 lower-case hex characters and
+ * `video` on a kind other than evidence, throw TypeError.
  */
 export async function decryptProof(
   ciphertext: Uint8Array,
   key: Uint8Array,
-  a: ProofBinding & { sha256: string },
+  a: ProofBinding & { sha256: string; video?: boolean },
 ): Promise<Uint8Array> {
   if (!(ciphertext instanceof Uint8Array) || !(key instanceof Uint8Array)) {
     throw new TypeError('decryptProof: ciphertext and key must be Uint8Array');
   }
   const ad = aad(a, 'decryptProof');
   if (typeof a.sha256 !== 'string' || !SHA256_HEX.test(a.sha256)) throw new TypeError('decryptProof: invalid sha256');
+  const cap = proofCiphertextCap(a.kind, a.video === true);
   const fail = (): ProofError => new ProofError('bad-ciphertext', 'Proof does not decrypt');
-  if (key.length !== KEY_BYTES || ciphertext.length < NONCE_BYTES + TAG_BYTES || ciphertext.length > PROOF_MAX_CIPHERTEXT) {
+  if (key.length !== KEY_BYTES || ciphertext.length < NONCE_BYTES + TAG_BYTES || ciphertext.length > cap) {
     throw fail();
   }
   await sodium.ready;

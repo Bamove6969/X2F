@@ -1,14 +1,19 @@
 import { useMemo } from 'react';
+import type { ApiErrorCode } from '@x2f/auth-client';
 import { deviceBoundOn, needsProof, renewProof } from '../session/deviceKey.js';
 
+export type { ApiErrorCode };
+
 /**
- * A refused API call, shaped like Plan 2's `AuthApiError`: the HTTP status, the API's error code
- * and any extra fields the API sent with it (`version`, `retryAfterSeconds`, `missing`, ...).
+ * A refused API call, shaped like `AuthApiError` (@x2f/auth-client): the HTTP status, the API's
+ * error code (the shared `ApiErrorCode`) and any extra fields the API sent with it (`version`,
+ * `retryAfterSeconds`, `missing`, ...). Kept a class of its own rather than an `AuthApiError`:
+ * screens tell the raw client's refusals from the typed client's with `instanceof`, and
+ * `AuthApiError` rounds and clamps `retryAfterSeconds` where this one keeps it as sent.
  */
 export class ApiCallError extends Error {
   readonly status: number;
-  // TODO(Plan 2 auth-client): type as `ApiErrorCode` and use `AuthApiError` once @x2f/auth-client lands.
-  readonly code: string;
+  readonly code: ApiErrorCode;
   readonly detail?: string;
   readonly retryAfterSeconds?: number;
   readonly missing?: string[];
@@ -16,7 +21,7 @@ export class ApiCallError extends Error {
   readonly version?: string;
   readonly extra: Record<string, unknown>;
 
-  constructor(status: number, code: string, extra: Record<string, unknown> = {}) {
+  constructor(status: number, code: ApiErrorCode, extra: Record<string, unknown> = {}) {
     super(code);
     this.name = 'ApiCallError';
     this.status = status;
@@ -169,7 +174,8 @@ export async function api<T = unknown>(path: string, init: ApiInit = {}): Promis
 
   const body = data !== null && typeof data === 'object' ? (data as Record<string, unknown>) : {};
   const { error, ...extra } = body;
-  const err = new ApiCallError(res.status, typeof error === 'string' ? error : 'internal', extra);
+  // As in AuthApiError: a body without a code (a proxy's error page) reads as `internal`.
+  const err = new ApiCallError(res.status, typeof error === 'string' ? (error as ApiErrorCode) : 'internal', extra);
   if (err.status === 403 && err.code === 'terms-required') redirect('/terms', '');
   // Plan 4 Task 27: a site ban answers every other trader route 403 `banned`; show the notice.
   if (err.status === 403 && err.code === 'banned') redirect('/account/banned', '');

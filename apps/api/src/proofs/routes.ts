@@ -3,8 +3,15 @@
  * stored as is, never parsed, and nothing about it is logged (no id, trade code or size; the app's
  * logger keeps only the method and route pattern and redacts bodies, app.ts R5).
  *
- * - `PUT /v1/trades/:code/proofs/:id?kind=proof|evidence|unblurred`, `application/octet-stream`
- *   only (415 otherwise), 40 bytes to PROOF_MAX_CIPHERTEXT (400 / 413). A party to the trade:
+ * - `PUT /v1/trades/:code/proofs/:id?kind=proof|evidence|unblurred[&media=video]`,
+ *   `application/octet-stream` only (415 otherwise), 40 bytes to PROOF_MAX_CIPHERTEXT (400 / 413).
+ *   Owner 30 Nov 2026: `media=video` (with `kind=evidence` only, else 400) is a video, up to
+ *   EVIDENCE_VIDEO_MAX_CIPHERTEXT (50 MiB); a stated content-length over the declared media's cap is
+ *   413 before the body is read, and a body is cut at its media's cap as it is read (chunked too).
+ *   Review B1: a video must state its length (411), and its uploader must be a party with a dispute
+ *   open (404 / 409), before any of it is read. At most EVIDENCE_VIDEO_MAX_PER_SIDE of a side's evidence may be
+ *   videos (409 too-many-proofs). The API cannot see inside the ciphertext: `media` only sizes and
+ *   counts it, and the receiving device checks the decrypted bytes' type. A party to the trade:
  *   - `proof`: the buyer only (403 wrong-party), in secured | paid | refund_requested | disputed
  *     (409 wrong-state). Not while securing (lead 2026-11-12): no proof before the escrow is
  *     secured. The server decides this on its own; the upload's web half has the same gate
@@ -25,7 +32,9 @@
  * - `GET /v1/trades/:code/proofs/:id`: a party reads a `proof` or `evidence` ciphertext; an
  *   `unblurred` one is 404 to every trader (it is for the moderator only).
  *   NEEDS_P4_CHAT_MEMBERSHIP: no moderator read here (lead 2026-11-08: the moderator's copy follows
- *   the key-membership design, never plaintext through the API).
+ *   the key-membership design, never plaintext through the API). Owner 30 Nov 2026: the case's
+ *   moderator reads an `evidence` ciphertext through the staff API instead (proofs/staffRoutes.ts),
+ *   and opens it with the key from the chat; the unblurred copy still has no read.
  *
  * Someone outside the trade gets 404, as for an unknown trade. Owner-only, like the chat: a team
  * member gets 403 owner-only (proof-upload and proof-see-partner are waits-member-chat-key: members
@@ -37,13 +46,24 @@
  * `owner-only`. Contract: team/memberTrade.ts.
  */
 import { normalizeTradeCode } from '@x2f/core';
-import { PROOF_MAX_CIPHERTEXT, isProofId } from '@x2f/proof';
-import type { FastifyInstance, onRequestAsyncHookHandler } from 'fastify';
+import { EVIDENCE_VIDEO_MAX_CIPHERTEXT, PROOF_MAX_CIPHERTEXT, isProofId } from '@x2f/proof';
+import type { FastifyInstance, FastifyRequest, onRequestAsyncHookHandler } from 'fastify';
 import { requireSession } from '../auth/sessions.js';
 import { ApiError } from '../errors.js';
 import { auditMember } from '../team/audit.js';
 import { assertMemberMay, TRADE_READ, tradePartAbility } from '../team/perms.js';
-import { EVIDENCE_MAX_PER_SIDE, PROOF_MAX_PER_SIDE, PROOF_MIN_CIPHERTEXT, type StoredProofKind, claimProofId, countProofs, insertProof, readableProof } from './store.js';
+import {
+  EVIDENCE_MAX_PER_SIDE,
+  EVIDENCE_VIDEO_MAX_PER_SIDE,
+  PROOF_MAX_PER_SIDE,
+  PROOF_MIN_CIPHERTEXT,
+  type StoredProofKind,
+  type StoredProofMedia,
+  claimProofId,
+  countProofs,
+  insertProof,
+  readableProof,
+} from './store.js';
 
 const KINDS: readonly StoredProofKind[] = ['proof', 'evidence', 'unblurred'];
 /** Where the buyer's payment proof belongs: from the escrow arriving to a dispute. */
@@ -66,6 +86,95 @@ const proofBudget: onRequestAsyncHookHandler = async (req) => req.server.budgets
 const CAP: Readonly<Record<StoredProofKind, number | null>> = { proof: PROOF_MAX_PER_SIDE, evidence: EVIDENCE_MAX_PER_SIDE, unblurred: null };
 const notFound = () => new ApiError(404, 'not-found');
 const bad = () => new ApiError(400, 'bad-request');
+/** Over the declared media's cap (Fastify's own body limit answers the same). */
+const tooLarge = () => new ApiError(413, 'bad-request');
+/** The largest ciphertext of each media: a picture keeps 4 MiB (P5-A25), a video 50 MiB (owner 30 Nov 2026). */
+const MEDIA_CAP: Readonly<Record<StoredProofMedia, number>> = { picture: PROOF_MAX_CIPHERTEXT, video: EVIDENCE_VIDEO_MAX_CIPHERTEXT };
+
+/**
+ * The PUT's query: exactly `kind`, or `kind` and `media=video` (evidence only). Anything else is 400.
+ */
+function putQuery(q: Record<string, unknown>): { kind: StoredProofKind; media: StoredProofMedia } {
+  const keys = Object.keys(q);
+  const kind = q.kind;
+  if (typeof kind !== 'string' || !(KINDS as readonly string[]).includes(kind)) throw bad();
+  if (keys.length === 1) return { kind: kind as StoredProofKind, media: 'picture' };
+  if (keys.length !== 2 || q.media !== 'video' || kind !== 'evidence') throw bad();
+  return { kind, media: 'video' };
+}
+
+/** A PUT's declared media, or a picture when the query is bad (the handler refuses it as 400). */
+function mediaOf(q: unknown): StoredProofMedia {
+  try {
+    return putQuery(q as Record<string, unknown>).media;
+  } catch {
+    return 'picture';
+  }
+}
+
+/**
+ * Before the body is read: a stated content-length over the declared media's cap is 413, so a
+ * picture upload cannot make the server buffer a video's 50 MiB. Review B1 (30 Nov 2026): a video
+ * must state its length (411 otherwise, chunked included), and its uploader must be a party to the
+ * trade (404) with a dispute open (409 wrong-state), checked here with one indexed read, so nobody
+ * makes the server hold 50 MiB for a trade they cannot add evidence to. The handler checks all of
+ * it again under the trade's lock.
+ */
+const mediaGateFirst: onRequestAsyncHookHandler = async (req) => {
+  const media = mediaOf(req.query);
+  const stated = req.headers['content-length'];
+  if (stated !== undefined && !(/^\d+$/.test(stated) && Number(stated) <= MEDIA_CAP[media])) throw tooLarge();
+  if (media !== 'video') return;
+  if (stated === undefined || req.headers['transfer-encoding'] !== undefined) throw new ApiError(411, 'bad-request');
+  const { code } = target(req);
+  const { rows } = await req.server.deps.db.query<{ open: boolean }>(
+    `select (t.state = 'disputed' or exists (select 1 from disputes d where d.code = t.code and d.status <> 'closed')) as open
+       from trades t where t.code = $1 and $2 in (t.buyer_account_id, t.seller_account_id)`,
+    [code, req.auth.accountId],
+  );
+  if (rows.length === 0) throw notFound();
+  if (!rows[0]!.open) throw new ApiError(409, 'wrong-state');
+};
+
+/**
+ * Review B1 (30 Nov 2026): the body parser, capped by the declared media: a picture is cut at 4 MiB
+ * and a video at 50 MiB, whether or not a length was stated (chunked included). Over the cap is 413
+ * at once and the rest is discarded, never buffered; a body that ends short of its stated length is
+ * 400. (Fastify's own limit is per route, so it cannot tell the two media apart.)
+ */
+function readCapped(req: FastifyRequest, payload: NodeJS.ReadableStream, done: (err: Error | null, body?: Buffer) => void): void {
+  const cap = MEDIA_CAP[mediaOf(req.query)];
+  const parts: Buffer[] = [];
+  let total = 0;
+  let finished = false;
+  const finish = (err: Error | null, body?: Buffer) => {
+    if (finished) return;
+    finished = true;
+    payload.removeListener('data', onData);
+    payload.removeListener('end', onEnd);
+    payload.removeListener('error', onError);
+    if (err !== null) {
+      parts.length = 0;
+      // Read no more of a refused body (Node discards what is left once the answer is sent).
+      payload.pause();
+    }
+    done(err, body);
+  };
+  const onData = (c: Buffer) => {
+    total += c.length;
+    if (total > cap) finish(tooLarge());
+    else parts.push(c);
+  };
+  const onEnd = () => {
+    const stated = req.headers['content-length'];
+    if (stated !== undefined && Number(stated) !== total) finish(bad());
+    else finish(null, Buffer.concat(parts, total));
+  };
+  const onError = (e: Error) => finish(e);
+  payload.on('data', onData);
+  payload.on('end', onEnd);
+  payload.on('error', onError);
+}
 
 function target(req: { params: unknown }): { code: string; id: string } {
   const p = req.params as { code: string; id: string };
@@ -79,20 +188,20 @@ export function proofRoutes(app: FastifyInstance): void {
   void app.register(async (scope) => {
     // This scope reads raw octets only: JSON, forms and text are 415 here (and only here).
     scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: PROOF_MAX_CIPHERTEXT }, (_req, b, done) => done(null, b));
+    // Each media's own cap, as the body is read (readCapped), before it (mediaGateFirst) and in the handler.
+    scope.addContentTypeParser('application/octet-stream', readCapped);
 
-    scope.put('/v1/trades/:code/proofs/:id', { onRequest: [requireTraderFirst, proofBudget], preHandler: requireUploader, bodyLimit: PROOF_MAX_CIPHERTEXT }, async (req, reply) => {
+    scope.put('/v1/trades/:code/proofs/:id', { onRequest: [requireTraderFirst, proofBudget, mediaGateFirst], preHandler: requireUploader, bodyLimit: EVIDENCE_VIDEO_MAX_CIPHERTEXT }, async (req, reply) => {
       const { code, id } = target(req);
-      const q = req.query as Record<string, unknown>;
-      const kind = q.kind;
-      if (Object.keys(q).length !== 1 || typeof kind !== 'string' || !(KINDS as readonly string[]).includes(kind)) throw bad();
+      const { kind, media } = putQuery(req.query as Record<string, unknown>);
       // A member: only the buyer's payment proof (evidence and the unblurred copy wait for member
       // chat keys), and only on a trade their boxes let them read (as the trade events route).
       const member = req.auth.memberId !== null;
       if (member && kind !== 'proof') throw new ApiError(403, 'owner-only');
       assertMemberMay(req.auth, TRADE_READ);
       const ciphertext = req.body;
-      if (!Buffer.isBuffer(ciphertext) || ciphertext.length < PROOF_MIN_CIPHERTEXT || ciphertext.length > PROOF_MAX_CIPHERTEXT) throw bad();
+      if (!Buffer.isBuffer(ciphertext) || ciphertext.length < PROOF_MIN_CIPHERTEXT) throw bad();
+      if (ciphertext.length > MEDIA_CAP[media]) throw tooLarge();
       const deps = req.server.deps;
       const me = req.auth.accountId;
       const now = deps.clock();
@@ -130,10 +239,12 @@ export function proofRoutes(app: FastifyInstance): void {
             if (r.rows.length === 0) throw new ApiError(409, 'not-requested');
             unblurredFor = r.rows[0]!.seq;
           }
-          const cap = CAP[kind as StoredProofKind];
-          if (cap !== null && (await countProofs(client, code, role, kind as StoredProofKind)) >= cap) throw new ApiError(409, 'too-many-proofs');
+          const cap = CAP[kind];
+          if (cap !== null && (await countProofs(client, code, role, kind)) >= cap) throw new ApiError(409, 'too-many-proofs');
+          // Owner 30 Nov 2026: videos share the evidence allowance, and have their own cap inside it.
+          if (media === 'video' && (await countProofs(client, code, role, kind, 'video')) >= EVIDENCE_VIDEO_MAX_PER_SIDE) throw new ApiError(409, 'too-many-proofs');
           if (!(await claimProofId(client, id, now))) throw new ApiError(409, 'proof-exists');
-          await insertProof(client, { id, code, role, kind: kind as StoredProofKind, ciphertext, now });
+          await insertProof(client, { id, code, role, kind, media, ciphertext, now });
           // A member's upload is in the team log under their name, with the trade's amount (never the
           // proof's id or size); auditMember re-reads the member live (removed 401, box gone 403,
           // hours, band) and a refusal rolls the upload back. Nothing for the account owner.

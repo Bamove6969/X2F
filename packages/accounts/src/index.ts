@@ -8,6 +8,7 @@ export {
   checkNames,
   checkNewTradeTag,
   checkNewLoginName,
+  DELETED_USER_NAME,
   displayKeyOf,
   LOOK_ALIKE_LETTERS,
   NAME_MAX,

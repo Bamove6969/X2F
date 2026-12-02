@@ -14,13 +14,13 @@
  *
  * Owner demo note 16 Nov #97: the screen always lists the username with the login methods, and
  * each checklist item links back to the setting where it can be changed or made more secure. Owner,
- * 27 Nov 2026: no security level any more (every trader account holds two kinds of login method,
- * one a key), so the screen names no level.
+ * 27 Nov 2026: no security level any more (every trader account holds two login methods, one a
+ * key), so the screen names no level.
  */
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { safeReturnTo } from '../../api/client.js';
-import type { MethodType, Wallet as WalletEntry } from '@x2f/auth-client';
+import { enoughMethods, type MethodType, type Wallet as WalletEntry } from '@x2f/auth-client';
 import { tradeTagOf, refreshSession, useSession, type Me } from '../../session/useSession.js';
 import { Button } from '../../ui/Button.js';
 import { Icon } from '../../ui/icons.js';
@@ -44,6 +44,8 @@ export const WELCOME_COPY = {
    * COPY-UNSIGNED
    */
   loginsTitle: 'Secure X2F login methods',
+  /** Owner, 26 Nov 2026 (restated 2 Dec 2026): at least two kinds of login method, and no passwords. COPY-UNSIGNED */
+  loginRule: 'Every X2F account sets up at least two different kinds of login method. X2F does not offer passwords.',
   methodSet: 'Set up',
   methodNotSet: 'Not set up',
   recoveryCode: 'Recovery code',
@@ -122,6 +124,18 @@ export function loginMethodsBestFirst(me: Pick<Me, 'methods'>, flow: Pick<SetupS
   // Owner #97: the username is always a line.
   if (words.length > 0) words.push(WELCOME_COPY.username);
   return words;
+}
+
+/**
+ * Reviewer, 28 Nov 2026: whether the login-rule line ("at least two ..., no passwords") is true of
+ * this account, so it is shown only then. An account this flow made met it on the way (kit.ts
+ * `needsMoreMethods`); any other must hold at least two kinds of login method, one of them a key
+ * (`enoughMethods`, owner 26 Nov 2026).
+ */
+export function meetsLoginRule(me: Pick<Me, 'methods'>, flow: Pick<SetupState, 'registered' | 'method' | 'backup'>): boolean {
+  const have = methodsNow(me, flow);
+  if (flow.registered) return true;
+  return enoughMethods([...have] as MethodType[]);
 }
 
 /** The account's methods as this setup leaves them: the account as read, plus what the flow just did. */
@@ -325,6 +339,11 @@ export function Welcome() {
           <h2 className="x2f-welcome__logins-title" id="welcome-logins-title">
             {WELCOME_COPY.loginsTitle}
           </h2>
+          {meetsLoginRule(me, state) ? (
+            <p className="x2f-welcome__next" data-part="login-rule">
+              {WELCOME_COPY.loginRule}
+            </p>
+          ) : null}
           <ul className="x2f-welcome__rows" data-part="login-rows">
             {rows.map((m) => (
               <li key={m.id} className="x2f-welcome__row" data-part="method-row" data-method={m.id} data-set={m.set ? 'true' : 'false'}>

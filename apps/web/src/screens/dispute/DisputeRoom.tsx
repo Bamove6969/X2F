@@ -12,11 +12,13 @@ import { Icon } from '../../ui/icons.js';
 import { StatusChip } from '../../ui/StatusChip.js';
 import { TradeHeader } from '../../ui/TradeHeader.js';
 import type { DisputeTrade, DisputeView } from './api.js';
-import { TradeTitle } from './DisputeOpen.js';
+import { TradeTitle, VideoEvidenceNotice } from './DisputeOpen.js';
 import { DisputeIcon } from './icons.js';
-import { HOURGLASS_LINE, repliedIn } from './rules.js';
-import { DisputeSystemCards, systemCardsFor, tradeProofs, UnblurredRequest } from './seams.js';
+import { HOURGLASS_LINE, repliedIn, rulingFinal } from './rules.js';
+import { DisputeSystemCards, systemCardsFor, UnblurredRequest, useTradeProofs } from './seams.js';
 import { useUnblurredStatus } from '../proof/SendUnblurred.js';
+import { AddVideo } from '../proof/AddVideo.js';
+import { proofUploadOn } from '../../proof/flag.js';
 import './dispute.css';
 
 /**
@@ -36,6 +38,17 @@ function DeadlineLine({ dispute, hourglass }: { dispute: DisputeView; hourglass:
  * yet (lead review 7 Nov; board v119: once one joins, "Replied in …" replaces it).
  */
 const hourglassShows = (d: DisputeView): boolean => d.ruling === null && d.moderator === null && Boolean(d.goalAt);
+
+/**
+ * Whether the video-evidence notice ("keep the recording") shows: while the dispute is open, while
+ * round 1's appeal window is open, or while an appeal is in progress; hidden once the appeal window
+ * closes or the dispute is final/closed.
+ */
+const videoEvidenceShows = (d: DisputeView, now: Date): boolean => {
+  if (d.status === 'final' || d.status === 'closed') return false;
+  if (d.status === 'appealed') return d.ruling?.round !== 2;
+  return !rulingFinal(d, now);
+};
 
 /** "23 h 12 min" split into numbers and units, so the numbers can be the big mono digits. */
 function heroParts(msLeft: number): { n: string; u: string }[] {
@@ -132,7 +145,7 @@ export function DisputeRoom({
   unblurredReceipts?: (code: string) => Promise<string[]>;
 }) {
   const now = serverClock();
-  const proofs = tradeProofs(trade);
+  const proofs = useTradeProofs(trade, methodName);
   // Review I2: the chip and the system card say the copy was sent only once its key reached the moderator.
   const unblurredSent = useUnblurredStatus(trade.code, dispute.proofRequest ?? null, unblurredReceipts).s === 'sent';
   const ruling = `/trade/${encodeURIComponent(trade.code)}/dispute`;
@@ -182,9 +195,13 @@ export function DisputeRoom({
 
         <section aria-label="Evidence" className="dispute-stack-8">
           <h2 className="dispute-eyebrow">Evidence in this dispute</h2>
+          {/* Owner rule 28 Nov (rules.ts VIDEO_EVIDENCE): until the appeal window closes or the dispute is final. COPY-UNSIGNED; DESIGNER-REVIEW (no board). */}
+          {videoEvidenceShows(dispute, now) ? <VideoEvidenceNotice /> : null}
+          {/* Owner 30 Nov 2026: a video as evidence while the dispute is open (the API takes evidence only then), behind the proof-upload flag. */}
+          {proofUploadOn() && videoEvidenceShows(dispute, now) ? <AddVideo code={trade.code} /> : null}
           <div className="dispute-evidence-chips">
             {proofs.map((p) => (
-              <span key={p.label} className="dispute-evidence-chip">
+              <span key={p.id} className="dispute-evidence-chip">
                 <DisputeIcon name="doc" size={14} />
                 Your {p.label}
               </span>

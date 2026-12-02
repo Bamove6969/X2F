@@ -108,7 +108,7 @@ const ENTRIES: readonly Entry[] = [
     q: 'How do I create an account?',
     // Owner demo note #187 (25 Nov 2026): agreeing is a tick, no signature.
     a: 'Tick the box to agree to the Terms, then choose a private username and a public Trade Tag. Pick a way to log in, save your recovery code, and add the first wallet your XMR is paid to.',
-    sources: [`${WEB}/setup/SetupFlow.tsx:5-9 0 Terms`, `${WEB}/setup/Terms.tsx:291 I have read and agree to the`],
+    sources: [`${WEB}/setup/SetupFlow.tsx:5-9 0 Terms`, `${WEB}/setup/Terms.tsx:304 I have read and agree to the`],
   },
   {
     id: 'personal-details',
@@ -117,7 +117,7 @@ const ENTRIES: readonly Entry[] = [
     // Owner demo note #187 (25 Nov 2026): no signature or name to agree to the Terms, just a tick.
     a: 'X2F asks for no email or phone number, and you agree to the Terms with a single tick box: there is nothing to sign. Your Trade Tag is shown to other traders, so pick one that does not identify you.',
     sources: [
-      `${WEB}/setup/Terms.tsx:291 I have read and agree to the`,
+      `${WEB}/setup/Terms.tsx:304 I have read and agree to the`,
       'apps/api/src/accounts.ts:342 absent → `null`',
       `${SPEC}:215 The Trade Tag is separate and public`,
     ],
@@ -139,7 +139,8 @@ const ENTRIES: readonly Entry[] = [
       'packages/accounts/src/loginRule.ts:21 COUNTED_KINDS',
       'packages/accounts/src/loginRule.ts:24 MIN_METHOD_KINDS',
       `${AUTH}/totp.ts:353 /v1/login/totp`,
-      'apps/web/src/ui/cantDoCodes.ts:569 SECOND_METHOD_REMOVE',
+      `${AUTH}/methods.ts:416 methods-minimum`,
+      'apps/web/src/ui/cantDoCodes.ts:644 METHODS_MINIMUM_MESSAGE',
     ],
     facts: ['minMethodKinds'],
   },
@@ -156,7 +157,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'getting-started',
     q: 'Which PGP keys does X2F accept?',
     a: 'RSA keys of 4096 bits or more, Ed25519 keys and Ed448 keys. X2F never makes keys for you and never sees your private key.',
-    sources: ['packages/accounts/src/pgp.ts:28 MIN_RSA_BITS', 'packages/accounts/src/pgp.ts:212 Ed25519 and Ed448', `${WEB}/setup/Login.tsx:140 X2F never generates keys on your behalf`, `${SPEC}:42 users' PGP private keys`],
+    sources: ['packages/accounts/src/pgp.ts:28 MIN_RSA_BITS', 'packages/accounts/src/pgp.ts:212 Ed25519 and Ed448', `${WEB}/setup/Login.tsx:96 X2F never generates keys on your behalf`, `${SPEC}:42 users' PGP private keys`],
     facts: ['pgpRsaBits'],
   },
   {
@@ -360,7 +361,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'trading',
     q: 'How do I send my payment details?',
     a: 'In the trade chat, the payment details form asks for the details your payment method needs, then sends them to the other trader in one message.',
-    sources: [`${T}/payFields.ts:76 PAY_FIELDS`, 'apps/web/src/chat/ChatPanel.tsx:449 PAY_DETAILS_TITLE'],
+    sources: [`${T}/payFields.ts:76 PAY_FIELDS`, 'apps/web/src/chat/ChatPanel.tsx:588 PAY_DETAILS_TITLE'],
   },
   {
     id: 'trade-chat',
@@ -536,6 +537,34 @@ const ENTRIES: readonly Entry[] = [
     sources: [`${WEB}/dispute/DoNotPay.tsx:15-17 before tapping "I've paid"`, `${WEB}/dispute/DoNotPay.tsx:27 Don't send any payment`, 'apps/api/src/team/abilities.ts:132 Answer the moderator', `${T}/payouts.ts:26-32 A moderator-built set for a published ruling`],
   },
   {
+    // Owner rule 28 Nov: moderators require video evidence, not only photos. Owner 30 Nov: a video is a
+    // standard evidence upload, and X2F doesn't blur or remove anything from videos (echoes VIDEO_PRIVACY_BODY).
+    id: 'dispute-evidence',
+    topic: 'disputes',
+    q: 'What evidence does a moderator need?',
+    proofUpload: {
+      off: {
+        a: 'A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn\'t arrive. Keep the recording on your device until the dispute closes.',
+        sources: [
+          `${WEB}/dispute/rules.ts:47 Video evidence is required`,
+          `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
+          `${WEB}/dispute/rules.ts:50 Keep the recording on your device until the dispute closes.`,
+        ],
+      },
+      on: {
+        a: "A video, not only photos or screenshots, because photos and screenshots can be faked. Record your screen while you open your bank or payment app and show the payment, or show that it didn't arrive. Once the dispute is open, add the recording under Evidence on the dispute screen. X2F doesn't blur or remove anything from videos, so your video is sent exactly as it is: remove location with your video editor or share sheet first, and crop or cover anything you don't want seen.",
+        sources: [
+          `${WEB}/dispute/rules.ts:47 Video evidence is required`,
+          `${WEB}/dispute/rules.ts:48 Record your screen while you open your bank or payment app`,
+          `${WEB}/dispute/rules.ts:49 add the recording under Evidence on the dispute screen`,
+          `${WEB}/dispute/DisputeRoom.tsx:201 proofUploadOn() && videoEvidenceShows(dispute, now)`,
+          `${WEB}/proof/AddVideo.tsx:25 X2F doesn't blur or remove anything from videos.`,
+          "packages/proof/src/video.ts:20 VideoMime = 'video/mp4' | 'video/quicktime' | 'video/webm'",
+        ],
+      },
+    },
+  },
+  {
     id: 'moderator-time',
     topic: 'disputes',
     q: 'How long until a moderator steps in?',
@@ -550,17 +579,19 @@ const ENTRIES: readonly Entry[] = [
     proofUpload: {
       off: {
         a: 'The trade, the escrow and both traders, and the messages written in the dispute. The moderator can write to both of you there. The moderator can also open the trade\'s full chat, on a confirmed staff device.',
-        sources: ['apps/staff-web/src/screens/ModCase.tsx:87-89 the traders, the payment proof, the escrow', 'apps/staff-web/src/screens/ModCase.tsx:96-97 "Open the full chat" asks the API for the chat key re-wrapped to this'],
+        sources: ['apps/staff-web/src/screens/ModCase.tsx:112 the traders, the payment proof, the escrow', 'apps/staff-web/src/screens/ModCase.tsx:121 "Open the full chat" asks the API for the chat key re-wrapped to this'],
       },
       on: {
-        a: 'The trade, the escrow and both traders, and the messages written in the dispute. The moderator can write to both of you there, and can request unblurred proof: a copy of your payment proof with nothing blurred, sealed for the moderator only, though the moderator\'s screens do not open it yet. The moderator can also open the trade\'s full chat, on a confirmed staff device.',
+        a: 'The trade, the escrow and both traders, and the messages written in the dispute. The moderator can write to both of you there, and can request unblurred proof: a copy of your payment proof with nothing blurred, sealed for the moderator only, though the moderator\'s screens do not open it yet. The moderator can also open the trade\'s full chat, on a confirmed staff device, and play any video you added as evidence there.',
         sources: [
-          'apps/staff-web/src/screens/ModCase.tsx:87-89 the traders, the payment proof, the escrow',
-          'apps/staff-web/src/screens/ModCase.tsx:530 Request unblurred proof from',
+          'apps/staff-web/src/screens/ModCase.tsx:112 the traders, the payment proof, the escrow',
+          'apps/staff-web/src/screens/ModCase.tsx:656 Request unblurred proof from',
           `${WEB}/dispute/seams.tsx:99 proofUploadOn() || request === null`,
           'apps/web/src/proof/upload.ts:359 Seal `proof.unblurred` to the moderator only',
-          'apps/staff-web/src/screens/ModCase.tsx:523 NEEDS_P5_PROOF_ENVELOPE: the proof itself is not readable here yet',
-          'apps/staff-web/src/screens/ModCase.tsx:96-97 "Open the full chat" asks the API for the chat key re-wrapped to this',
+          'apps/staff-web/src/screens/ModCase.tsx:645 NEEDS_P5_PROOF_ENVELOPE: the proof itself is not readable here yet',
+          'apps/staff-web/src/screens/ModCase.tsx:390 <EvidenceVideo code={code}',
+          'apps/staff-web/src/ui/EvidenceVideo.tsx:91 data-part="evidence-video" src={url} controls',
+          'apps/staff-web/src/screens/ModCase.tsx:121 "Open the full chat" asks the API for the chat key re-wrapped to this',
         ],
       },
     },
@@ -670,7 +701,7 @@ const ENTRIES: readonly Entry[] = [
     topic: 'safety',
     q: 'What will X2F never ask me for?',
     a: 'Your PGP private key, your escrow key, your email or your phone number. X2F does not need any of them, so anyone asking for them in X2F\'s name is not X2F.',
-    sources: [`${SPEC}:38-43 X2F never holds`, `${SPEC}:15 X2F asks for no name, email or phone`, `${WEB}/setup/Login.tsx:140 X2F never generates keys on your behalf`],
+    sources: [`${SPEC}:38-43 X2F never holds`, `${SPEC}:15 X2F asks for no name, email or phone`, `${WEB}/setup/Login.tsx:96 X2F never generates keys on your behalf`],
   },
 
   // ---- Teams -----------------------------------------------------------------------------------
@@ -720,7 +751,7 @@ const ENTRIES: readonly Entry[] = [
     // Owner Jess, 2 Dec 2026: it ends on every trade at once, the ones they already opened included. COPY-UNSIGNED
     a: 'It ends at once, on every trade, including trades they already opened. Untick Hold trade keys or a trade box, or remove the member, and X2F refuses their next step and deletes the trade keys it kept for them. Your device then locks those trades again with new keys the next time you open X2F.',
     sources: ["apps/api/src/team/abilities.ts:266 export const TRADE_ACCESS_BOXES",
-      'apps/api/migrations/950_escrow_revoke.sql:18 create function escrow_revoke_member',
+      'apps/api/migrations/970_escrow_revoke.sql:18 create function escrow_revoke_member',
       'apps/web/src/escrow/keySync.ts:378 async reseal()'],
   },
   {
@@ -808,8 +839,8 @@ const ENTRIES: readonly Entry[] = [
     sources: [
       `${SPEC}:166 can decrypt a chat only after a trader's app has granted it TK`,
       'apps/web/src/chat/engine.ts:51 One key per chat, envelope v2',
-      "apps/web/src/chat/engine.ts:232 this trader's signed grant of the chat key to the chat's",
-      'apps/staff-web/src/screens/ModCase.tsx:96-97 "Open the full chat" asks the API for the chat key re-wrapped to this',
+      "apps/web/src/chat/engine.ts:241 this trader's signed grant of the chat key to the chat's",
+      'apps/staff-web/src/screens/ModCase.tsx:121 "Open the full chat" asks the API for the chat key re-wrapped to this',
     ],
   },
   {
@@ -851,7 +882,7 @@ const ENTRIES: readonly Entry[] = [
     q: 'Do I sign anything to agree to the Terms?',
     a: 'No. You agree with a single tick box, and nothing is drawn or typed. A team member signs once when joining a team; that signature is stored sealed with their own login and never shown to anyone.',
     sources: [
-      `${WEB}/setup/Terms.tsx:291 I have read and agree to the`,
+      `${WEB}/setup/Terms.tsx:304 I have read and agree to the`,
       'apps/api/src/termsSignature.ts:5 A team member at join',
       'apps/api/src/termsSignature.ts:20 It is never shown to other users',
       'apps/api/src/termsSignature.ts:37 At rest it is sealed',

@@ -27,7 +27,7 @@ describe('waitSentence', () => {
 describe('refusalText', () => {
   for (const [name, make] of [
     ['AuthApiError', (status: number, code: string, extra: Record<string, unknown> = {}) => new AuthApiError(status, code as never, extra)],
-    ['ApiCallError', (status: number, code: string, extra: Record<string, unknown> = {}) => new ApiCallError(status, code, extra)],
+    ['ApiCallError', (status: number, code: string, extra: Record<string, unknown> = {}) => new ApiCallError(status, code as never, extra)],
   ] as const) {
     it(`reads a ${name} the same way`, () => {
       expect(refusalText(make(429, 'slow-down', { retryAfterSeconds: 300 }), FALLBACK)).toBe('Too many tries. Try again in 5 minutes.');

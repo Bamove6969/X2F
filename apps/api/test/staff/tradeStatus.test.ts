@@ -10,6 +10,7 @@ import { tradeSelfDestruct } from '../../src/retention/tradePurge.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { StaffBrowser, errorOf, insertSession, logEntries, seedStaff, seedTap, staffApps, uniqueName } from '../helpers/staffApp.js';
 import { seedTrade } from '../helpers/trades.js';
+import { lockFree, sideClient, waitBlockedBy } from '../helpers/locks.js';
 
 let app: FastifyInstance;
 let deps: Deps;
@@ -98,6 +99,94 @@ describe('the trade status audit and uncollectible liens', () => {
     expect([(await owner.post(`/staff/v1/liens/${lienId}/uncollectible`, { tapId: again })).statusCode]).toEqual([409]);
     // No ban was touched.
     if (ban !== null) expect((await deps.db.query('select count(*)::int as n from account_bans where account_id = $1', [owing.buyer])).rows[0]).toEqual(ban.rows[0]);
+  });
+
+  // fix-attest-void-lock: the write-off releases the holds of the debtor's unsigned trades, which
+  // POST /internal/v1/reports attests under the trade row lock; so the route locks those trades
+  // first, before the lien row (trade -> liens), and never a trade after the lien.
+  const LIEN_FREE = 'select 1 from liens where id = $1 for update nowait';
+  const holdOn = (c: { query: (sql: string, p: unknown[]) => Promise<unknown> }, lienId: string, code: string) =>
+    c.query(
+      `insert into lien_recovery_holds (lien_id, trade_code, amount_atomic, rate_bps, address, created_at) values ($1, $2, 1000, 5000, 'creditor-address', now())`,
+      [lienId, code],
+    );
+  const holdStatus = async (code: string) => (await deps.db.query<{ status: string }>('select status from lien_recovery_holds where trade_code = $1', [code])).rows[0]?.status;
+
+  it('locks the trades with an open hold on the lien before the lien row (fix-attest-void-lock)', async () => {
+    const owing = await trade('released', true);
+    const lienId = await lien(owing);
+    const held = await trade('secured', false);
+    await holdOn(deps.db, lienId, held.code);
+    const holder = await sideClient(deps.db);
+    let done = false;
+    let res: Promise<{ statusCode: number; body: string }> | undefined;
+    try {
+      await holder.c.query('begin');
+      await holder.c.query('select 1 from trades where code = $1 for update', [held.code]);
+      const tapId = await seedTap(deps, ownerId, { kind: 'lien-uncollectible', lienId });
+      res = owner.post(`/staff/v1/liens/${lienId}/uncollectible`, { tapId }).finally(() => (done = true));
+      await waitBlockedBy(deps.db, holder.pid, 'the write-off', () => done);
+      // It waits on the held trade with the lien row still free: the trade lock comes first.
+      expect(await lockFree(deps.db, LIEN_FREE, [lienId])).toBe(true);
+      await holder.c.query('commit');
+    } finally {
+      await holder.c.query('rollback').catch(() => undefined);
+      await holder.c.end();
+    }
+    const out = await res!;
+    expect(out.statusCode, out.body).toBe(200);
+    expect(await holdStatus(held.code)).toBe('released');
+  });
+
+  it('tries again when a hold is added between the trade lock and the lien lock, locking the new trade first (fix-attest-void-lock)', async () => {
+    const owing = await trade('released', true);
+    const lienId = await lien(owing);
+    const late = await trade('secured', false);
+    // A take inserting a hold on `late` (uncommitted: its foreign key holds the lien row FOR KEY SHARE).
+    const take = await sideClient(deps.db);
+    // Something holding `late`'s trade row (an attestation, say), to see when the route locks it.
+    const holder = await sideClient(deps.db);
+    let done = false;
+    let res: Promise<{ statusCode: number; body: string }> | undefined;
+    try {
+      await take.c.query('begin');
+      await holdOn(take.c, lienId, late.code);
+      await holder.c.query('begin');
+      await holder.c.query('select 1 from trades where code = $1 for update', [late.code]);
+      const tapId = await seedTap(deps, ownerId, { kind: 'lien-uncollectible', lienId });
+      res = owner.post(`/staff/v1/liens/${lienId}/uncollectible`, { tapId }).finally(() => (done = true));
+      // First try: the upfront trade lock saw no hold on `late`; the lien lock waits for the take.
+      await waitBlockedBy(deps.db, take.pid, 'the write-off (lien lock)', () => done);
+      await take.c.query('commit');
+      // The set grew: rolled back and tried again, and now `late` is locked upfront, the lien row free.
+      await waitBlockedBy(deps.db, holder.pid, 'the write-off (retry, trade lock)', () => done);
+      expect(await lockFree(deps.db, LIEN_FREE, [lienId])).toBe(true);
+      await holder.c.query('commit');
+    } finally {
+      await take.c.query('rollback').catch(() => undefined);
+      await holder.c.query('rollback').catch(() => undefined);
+      await take.c.end();
+      await holder.c.end();
+    }
+    const out = await res!;
+    expect(out.statusCode, out.body).toBe(200);
+    expect(await holdStatus(late.code)).toBe('released');
+    expect((await deps.db.query('select status from liens where id = $1', [lienId])).rows[0]).toEqual({ status: 'uncollectible' });
+    expect((await logEntries(deps, 'lien.uncollectible')).filter((r) => (JSON.parse(r.detail) as { lienId: string }).lienId === lienId)).toHaveLength(1);
+  });
+
+  it('writes a lien off when one of its open holds is on a purged trade row (fix-attest-void-lock)', async () => {
+    const owing = await trade('released', true);
+    const lienId = await lien(owing);
+    const gone = await trade('released', true);
+    await holdOn(deps.db, lienId, gone.code);
+    await deps.db.query('delete from trades where code = $1', [gone.code]);
+    const tapId = await seedTap(deps, ownerId, { kind: 'lien-uncollectible', lienId });
+    const out = await owner.post(`/staff/v1/liens/${lienId}/uncollectible`, { tapId });
+    expect(out.statusCode, out.body).toBe(200);
+    expect((await deps.db.query('select status from liens where id = $1', [lienId])).rows[0]).toEqual({ status: 'uncollectible' });
+    // No trade to attest, so the write-off releases it with the rest.
+    expect(await holdStatus(gone.code)).toBe('released');
   });
 
   it('pages newest first with a cursor', async () => {

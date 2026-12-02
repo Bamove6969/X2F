@@ -219,7 +219,7 @@ describe('escrow-key sync routes', () => {
   });
 
   // Owner Jess, 2 Dec 2026: when the lead takes a member's trade access away, the member loses
-  // access to ALL trades at once, including ones they already opened (migration 950).
+  // access to ALL trades at once, including ones they already opened (migration 970).
   describe('revoking trade access ends it on every trade at once (owner 2 Dec 2026)', () => {
     const keysBoxes = sortAbilities(['trades-see-active', 'trades-escrow-keys', 'trades-fund', 'trades-release', 'trades-upload-proof', 'trades-mark-paid']);
 

@@ -54,6 +54,8 @@ const SHAPES: Record<ConfirmAction['kind'], Record<string, (v: string) => boolea
   'release-trade': { tradeCode: (v) => normalizeTradeCode(v) === v },
   // Owner 26 Nov 2026 18:41 UTC: a member's funding, bound the same way.
   'fund-trade': { tradeCode: (v) => normalizeTradeCode(v) === v },
+  // Plan 7 Task 18: delete my account.
+  'delete-account': {},
   // Review L1 (#94): the key test; confirmed only by a passkey or security key, and no token is issued.
   'key-test': {},
 };

@@ -14,6 +14,7 @@ import { deleteDisputeRecords, DISPUTE_FACTS_SQL } from '../disputes/purge.js';
 import { WATCH_LIST_CLOSED_DAYS } from '../internal/routes.js';
 import type { RetentionJob } from '../retention.js';
 import { detachReviews } from '../reviews/store.js';
+import { STATS_LOCK } from '../stats/collect.js';
 import { finalSalesLiveSql } from '../traders/finalOutcome.js';
 import { completedTradesLiveSql } from '../traders/stage.js';
 import { lostDisputesLiveSql, wonDisputesLiveSql } from '../traders/summary.js';
@@ -41,7 +42,17 @@ import { PURGE_ROLE } from '../trades/purge.js';
  *   or written off as uncollectible, then DISPUTE_KEEP_DAYS more), through `tradeDeleteDue`;
  * - liens and owed fees (400), freezes (208), the revenue ledger (430) and the activity log (201):
  *   account or aggregate records with no foreign key to the trade, which x2f_purge may not delete;
- * - anything during site maintenance (no pass runs; the first pass after it catches up).
+ * - anything during site maintenance (no pass runs; the first pass after it catches up);
+ * - a trade the daily statistics have not counted yet (Plan 7 Task 2: "make sure daily stats already
+ *   hold a trade before deleting it"). The collector (stats/collect.ts) counts a trade on the day it
+ *   was taken and the day it closed, and each dispute on the days it opened and closed; all of those
+ *   fall on or before the later of the trade's close and its last dispute's close. So a trade goes
+ *   only when that later moment is on or before the last day in `daily_stats` (collected days are
+ *   contiguous and written once). After a long downtime the collector may still be catching up days
+ *   older than the purge horizon; those trades wait for it. While `daily_stats` is empty (a fresh
+ *   install, before the collector's first run) nothing is purged at all: the collector runs first on
+ *   every scheduler tick, so this holds the purge for one tick at most, and its first run starts the
+ *   statistics at yesterday, so every older trade is then free to go. See `statsCollectedThrough`.
  *
  * Profiles and starter limits stay the same: before the delete, under the trade's lock and in one
  * repeatable-read snapshot, what THIS trade adds to the two accounts' completed trades (R38, the
@@ -50,8 +61,13 @@ import { PURGE_ROLE } from '../trades/purge.js';
  * readers add back. The dollar and XMR
  * totals, the buyer cancels, the fast payments and the typical times are already running totals.
  *
- * Safe under concurrency: the trade is locked `for update` (as applyEvent does), then its disputes
- * and its chat, and the facts are read again under those locks with the same clock, so a dispute
+ * Safe under concurrency: each trade's transaction first takes STATS_LOCK shared and blocking. A
+ * collection in flight holds it exclusively, so the delete waits until that collection has committed
+ * (and a collector that finds a purge holding it steps aside for the tick): the two never interleave.
+ * The days collected are read again in the delete's own snapshot, which starts with that lock call,
+ * so a collection that committed while it waited only frees its trades on the next pass (never
+ * sooner than they are counted). It then locks the
+ * trade `for update` (as applyEvent does), then its disputes and its chat, and the facts are read again under those locks with the same clock, so a dispute
  * opened or an appeal filed since the scan keeps the trade. Logs nothing (the scheduler logs the
  * job name and a count only).
  */
@@ -114,6 +130,23 @@ async function inMaintenance(q: Queryable): Promise<boolean> {
   return rows.length === 0 || rows.some((r) => r.maintenance);
 }
 
+/**
+ * The end of the last day the daily statistics hold (`max(day)` + 1 day, midnight UTC), or null when
+ * `daily_stats` is empty (nothing collected yet: nothing may be purged; see the header).
+ */
+async function statsCollectedThrough(q: Queryable): Promise<Date | null> {
+  const { rows } = await q.query<{ through: Date | null }>(
+    `select (max(day) + 1)::timestamp at time zone 'UTC' as through from daily_stats`,
+  );
+  return rows[0]?.through ?? null;
+}
+
+/** Whether every day this trade is counted on (taken, closed, each dispute) is already in the daily statistics. */
+function countedInStats(r: Pick<FactRow, 'closed_at' | 'last_closed'>, through: Date): boolean {
+  if (r.closed_at === null || r.closed_at >= through) return false;
+  return r.last_closed === null || r.last_closed < through;
+}
+
 /** One trade's retention facts, or null for an unknown code. */
 export async function retentionFacts(q: Queryable, code: string): Promise<RetentionFacts | null> {
   const { rows } = await q.query<FactRow>(factsSql('t.code = $1'), [code]);
@@ -138,6 +171,9 @@ export async function tradeSelfDestruct(q: Queryable, code: string): Promise<{ d
 export async function purgeTrades(db: pg.Pool, now: Date): Promise<number> {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new RangeError('bad clock');
   if (await inMaintenance(db)) return 0;
+  // Read once for the scan; purgeOne reads it again under STATS_LOCK.
+  const through = await statsCollectedThrough(db);
+  if (through === null) return 0;
   let removed = 0;
   let failed: unknown = null;
   let after: { closed: Date; code: string } | null = null;
@@ -146,18 +182,18 @@ export async function purgeTrades(db: pg.Pool, now: Date): Promise<number> {
     // only those closed more than TRADE_KEEP_DAYS ago: no trade is ever due sooner.
     const page: pg.QueryResult<FactRow & { closed_at: Date }> = await db.query<FactRow & { closed_at: Date }>(
       factsSql(
-        `t.closed_at is not null and t.state <> 'disputed' and t.closed_at < $3
+        `t.closed_at is not null and t.state <> 'disputed' and t.closed_at < $3 and t.closed_at < $4
            and ($1::timestamptz is null or (t.closed_at, t.code) > ($1::timestamptz, $2::text))`,
         `order by t.closed_at, t.code limit ${BATCH}`,
       ),
-      [after?.closed ?? null, after?.code ?? null, new Date(now.getTime() - TRADE_KEEP_DAYS * DAY_MS)],
+      [after?.closed ?? null, after?.code ?? null, new Date(now.getTime() - TRADE_KEEP_DAYS * DAY_MS), through],
     );
     const rows = page.rows;
     if (rows.length === 0) break;
     const last: FactRow & { closed_at: Date } = rows[rows.length - 1]!;
     after = { closed: last.closed_at, code: last.code };
     for (const r of rows) {
-      if (!tradeDeleteDue(toFacts(r), now)) continue;
+      if (!countedInStats(r, through) || !tradeDeleteDue(toFacts(r), now)) continue;
       try {
         if (await purgeOne(db, r.code, now)) removed++;
       } catch (e) {
@@ -197,8 +233,8 @@ async function shareOf(q: Queryable, ids: string[], code: string): Promise<Map<s
 
 /**
  * Deletes one trade if it is still due under its lock; returns whether it was deleted. Lock order:
- * the trade, its disputes, its chat (the chat purge takes trade then chat too), then the two
- * accounts' totals rows by the upsert.
+ * STATS_LOCK (shared, the advisory lock goes first), the trade, its disputes, its chat (the chat
+ * purge takes trade then chat too), then the two accounts' totals rows by the upsert.
  */
 async function purgeOne(db: pg.Pool, code: string, now: Date): Promise<boolean> {
   const client = await db.connect();
@@ -208,6 +244,10 @@ async function purgeOne(db: pg.Pool, code: string, now: Date): Promise<boolean> 
     // it is then skipped and picked up on the next pass.
     await client.query('begin isolation level repeatable read');
     try {
+      // The first statement, before any row lock: wait out a collection in flight, then read the days
+      // collected (see the header). Shared: purges never wait for each other.
+      await client.query('select pg_advisory_xact_lock_shared($1)', [STATS_LOCK]);
+      const through = await statsCollectedThrough(client);
       // Locks first, under the API's role (FOR UPDATE needs rights x2f_purge does not have).
       const locked = await client.query<{ buyer: string; seller: string }>(
         'select buyer_account_id::text as buyer, seller_account_id::text as seller from trades where code = $1 for update',
@@ -221,7 +261,13 @@ async function purgeOne(db: pg.Pool, code: string, now: Date): Promise<boolean> 
       await client.query('select 1 from disputes where code = $1 for update', [code]);
       const chats = (await client.query<{ code: string }>('select code from chats where trade_code = $1 order by code for update', [code])).rows.map((r) => r.code);
       const facts = await retentionFacts(client, code);
-      if ((await inMaintenance(client)) || facts === null || !tradeDeleteDue(facts, now)) {
+      if (
+        (await inMaintenance(client)) ||
+        facts === null ||
+        through === null ||
+        !countedInStats({ closed_at: facts.closedAt, last_closed: facts.disputeClosedAt }, through) ||
+        !tradeDeleteDue(facts, now)
+      ) {
         await client.query('rollback');
         return false;
       }
@@ -255,7 +301,12 @@ async function purgeOne(db: pg.Pool, code: string, now: Date): Promise<boolean> 
       // Back to the API's role for the running totals (x2f_purge deletes; it never writes a total).
       await client.query(`select set_config('role', $1, true)`, [role[0]!.r]);
 
+      // Plan 7 Task 18: a deleted account's running totals went with it; nothing is added back.
+      const deleted = new Set(
+        (await client.query<{ id: string }>(`select id::text as id from accounts where id = any($1::uuid[]) and closed_reason = 'deleted'`, [ids])).rows.map((r) => r.id),
+      );
       for (const id of ids) {
+        if (deleted.has(id)) continue;
         const b = share.get(id);
         if (!b) throw new Error('trade purge: account missing');
         const d = (k: keyof Omit<Counts, 'id'>): number => {

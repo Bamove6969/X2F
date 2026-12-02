@@ -264,6 +264,11 @@ export function StaffOverview() {
           <Link className="x2f-link" to="/overview/trades">
             Trade status
           </Link>
+          {' · '}
+          {/* Plan 7 Task 14: the daily aggregate statistics (StatsPanel); no board places them. COPY-UNSIGNED */}
+          <Link className="x2f-link" to="/overview/stats">
+            Statistics
+          </Link>
         </p>
       </section>
 

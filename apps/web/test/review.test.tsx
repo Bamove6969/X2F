@@ -341,6 +341,32 @@ describe('TradeReview (the card under Released and on a closed dispute)', () => 
     expect(host.querySelector('[data-part="review-gone"]')).toBeNull();
   });
 
+  it('review 18 Nov m5: read again when `watch` changes (a dispute turned final while the screen stayed open), never on a plain re-render', async () => {
+    let reviewable = false;
+    let loads = 0;
+    const load = async () => {
+      loads += 1;
+      return view({ reviewable });
+    };
+    const ui = (watch: string) => <TradeReview code={CODE} counterparty="mira.k" rated="buyer" load={load} completed={async () => 1} watch={watch} />;
+    const { host, rerender } = render(ui('ruled'));
+    await flush();
+    expect(host.querySelector('[data-part="review-card"]')).toBeNull();
+    rerender(ui('ruled'));
+    await flush();
+    expect(loads).toBe(1);
+    reviewable = true;
+    rerender(ui('final'));
+    await flush();
+    expect(loads).toBe(2);
+    expect(host.querySelector('[data-part="review-card"]')).not.toBeNull();
+    // Appealed meanwhile: not reviewable any more, so the card goes.
+    reviewable = false;
+    rerender(ui('appealed'));
+    await flush();
+    expect(host.querySelector('[data-part="review-card"]')).toBeNull();
+  });
+
   it('Neutral is a saved rating too; Skip review leaves nothing on the screen', async () => {
     expect((await shown(1, { action: 'Neutral, skip details' })).querySelector('[data-part="feedback-card"]')).not.toBeNull();
     expect((await shown(1, { action: 'Skip review' })).textContent).toBe('');

@@ -109,18 +109,26 @@ export function isTxHash(h: string | null): h is string {
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
 
 /**
- * The profile copy SellerConfirm uses (spec 2.6): where the money lands, from `landsIn` ("your
- * bank account, checked in your bank's app" → "your bank account"), and the `checkPrompt`. With no
- * profile (Task 3 not wired yet) the place is "your account" and there is no prompt.
+ * The profile copy SellerConfirm uses (spec 2.6): where the seller checks, said to the seller
+ * (`checkPlace`, "your bank account") and in the seller's own voice for the checkbox
+ * (`checkPlaceMine`, "my bank account"), and the `checkPrompt`. The API carries both places
+ * (review 2026-10-27 Minor 5: PAY_BY_MAIL's and CUSTOM's could not be derived from `landsIn`).
+ * Without them, the place comes from `landsIn` ("your bank account, checked in your bank's app" →
+ * "your bank account") and `firstPerson`; with no profile at all it is "your account" and there is
+ * no prompt.
  */
-export function profileCopy(profile: unknown): { place: string; checkPrompt: string | null } {
+export function profileCopy(profile: unknown): { place: string; myPlace: string; checkPrompt: string | null } {
   const p = profile !== null && typeof profile === 'object' ? (profile as Record<string, unknown>) : {};
+  const checkPrompt = text(p.checkPrompt);
+  const place = text(p.checkPlace);
+  const myPlace = text(p.checkPlaceMine);
+  if (place !== null && myPlace !== null) return { place, myPlace, checkPrompt };
   const landsIn = text(p.landsIn);
-  const place = landsIn === null ? 'your account' : (landsIn.split(',')[0] ?? landsIn).trim();
-  return { place, checkPrompt: text(p.checkPrompt) };
+  const derived = landsIn === null ? 'your account' : (landsIn.split(',')[0] ?? landsIn).trim();
+  return { place: derived, myPlace: firstPerson(derived), checkPrompt };
 }
 
-/** "your bank account" → "my bank account", for the seller's own checkbox sentence. */
+/** "your bank account" → "my bank account": the fallback for a profile without `checkPlaceMine`. */
 export function firstPerson(place: string): string {
   return place.replace(/^your\b/, 'my');
 }

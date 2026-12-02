@@ -200,17 +200,6 @@
   color: var(--x2f-good);
 }
 
-/* The 64-symbol recovery code: four groups to a row. */
-.x2f-start .x2f-codes--long {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: var(--x2f-space-3);
-}
-
-.x2f-start .x2f-codes--long .x2f-codes__item {
-  font-size: 17px;
-  text-align: center;
-}
-
 .x2f-start__name,
 #phrase,
 #xmr-payout {
@@ -802,6 +791,20 @@
 }
 
 .x2f-check .x2f-start__textbutton {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* DESIGN: owner 17 Nov black+orange rule: the jump line above the Terms box (Terms.tsx). */
+.x2f-terms__jump {
+  margin: 0;
+  font-size: 15px;
+  /* 24 px lines: each text button is a 24 px tall target (WCAG 2.5.8). */
+  line-height: 24px;
+  color: var(--x2f-ink-muted);
+}
+
+.x2f-terms__jump .x2f-start__textbutton {
   font-size: inherit;
   line-height: inherit;
 }

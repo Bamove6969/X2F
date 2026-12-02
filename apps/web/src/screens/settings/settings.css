@@ -77,3 +77,12 @@
 .x2f-settings__row:last-child {
   border-bottom: 0;
 }
+
+/* Login methods (owner Jess, 28 Nov 2026): Replace beside Remove on a row kept for the two-method
+   rule. The buttons keep their size and sit at the row's end; at phone width a long label wraps,
+   never the buttons. */
+.x2f-methods__actions {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}

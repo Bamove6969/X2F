@@ -39,7 +39,7 @@ describe('Task 18 web still waits for its design and the member keys', () => {
     // Owner 26 Nov 2026 18:41 UTC: funding left the signing list too (Fund the escrow, a fund-trade key confirm).
     expect(readFileSync(`${ROOT}apps/api/src/team/perms.ts`, 'utf8')).toMatch(/MEMBER_SIGNING_EVENTS_LIST: readonly string\[\] = \[\]/);
     expect(existsSync(`${ROOT}apps/web/src/escrow/keySync.ts`)).toBe(true);
-    expect(readFileSync(`${ROOT}apps/web/src/escrow/worker.ts`, 'utf8')).toMatch(/withKeySync\(await openEscrowStore\(\), httpKeySyncApi\(\)\)/);
+    expect(readFileSync(`${ROOT}apps/web/src/escrow/worker.ts`, 'utf8')).toMatch(/withKeySync\(await openEscrowStore\(\{ onChange \}\), httpKeySyncApi\(\)\)/);
     const room = readFileSync(`${ROOT}apps/web/src/screens/trade/TradeRoom.tsx`, 'utf8');
     expect(room).toMatch(/if \(memberOf\(session\) !== null\) return <MemberRoom/);
     // The member's step comes from their boxes only, never from the session's roles.

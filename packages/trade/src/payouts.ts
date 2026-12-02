@@ -166,8 +166,8 @@ export function lienRecoveryCap(proceedsAtomic: bigint): bigint {
 }
 
 /**
- * The exact recovery one trade pays (review B1: the API reserves it, the moderation service signs only
- * this figure, the buyer's quote shows it): `min(floor(proceeds × rate / 10000), left, cap)`, where
+ * The exact recovery one trade pays (review B1: the API reserves it, the moderation service signs any
+ * figure from the minimum up to this one, the buyer's quote shows it): `min(floor(proceeds × rate / 10000), left, cap)`, where
  * `left` is what is owed less what is already recovered or signed into other trades' terms, and the cap
  * is `lienRecoveryCap`; 0 when that is below LIEN_RECOVERY_MIN_ATOMIC (Q5: carried forward). Throws
  * RangeError on a rate outside 1..LIEN_RECOVERY_MAX_BPS or a negative figure.
@@ -197,8 +197,8 @@ export function sellerLienRecoveryCap(takeAmountAtomic: bigint): bigint {
 }
 
 /**
- * The exact extra a selling debtor funds (the API reserves it, the moderation service signs only
- * this figure, the seller's quote or accepted sheet shows it): `min(floor(take × rate / 10000),
+ * The exact extra a selling debtor funds (the API reserves it, the moderation service signs any
+ * figure from the minimum up to this one, the seller's quote or accepted sheet shows it): `min(floor(take × rate / 10000),
  * left)`, 0 when that is below LIEN_RECOVERY_MIN_ATOMIC (Q5: carried forward). `take` is the trade
  * amount at take; a trade that grows later keeps the figure it was signed with. Throws RangeError on
  * a rate outside 1..LIEN_RECOVERY_MAX_BPS or a negative figure.

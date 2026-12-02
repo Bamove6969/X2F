@@ -2,6 +2,9 @@
 // Owner 1 Nov 2026 (register S-017; lead job J-09): the recovery code is required at sign-up:
 // shown, ticked "I've written it down" and checked before going on. Owner proposal, 2 Dec 2026: 16
 // words and a two-question word check in place of the type-back. Against a stubbed API.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -115,6 +118,19 @@ describe('S-017: the recovery code is required at sign-up', () => {
     expect(host.querySelector('[data-backup]')).toBeNull();
     expect(byPart(host, 'backup-skip')).toBeNull();
     expect(api.go).toHaveBeenCalledWith('wallet');
+  });
+
+  // Owner, 2 Dec 2026 (approved this screen as it is; supersedes the 28 Nov "get rid of the
+  // triangle" note): the caution sign stands above EXTREMELY IMPORTANT, both centred.
+  it('says EXTREMELY IMPORTANT under a caution sign, centred', () => {
+    const host = show(<Backup />, setup({ registered: true }));
+    const shout = byPart(host, 'backup-important')!;
+    expect(shout.textContent).toBe('EXTREMELY IMPORTANT');
+    expect(shout.querySelector('svg')).not.toBeNull();
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/screens/setup/setup.css'), 'utf8');
+    const rule = /\[data-screen='setup-backup'\] \.x2f-start__shout\s*\{([^}]*)\}/.exec(css)![1]!;
+    expect(rule).toMatch(/flex-direction:\s*column/);
+    expect(rule).toMatch(/text-align:\s*center/);
   });
 
   it('the wallet and welcome steps wait for the code once the account exists', () => {

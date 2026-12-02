@@ -3,7 +3,7 @@
 // account owner's session whose account holds fewer gets a setup-only session once its sign-up
 // window has passed: `me` (setupOnly: true), adding a second method (and its confirm, and the
 // recovery code), the Terms, its sessions, and logging out. Everything else is 403
-// `two-methods-required`.
+// `second-method-required`.
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -78,7 +78,7 @@ async function expectRefused(b: Browser) {
   ] as const) {
     const res = method === 'GET' ? await b.get(url) : method === 'PUT' ? await b.put(url, body) : await b.post(url, body);
     expect(res.statusCode, `${method} ${url}`).toBe(403);
-    expect(res.json(), `${method} ${url}`).toMatchObject({ error: 'two-methods-required' });
+    expect(res.json(), `${method} ${url}`).toMatchObject({ error: 'second-method-required' });
   }
 }
 

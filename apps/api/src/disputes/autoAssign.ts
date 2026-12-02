@@ -4,6 +4,7 @@ import { addAlert, addOwnerAlert } from '../alerts.js';
 import type { Queryable } from '../db/pool.js';
 import { appendLog } from '../log/append.js';
 import { pushOwnerAlert, type OwnerAlertDeps } from '../push/ownerAlert.js';
+import { insideHours } from '../team/limits.js';
 import { tradeHeldSql } from '../tickets/held.js';
 import { disputeSettings } from './settings.js';
 import { withDispute, type DisputeDeps } from './store.js';
@@ -17,11 +18,19 @@ import { withDispute, type DisputeDeps } from './store.js';
  *
  * - **Pool time.** Since the case last became unassigned: `disputes.pooled_at` (a switch-off or
  *   removal sent it back, or round 2 opened on an appeal), else the appeal's time, else its opening.
+ *   A paused or held case does not run its pool time, and the queue shows no `autoAssignAt` for it;
+ *   on resume the timer moves `pooled_at` by the time paused (timers.ts, step 1).
  * - **On shift.** A staff member is on shift while one of their staff-app sessions is live with its
  *   shift running (migration 420: clock-in is the staff login, one `staff_shifts` row per staff
  *   session, `ended` set at a clock-out, a logout, a switch-off or an automatic logout; a session
- *   past `expires_at`, which already counts the idle limit, the 12-hour cap and the login-hours
- *   window, is over even before the purge records it). Not the traders' Away switch (856).
+ *   past `expires_at`, which counts the idle limit, the 12-hour cap and the end of the login-hours
+ *   window the session started in, is over even before the purge records it), and inside their
+ *   login hours at that moment (`insideHours`, team/limits.ts; fail closed: stored hours that are
+ *   not valid count as outside). The hours are checked directly, not only through `expires_at`,
+ *   because `expires_at` does not follow a later change of the hours and staff/guard.ts ends a
+ *   session outside its hours only at its next request; both the candidate list
+ *   (`onShiftCandidates`) and the `for share` re-read under the locks check them. Not the traders'
+ *   Away switch (856).
  * - **Who.** A moderator or a senior moderator (lead default, owner question: never the owner, who
  *   may still take any case; an owner who opens the staff app to change a setting is not on
  *   shift for cases), switched on, not removed, the account neither disabled nor locked by a
@@ -85,8 +94,8 @@ export interface AutoAssignCandidate {
  * for one case are applied by the caller.
  */
 export async function onShiftCandidates(q: Queryable, now: Date, exclude: readonly string[] = []): Promise<AutoAssignCandidate[]> {
-  const { rows } = await q.query<{ id: string; role: StaffRole; grants: Perm[]; load: number; last_at: Date | null }>(
-    `select m.account_id::text as id, m.role, m.grants::text[] as grants,
+  const { rows } = await q.query<{ id: string; role: StaffRole; grants: Perm[]; hours: unknown; load: number; last_at: Date | null }>(
+    `select m.account_id::text as id, m.role, m.grants::text[] as grants, m.hours,
             (select count(*)::int from disputes x
               where x.assignee = m.account_id and x.status = any($2::text[])
                 and x.seq = (select max(y.seq) from disputes y where y.code = x.code)) as load,
@@ -97,7 +106,7 @@ export async function onShiftCandidates(q: Queryable, now: Date, exclude: readon
     [now, LOAD_STATUSES, exclude, AUTO_ASSIGN_ROLES],
   );
   return rows
-    .filter((r) => can(r.role, 'disputes.handle', r.grants))
+    .filter((r) => can(r.role, 'disputes.handle', r.grants) && insideHours(r.hours, now))
     .map((r) => ({ id: r.id, role: r.role, grants: r.grants, load: r.load, lastAssignedAt: r.last_at }));
 }
 
@@ -125,8 +134,25 @@ async function assignOne(client: pg.PoolClient, d: Dispute, at: Date, got: (id: 
   let who: AutoAssignCandidate | null = null;
   for (const c of await onShiftCandidates(client, at, [r.seller, r.buyer])) {
     try {
-      next = autoAssignDispute(d, c, at, s);
-      who = c;
+      autoAssignDispute(d, c, at, s);
+    } catch (err) {
+      if (!(err instanceof DisputeRuleError)) throw err;
+      continue;
+    }
+    const fresh = (
+      await client.query<{ role: StaffRole; grants: Perm[]; hours: unknown }>(
+        `select m.role, m.grants::text[] as grants, m.hours
+           from staff_members m join accounts a on a.id = m.account_id
+          where m.account_id = $2 and ${ON_SHIFT_SQL} and m.role = any($3::text[])
+            for share of m`,
+        [at, c.id, AUTO_ASSIGN_ROLES],
+      )
+    ).rows[0];
+    if (fresh === undefined || !can(fresh.role, 'disputes.handle', fresh.grants) || !insideHours(fresh.hours, at)) continue;
+    try {
+      const updated = { ...c, role: fresh.role, grants: fresh.grants };
+      next = autoAssignDispute(d, updated, at, s);
+      who = updated;
       break;
     } catch (err) {
       if (!(err instanceof DisputeRuleError)) throw err;

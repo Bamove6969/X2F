@@ -1,11 +1,19 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { DELETED, DELETE_REFUSALS } from '../src/account/delete.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/server';
+import { WEEKDAYS } from '@x2f/staff';
 import { CLIENT_EVENTS, fiatCents } from '@x2f/trade';
 import type { FastifyInstance, RouteOptions } from 'fastify';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../src/app.js';
+import { fileAttestationPolicy } from '../src/auth/attestation.js';
 import { issueConfirmToken } from '../src/auth/confirm.js';
+import { WEBAUTHN_TTL_MS } from '../src/auth/webauthn.js';
 import { EventBus, type StreamSink } from '../src/events/bus.js';
 import { tradeEventPublisher } from '../src/events/tradePublisher.js';
 import { ACTION_ABILITY, auditMember } from '../src/team/audit.js';
@@ -15,7 +23,7 @@ import { openInvite, purgeTeamLeftovers } from '../src/team/members.js';
 import { NOTES_PER_ACCOUNT } from '../src/team/notes.js';
 import { applyEvent, loadTrade } from '../src/trades/store.js';
 import { EVENT_ABILITY, eventAbility, MAX_TEAM_MEMBERS, MEMBER_CONFIRMED_EVENTS, MEMBER_SIGNING_EVENTS, OWNER_DEVICE_ROUTES } from '../src/team/perms.js';
-import { createSoftAuthenticator } from './helpers/softAuthenticator.js';
+import { createSoftAuthenticator, createTestCa, writeTestMds, type TestCa } from './helpers/softAuthenticator.js';
 import { openEvents, until, type SseStream } from './helpers/sse.js';
 import type { MarketPrices, MarketQuote } from '../src/price/market.js';
 import { recordBannedValues } from '../src/bans.js';
@@ -67,17 +75,27 @@ const prices: MarketPrices = {
   stop: async () => {},
 };
 
+const ALLOWED_AAGUID = '11111111-1111-4111-8111-111111111111';
+const UNLISTED_AAGUID = '22222222-2222-4222-8222-222222222222';
+
 let app: FastifyInstance;
 let deps: Deps;
 let trader: Awaited<ReturnType<typeof tradeApp>>['trader'];
 let setNow: (d: Date) => void;
+let ca: TestCa;
+let mdsDir: string;
 let n = 0;
 const streams: SseStream[] = [];
 /** What X2F's node answers per refund tx (review round 2, n2); every other hash is unknown. */
 const nodeCounts = new Map<string, number>();
 
 beforeAll(async () => {
-  ({ app, deps, trader, setNow } = await tradeApp({ txConfirmations: async (h) => nodeCounts.get(h) ?? null }, { prices, db: await testDb({ max: 8 }) }));
+  ca = createTestCa();
+  mdsDir = await mkdtemp(join(tmpdir(), 'x2f-team-mds-'));
+  await writeTestMds(mdsDir, ca, { statements: [ALLOWED_AAGUID, UNLISTED_AAGUID], allow: [ALLOWED_AAGUID] });
+  const attestation = fileAttestationPolicy(mdsDir);
+  await attestation.init();
+  ({ app, deps, trader, setNow } = await tradeApp({ txConfirmations: async (h) => nodeCounts.get(h) ?? null }, { prices, attestation, db: await testDb({ max: 8 }) }));
   // GET /v1/events needs a real socket (review I1 and M2 tests).
   await app.listen({ host: '127.0.0.1', port: 0 });
 });
@@ -85,6 +103,7 @@ afterAll(async () => {
   for (const st of streams) st.close();
   await app.close();
   await deps.db.end();
+  await rm(mdsDir, { recursive: true, force: true });
 });
 
 type Who = Awaited<ReturnType<typeof trader>>;
@@ -339,6 +358,331 @@ describe('the member sign-up (two factors, the staff rule)', () => {
     const res = await new Browser(app).post('/v1/login/password', { loginName: `mlogin${n}x`, password: 'correct horse battery staple', deviceLabel: 'x' });
     expect(res.statusCode).toBe(404);
     expect((await m.browser.put('/v1/account/password', { password: 'correct horse battery staple' })).statusCode).toBe(404);
+  });
+});
+
+describe('the member sign-up: WebAuthn second factor', () => {
+  /** Completes step 1 of a member's sign-up (PGP first factor + signed Terms) and returns the open setup. */
+  async function startJoinStep1(owner: Who, roles: Role[] = ['trades'], browser = new Browser(app)) {
+    const id = ++n;
+    const displayName = `WaJoin${id}x`;
+    const loginName = `wajoin${id}x`;
+    const created = (await invite(owner, displayName, roles)).json() as { id: string; invite: string };
+    const k1 = await genKey();
+    const s1 = await browser.post('/v1/team/join/start', {
+      invite: created.invite, loginName, publicKey: k1.publicKey, acceptedTerms: deps.config.termsVersion,
+    });
+    expect(s1.statusCode, s1.body).toBe(200);
+    const c1 = s1.json() as { challengeId: string; encryptedMessage: string };
+    const f1 = await browser.post('/v1/team/join/finish', {
+      challengeId: c1.challengeId,
+      code: codeOf(await decrypt(c1.encryptedMessage, k1.privateKey, undefined, deps.clock())),
+      termsSignature: SIG,
+    });
+    expect(f1.statusCode, f1.body).toBe(201);
+    const { setupId } = f1.json() as { setupId: string };
+    const { rows } = await deps.db.query<{ member_account_id: string }>('select member_account_id from team_members where id = $1', [created.id]);
+    return { memberId: created.id, memberAccountId: rows[0]!.member_account_id, displayName, loginName, setupId, k1, browser };
+  }
+
+  /** Signs a joined member in on a fresh browser via PGP first factor + WebAuthn second factor. */
+  async function loginWithPgpAndWebAuthn(
+    loginName: string,
+    pgp: Awaited<ReturnType<typeof genKey>>,
+    auth: ReturnType<typeof createSoftAuthenticator>,
+  ): Promise<Browser> {
+    const b = new Browser(app);
+    const s1 = await b.post('/v1/login/pgp/start', { loginName, key: pgp.publicKey });
+    expect(s1.statusCode, s1.body).toBe(200);
+    const c1 = s1.json() as { challengeId: string; encryptedMessage: string };
+    const f1 = await b.post('/v1/login/pgp/finish', {
+      challengeId: c1.challengeId,
+      code: codeOf(await decrypt(c1.encryptedMessage, pgp.privateKey, undefined, deps.clock())),
+      deviceLabel: 'Login test',
+    });
+    expect(f1.statusCode, f1.body).toBe(200);
+    const { status, pendingId } = f1.json() as { status: string; pendingId: string };
+    expect(status).toBe('second-factor');
+    const s2 = await b.post('/v1/login/webauthn/start', { pendingId });
+    expect(s2.statusCode, s2.body).toBe(200);
+    const { challengeId, options } = s2.json() as { challengeId: string; options: PublicKeyCredentialRequestOptionsJSON };
+    const response = auth.authenticate(options, ORIGIN);
+    const f2 = await b.post('/v1/login/webauthn/finish', { challengeId, response, deviceLabel: 'Login test' });
+    expect(f2.statusCode, f2.body).toBe(200);
+    return b;
+  }
+
+  it('joins with a passkey as the second factor, persists it, issues a strong session, and allows subsequent two-factor login', async () => {
+    const owner = await team();
+    const { memberId, memberAccountId, displayName, loginName, setupId, k1, browser } = await startJoinStep1(owner, ['trades']);
+
+    const start = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'passkey' });
+    expect(start.statusCode, start.body).toBe(200);
+    const { challengeId, options } = start.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    expect(challengeId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(options.attestation).toBe('none');
+    expect(options.authenticatorSelection?.residentKey).toBe('required');
+    expect(options.authenticatorSelection?.userVerification).toBe('required');
+
+    const auth = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    const response = auth.register(options, ORIGIN);
+    const finish = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId, response, deviceLabel: 'Phone', label: 'My Passkey',
+    });
+    expect(finish.statusCode, finish.body).toBe(201);
+    expect(finish.json()).toEqual({ status: 'ok' });
+
+    // Credential is stored on the member's login account.
+    const creds = await deps.db.query<{ kind: string; attested: boolean; label: string }>(
+      'select kind, attested, label from webauthn_credentials where account_id = $1',
+      [memberAccountId],
+    );
+    expect(creds.rows).toEqual([{ kind: 'passkey', attested: false, label: 'My Passkey' }]);
+
+    // Strong session cookie issued; authenticated member access works.
+    expect(browser.cookies['__Host-x2f_session']).toBeTruthy();
+    const sess = await deps.db.query<{ level: string }>('select level from sessions where id = $1', [await sessionId(browser)]);
+    expect(sess.rows[0]!.level).toBe('full');
+    const me = (await browser.get('/v1/account/me')).json() as { tradeTag: string; member: { name: string }; termsCurrent: boolean };
+    expect(me.tradeTag).toBe(owner.tradeTag);
+    expect(me.member.name).toBe(displayName);
+    expect(me.termsCurrent).toBe(true);
+
+    // Owner is alerted and member is active; the setup cannot be reused.
+    const alerts = (await owner.browser.get('/v1/account/alerts')).json() as { kind: string }[];
+    expect(alerts.map((a) => a.kind)).toContain('team-member-joined');
+    expect(((await owner.browser.get('/v1/team')).json() as { members: { id: string; status: string }[] }).members.find((m) => m.id === memberId)?.status).toBe('active');
+    expect(err(await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'passkey' }))).toEqual({ status: 400, error: 'challenge-expired' });
+
+    // Subsequent PGP + passkey login works on a fresh browser.
+    const fresh = await loginWithPgpAndWebAuthn(loginName, k1, auth);
+    const me2 = await fresh.get('/v1/account/me');
+    expect(me2.statusCode, me2.body).toBe(200);
+    expect((me2.json() as { member: { name: string } }).member.name).toBe(displayName);
+  });
+
+  it('joins with an attested security key (staff rule R1) and refuses unattested or unlisted security keys', async () => {
+    const owner = await team();
+    const { memberAccountId, displayName, loginName, setupId, k1, browser } = await startJoinStep1(owner, ['offers']);
+
+    const start1 = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'security-key' });
+    expect(start1.statusCode, start1.body).toBe(200);
+    const c1 = start1.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    expect(c1.options.attestation).toBe('direct');
+    expect(c1.options.authenticatorSelection?.authenticatorAttachment).toBe('cross-platform');
+
+    // An unattested authenticator is refused as a security key (403 method-not-allowed); setup stays open.
+    const unattested = createSoftAuthenticator({ backedUp: false, userVerified: true, attestation: 'none' });
+    const ref1 = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: c1.challengeId, response: unattested.register(c1.options, ORIGIN), deviceLabel: 'Laptop',
+    });
+    expect(err(ref1)).toEqual({ status: 403, error: 'method-not-allowed' });
+    expect(browser.cookies['__Host-x2f_session']).toBeUndefined();
+    expect((await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [memberAccountId])).rowCount).toBe(0);
+
+    // An attested authenticator outside the staff allowlist is also refused.
+    const start2 = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'security-key' });
+    expect(start2.statusCode, start2.body).toBe(200);
+    const c2 = start2.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const unlisted = createSoftAuthenticator({ backedUp: false, userVerified: true, attestation: { aaguid: UNLISTED_AAGUID, ca } });
+    const ref2 = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: c2.challengeId, response: unlisted.register(c2.options, ORIGIN), deviceLabel: 'Laptop',
+    });
+    expect(err(ref2)).toEqual({ status: 403, error: 'method-not-allowed' });
+    expect((await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [memberAccountId])).rowCount).toBe(0);
+
+    // An attested allowlisted security key completes the join.
+    const start3 = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'security-key' });
+    expect(start3.statusCode, start3.body).toBe(200);
+    const c3 = start3.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const key = createSoftAuthenticator({ backedUp: false, userVerified: true, attestation: { aaguid: ALLOWED_AAGUID, ca } });
+    const finish = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: c3.challengeId, response: key.register(c3.options, ORIGIN), deviceLabel: 'Laptop', label: 'YubiKey',
+    });
+    expect(finish.statusCode, finish.body).toBe(201);
+    expect(finish.json()).toEqual({ status: 'ok' });
+
+    const creds = await deps.db.query<{ kind: string; attested: boolean; aaguid: string | null; label: string }>(
+      'select kind, attested, aaguid, label from webauthn_credentials where account_id = $1',
+      [memberAccountId],
+    );
+    expect(creds.rows).toEqual([{ kind: 'security-key', attested: true, aaguid: ALLOWED_AAGUID, label: 'YubiKey' }]);
+    const sess = await deps.db.query<{ level: string }>('select level from sessions where id = $1', [await sessionId(browser)]);
+    expect(sess.rows[0]!.level).toBe('full');
+    expect((await browser.get('/v1/account/me')).statusCode).toBe(200);
+
+    // Subsequent PGP + security-key login works on a fresh browser.
+    const fresh = await loginWithPgpAndWebAuthn(loginName, k1, key);
+    const me = await fresh.get('/v1/account/me');
+    expect(me.statusCode, me.body).toBe(200);
+    expect((me.json() as { member: { name: string } }).member.name).toBe(displayName);
+  });
+
+  it('rejects invalid kind, malformed setupId, and missing deviceLabel with 400', async () => {
+    const owner = await team();
+    const { setupId, browser } = await startJoinStep1(owner);
+
+    for (const kind of [undefined, 'totp', 'pgp', 123, null]) {
+      const res = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind });
+      expect(err(res), String(kind)).toEqual({ status: 400, error: 'bad-request' });
+    }
+    expect(err(await browser.post('/v1/team/join/second/webauthn/start', { setupId: 'not-a-uuid', kind: 'passkey' }))).toEqual({ status: 400, error: 'challenge-expired' });
+    expect(err(await browser.post('/v1/team/join/second/webauthn/start', { setupId: '00000000-0000-4000-8000-000000000000', kind: 'passkey' }))).toEqual({ status: 400, error: 'challenge-expired' });
+
+    const start = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'passkey' });
+    const { challengeId, options } = start.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const auth = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    const missingDevice = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId, response: auth.register(options, ORIGIN),
+    });
+    expect(err(missingDevice)).toEqual({ status: 400, error: 'bad-request' });
+  });
+
+  it('rejects unknown, expired, and replayed challengeIds with 400 challenge-expired', async () => {
+    const owner = await team();
+    const { memberAccountId, setupId, browser } = await startJoinStep1(owner);
+    const auth = createSoftAuthenticator({ backedUp: true, userVerified: true });
+
+    // Unknown challengeId.
+    const unknown = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: '00000000-0000-4000-8000-000000000000', response: {}, deviceLabel: 'Phone',
+    });
+    expect(err(unknown)).toEqual({ status: 400, error: 'challenge-expired' });
+
+    // Expired challengeId (exactly at WEBAUTHN_TTL_MS).
+    const sExp = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'passkey' });
+    expect(sExp.statusCode, sExp.body).toBe(200);
+    const cExp = sExp.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const respExp = auth.register(cExp.options, ORIGIN);
+    const before = deps.clock();
+    try {
+      setNow(new Date(before.getTime() + WEBAUTHN_TTL_MS));
+      const expired = await browser.post('/v1/team/join/second/webauthn/finish', {
+        setupId, challengeId: cExp.challengeId, response: respExp, deviceLabel: 'Phone',
+      });
+      expect(err(expired)).toEqual({ status: 400, error: 'challenge-expired' });
+    } finally {
+      setNow(before);
+    }
+
+    // Replayed challengeId: once consumed by a failed attempt, a second finish with the same challengeId is refused.
+    const sRep = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'passkey' });
+    expect(sRep.statusCode, sRep.body).toBe(200);
+    const cRep = sRep.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const badOrigin = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: cRep.challengeId, response: auth.register(cRep.options, 'https://evil.test'), deviceLabel: 'Phone',
+    });
+    expect(err(badOrigin)).toEqual({ status: 401, error: 'webauthn-failed' });
+    const replayed = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: cRep.challengeId, response: auth.register(cRep.options, ORIGIN), deviceLabel: 'Phone',
+    });
+    expect(err(replayed)).toEqual({ status: 400, error: 'challenge-expired' });
+    expect(browser.cookies['__Host-x2f_session']).toBeUndefined();
+    expect((await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [memberAccountId])).rowCount).toBe(0);
+  });
+
+  it('rejects wrong setupId and wrong device cookie mismatch with 400 challenge-expired', async () => {
+    const owner = await team();
+    const sharedBrowser = new Browser(app);
+    const setupA = await startJoinStep1(owner, ['trades'], sharedBrowser);
+    const setupB = await startJoinStep1(owner, ['offers'], sharedBrowser);
+
+    // Challenge started for setupA submitted with setupB on the same browser.
+    const startA = await sharedBrowser.post('/v1/team/join/second/webauthn/start', { setupId: setupA.setupId, kind: 'passkey' });
+    expect(startA.statusCode, startA.body).toBe(200);
+    const cA = startA.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const auth = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    const wrongSetup = await sharedBrowser.post('/v1/team/join/second/webauthn/finish', {
+      setupId: setupB.setupId, challengeId: cA.challengeId, response: auth.register(cA.options, ORIGIN), deviceLabel: 'Phone',
+    });
+    expect(err(wrongSetup)).toEqual({ status: 400, error: 'challenge-expired' });
+
+    // Different browser / device cookie cannot start or finish setupB.
+    const otherBrowser = new Browser(app);
+    expect(err(await otherBrowser.post('/v1/team/join/second/webauthn/start', { setupId: setupB.setupId, kind: 'passkey' }))).toEqual({
+      status: 400, error: 'challenge-expired',
+    });
+    const startB = await sharedBrowser.post('/v1/team/join/second/webauthn/start', { setupId: setupB.setupId, kind: 'passkey' });
+    expect(startB.statusCode, startB.body).toBe(200);
+    const cB = startB.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const wrongDevice = await otherBrowser.post('/v1/team/join/second/webauthn/finish', {
+      setupId: setupB.setupId, challengeId: cB.challengeId, response: auth.register(cB.options, ORIGIN), deviceLabel: 'Other',
+    });
+    expect(err(wrongDevice)).toEqual({ status: 400, error: 'challenge-expired' });
+    expect(otherBrowser.cookies['__Host-x2f_session']).toBeUndefined();
+    expect((await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [setupB.memberAccountId])).rowCount).toBe(0);
+  });
+
+  it('refuses finish outside working hours (403 outside-login-hours) without spending the setup, and lets them finish once inside hours', async () => {
+    const owner = await team();
+    const { memberId, memberAccountId, setupId, browser } = await startJoinStep1(owner);
+
+    const otherDay = WEEKDAYS[(deps.clock().getUTCDay() + 3) % 7]!;
+    const shutHours = { days: [otherDay], start: '08:00', end: '14:00', tz: 'UTC' };
+    const shutToken = await confirmed(owner, {
+      kind: 'team-limits', memberId, band: 'none', hours: `${otherDay} 08:00-14:00 UTC`,
+    });
+    const setShut = await owner.browser.put(`/v1/team/members/${memberId}/limits`, { band: null, hours: shutHours, confirmToken: shutToken });
+    expect(setShut.statusCode, setShut.body).toBe(200);
+
+    const start1 = await browser.post('/v1/team/join/second/webauthn/start', { setupId, kind: 'passkey' });
+    expect(start1.statusCode, start1.body).toBe(200);
+    const c1 = start1.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const auth = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    const refused = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: c1.challengeId, response: auth.register(c1.options, ORIGIN), deviceLabel: 'Phone',
+    });
+    expect(err(refused)).toEqual({ status: 403, error: 'outside-login-hours' });
+    expect(browser.cookies['__Host-x2f_session']).toBeUndefined();
+    expect((await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [memberAccountId])).rowCount).toBe(0);
+    const setupRow = await deps.db.query<{ used_at: Date | null }>('select used_at from challenges where id = $1', [setupId]);
+    expect(setupRow.rows[0]!.used_at).toBeNull();
+
+    // Once hours allow login, the same setup can be finished.
+    const openToken = await confirmed(owner, { kind: 'team-limits', memberId, band: 'none', hours: 'any' });
+    const setOpen = await owner.browser.put(`/v1/team/members/${memberId}/limits`, { band: null, hours: 'any', confirmToken: openToken });
+    expect(setOpen.statusCode, setOpen.body).toBe(200);
+
+    const finish = await browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId, challengeId: c1.challengeId, response: auth.register(c1.options, ORIGIN), deviceLabel: 'Phone',
+    });
+    expect(finish.statusCode, finish.body).toBe(201);
+    expect((await browser.get('/v1/account/me')).statusCode).toBe(200);
+  });
+
+  it('refuses finish when the member was removed beforehand or concurrently (review M9(e)), leaving no credential behind', async () => {
+    const owner = await team();
+    // Case 1: owner removes the member before finish (deletes the member login account and cascades setup).
+    const first = await startJoinStep1(owner);
+    const s1 = await first.browser.post('/v1/team/join/second/webauthn/start', { setupId: first.setupId, kind: 'passkey' });
+    expect(s1.statusCode, s1.body).toBe(200);
+    const c1 = s1.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const auth1 = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    const delToken = await confirmed(owner, { kind: 'team-remove', memberId: first.memberId });
+    const del = await app.inject({
+      method: 'DELETE', url: `/v1/team/members/${first.memberId}`, headers: { origin: ORIGIN }, cookies: owner.browser.cookies, payload: { confirmToken: delToken },
+    });
+    expect(del.statusCode, del.body).toBe(204);
+    const afterDel = await first.browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId: first.setupId, challengeId: c1.challengeId, response: auth1.register(c1.options, ORIGIN), deviceLabel: 'Phone',
+    });
+    expect(err(afterDel)).toEqual({ status: 400, error: 'challenge-expired' });
+    expect(first.browser.cookies['__Host-x2f_session']).toBeUndefined();
+    expect((await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [first.memberAccountId])).rowCount).toBe(0);
+
+    // Case 2: member marked removed before finishMember runs in the transaction -> 404 not-found and cred.store rolls back.
+    const second = await startJoinStep1(owner);
+    const s2 = await second.browser.post('/v1/team/join/second/webauthn/start', { setupId: second.setupId, kind: 'passkey' });
+    expect(s2.statusCode, s2.body).toBe(200);
+    const c2 = s2.json() as { challengeId: string; options: PublicKeyCredentialCreationOptionsJSON };
+    const auth2 = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    await deps.db.query('update team_members set removed_at = $2 where id = $1', [second.memberId, deps.clock()]);
+    const raced = await second.browser.post('/v1/team/join/second/webauthn/finish', {
+      setupId: second.setupId, challengeId: c2.challengeId, response: auth2.register(c2.options, ORIGIN), deviceLabel: 'Phone',
+    });
+    expect(err(raced)).toEqual({ status: 404, error: 'not-found' });
+    expect(second.browser.cookies['__Host-x2f_session']).toBeUndefined();
+    expect((await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [second.memberAccountId])).rowCount).toBe(0);
   });
 });
 
@@ -1106,8 +1450,14 @@ describe('Task 18 seams', () => {
     // Plan 7's whole-trade purge (701, wip/lead-retention) landed and deletes trades as x2f_purge, so
     // 199's trigger now runs on every purged trade (tradePurge.test.ts). Points (1) and (2) are still
     // open and belong to Plan 7 Task 18 (Delete my account): revisit them when it lands.
+    // Plan 7 Task 18 landed (account/delete.ts): (2) is decided, fail closed: a delete is refused
+    // while the team has a member or an open invite (409 team-not-empty), and the account's team log
+    // goes in the delete's own transaction (950 lets team_audit rows of a deleted account go). (1),
+    // a separate schema-owner role, is still open.
     expect(readFileSync(`${ROOT}apps/api/migrations/199_team_audit_trades.sql`, 'utf8')).toMatch(/after delete on trades/);
-    expect(existsSync(`${ROOT}apps/api/src/account/delete.ts`), 'Plan 7 Task 18 landed: decide the team log retention and roles').toBe(false);
+    expect(existsSync(`${ROOT}apps/api/src/account/delete.ts`)).toBe(true);
+    expect(DELETED.map(([t]) => t)).toContain('team_audit');
+    expect(DELETE_REFUSALS).toContain('team-not-empty');
   });
 });
 
@@ -1368,6 +1718,38 @@ describe('notes on traders (S-094, p7-8)', () => {
       expect(err(await owner.browser.post('/v1/account/notes', { about: subjectName, text: bad })), JSON.stringify(bad)).toEqual({ status: 400, error: 'bad-request' });
     }
     expect((await owner.browser.post('/v1/account/notes', { about: subjectName, text: 'one\ntwo' })).statusCode).toBe(201);
+  });
+
+  it('DELETE /v1/account/notes/:id removes the owner\'s note, returns 404 on repeat/non-UUID/unknown IDs, and isolates other accounts', async () => {
+    const owner = await team();
+    const other = await team();
+    const subject = await team();
+    const subjectName = ((await subject.browser.get('/v1/account/me')).json() as { tradeTag: string }).tradeTag;
+
+    const first = await owner.browser.post('/v1/account/notes', { about: subjectName, text: 'First note.' });
+    const second = await owner.browser.post('/v1/account/notes', { about: subjectName, text: 'Keep this note.' });
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    const firstId = (first.json() as { id: string }).id;
+    const secondId = (second.json() as { id: string }).id;
+
+    // Non-UUID and unknown UUID -> 404 not-found.
+    expect(err(await owner.browser.delete('/v1/account/notes/not-a-uuid'))).toEqual({ status: 404, error: 'not-found' });
+    expect(err(await owner.browser.delete(`/v1/account/notes/${randomUUID()}`))).toEqual({ status: 404, error: 'not-found' });
+
+    // Cross-account delete attempt -> 404 and original owner's notes remain intact.
+    expect(err(await other.browser.delete(`/v1/account/notes/${firstId}`))).toEqual({ status: 404, error: 'not-found' });
+    const before = (await owner.browser.get(`/v1/account/notes/${subjectName}`)).json() as Array<{ id: string }>;
+    expect(before.map((n) => n.id)).toEqual([secondId, firstId]);
+
+    // Owner delete -> 204 and removes only the deleted note.
+    const del = await owner.browser.delete(`/v1/account/notes/${firstId}`);
+    expect(del.statusCode, del.body).toBe(204);
+    const after = (await owner.browser.get(`/v1/account/notes/${subjectName}`)).json() as Array<{ id: string; text: string }>;
+    expect(after.map((n) => ({ id: n.id, text: n.text }))).toEqual([{ id: secondId, text: 'Keep this note.' }]);
+
+    // Second delete of the same ID -> 404 not-found.
+    expect(err(await owner.browser.delete(`/v1/account/notes/${firstId}`))).toEqual({ status: 404, error: 'not-found' });
   });
 });
 

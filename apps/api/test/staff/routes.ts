@@ -129,6 +129,8 @@ export const STAFF_ROUTE_ROWS: readonly StaffRouteRow[] = [
   { method: 'DELETE', url: '/staff/v1/news/:id', perm: 'site.control', allowed: OWNER },
   // Owner Q13 (6 Nov): the owner's Price health, moved from the trader API.
   { method: 'GET', url: '/staff/v1/price-health', perm: 'stats.read', allowed: OWNER },
+  // Plan 7 Task 14: the daily aggregate statistics, the owner's alone.
+  { method: 'GET', url: '/staff/v1/stats', perm: 'stats.read', allowed: OWNER },
   // Plan 4 Task 20: moderator performance (spec 6.6, owner only: a senior or a mod gets forbidden).
   { method: 'GET', url: '/staff/v1/performance', perm: 'perf.read', allowed: OWNER },
   { method: 'GET', url: '/staff/v1/performance/:id/weeks', perm: 'perf.read', allowed: OWNER },
@@ -179,6 +181,8 @@ export const STAFF_ROUTE_ROWS: readonly StaffRouteRow[] = [
   // Design build task 9: the moderator's read (a re-wrap to the certified device; a bad body stops at validation).
   { method: 'POST', url: '/staff/v1/disputes/:code/chat', perm: 'disputes.handle', allowed: MODERATORS, body: {} },
   { method: 'POST', url: '/staff/v1/disputes/:code/proof-request', perm: 'disputes.handle', allowed: MODERATORS, body: { side: 'buyer' } },
+  // Owner 30 Nov 2026: the case's evidence ciphertext (a video to play in staff-web); an unknown case: 404 past the guard.
+  { method: 'GET', url: '/staff/v1/disputes/:code/proofs/:id', perm: 'disputes.handle', allowed: MODERATORS },
   { method: 'POST', url: '/staff/v1/disputes/:code/freeze', perm: 'disputes.handle', allowed: MODERATORS, body: { side: 'seller', on: true, reason: 'no-reply' } },
   // Task 12: rulings. Bodies are valid in shape, so the allowed roles reach the handler (an unknown case: 404).
   { method: 'POST', url: '/staff/v1/disputes/:code/rulings', perm: 'disputes.handle', allowed: MODERATORS,
@@ -194,8 +198,14 @@ export const STAFF_ROUTE_ROWS: readonly StaffRouteRow[] = [
   // rate with a reason; a senior moderator or the owner approves it (tapped) or rejects it.
   { method: 'GET', url: '/staff/v1/liens/:id', perm: 'disputes.handle', allowed: MODERATORS },
   { method: 'POST', url: '/staff/v1/liens/:id/rate', perm: 'disputes.handle', allowed: MODERATORS, body: { rateBps: 2500, reason: 'Hardship' } },
-  { method: 'POST', url: '/staff/v1/liens/:id/rate/:req/approve', perm: 'rulings.approve', allowed: ['owner', 'senior'], body: { tapId: '7c3f6a52-2f0e-4b8a-9d55-0a1b2c3d4e5f' } },
+  // Owner 26 Nov 2026 5:53 PM: approve takes no tap.
+  { method: 'POST', url: '/staff/v1/liens/:id/rate/:req/approve', perm: 'rulings.approve', allowed: ['owner', 'senior'], body: {} },
   { method: 'POST', url: '/staff/v1/liens/:id/rate/:req/reject', perm: 'rulings.approve', allowed: ['owner', 'senior'], body: {} },
+  // Owner 26 Nov 2026 5:43 PM (lien grace): switch to collecting (tapped), or send a lapsed one to a senior.
+  { method: 'POST', url: '/staff/v1/liens/:id/collect', perm: 'disputes.handle', allowed: MODERATORS, body: { tapId: '7c3f6a52-2f0e-4b8a-9d55-0a1b2c3d4e5f' } },
+  { method: 'POST', url: '/staff/v1/liens/:id/escalate', perm: 'disputes.handle', allowed: MODERATORS, body: {} },
+  // Review item 3: end a lien as paid off the platform (tapped).
+  { method: 'POST', url: '/staff/v1/liens/:id/paid-off-platform', perm: 'disputes.handle', allowed: MODERATORS, body: { tapId: '7c3f6a52-2f0e-4b8a-9d55-0a1b2c3d4e5f' } },
   // Plan 4 Task 24 (D-011): who may review an appeal; the owner only (review M1, lead call 12 Nov).
   { method: 'GET', url: '/staff/v1/disputes/:code/appeal-reviewers', perm: 'staff.manage', allowed: OWNER },
   // Plan 4 Task 32: the owner's revenue totals (the internal revenue ledger).

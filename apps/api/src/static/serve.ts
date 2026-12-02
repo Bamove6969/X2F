@@ -134,6 +134,9 @@ export function cspFor(o: ConnectOrigins): string {
     "worker-src 'self'",
     `connect-src 'self' ${relay} ${node}`,
     "img-src 'self' data:",
+    // Owner 30 Nov 2026: a video piece of dispute evidence plays from a Blob URL this page made from
+    // the decrypted, checked bytes (screens/proof/VideoThumb.tsx); nothing else is a media source.
+    'media-src blob:',
     "style-src 'self'",
     "font-src 'self'",
     "manifest-src 'self'",
@@ -141,8 +144,8 @@ export function cspFor(o: ConnectOrigins): string {
     "form-action 'self'",
     "frame-ancestors 'none'",
   ].join('; ');
-  // Review m-1: one policy of exactly these 11 directives, whatever the settings held.
-  if (csp.split(';').length !== 11 || csp.includes(',')) throw new Error('web: the page CSP did not come out as 11 directives');
+  // Review m-1: one policy of exactly these 12 directives, whatever the settings held.
+  if (csp.split(';').length !== 12 || csp.includes(',')) throw new Error('web: the page CSP did not come out as 12 directives');
   return csp;
 }
 

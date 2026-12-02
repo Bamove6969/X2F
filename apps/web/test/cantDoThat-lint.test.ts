@@ -1,8 +1,12 @@
 // Plan 5 Task 21: copy-lint's `refusal` rule (every refusal goes through CantDoThat), the owner-wording
 // exemption, the ratchet on refusals still shown inline, and the Claude Design tripwire.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { parseAst } from 'rolldown/parseAst';
 import { describe, expect, it } from 'vitest';
 import { TODO_PRAGMA, countPragmas, lintSource } from '../../../tools/copy-lint.js';
 import { CANT_DO_CODES, NOT_REFUSAL_CODES } from '../src/ui/cantDoCodes.js';
@@ -10,6 +14,19 @@ import { FEEDBACK_THANKS } from '../src/screens/Feedback.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
+
+const run = promisify(execFile);
+
+/** The few oxc AST fields the ApiErrorCode reader below looks at. */
+interface AstNode {
+  type: string;
+  declaration?: AstNode | null;
+  id?: { name?: string };
+  typeAnnotation?: AstNode;
+  types?: AstNode[];
+  literal?: { value?: unknown };
+  typeName?: { name?: string };
+}
 
 const lint = (src: string, file = 'a.tsx') => lintSource(src, file).filter((f) => f.rule === 'refusal').map((f) => f.text);
 const IMPORT = "import { CantDoThat } from '../ui/CantDoThat.js';\nimport { isCantDoCode } from '../ui/cantDoCodes.js';\n";
@@ -194,7 +211,10 @@ describe('copy-lint: every refusal goes through CantDoThat, judged piece by piec
     // own") and the four TERMS_CHANGES lines, a summary of what changed in the Terms; nothing was tried and refused.
     // 89 -> 91 (team audit v2, 26 Nov): settings/teamLogCopy.ts's REFUSAL_WORDS (the reasons of past
     // refusals, shown in the team log) and `broken` (the chain check's result); nothing is refused there.
-    expect(notARefusal).toBeLessThanOrEqual(91);
+    // 91 -> 95 (ban tiers, owner 28 Nov): account/AccountBanned.tsx's SUSPENSION_NOTICE_LEAD (the
+    // suspension notice itself, as BAN_NOTICE_LEAD) and the three tiers' "what this means" lines, which
+    // say what each ban does on its own full-screen notice; nothing was tried and refused.
+    expect(notARefusal).toBeLessThanOrEqual(95);
     // Parses every file under apps/web/src: give it room on a loaded machine.
   }, 60_000);
 });
@@ -202,11 +222,27 @@ describe('copy-lint: every refusal goes through CantDoThat, judged piece by piec
 describe('review I3: every error code the web knows is classified', () => {
   const API = readFileSync(join(ROOT, 'apps/api/src/errors.ts'), 'utf8');
   const KEYS = readFileSync(join(ROOT, 'packages/accounts/src/pgp.ts'), 'utf8');
-  const union = (src: string, name: string) => {
-    const at = src.indexOf(`export type ${name} =`);
-    expect(at, name).toBeGreaterThan(-1);
-    const body = src.slice(at, src.indexOf(';', at));
-    return [...body.matchAll(/\| '([a-z0-9-]+)'/g)].map((m) => m[1]!);
+  /** Where each union a union names is declared (ApiErrorCode takes in @x2f/accounts's KeyRefusal). */
+  const SOURCES: Record<string, string> = { ApiErrorCode: API, KeyRefusal: KEYS };
+
+  // The union's string literals, read with a real TypeScript parser (oxc, through rolldown), not a
+  // regex: until 2 Dec 2026 a slice up to the first `;` stopped at a comment's semicolon inside
+  // ApiErrorCode and saw 42 of its codes. A named union in it is read too; any other member fails.
+  const union = (src: string, name: string, sources: Readonly<Record<string, string>> = SOURCES): string[] => {
+    const ast = parseAst(src, { lang: 'ts' }) as unknown as { body: AstNode[] };
+    const decl = ast.body
+      .map((s) => (s.type === 'ExportNamedDeclaration' ? s.declaration : s))
+      .find((d) => d?.type === 'TSTypeAliasDeclaration' && d.id?.name === name);
+    expect(decl, name).toBeDefined();
+    const out: string[] = [];
+    const walk = (t: AstNode) => {
+      if (t.type === 'TSUnionType') for (const m of t.types!) walk(m);
+      else if (t.type === 'TSLiteralType' && typeof t.literal?.value === 'string') out.push(t.literal.value);
+      else if (t.type === 'TSTypeReference' && t.typeName?.name !== undefined && Object.hasOwn(sources, t.typeName.name)) out.push(...union(sources[t.typeName.name]!, t.typeName.name, sources));
+      else expect.fail(`${name}: a member the lint cannot read (${t.type} ${t.typeName?.name ?? ''})`);
+    };
+    walk(decl!.typeAnnotation!);
+    return [...new Set(out)];
   };
 
   /** Codes the web compares against: `.code === 'x'`, `.code !== 'x'`, and `case 'x':` in a `switch (….code)`. */
@@ -233,11 +269,50 @@ describe('review I3: every error code the web knows is classified', () => {
   it('in CANT_DO_CODES or NOT_REFUSAL_CODES, never both', () => {
     const cant = new Set<string>(CANT_DO_CODES);
     for (const c of Object.keys(NOT_REFUSAL_CODES)) expect(cant.has(c), c).toBe(false);
-    const known = new Set([...union(API, 'ApiErrorCode'), ...union(KEYS, 'KeyRefusal'), ...webCodes()]);
+    const known = new Set([...union(API, 'ApiErrorCode'), ...webCodes()]);
     expect(known.size).toBeGreaterThan(60);
     const unclassified = [...known].filter((c) => !cant.has(c) && !Object.hasOwn(NOT_REFUSAL_CODES, c));
     expect(unclassified, 'classify each new code in apps/web/src/ui/cantDoCodes.ts').toEqual([]);
   });
+
+  it('reads the whole ApiErrorCode union: a semicolon in a comment does not end it', () => {
+    const fixture = "export type C =\n  | 'a'\n  // stops here; or not\n  | 'b' /* nor; here */\n  | K\n  | 'a';\nexport type K = 'k';\n";
+    expect(union(fixture, 'C', { K: fixture })).toEqual(['a', 'b', 'k']);
+    const codes = union(API, 'ApiErrorCode');
+    expect(codes).toContain('bad-request');
+    expect(codes).toContain('account-locked');
+    expect(codes).toContain('key-unreadable');
+    expect(codes.length).toBeGreaterThan(200);
+  });
+
+  // TypeScript itself says what ApiErrorCode is: the parsed list must be exactly that union, so a
+  // member the parser skips (or invents) fails here and not silently in the classification above.
+  it('the parsed list is exactly the union TypeScript sees', async () => {
+    const codes = union(API, 'ApiErrorCode');
+    const dir = mkdtempSync(join(tmpdir(), 'cantdo-union-'));
+    try {
+      const errors = join(ROOT, 'apps/api/src/errors.js');
+      const parsed = codes.map((c) => JSON.stringify(c)).join(' | ');
+      writeFileSync(
+        join(dir, 'check.mts'),
+        `import type { ApiErrorCode } from ${JSON.stringify(errors)};\ntype Parsed = ${parsed};\n` +
+          'export const missedByTheParser: Exclude<ApiErrorCode, Parsed> = undefined as never;\n' +
+          'export const notInTheUnion: Exclude<Parsed, ApiErrorCode> = undefined as never;\n' +
+          'export const none: [Exclude<ApiErrorCode, Parsed> | Exclude<Parsed, ApiErrorCode>] extends [never] ? true : false = true;\n',
+      );
+      writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: join(ROOT, 'tsconfig.base.json'), compilerOptions: { types: [] }, files: ['check.mts'] }));
+      const tsc = join(ROOT, 'node_modules/typescript/bin/tsc');
+      expect(existsSync(tsc), tsc).toBe(true);
+      const r = await run(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')]).then(
+        () => '',
+        // Any rejection fails, a missing or crashed tsc with empty output included.
+        (e: { stdout?: string; stderr?: string }) => [e.stdout, e.stderr, String(e)].filter((x) => x !== undefined && x !== '').join('\n') || 'tsc failed',
+      );
+      expect(r, 'the parsed ApiErrorCode list differs from the real union').toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   it('the review I1 code is the API\'s own', () => {
     expect(union(API, 'ApiErrorCode')).toContain('last-login-method');

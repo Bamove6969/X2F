@@ -5,9 +5,10 @@ import { addAlert } from '../alerts.js';
 import { inRecoveryWindow, redeemConfirm, type ConfirmMethod } from '../auth/confirm.js';
 import { requireSession } from '../auth/sessions.js';
 import { requireLiveSessionInTx, withTx } from '../auth/liveSession.js';
-import { dailyCapInTx } from '../auth/throttle.js';
+import { dailyCap, dailyCapInTx } from '../auth/throttle.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
+import { LIEN_ADDRESS_IN_USE_SQL, lienAddressInUse, lockAddresses } from '../disputes/recovery.js';
 import type { RetentionJob } from '../retention.js';
 
 /** The wallet apps a person can pick when adding a wallet (spec 6.4). */
@@ -22,6 +23,14 @@ export const REMOVED_ADDRESS_RETENTION_MS = 90 * 24 * 3_600_000;
  */
 export const WALLET_RENAMES_PER_DAY = 20;
 export const walletRenameKey = (accountId: string) => `wallet-rename:${accountId}`;
+/**
+ * Tokenless first-wallet adds an account may try in a UTC day (`POST /v1/wallets` under the
+ * onboarding exemption, without a confirm token; past it 429 `slow-down`), counted outside the
+ * transaction so a refused address (`recovery-address-refused`) still spends a try. Bounds
+ * probing whether an address is another account's lien recovery address from a brand-new account.
+ */
+export const FIRST_WALLET_TRIES_PER_DAY = 5;
+export const firstWalletTryKey = (accountId: string) => `wallet-first-add:${accountId}`;
 
 /** A wallet name's longest (owner demo note #226: the one rule, `cleanWalletLabel` in @x2f/accounts). */
 export const LABEL_MAX = WALLET_LABEL_MAX;
@@ -84,7 +93,9 @@ const WALLET_COLUMNS = 'id, app, label, address, usable_from, one_time, is_defau
  * usable saved wallet, else none (several saved and none chosen, or the chosen one removed).
  */
 export function effectiveDefault(rows: readonly WalletRow[], now: Date): string | null {
-  const chosen = rows.find((r) => r.is_default && !r.one_time);
+  // Review 17 Nov (b), B1: a chosen wallet counts only once it is usable (one chosen while it still
+  // waited, before the route refused that, never outranks a usable one).
+  const chosen = rows.find((r) => r.is_default && !r.one_time && r.usable_from.getTime() <= now.getTime());
   if (chosen) return chosen.id;
   const saved = rows.filter((r) => !r.one_time && r.usable_from.getTime() <= now.getTime());
   return saved.length === 1 ? saved[0]!.id : null;
@@ -194,6 +205,9 @@ function checkItemShape(raw: unknown): WalletItem & { oneTime: boolean } {
  * `app` from the list, `label` 1-40 characters once trimmed, `address` trimmed and checked by the
  * validator (`invalid` or wrong network → 400 `address-invalid`, `integrated` → 400
  * `address-integrated`), and not already listed (409 `wallet-exists`; the unique index decides races).
+ * Another account's lien recovery address is refused later, in `addHandler`'s transaction once the
+ * confirm is redeemed (`refuseLienAddresses`), never here: a check before the confirm would tell
+ * anyone with a session, for free, whether an address is someone's recovery address.
  */
 const checkWalletInput: preHandlerAsyncHookHandler = async function (req) {
   const deps = req.server.deps;
@@ -229,6 +243,16 @@ const checkWalletInput: preHandlerAsyncHookHandler = async function (req) {
     : { kind: 'add-wallet', addressHash: await addressHash(addresses[0]!), addressEnd: addressEnd(addresses[0]!) };
   walletInputs.set(req, { items: shapes, batch, action });
 };
+
+/**
+ * Audit 28 Nov 2026: 409 `recovery-address-refused` when any of `addresses` is another account's lien
+ * recovery address (`lienAddressInUse`), decided under the addresses' locks (`lockAddresses`), so a
+ * creditor signing one of them at the same moment is either seen here or sees this wallet.
+ */
+async function refuseLienAddresses(db: Queryable, addresses: readonly string[], accountId: string): Promise<void> {
+  await lockAddresses(db, addresses);
+  if (await lienAddressInUse(db, addresses, accountId)) throw new ApiError(409, 'recovery-address-refused');
+}
 
 /** Every address the account has had as a wallet (open, removed, used up; purged ones are gone). */
 async function accountAddresses(db: Queryable, accountId: string): Promise<string[]> {
@@ -275,9 +299,11 @@ const walletConfirm: preHandlerAsyncHookHandler = async function (req) {
 /**
  * Inserts checked wallets with one `usable_from` and their `wallet-added` alerts, and sets
  * `had_wallet` (inside the caller's transaction, account row locked). 409 `wallet-exists` when an
- * address is already open on the account.
+ * address is already open on the account; 409 `recovery-address-refused` when one is another
+ * account's lien recovery address (audit 28 Nov 2026: decided here too, so a held add applied a day
+ * later and an add racing the creditor's signature are refused as well).
  */
-async function insertWallets(
+export async function insertWallets(
   db: Queryable,
   accountId: string,
   items: readonly WalletItem[],
@@ -286,6 +312,7 @@ async function insertWallets(
   now: Date,
 ): Promise<Wallet[]> {
   const wallets: Wallet[] = [];
+  await refuseLienAddresses(db, items.map((i) => i.address), accountId);
   for (const item of items) {
     let inserted: WalletRow;
     try {
@@ -319,6 +346,9 @@ async function addHandler(req: FastifyRequest, reply: FastifyReply) {
   // inside a recovery-code login's window (`redeemConfirm` then answers 'recovery-code').
   const recovering = raw === undefined && inRecoveryWindow(req, deps.clock());
   const exempted = raw === undefined && !recovering;
+  // Counted outside the transaction so a rolled-back 409 (`recovery-address-refused`) still spends
+  // a try, bounding tokenless probing from a brand-new account.
+  if (exempted) await dailyCap(deps, firstWalletTryKey(req.auth.accountId), FIRST_WALLET_TRIES_PER_DAY);
   const now = deps.clock();
   const client = await deps.db.connect();
   let wallets: Wallet[] = [];
@@ -344,6 +374,9 @@ async function addHandler(req: FastifyRequest, reply: FastifyReply) {
       req.confirmedAction = input.action;
       // The session must still be live (the account row is locked above).
       await requireLiveSessionInTx(client, req.auth, now);
+      // Audit 28 Nov 2026: never another account's lien recovery address (insertWallets refuses it,
+      // after the confirm: review item 3, no free oracle; tokenless onboarding adds are daily-capped
+      // above). The refusal rolls the transaction back, so the token redeemed above is left unused (M1).
       // Owner, 26 Nov 2026 (no passwords, no holds): every new wallet is usable at once.
       wallets = await insertWallets(client, req.auth.accountId, input.items, now, method ?? 'onboarding', now);
       await client.query('commit');
@@ -426,11 +459,26 @@ export async function restoreOneTimeWallets(db: Queryable, tradeCode: string, ac
   );
   if (owners.rows.length === 0) return 0;
   await db.query('select id from accounts where id = any($1) order by id for update', [owners.rows.map((r) => r.account_id)]);
+  // Audit 28 Nov 2026 (review of fix-lien-wallet-block, item 1): a wallet that is another account's
+  // lien recovery address now (the creditor signed it while the trade had it used up) stays removed,
+  // decided under the addresses' locks as any add is.
+  const back = await db.query<{ address: string }>(
+    'select address from wallets where used_by_trade = $1 and account_id = any($2) and address is not null',
+    [tradeCode, [...accountIds]],
+  );
+  await lockAddresses(db, back.rows.map((r) => r.address));
   const { rows } = await db.query<{ account_id: string; app: WalletApp; label: string; address: string }>(
     `update wallets w set removed_at = null, used_by_trade = null
       where w.used_by_trade = $1 and w.account_id = any($2) and w.one_time and w.removed_at is not null and w.address is not null
         and not exists (select 1 from wallets o where o.account_id = w.account_id and o.address = w.address and o.removed_at is null)
+        and not ${LIEN_ADDRESS_IN_USE_SQL('w.address', 'w.account_id')}
       returning w.account_id, w.app, w.label, w.address`,
+    [tradeCode, [...accountIds]],
+  );
+  // The ones kept back for a lien address are removed for good, like a removal during the trade:
+  // no longer tied to the trade that ended (never listed as in use by it).
+  await db.query(
+    `update wallets w set used_by_trade = null where w.used_by_trade = $1 and w.account_id = any($2) and ${LIEN_ADDRESS_IN_USE_SQL('w.address', 'w.account_id')}`,
     [tradeCode, [...accountIds]],
   );
   // Review 17 Nov (b), M1: the return is told in the app too (the Jabber notice already goes out from
@@ -494,16 +542,40 @@ async function removeHandler(req: FastifyRequest, reply: FastifyReply) {
 }
 
 /**
+ * The default-wallet write, under the account lock: the wallet must still be the account's, open, saved
+ * (409 `wallet-one-time`) and usable now (409 `wallet-not-ready`), else nothing changes (404
+ * `not-found` for one gone; a waiting change is then dropped). Alert `wallet-default` with display
+ * details only (app, label, end of the address), once per actual change: choosing the default again
+ * writes nothing.
+ */
+export async function applyDefaultWallet(db: Queryable, accountId: string, walletId: string, now: Date): Promise<void> {
+  await db.query('select 1 from accounts where id = $1 for update', [accountId]);
+  const { rows } = await db.query<{ app: WalletApp; label: string; address: string; one_time: boolean; usable_from: Date }>(
+    'select app, label, address, one_time, usable_from from wallets where id = $1 and account_id = $2 and removed_at is null',
+    [walletId, accountId],
+  );
+  const w = rows[0];
+  if (!w) throw new ApiError(404, 'not-found');
+  if (w.one_time) throw new ApiError(409, 'wallet-one-time');
+  if (w.usable_from.getTime() > now.getTime()) throw new ApiError(409, 'wallet-not-ready');
+  await db.query('update wallets set is_default = false where account_id = $1 and is_default and id <> $2', [accountId, walletId]);
+  const set = await db.query('update wallets set is_default = true where id = $1 and not is_default', [walletId]);
+  if ((set.rowCount ?? 0) > 0) {
+    await addAlert(db, accountId, 'wallet-default', { app: w.app, label: w.label, addressEnd: addressEnd(w.address) }, now);
+  }
+}
+
+/**
  * `PUT /v1/wallets/:id/default` (owner, 17 Nov 2026, note #6 Q1): the account owner chooses which open
  * saved wallet the trade screen picks first. 404 `not-found` for a wallet that is not the account's or
  * not open (removed, used up by a trade, or a staged add, which has no wallet yet); 409 `wallet-one-time`
  * for a one-time wallet; 409 `wallet-not-ready` for a wallet still in its wait (review 17 Nov M1: a
  * stolen session must not silently pre-arm an address that has not yet passed the wait meant to let
- * the user notice it; the same `usable_from <= now` rule as the take's `pickWallet`). Under the
- * account row lock, so one default per account (the partial unique index of migration 630 backs it).
- * It changes no address, no wait and nothing a take accepts (any usable wallet may still be named), so
- * it needs no confirm. (Whether it should also send an
- * in-app alert is owner question Q12, still open.)
+ * the user notice it; the same `usable_from <= now` rule as the take's `pickWallet`).
+ * Review of wip/third-trade-wallet 17 Nov (b), B1: the default steers which address a payout goes to
+ * (the quote and the accepted sheet preselect it), so the session is re-checked live under the account
+ * lock. Owner Q12 (27 Nov 2026, "Apply at once, alert"): it applies at once and writes alert
+ * `wallet-default`. One default per account (the account lock, and migration 630's partial unique index).
  */
 async function defaultHandler(req: FastifyRequest, reply: FastifyReply) {
   const deps = req.server.deps;
@@ -511,17 +583,16 @@ async function defaultHandler(req: FastifyRequest, reply: FastifyReply) {
   if (!UUID.test(id)) throw new ApiError(404, 'not-found');
   const now = deps.clock();
   await withTx(deps.db, async (client) => {
-    await client.query('select 1 from accounts where id = $1 for update', [req.auth.accountId]);
-    const { rows } = await client.query<{ one_time: boolean; usable_from: Date }>(
-      'select one_time, usable_from from wallets where id = $1 and account_id = $2 and removed_at is null',
+    await requireLiveSessionInTx(client, req.auth, now);
+    const { rows } = await client.query<{ label: string; address: string; one_time: boolean; usable_from: Date }>(
+      'select label, address, one_time, usable_from from wallets where id = $1 and account_id = $2 and removed_at is null',
       [id, req.auth.accountId],
     );
     const w = rows[0];
     if (!w) throw new ApiError(404, 'not-found');
     if (w.one_time) throw new ApiError(409, 'wallet-one-time');
     if (w.usable_from.getTime() > now.getTime()) throw new ApiError(409, 'wallet-not-ready');
-    await client.query('update wallets set is_default = false where account_id = $1 and is_default and id <> $2', [req.auth.accountId, id]);
-    await client.query('update wallets set is_default = true where id = $1 and not is_default', [id]);
+    await applyDefaultWallet(client, req.auth.accountId, id, now);
   });
   return reply.code(204).send();
 }

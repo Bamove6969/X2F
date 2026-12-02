@@ -26,7 +26,7 @@
  *
  * Revoking (owner Jess, 2 Dec 2026: taking a member's trade access away ends it on every trade at
  * once, including ones they already opened): the API deletes every content key sealed to the
- * member in the same transaction and flags those copies (migration 950). On the holder's next app
+ * member in the same transaction and flags those copies (migration 970). On the holder's next app
  * load the worker's `reseal` seals each flagged trade the device holds again under a NEW content key
  * to the readers the API lists now (the member no longer among them), with the same
  * compare-and-swap PUT as every write, which clears the flag. A content key the member copied

@@ -26,7 +26,7 @@ import { fromJson } from './shadow.js';
  * Lien recovery, review B1 (security, 2026-11-16; docs/lien-recovery.md), with the provisional owner
  * answers of 17 Nov 2026. Under the threat model of the reviews (the API and its database
  * compromised; gate.bin, the MOD_* secrets and honest staff keys not), this service signs a
- * `lienRecovery` only when its own records back it, and then only the exact figure:
+ * `lienRecovery` only when its own records back it, and then never more than its own figure:
  *
  * 1. the work item names the recovery's source and lien (`lienSource`: the disputed trade, the
  *    creditor's side in it, the lien, its parties, this trade's buyer and the rate), and that trade
@@ -44,11 +44,17 @@ import { fromJson } from './shadow.js';
  *    this lien, verified by its gate (`LienRates`), that it has not applied before. A tap it has
  *    applied is spent for the lien: an API cannot replay an old approval, nor go back to the default
  *    once another rate was applied, without a new tap (the replaced rate stays good for
- *    LIEN_RATE_GRACE_HOURS, for trades the buyer accepted before the change);
- * 6. the amount is exactly @x2f/trade `expectedRecovery` of the buyer's proceeds at that rate, on
+ *    LIEN_RATE_GRACE_HOURS, for trades the buyer accepted before the change). Owner change 26 Nov
+ *    2026 5:53 PM: a senior's approval no longer takes a tap, so an approved rate request as the API
+ *    records it also counts (`lienRateRequestApprovals`: 1..100%, decided by the owner or a senior in
+ *    this gate's registry, never the proposer, each request once). That rate is the API's word: a
+ *    compromised API can pick any rate from 1% to 100%, never above 100% and never to another address;
+ * 6. the amount is at most @x2f/trade `expectedRecovery` of the buyer's proceeds at that rate, on
  *    what is left of the lien (its amount less every recovery this service signed for it and has not
- *    seen end without paying), never past the source trade's XMR in total (`mod_lien_recoveries`,
- *    rule 2), under the same advisory lock;
+ *    seen end without paying), and at least LIEN_RECOVERY_MIN_ATOMIC, never past the source trade's
+ *    XMR in total (`mod_lien_recoveries`, rule 2), under the same advisory lock. Not exactly that
+ *    figure (fix-lien-reserve-order): the API's is lower when it also counted the hold of a trade
+ *    this service has not signed yet, and that must not depend on which trade is signed first;
  * 7. it then signs a LienStatement for the lien (kept in `mod_liens`, posted to the API).
  *
  * What a compromised API can still do (docs/lien-recovery.md): name a real lien against a buyer
@@ -111,8 +117,10 @@ export interface LienSource {
 }
 
 /**
- * Q1: the rates a senior moderator's (or the owner's) `lien-rate` key taps approved for `lienId`,
- * each verified by the gate, with the tap's nonce (which the gate binds to that lien and rate).
+ * Q1: the rates a senior moderator's (or the owner's) `lien-rate` key taps (or approved rate
+ * requests) approved for `lienId`, each verified by the gate, with the tap's nonce (which the gate
+ * binds to that lien and rate). Implementations MUST return approvals oldest-first: `checkSide`
+ * spends the last matching approval and everything before it, leaving newer approvals pending.
  */
 export interface LienRates {
   approvals(lienId: string): Promise<ReadonlyArray<{ rateBps: number; nonce: string }>>;
@@ -133,7 +141,7 @@ export interface CheckedRecovery {
   /** The source trade's XMR, as the gate verified the rulings against it: the lien's most. */
   owedAtomic: bigint;
   /**
-   * The basis of the exact figure: the buyer's proceeds on this trade (`expectedRecovery`), or for a
+   * The basis of the upper bound on the figure: the buyer's proceeds on this trade (`expectedRecovery`), or for a
    * seller recovery the amount at take (`expectedSellerRecovery`).
    */
   proceedsAtomic: bigint;
@@ -141,8 +149,8 @@ export interface CheckedRecovery {
   debtor: string;
   creditorAccount: string;
   rateBps: number;
-  /** The nonces of the verified rate taps this recovery spends (applied: never again a reason for a rate change). */
-  rateTaps: string[];
+  /** Gate-verified rate approvals for this lien (oldest-first), re-checked against `mod_lien_rate_taps` under the lock. */
+  rateApprovals: ReadonlyArray<{ rateBps: number; nonce: string }>;
 }
 
 export interface LienCheckDeps {
@@ -259,7 +267,7 @@ async function checkSide(w: LienWork, side: 'buyer' | 'seller', d: LienCheckDeps
   // The basis: the buyer's proceeds, or the seller's earnings (the amount at take, owner 27 Nov 2026).
   const proceeds = side === 'buyer' ? buyerProceeds(w.terms.deal) : BigInt(w.terms.deal.takeAmountAtomic);
   const cap = side === 'buyer' ? lienRecoveryCap(proceeds) : sellerLienRecoveryCap(proceeds);
-  // The shared limits every co-signer applies (B1, B3, Q1, Q5); the exact figure comes later.
+  // The shared limits every co-signer applies (B1, B3, Q1, Q5); the upper bound on what is left comes later (recordLienRecovery).
   if (amount < LIEN_RECOVERY_MIN_ATOMIC || amount > cap) throw new LienRefused('over-rate');
   if (d.rulings === null) throw new LienRefused('no-authority');
   const facts = await sourceFacts(d.db, fromCode, d.feeWallet, d.payrollWallet);
@@ -296,18 +304,16 @@ async function checkSide(w: LienWork, side: 'buyer' | 'seller', d: LienCheckDeps
   if (sides === null) throw new LienRefused('no-authority');
   if (!sides.includes(creditor)) throw new LienRefused('not-creditor');
   // Rule 5 (Q1): the rate this service last applied (the default until then), or a change a
-  // senior's key tap approved that it has not applied yet (verified by its gate). Applying one spends
-  // every new tap for the lien, so none is ever a reason for a change again.
-  const rateTaps = await newRateTaps(d, lienId);
+  // senior's key tap or tapless approved request authorized that has not been applied yet (verified
+  // by its gate). Applying one spends that approval and the older ones, and leaves newer ones
+  // pending. Re-checked under the lock in `recordLienRecovery` so concurrent trades cannot pin a
+  // stale rate.
+  const rateApprovals = await validRateApprovals(d, lienId);
   const current = pinned?.rate_bps ?? LIEN_DEFAULT_RATE_BPS;
-  let spends: string[] = [];
-  if (rateBps !== current) {
-    if (rateTaps.some((t) => t.rateBps === rateBps)) spends = rateTaps.map((t) => t.nonce);
-    else if (!(await justReplaced(d, lienId, rateBps))) throw new LienRefused('rate-unverified');
-  }
+  await resolveRateSpends(d.db, lienId, current, rateBps, rateApprovals);
   return {
     side, source: fromCode, creditor, amountAtomic: amount, owedAtomic: facts.recorded.amountAtomic, proceedsAtomic: proceeds,
-    lienId, debtor, creditorAccount, rateBps, rateTaps: spends,
+    lienId, debtor, creditorAccount, rateBps, rateApprovals,
   };
 }
 
@@ -319,8 +325,8 @@ async function checkSide(w: LienWork, side: 'buyer' | 'seller', d: LienCheckDeps
 export const LIEN_RATE_GRACE_HOURS = 24;
 
 /** Whether `rateBps` is the rate the lien's last applied change replaced, less than LIEN_RATE_GRACE_HOURS ago (this service's clock). */
-async function justReplaced(d: LienCheckDeps, lienId: string, rateBps: number): Promise<boolean> {
-  const { rows } = await d.db.query<{ from_rate_bps: number; recent: boolean }>(
+async function justReplaced(db: Pick<pg.Pool, 'query'>, lienId: string, rateBps: number): Promise<boolean> {
+  const { rows } = await db.query<{ from_rate_bps: number; recent: boolean }>(
     `select from_rate_bps, applied_at > now() - make_interval(hours => $2) as recent from mod_lien_rate_taps
       where lien_id = $1 order by applied_at desc, nonce limit 1`,
     [lienId, LIEN_RATE_GRACE_HOURS],
@@ -328,20 +334,43 @@ async function justReplaced(d: LienCheckDeps, lienId: string, rateBps: number): 
   return rows[0] !== undefined && rows[0].recent && rows[0].from_rate_bps === rateBps;
 }
 
-/** The gate-verified rate taps for `lienId` this service has not applied yet (`mod_lien_rate_taps`). */
-async function newRateTaps(d: LienCheckDeps, lienId: string): Promise<Array<{ rateBps: number; nonce: string }>> {
+/** The gate-verified rate approvals for `lienId` (oldest-first), filtered to valid rates. */
+async function validRateApprovals(d: LienCheckDeps, lienId: string): Promise<Array<{ rateBps: number; nonce: string }>> {
   if (d.rates == null) return [];
   const all = await d.rates.approvals(lienId);
-  if (all.length === 0) return [];
-  const { rows } = await d.db.query<{ nonce: string }>('select nonce from mod_lien_rate_taps where lien_id = $1', [lienId]);
-  const spent = new Set(rows.map((r) => r.nonce));
-  return all.filter((t) => !spent.has(t.nonce) && Number.isSafeInteger(t.rateBps) && t.rateBps >= 1 && t.rateBps <= LIEN_RECOVERY_MAX_BPS).map((t) => ({ ...t }));
+  return all
+    .filter((t) => Number.isSafeInteger(t.rateBps) && t.rateBps >= 1 && t.rateBps <= LIEN_RECOVERY_MAX_BPS)
+    .map((t) => ({ rateBps: t.rateBps, nonce: t.nonce }));
+}
+
+/**
+ * Rule 5 (Q1): resolves which unspent approvals `rateBps` spends against `currentRateBps`.
+ * Returns `[]` when `rateBps` matches `currentRateBps` or is within the grace period of the just-replaced rate;
+ * returns the nonces up to the last matching unspent approval otherwise; throws `LienRefused('rate-unverified')` if none verifies.
+ */
+async function resolveRateSpends(
+  db: Pick<pg.Pool, 'query'>,
+  lienId: string,
+  currentRateBps: number,
+  rateBps: number,
+  approvals: ReadonlyArray<{ rateBps: number; nonce: string }>,
+): Promise<string[]> {
+  if (rateBps === currentRateBps) return [];
+  if (approvals.length > 0) {
+    const { rows } = await db.query<{ nonce: string }>('select nonce from mod_lien_rate_taps where lien_id = $1', [lienId]);
+    const spent = new Set(rows.map((r) => r.nonce));
+    const unspent = approvals.filter((t) => !spent.has(t.nonce));
+    const last = unspent.map((t) => t.rateBps).lastIndexOf(rateBps);
+    if (last !== -1) return unspent.slice(0, last + 1).map((t) => t.nonce);
+  }
+  if (await justReplaced(db, lienId, rateBps)) return [];
+  throw new LienRefused('rate-unverified');
 }
 
 /**
  * Rules 6 and 7, inside the transaction that stores the attestation, serialised per source
- * (advisory lock): the amount is exactly `expectedRecovery` on what is left of the lien after every
- * recovery signed for it and not freed, and with every recovery signed for the same source it stays
+ * (advisory lock): the amount is at most `expectedRecovery` on what is left of the lien after every
+ * recovery signed for it and not freed (and at least LIEN_RECOVERY_MIN_ATOMIC), and with every recovery signed for the same source it stays
  * within the source's XMR; then the lien is pinned (first sight) and its LienStatement signed and
  * kept (`mod_liens`) when new or its rate changed. Throws LienRefused, and the caller rolls back.
  * Returns the statement to post to the API, or null when it was already kept.
@@ -353,6 +382,22 @@ export async function recordLienRecovery(
   sign: { signingSecret: Uint8Array; now: Date },
 ): Promise<{ statement: LienStatement; sig: string } | null> {
   await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`x2f-lien:${r.source}:${r.creditor}`]);
+  const kept = (
+    await c.query<{ source_code: string; creditor_side: string; debtor: string; creditor: string; amount_atomic: string; rate_bps: number }>(
+      'select source_code, creditor_side, debtor, creditor, amount_atomic::text, rate_bps from mod_liens where lien_id = $1 for update',
+      [r.lienId],
+    )
+  ).rows[0];
+  // Re-verify pinned lien fields (rule 4) and rate approvals (rule 5) under the lock.
+  if (
+    kept !== undefined &&
+    (kept.source_code !== r.source || kept.creditor_side !== r.creditor || kept.debtor !== r.debtor || kept.creditor !== r.creditorAccount ||
+      kept.amount_atomic !== r.owedAtomic.toString())
+  ) {
+    throw new LienRefused('lien-changed');
+  }
+  const current = kept?.rate_bps ?? LIEN_DEFAULT_RATE_BPS;
+  const spends = await resolveRateSpends(c, r.lienId, current, r.rateBps, r.rateApprovals);
   // Every recovery signed and not freed, but this one (a restart re-records the same trade and side).
   const sum = async (where: string, args: unknown[]): Promise<bigint> =>
     BigInt((await c.query<{ s: string }>(
@@ -366,23 +411,34 @@ export async function recordLienRecovery(
   const expected = r.side === 'buyer'
     ? expectedRecovery({ proceedsAtomic: r.proceedsAtomic, rateBps: r.rateBps, leftAtomic: left })
     : expectedSellerRecovery({ takeAmountAtomic: r.proceedsAtomic, rateBps: r.rateBps, leftAtomic: left });
-  if (expected !== r.amountAtomic) throw new LienRefused('not-expected');
-  const kept = (await c.query<{ rate_bps: number }>('select rate_bps from mod_liens where lien_id = $1 for update', [r.lienId])).rows[0];
+  // fix-lien-reserve-order: at most the exact figure, never more. The API reserves against every open
+  // hold of the lien, also those of trades this service has not signed yet, so its figure can be lower
+  // than this one (the trades are signed in another order than they were taken). A lower figure only
+  // under-collects on this trade (the rest carries forward, and a compromised API could already
+  // reserve nothing); it never takes more than is left, so the total stays within the lien.
+  if (r.amountAtomic < LIEN_RECOVERY_MIN_ATOMIC || r.amountAtomic > expected) throw new LienRefused('not-expected');
   let out: { statement: LienStatement; sig: string } | null = null;
   // First sight, or a rate change this recovery applies (it spends taps); a recovery at the rate just
   // replaced (the grace period) changes nothing kept.
-  if (kept === undefined || (r.rateTaps.length > 0 && kept.rate_bps !== r.rateBps)) {
+  if (kept === undefined || (spends.length > 0 && kept.rate_bps !== r.rateBps)) {
     const statement: LienStatement = {
       v: 1, lienId: r.lienId, fromCode: r.source, creditorSide: r.creditor, debtor: r.debtor, creditor: r.creditorAccount,
       amountAtomic: r.owedAtomic.toString(), rateBps: r.rateBps, issuedAt: sign.now.toISOString(),
     };
     const sig = await signLienStatement(statement, sign.signingSecret);
-    await c.query(
+    const res = await c.query(
       `insert into mod_liens (lien_id, source_code, creditor_side, debtor, creditor, amount_atomic, rate_bps, statement, sig, updated_at)
        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       on conflict (lien_id) do update set rate_bps = excluded.rate_bps, statement = excluded.statement, sig = excluded.sig, posted_at = null, updated_at = excluded.updated_at`,
+       on conflict (lien_id) do update
+         set rate_bps = excluded.rate_bps, statement = excluded.statement, sig = excluded.sig, posted_at = null, updated_at = excluded.updated_at
+         where mod_liens.source_code = excluded.source_code
+           and mod_liens.creditor_side = excluded.creditor_side
+           and mod_liens.debtor = excluded.debtor
+           and mod_liens.creditor = excluded.creditor
+           and mod_liens.amount_atomic = excluded.amount_atomic`,
       [r.lienId, r.source, r.creditor, r.debtor, r.creditorAccount, r.owedAtomic.toString(), r.rateBps, statement, sig, sign.now],
     );
+    if (res.rowCount === 0) throw new LienRefused('lien-changed');
     out = { statement, sig };
   }
   await c.query(
@@ -390,11 +446,10 @@ export async function recordLienRecovery(
     [trade, r.side, r.lienId, r.source, r.creditor, r.amountAtomic.toString()],
   );
   // Q1: the rate taps this change applied are spent for the lien (an old approval is never replayed).
-  const from = kept?.rate_bps ?? LIEN_DEFAULT_RATE_BPS;
-  for (const nonce of r.rateTaps) {
+  for (const nonce of spends) {
     await c.query(
-      'insert into mod_lien_rate_taps (nonce, lien_id, rate_bps, from_rate_bps, trade) values ($1, $2, $3, $4, $5) on conflict (nonce) do nothing',
-      [nonce, r.lienId, r.rateBps, from, trade],
+      'insert into mod_lien_rate_taps (nonce, lien_id, rate_bps, from_rate_bps, trade, applied_at) values ($1, $2, $3, $4, $5, clock_timestamp()) on conflict (nonce) do nothing',
+      [nonce, r.lienId, r.rateBps, current, trade],
     );
   }
   return out;
@@ -418,16 +473,59 @@ export async function markLienStatementPosted(db: Pick<pg.Pool, 'query'>, lienId
  * was never used for anything else (it is bound here to this lien and rate). The registry is synced
  * first, so a switch-off already counts.
  */
-export function lienRateVerifier(o: { store: GateStore; source: GateSource; ctx: GateContext }): LienRates {
+export function lienRateVerifier(o: { store: GateStore; source: GateSource & { approvedRateRequests?: RateRequestSource }; ctx: GateContext }): LienRates {
   return {
     approvals: (lienId) =>
       o.store.exclusive(async () => {
         await syncRegistry(o.source, o.store.state, o.ctx);
         const ok = await lienRateTaps(o.store.state, await o.source.usedTaps(['lien-rate']), lienId, o.ctx);
+        // Owner 26 Nov 2026 5:53 PM: a senior approves without a key tap; the API's approved requests count too.
+        const asked = o.source.approvedRateRequests === undefined ? [] : lienRateRequestApprovals(o.store.state, await o.source.approvedRateRequests(lienId), lienId, o.ctx);
         await o.store.save();
-        return ok;
+        // Both sources are oldest-first, and legacy `lien-rate` taps predate tapless rate requests.
+        return [...ok, ...asked];
       }),
   };
+}
+
+type RateRequestSource = (lienId: string) => Promise<Array<{ id: string; rateBps: number; proposedBy: string; decidedBy: string | null }>>;
+
+/**
+ * Owner change, 26 Nov 2026 5:53 PM (docs/lien-recovery.md Security): a senior moderator (or the
+ * owner) approves a lower rate WITHOUT a security-key tap, after reading the dispute's chat. So an
+ * approved request is the API's word, and this service checks what it still can: the rate is
+ * 1..LIEN_RECOVERY_MAX_BPS, the decider is not the proposer, and the decider is the owner or a senior
+ * moderator who is joined, not switched off and not removed in this gate's own registry (rooted in
+ * the owner's pinned keys, not the API's staff rows). Each request counts once for the lien: its id
+ * stands in for a tap's nonce (`req:<id>`, spent in `mod_lien_rate_taps` when applied). A
+ * compromised API could write its own "approved" request: a lower rate only slows the creditor's
+ * recovery, and it can at most put a lowered rate back to 100%; it can never go above 100% or send
+ * the money elsewhere (the other checks of `checkLienRecovery`).
+ */
+export function lienRateRequestApprovals(
+  g: GateState,
+  requests: ReadonlyArray<{ id: string; rateBps: number; proposedBy: string; decidedBy: string | null }>,
+  lienId: string,
+  ctx: GateContext,
+): Array<{ rateBps: number; nonce: string }> {
+  if (g.ownerAccountId === null || g.stopped) return [];
+  const out: Array<{ rateBps: number; nonce: string }> = [];
+  for (const r of requests) {
+    if (!UUID.test(r.id) || !Number.isSafeInteger(r.rateBps) || r.rateBps < 1 || r.rateBps > LIEN_RECOVERY_MAX_BPS) continue;
+    const by = r.decidedBy;
+    if (by === null || by === r.proposedBy) {
+      ctx.log({ reason: 'gate.refused.lien-rate-self' });
+      continue;
+    }
+    const staff = Object.hasOwn(g.staff, by) ? g.staff[by] : undefined;
+    const senior = staff !== undefined && staff.role === 'senior' && staff.joined && !staff.revoked && !staff.removed;
+    if (by !== g.ownerAccountId && !senior) {
+      ctx.log({ reason: 'gate.refused.lien-rate-role' });
+      continue;
+    }
+    out.push({ rateBps: r.rateBps, nonce: `req:${lienId}:${r.id}` });
+  }
+  return out;
 }
 
 /** The pure part of `lienRateVerifier`, on gate state `g` and the API's stored `lien-rate` taps: every verified approval for `lienId`. Binds each nonce it relied on. */
@@ -485,7 +583,16 @@ export async function freeLienRecoveries(db: Pick<pg.Pool, 'query'>, trade: stri
  * as the API stores them, each checked by the gate with its stored taps (`gateCheck` with
  * `verifyOnly`: nothing is settled or co-signed), then `lienCreditorsOf`. Any ruling that does not
  * verify: null. Re-review N2: also null when the gate has seen a round-2 ruling for the trade and the
- * API presents none (a hidden appeal). Partial: an appeal the gate never saw cannot be known here.
+ * API presents none (a hidden appeal), and when the appeal presented does not name the round 1
+ * presented with it (`round1Id`, logged `gate.refused.lien-round1-mismatch`). Partial: an appeal the
+ * gate never saw cannot be known here.
+ * Review F2: a `verifyOnly` check of round 1 is not refused as stale once the appeal is authorised
+ * (so the verifier answers the same on every call). Round 1 must verify on its own: one the gate
+ * authorised while its signers were in good standing still does after they lose it (F1's re-check on
+ * the very taps and intents it was authorised on); any other round 1 by someone switched off,
+ * removed or reset since (`revoked`), seen for its signers only or never seen, is null. A retired or
+ * switched-off key never decides round 1's outcome here (review of F2, F-A): round 2's check is not
+ * given round 1 (no N1 reading of past signers), and rests on round 1 as this check saw it.
  */
 export function lienRulingVerifier(o: { store: GateStore; source: Pick<RulingSource, 'storedRulings' | 'rulingTaps' | 'ownerKeys' | 'usedTaps' | 'credential' | 'invite' | 'staff'>; ctx: GateContext }): LienRulings {
   return {
@@ -493,18 +600,34 @@ export function lienRulingVerifier(o: { store: GateStore; source: Pick<RulingSou
       const stored = await o.source.storedRulings(code);
       const r1 = stored.current?.round === 1 ? stored.current : stored.round1;
       if (r1 === null) return null;
+      const appeal = stored.current !== null && stored.current.round === 2 ? stored.current : null;
+      // The appeal must review this very round 1: its creditors are worked out from the pair. Checked
+      // here on its own, not left to examine()'s stale-round check keeping a trade to one round 1.
+      if (appeal !== null && appeal.round1Id !== r1.id) {
+        o.ctx.log({ reason: 'gate.refused.lien-round1-mismatch' });
+        return null;
+      }
       const a1 = await gateCheck(o.store, o.source, { ruling: r1, recorded, balanceAtomic: 0n, verifyOnly: true }, o.ctx);
-      if (!a1.ok) return null;
+      if (!a1.ok) {
+        o.ctx.log({ reason: `gate.refused.lien-round1-${a1.reason}` });
+        return null;
+      }
       let r2 = null;
-      if (stored.current !== null && stored.current.round === 2) {
-        const a2 = await gateCheck(o.store, o.source, { ruling: stored.current, recorded, balanceAtomic: 0n, involved: stored.involved, verifyOnly: true }, o.ctx);
-        if (!a2.ok) return null;
-        r2 = stored.current.outcome;
+      if (appeal !== null) {
+        const a2 = await gateCheck(o.store, o.source, { ruling: appeal, recorded, balanceAtomic: 0n, involved: stored.involved, verifyOnly: true }, o.ctx);
+        if (!a2.ok) {
+          o.ctx.log({ reason: `gate.refused.lien-round2-${a2.reason}` });
+          return null;
+        }
+        r2 = appeal.outcome;
       } else {
         // Re-review N2: the API may hide the appeal and serve round 1 alone. When this gate has seen
         // a round-2 ruling for the trade that the API did not present, nothing verifies.
         const want = normalizeTradeCode(code);
-        if (Object.values(o.store.state.rulingsSeen).some((seen) => seen.code === want && seen.round >= 2)) return null;
+        if (Object.values(o.store.state.rulingsSeen).some((seen) => seen.code === want && seen.round >= 2)) {
+          o.ctx.log({ reason: 'gate.refused.lien-hidden-appeal' });
+          return null;
+        }
       }
       return lienCreditorsOf(r1.outcome, r2);
     },

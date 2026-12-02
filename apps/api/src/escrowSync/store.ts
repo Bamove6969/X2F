@@ -1,7 +1,7 @@
 /**
  * Escrow-key sync storage helpers (migration 864; routes.ts has the whole design). Kept apart from
  * the routes so other modules need not import them. A member's copies are dropped by migration
- * 950's triggers, in the transaction of the team change that revokes them.
+ * 970's triggers, in the transaction of the team change that revokes them.
  */
 import type pg from 'pg';
 import type { Queryable } from '../db/pool.js';

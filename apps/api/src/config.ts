@@ -3,6 +3,7 @@ import { constants, readFileSync, statSync } from 'node:fs';
 import { SITE_SCHEMES, clearTextAllowed, plainOrigin } from './origins.js';
 import { access, stat } from 'node:fs/promises';
 import { isIP } from 'node:net';
+import { parsePriceRouteMaxGap, parsePriceRoutes, type PriceRouteName } from './price/chain.js';
 import { parseFxSources, type FxSourceName } from './price/fx.js';
 import { parsePriceSources, type PriceSourceName } from './price/sources.js';
 
@@ -24,6 +25,10 @@ export interface Config {
   priceSources: PriceSourceName[];
   /** `FX_SOURCES` (spec 11.6): the exchange-rate sources, in trust order; default Coinbase, BitPay, CoinGecko. */
   fxSources: FxSourceName[];
+  /** `PRICE_ROUTES` (2026-11-02): the ways a currency is priced, tried in order; default `market,direct` (OC1 b). */
+  priceRoutes: PriceRouteName[];
+  /** `PRICE_ROUTE_MAX_GAP_PCT` as basis points: routes further apart leave the currency unpriced; default 300 (OC2); null (`off`) = no check. */
+  priceRouteMaxGapBps: number | null;
   /** Keys of the recovery-code HMAC; `X2F_RECOVERY_CODE_KEYS`. */
   recoveryCodeKeys: Keyring;
   /** Keys that seal TOTP secrets (the file/env key store, `totpBox`); `X2F_TOTP_KEYS`. */
@@ -283,6 +288,8 @@ export function loadConfig(env: Env): Config {
 
   const priceSources = parsePriceSources(env.PRICE_SOURCES);
   const fxSources = parseFxSources(env.FX_SOURCES);
+  const priceRoutes = parsePriceRoutes(env.PRICE_ROUTES);
+  const priceRouteMaxGapBps = parsePriceRouteMaxGap(env.PRICE_ROUTE_MAX_GAP_PCT);
   const recoveryCodeKeys = parseKeyring('X2F_RECOVERY_CODE_KEYS', ringSource(env, 'X2F_RECOVERY_CODE_KEYS'));
   const totpKeys = parseKeyring('X2F_TOTP_KEYS', ringSource(env, 'X2F_TOTP_KEYS'));
   const loginNameKeys = parseKeyring('X2F_LOGIN_NAME_KEYS', ringSource(env, 'X2F_LOGIN_NAME_KEYS'));
@@ -325,7 +332,8 @@ export function loadConfig(env: Env): Config {
   return {
     siteName, origins, rpId, databaseUrl, serverKey, attestationDir,
     moneroNetwork, termsVersion, pgpSigningKeyPath, pgpSigningFingerprint, recoveryCodeKeys, totpKeys,
-    loginNameKeys, ticketKeys, legacySecrets, deviceBoundSessions, vapidPublic, vapidPrivate, priceSources, fxSources, jabberKeys, xmpp, trainingIdKey, feeWallet, payrollWallet,
+    loginNameKeys, ticketKeys, legacySecrets, deviceBoundSessions, vapidPublic, vapidPrivate, priceSources, fxSources, priceRoutes, priceRouteMaxGapBps,
+    jabberKeys, xmpp, trainingIdKey, feeWallet, payrollWallet,
   };
 }
 

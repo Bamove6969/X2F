@@ -1,10 +1,11 @@
 import type { NavItem } from '@x2f/staff';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
-import { codeOf, logout, me as fetchMe, ownerAlerts, serverNow, setSessionEndListener, type Me } from '../api.js';
+import { codeOf, logout, me as fetchMe, myPay, ownerAlerts, serverNow, setSessionEndListener, type Me } from '../api.js';
 import { AlertsCountContext } from './alertsCount.js';
 import { ClockOut } from './ClockOut.js';
 import { Button, Countdown, EmptyState } from './kit.js';
+import { utcClock } from '../screens/staffFormat.js';
 import { RoleChip } from './RoleChip.js';
 import './staff.css';
 
@@ -80,8 +81,39 @@ export const SECURITY_PATH = '/security';
 /** COPY-UNSIGNED */
 export const SECURITY_LABEL = 'My security';
 
-export function StaffShell({ pages, notifications, security }: { pages: Partial<Record<NavItem, ReactNode>>; notifications?: ReactNode; security?: ReactNode }) {
+/**
+ * My pay (board StaffMyPay, backlog 12 Nov section 4): every paid role's own pay page at /pay
+ * (`GET /staff/v1/pay`, the API's `self` perm). Not a `nav` item: the rail places it for paid staff
+ * (helpers, moderators, senior moderators), after Training library where the role has it, as the
+ * board draws it; the owner earns nothing and has none.
+ */
+export const MY_PAY_PATH = '/pay';
+/** Board StaffMyPay. COPY-UNSIGNED */
+export const MY_PAY_LABEL = 'My pay';
+
+/** Opens the clock-out sheet from a page (MyPay's "Not paid yet" card); null outside the shell or for the owner. */
+const ClockOutContext = createContext<(() => void) | null>(null);
+export const useClockOut = (): (() => void) | null => useContext(ClockOutContext);
+
+/** "On shift since 09:02 UTC": the start of the newest shift still running, from `GET /staff/v1/pay`. */
+export function shiftStart(shifts: ReadonlyArray<{ clockedInAt: string; ended: string | null }>): string | null {
+  const open = shifts.filter((s) => s.ended === null).map((s) => s.clockedInAt);
+  return open.length === 0 ? null : open.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+}
+
+export function StaffShell({
+  pages,
+  notifications,
+  security,
+  myPay: myPayPage,
+}: {
+  pages: Partial<Record<NavItem, ReactNode>>;
+  notifications?: ReactNode;
+  security?: ReactNode;
+  myPay?: ReactNode;
+}) {
   const [clockingOut, setClockingOut] = useState(false);
+  const [onShiftSince, setOnShiftSince] = useState<string | null>(null);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [who, setWho] = useState<Me | null>(null);
@@ -129,6 +161,22 @@ export function StaffShell({ pages, notifications, security }: { pages: Partial<
     };
   }, [pathname, navigate]);
 
+  // The rail foot's shift start (board StaffMyPay): read once a paid role is known; nothing shows when it cannot be read.
+  const paid = who !== null && who.role !== 'owner';
+  useEffect(() => {
+    if (!paid) return;
+    let live = true;
+    myPay().then(
+      (p) => {
+        if (live) setOnShiftSince(shiftStart(p.shifts));
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [paid]);
+
   if (who === null) return <div className="x2f-staff-loading" aria-busy="true" />;
 
   const first = who.nav[0];
@@ -137,6 +185,13 @@ export function StaffShell({ pages, notifications, security }: { pages: Partial<
     await logout().catch(() => undefined);
     void navigate('/login', { replace: true });
   };
+
+  const showMyPay = myPayPage !== undefined && paid;
+  const myPayLink = (
+    <Link to={MY_PAY_PATH} data-nav="my-pay" aria-current={pathname === MY_PAY_PATH ? 'page' : undefined}>
+      {MY_PAY_LABEL}
+    </Link>
+  );
 
   return (
     <div className="x2f-staff" data-shell="staff">
@@ -147,10 +202,14 @@ export function StaffShell({ pages, notifications, security }: { pages: Partial<
         </p>
         <nav aria-label="Staff" className="x2f-staff__nav">
           {who.nav.map((item) => (
-            <Link key={item} to={NAV_PATHS[item]} data-nav={item} aria-current={pathname === NAV_PATHS[item] || pathname.startsWith(`${NAV_PATHS[item]}/`) ? 'page' : undefined}>
-              {NAV_LABELS[item]}
-            </Link>
+            <Fragment key={item}>
+              <Link to={NAV_PATHS[item]} data-nav={item} aria-current={pathname === NAV_PATHS[item] || pathname.startsWith(`${NAV_PATHS[item]}/`) ? 'page' : undefined}>
+                {NAV_LABELS[item]}
+              </Link>
+              {showMyPay && item === 'training' ? myPayLink : null}
+            </Fragment>
           ))}
+          {showMyPay && !who.nav.includes('training') ? myPayLink : null}
         </nav>
         {security !== undefined ? (
           // COPY-UNSIGNED: the nav's name for the person's own pages.
@@ -176,16 +235,23 @@ export function StaffShell({ pages, notifications, security }: { pages: Partial<
           <RoleChip username={who.tradeTag} role={who.role} />
           {who.role !== 'owner' ? (
             <>
-              {/* Task 33 (D-045): the reminder that only a clock-out pays. COPY-UNSIGNED DESIGNER-REVIEW */}
-              <p className="x2f-staff__countdown" data-part="clock-out-reminder">
-                Clock out at the end of your shift to be paid. Logging out or closing the app does not pay.
-              </p>
-              {/* The rail is the shell's chrome, never a page's primary action (exactly one data-primary
-                  per screen, the page's own; as apps/web's tab bar carries none). No board places
-                  Clock out (NEEDS_DESIGN_CLOCK_OUT), so it is the outlined button. DESIGN: emphasis */}
+              {onShiftSince !== null ? (
+                // Board StaffMyPay (rail foot). COPY-UNSIGNED
+                <p className="x2f-staff__countdown" data-part="on-shift-since">
+                  On shift since <span className="x2f-staff-mono">{utcClock(onShiftSince)}</span>
+                </p>
+              ) : null}
+              {/* Board StaffMyPay (rail foot): the rail is the shell's chrome, never a page's primary
+                  action (exactly one data-primary per screen, the page's own; as apps/web's tab bar
+                  carries none), so Clock out stays the outlined button here although the board
+                  draws it filled. DESIGNER-REVIEW: emphasis */}
               <Button variant="secondary" data-part="clock-out-button" onClick={() => setClockingOut(true)}>
                 Clock out
               </Button>
+              {/* Task 33 (D-045), board StaffMyPay: the reminder that only a clock-out pays. COPY-UNSIGNED */}
+              <p className="x2f-staff__countdown" data-part="clock-out-reminder">
+                Clock out at the end of your shift to be paid. Logging out or closing the app doesn't pay.
+              </p>
             </>
           ) : null}
           <Button variant="quiet" data-part="logout" onClick={() => void onLogout()}>
@@ -205,12 +271,14 @@ export function StaffShell({ pages, notifications, security }: { pages: Partial<
       ) : null}
       <main className="x2f-staff__main">
         <MeContext.Provider value={who}>
+          <ClockOutContext.Provider value={paid ? () => setClockingOut(true) : null}>
           <Routes>
             <Route index element={first ? <Navigate to={NAV_PATHS[first]} replace /> : <NothingForRole />} />
             {who.nav.map((item) => (
               <Route key={item} path={`${NAV_PATHS[item]}/*`} element={pages[item] ?? <PageTitle title={NAV_LABELS[item]} />} />
             ))}
             {security !== undefined ? <Route path={SECURITY_PATH} element={security} /> : null}
+            {myPayPage !== undefined ? <Route path={MY_PAY_PATH} element={paid ? myPayPage : <NothingForRole />} /> : null}
             <Route
               path="/notifications"
               element={
@@ -223,6 +291,7 @@ export function StaffShell({ pages, notifications, security }: { pages: Partial<
             />
             <Route path="*" element={<NothingForRole />} />
           </Routes>
+          </ClockOutContext.Provider>
         </MeContext.Provider>
       </main>
     </div>

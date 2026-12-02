@@ -9,6 +9,8 @@ import { FEEDBACK_ANON_HINT, FEEDBACK_BAD_TEXT, FEEDBACK_DAILY_LIMIT, FEEDBACK_T
 import { refreshSession } from '../src/session/useSession.js';
 import { logOut } from '../src/push/usePush.js';
 import { CANT_DO_CODES, CantDoThat, feedbackHref } from '../src/ui/CantDoThat.js';
+import { BAN_NOTICE_PATH, CANT_DO_TITLE, TRADE_BAN_TEXT } from '../src/ui/cantDoCodes.js';
+import { BANNED_PATH } from '../src/screens/account/AccountBanned.js';
 import { fire, render } from './render.js';
 
 const LINE = 'If you feel this feature can be improved please leave feedback';
@@ -118,6 +120,75 @@ describe('CantDoThat', () => {
     expect(feedbackHref(null)).toBe('/feedback');
     expect(feedbackHref('offer-cap')).toBe('/feedback?from=offer-cap');
     for (const c of CANT_DO_CODES) expect(feedbackHref(c)).toBe(`/feedback?from=${c}`);
+  });
+
+  // Design 12 Nov (boards CantDoThat / CantDoThat-Wide, example trade-ban; backlog §6): a trade ban
+  // gets D-020's headline, and the feedback line is swapped for a way to the ban notice (a ban isn't
+  // a feature to improve). OK stays the one button.
+  it('a trade ban: "You can\'t trade right now", whatever the screen passed, and "See your ban notice" in place of feedback', () => {
+    const onClose = vi.fn();
+    const body = 'Your account is banned from trading until 14 Nov 2026, 14:05 UTC. Reason: Problems in trades. Trades you already started carry on.';
+    render(
+      <MemoryRouter initialEntries={['/sell']}>
+        <Routes>
+          <Route path="/sell" element={<CantDoThat title="This trade can't start" body={body} from="trade-ban" banNotice onClose={onClose} />} />
+          <Route path={BANNED_PATH} element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('h2')?.textContent).toBe("You can't trade right now");
+    expect(dialog.querySelector('[data-part="cant-do-message"]')?.textContent).toBe(body);
+    expect(dialog.querySelector('[data-part="feedback-line"]')).toBeNull();
+    expect(dialog.textContent).not.toContain(LINE);
+    const line = dialog.querySelector('[data-part="ban-notice-line"]')!;
+    expect(line.classList.contains('x2f-info-block')).toBe(true);
+    expect(line.textContent).toBe('Think this is a mistake? See your ban notice to reach a moderator.');
+    const link = line.querySelector('a')!;
+    expect(link.textContent).toBe('ban notice');
+    expect(link.getAttribute('href')).toBe('/account/banned');
+    expect([...dialog.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['OK']);
+    fire(link, new MouseEvent('click', { bubbles: true, button: 0 }));
+    expect(document.querySelector('[data-testid="where"]')?.textContent).toBe(BANNED_PATH);
+  });
+
+  it('a trade ban without a title from the screen gets the ban\'s title too; any other refusal keeps the default and feedback', () => {
+    render(
+      <MemoryRouter>
+        <CantDoThat body={TRADE_BAN_TEXT} from="trade-ban" banNotice onClose={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(CANT_DO_TITLE.tradeBan);
+    expect(TRADE_BAN_TEXT).toBe('Your account is banned from trading for now. Trades you already started carry on.');
+    // The notice's address is the screen's own.
+    expect(BAN_NOTICE_PATH).toBe(BANNED_PATH);
+  });
+
+  it('without banNotice (not take or post: My offers\' bulk popup), a trade ban keeps the screen\'s title and the feedback line', () => {
+    render(
+      <MemoryRouter>
+        <CantDoThat title={CANT_DO_TITLE.myOffers} body="x" from="trade-ban" items={['Buying XMR · EUR, Revolut: stayed off']} onClose={() => {}} />
+      </MemoryRouter>,
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('h2')?.textContent).toBe(CANT_DO_TITLE.myOffers);
+    expect(dialog.querySelector('[data-part="feedback-line"]')?.textContent).toBe(LINE);
+    expect(dialog.querySelector('[data-part="ban-notice-line"]')).toBeNull();
+  });
+
+  it('a trading hold or a lien is not a ban: the feedback line stays', () => {
+    for (const from of ['trading-hold', 'lien'] as const) {
+      const r = render(
+        <MemoryRouter>
+          <CantDoThat title="This trade can't start" body="x" from={from} banNotice onClose={() => {}} />
+        </MemoryRouter>,
+      );
+      const dialog = document.querySelector('[role="dialog"]')!;
+      expect(dialog.querySelector('h2')?.textContent, from).toBe("This trade can't start");
+      expect(dialog.querySelector('[data-part="feedback-line"]')?.textContent, from).toBe(LINE);
+      expect(dialog.querySelector('[data-part="ban-notice-line"]'), from).toBeNull();
+      r.unmount();
+    }
   });
 });
 

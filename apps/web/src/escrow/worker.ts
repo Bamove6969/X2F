@@ -44,6 +44,8 @@ export type ToWorker =
 
 export type FromWorker =
   | { t: 'status'; code: string; status: EscrowStatus }
+  // A trade's record was added to or deleted from this device's store (store.ts onChange).
+  | { t: 'escrow-changed'; code: string }
   | { t: 'acted'; id: number; ok: boolean }
   | { t: 'signed-recovery-address'; id: number; signed: { statement: RecoveryAddressStatement; sig: string } | null }
   /** The codes restored, or null when the restore failed. Only codes cross back, never a secret. */
@@ -94,12 +96,16 @@ export const RUNTIME_FAILED: EscrowStatus = {
 /** Answers the page's messages with `runtime` (made once `makeRuntime` resolves). */
 export function serveEscrow(
   port: Port,
-  makeRuntime: (onStatus: (code: string, s: EscrowStatus) => void) => Promise<EscrowRuntime>,
+  makeRuntime: (onStatus: (code: string, s: EscrowStatus) => void, onChange: (code: string) => void) => Promise<EscrowRuntime>,
   restore?: (reader: BoxKeyPair, o: { member: boolean }) => Promise<string[]>,
   holds?: (code: string) => Promise<boolean>,
   forget?: (stop: (code: string) => Promise<void>) => Promise<string[]>,
 ): void {
-  const runtime = (async () => makeRuntime((code, status) => port.postMessage({ t: 'status', code, status })))();
+  const runtime = (async () =>
+    makeRuntime(
+      (code, status) => port.postMessage({ t: 'status', code, status }),
+      (code) => port.postMessage({ t: 'escrow-changed', code }),
+    ))();
   runtime.catch(() => undefined);
   port.addEventListener('message', (e) => {
     const m = e.data;
@@ -242,7 +248,7 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
   serveChatKeys(globalThis as unknown as ChatKeysPort, async () => createAckKeeper({ store: await sharedChatStore(), newBoxKeyPair: generateBoxKeyPair }));
   // Before any wallet exists: monero-ts's own wallet worker, served by this origin (moneroWorker.ts).
   installMoneroWorker();
-  serveEscrow(globalThis as unknown as Port, async (onStatus) => {
+  serveEscrow(globalThis as unknown as Port, async (onStatus, onChange) => {
     // Each key is named, so the build inlines only these five and never the whole env object
     // (which would carry VITE_FIXTURES and any other VITE_ variable into the production worker).
     const { network, ...config } = workerConfig({
@@ -254,7 +260,8 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       VITE_NODE_PROXY_URL: import.meta.env.VITE_NODE_PROXY_URL as string | undefined,
     });
     // Escrow-key sync (migration 860): each write also refreshes the end-to-end encrypted server copy.
-    const store = withKeySync(await openEscrowStore(), httpKeySyncApi());
+    // Added or deleted, the page re-reads the same way, so only the code crosses (store.ts EscrowChange).
+    const store = withKeySync(await openEscrowStore({ onChange }), httpKeySyncApi());
     // Owner Jess, 2 Dec 2026: on the holder's app load, the trades a revoked member could still open
     // are sealed again under new keys (keySync.ts `reseal`; a member's session is refused and skips it).
     void store.reseal().catch(() => undefined);

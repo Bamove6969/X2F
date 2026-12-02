@@ -51,7 +51,7 @@ describe('the clock-out sheet', () => {
     fakeApi({ 'GET /staff/v1/me': { body: me('mod') } });
     await open();
     expect(button('Clock out')).toBeDefined();
-    expect(document.querySelector('[data-part="clock-out-reminder"]')?.textContent).toContain('Logging out or closing the app does not pay');
+    expect(document.querySelector('[data-part="clock-out-reminder"]')?.textContent).toContain("Logging out or closing the app doesn't pay");
   });
 
   it('shows the total and the thank-you, sends to the shown (newest) address or another chosen one, and returns to Login', async () => {
@@ -64,7 +64,7 @@ describe('the clock-out sheet', () => {
     await click(button('Clock out'));
     const text = document.querySelector('[data-part="clock-out-text"]')?.textContent ?? '';
     expect(text).toContain("You've earned 0.200000 XMR ($66.00 at today's price)");
-    expect(text).toContain("we couldn't do it without you");
+    expect(text).toContain("Thank you. We couldn't do it without you.");
     expect(document.querySelector('[data-part="clock-out-total"]')?.textContent).toContain('2 disputes completed since your last paid clock-out');
     const radios = [...document.querySelectorAll<HTMLInputElement>('input[name="payout-address"]')];
     expect(radios.map((r) => r.checked)).toEqual([false, true]);
@@ -113,6 +113,10 @@ describe('the clock-out sheet', () => {
     await open();
     await click(button('Clock out'));
     expect(document.querySelector('[data-part="clock-out-text"]')?.textContent).toContain('0.100000 XMR, comes off your next pay');
+    // Board StaffMyPay (sheet "owed"): "rulings overturned", not "decisions overruled".
+    expect(document.querySelector('[data-part="clock-out-text"]')?.textContent).toContain('Nothing is paid this time. Rulings overturned on appeal took back more than you earned since.');
+    expect(document.querySelector('[data-part="clock-out-total"]')?.textContent).toContain('2 taken back after a ruling was overturned on appeal');
+    expect(document.querySelector('[data-part="clock-out-foot"]')?.textContent).toBe("Clocking out logs you out. The total holds for 5 minutes; after that it's worked out again.");
     expect(document.querySelector('input[name="payout-address"]')).toBeNull();
     await click(button('Clock out', document.querySelector('[data-part="clock-out"]')!));
     expect(api.calls.find((c) => c.method === 'POST' && c.path === '/staff/v1/pay/clock-out')?.body).toEqual({ quote: 'q.sig' });

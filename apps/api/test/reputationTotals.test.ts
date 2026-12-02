@@ -13,6 +13,7 @@ import { traderSummary } from '../src/traders/summary.js';
 import { seedAccount } from './helpers/accounts.js';
 import { TRADER_ORIGIN, insertSession, staffApps } from './helpers/staffApp.js';
 import { driveTo, seedTrade } from './helpers/trades.js';
+import { markStatsCollected } from './helpers/stats.js';
 
 const DAY = 86_400_000;
 let trader: FastifyInstance;
@@ -22,6 +23,7 @@ let close: () => Promise<void>;
 
 beforeAll(async () => {
   ({ trader, deps, setNow, close } = await staffApps());
+  await markStatsCollected(deps.db);
 });
 afterAll(async () => close());
 

@@ -4,7 +4,7 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { walletsAction, type WalletRule } from '@x2f/auth-client';
-import { CONFIRM_INVALID_WALLETS, Wallets } from '../src/screens/Wallets.js';
+import { ADDRESS_NOT_YOURS, CONFIRM_INVALID_WALLETS, Wallets } from '../src/screens/Wallets.js';
 import type { WalletView } from '../src/screens/wallets-model.js';
 import { KEEP_FOR, RENAME } from '../src/screens/walletsCopy.js';
 import { NEW_ADDRESS } from '../src/screens/quote/addressCopy.js';
@@ -39,6 +39,8 @@ interface Stub {
   /** Answers POST /v1/wallets; `n` counts from 1. */
   onPost: (body: Record<string, unknown>, n: number) => { status: number; json: unknown };
   calls: Call[];
+  /** Review 17 Nov (b) B1: PUT default answers this (default 204). */
+  defaultAnswer?: { status: number; json: unknown };
 }
 
 let stub: Stub;
@@ -76,7 +78,7 @@ beforeEach(() => {
         return json(a.status, a.json);
       }
       if (url === '/v1/wallets/rule') return json(200, stub.rule);
-      if (url.startsWith('/v1/wallets/') && url.endsWith('/default') && method === 'PUT') return json(204, null);
+      if (url.startsWith('/v1/wallets/') && url.endsWith('/default') && method === 'PUT') return json(stub.defaultAnswer?.status ?? 204, stub.defaultAnswer?.json ?? null);
       // Owner demo note #226: renaming a wallet.
       if (url.startsWith('/v1/wallets/') && url.endsWith('/label') && method === 'PUT') return json(204, null);
       if (url.startsWith('/v1/wallets/') && method === 'DELETE') return json(204, null);
@@ -279,6 +281,15 @@ describe('Your wallets', () => {
       return document.querySelector('[data-part="cant-do-message"], [role="alert"]')?.textContent ?? '';
     }
 
+    it('audit 28 Nov 2026: an address that is another account\'s recovery address is refused without saying whose', async () => {
+      stub.onPost = () => ({ status: 409, json: { error: 'recovery-address-refused' } });
+      await mount();
+      await startAdding();
+      type('#wallet-address', ADDR_C);
+      await save(() => alertText() !== '');
+      expect(alertText()).toBe(ADDRESS_NOT_YOURS);
+    });
+
     it('a confirm that ran out before the save asks to save and confirm again', async () => {
       stub.onPost = (_b, n) =>
         n === 1 ? { status: 403, json: { error: 'confirm-required', action: 'add-wallets' } } : { status: 403, json: { error: 'confirm-invalid' } };
@@ -405,6 +416,23 @@ describe('the default payout wallet in Your wallets (owner, 17 Nov 2026)', () =>
     expect(stub.calls.some((c) => c.method === 'PUT' && c.url === '/v1/wallets/w-other/default')).toBe(true);
     const after = [...document.querySelectorAll<HTMLElement>('.x2f-wallet-row')];
     expect(after.map((r) => r.querySelector('[data-part="default"]') !== null)).toEqual([false, true, false]);
+  });
+  // Review of wip/third-trade-wallet 17 Nov (b), B1.
+  it('offers no Make default on a wallet still waiting', async () => {
+    const waiting: WalletView = { ...READY, id: 'w-wait', label: 'New', address: address('F', 'Qq1Zz9'), addressEnd: 'Qq1Zz9', usable: false, usableFrom: '2099-01-01T00:00:00.000Z', isDefault: false };
+    stub.wallets = [{ ...READY, isDefault: true }, waiting];
+    await mount();
+    const rows = [...document.querySelectorAll<HTMLElement>('.x2f-wallet-row')];
+    expect(rows.map((r) => r.querySelector('[data-part="make-default"]') !== null)).toEqual([false, false]);
+  });
+
+  it('a 409 wallet-not-ready says the wallet is still waiting', async () => {
+    const other: WalletView = { ...READY, id: 'w-other', label: 'Spending', address: address('B', 'Mm2Kq9'), addressEnd: 'Mm2Kq9', isDefault: false };
+    stub.wallets = [{ ...READY, isDefault: true }, other];
+    stub.defaultAnswer = { status: 409, json: { error: 'wallet-not-ready' } };
+    await mount();
+    fire(document.querySelectorAll<HTMLElement>('[data-part="make-default"]')[0]!, new MouseEvent('click', { bubbles: true }));
+    await until(() => (document.body.textContent ?? '').includes('still waiting. You can make it the default'));
   });
 });
 

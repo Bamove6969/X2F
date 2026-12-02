@@ -71,8 +71,9 @@ export function uploadPrompts(
 
 /**
  * P-020: the chat notice the poster's app sends with the proof when the poster's own blur covered
- * the trade code (`uploadPrompts(...).hidden`), else null. NEEDS_PLAN_5_TASK_15: the BlurEditor
- * sends it through `chatClient().sendNotice` right after the proof; until then nothing calls this.
+ * the trade code (`uploadPrompts(...).hidden`), else null. Plan 5 Task 15, wired: AddProof's
+ * `sendCodeNotice` (screens/proof/AddProof.tsx) sends it through `chatClient().sendNotice` right
+ * after the proof (`sendTradeProof`).
  */
 export function proofCodeNotice(hidden: { amount: boolean; memo: boolean }): ChatNoticeId | null {
   return hidden.memo ? 'proof-code-hidden' : null;

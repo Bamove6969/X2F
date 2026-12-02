@@ -1,4 +1,5 @@
 import { moneroUri, nextDeadline, releasableEta, type Party, type Trade } from '@x2f/trade';
+import type { TradeViewProfile } from '../methods/profiles.js';
 import type { TraderSummary } from '../traders/summary.js';
 
 // The counterparty's summary is Task 4's (traders/summary.ts); re-exported for existing importers.
@@ -34,7 +35,8 @@ export interface TradeView {
    * itself; null before that. '' when the offer gave none (offers from before migration 490).
    */
   paymentInstructions: string | null;
-  profile: unknown;
+  /** The method's profile, as both traders may see it (`TradeViewProfile`); null when the routes were built without a lookup. */
+  profile: TradeViewProfile | null;
   amountAtomic: string;
   fiatCents: string;
   lockedRate: { currency: string; centsPerXmr: string };
@@ -130,8 +132,8 @@ export interface TradeView {
 /** The extra facts a view needs that are not trade fields. */
 export interface ViewContext {
   counterparty: TraderSummary;
-  /** Task 3's method profile for `t.methodId` (null until Task 3 wires `getProfile`). */
-  profile: unknown;
+  /** Task 3's method profile for `t.methodId` (`tradeViewProfile`), or null. */
+  profile: TradeViewProfile | null;
   sellerWalletApp: string | null;
   /** `trades.method_instructions` (J-16, 490); absent → ''. */
   paymentInstructions?: string;

@@ -21,6 +21,7 @@ import { BLOCKED_PATH } from './BlockAction.js';
 import { BLOCK_COPY } from './blockCopy.js';
 import { TEAM_COPY, TEAM_PATH } from './teamCopy.js';
 import { ACCOUNT_TYPE_COPY, ACCOUNT_TYPE_PATH } from './accountTypeCopy.js';
+import { DELETE_ACCOUNT_COPY, DELETE_ACCOUNT_PATH } from './deleteAccountCopy.js';
 import { Alerts } from './Alerts.js';
 import { AwayCard } from './Away.js';
 import { OwnerOnly } from './OwnerOnly.js';
@@ -106,6 +107,14 @@ export function SettingsPage({ tab, screen, children }: { tab: SettingsTab; scre
     <main className="x2f-screen x2f-settings" data-screen={screen} data-settings-tab={tab}>
       <h1 className="x2f-screen__title">{C.title}</h1>
       <SettingsTabs current={tab} />
+      {/* DESIGN: owner 17 Nov black+orange rule: the Settings tabs have no primary of their own, so their
+          orange accent is the Feedback screen's help line, a link. DESIGN: wording (COPY-UNSIGNED). */}
+      <p className="x2f-note" data-part="settings-help">
+        Looking for an answer?{' '}
+        <Link className="x2f-link" to="/help">
+          Help
+        </Link>
+      </p>
       <div className="x2f-settings__panel" data-part="settings-panel">
         {children}
       </div>
@@ -172,6 +181,10 @@ export function AccountSettings() {
             {/* Task 37: the Blocked list (Block board's Settings, Blocked traders). */}
             <SettingsRow to={BLOCKED_PATH} part="blocked-link">
               {BLOCK_COPY.title}
+            </SettingsRow>
+            {/* Plan 7 Task 18 (owner Q7): Delete my account, last. */}
+            <SettingsRow to={DELETE_ACCOUNT_PATH} part="delete-account-link">
+              {DELETE_ACCOUNT_COPY.link}
             </SettingsRow>
           </ul>
         </section>

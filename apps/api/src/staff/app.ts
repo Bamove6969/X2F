@@ -1,5 +1,6 @@
 import type { TradePublisher } from '../trades/store.js';
 import { lienRoutes } from '../disputes/lienRoutes.js';
+import { lienGraceRoutes } from '../disputes/lienGrace.js';
 import fastifyCookie from '@fastify/cookie';
 import { can } from '@x2f/staff';
 import type { FastifyInstance } from 'fastify';
@@ -12,6 +13,7 @@ import { addSecurityHeaders } from '../static/serve.js';
 import type { ModerationClient } from '../disputes/moderationClient.js';
 import { staffRulingRoutes } from '../disputes/rulings.js';
 import { staffDisputeRoutes } from '../disputes/staffRoutes.js';
+import { staffProofRoutes } from '../proofs/staffRoutes.js';
 import type { appendLog } from '../log/append.js';
 import { assertRoutePerm, requireStaff, type StaffRoutePerm } from './guard.js';
 import { staffInviteRoutes } from './invites.js';
@@ -37,6 +39,7 @@ import { staffPayRoutes } from './pay.js';
 import { staffTradeStatusRoutes } from './tradeStatus.js';
 import { staffPerformanceRoutes } from './performance.js';
 import { staffPriceHealthRoutes } from './priceHealth.js';
+import { staffStatsRoutes } from '../stats/routes.js';
 import { ownerSetupRoutes } from './ownerSetup.js';
 import { serveStaffWeb } from './web.js';
 import { staffRevenueRoutes } from './revenue.js';
@@ -92,6 +95,9 @@ declare module 'fastify' {
  * fallback) and staff-web's chat key worker needs it. It permits compiling WebAssembly only; it is
  * NOT 'unsafe-eval' (no JS eval, no new Function) and NOT 'unsafe-inline'. Re-review m6: an explicit
  * worker-src 'self' (as the trader app's), so a later script-src change can never widen workers.
+ * Owner 30 Nov 2026 (video evidence): media-src blob: only, so the moderator's player
+ * (staff-web ui/EvidenceVideo.tsx) can play the decrypted video from its Blob URL and no media loads
+ * from anywhere else.
  */
 export const STAFF_CSP = [
   "default-src 'none'",
@@ -99,6 +105,7 @@ export const STAFF_CSP = [
   "worker-src 'self'",
   "connect-src 'self'",
   "img-src 'self' data:",
+  'media-src blob:',
   "style-src 'self'",
   "font-src 'self'",
   "base-uri 'none'",
@@ -192,6 +199,8 @@ export async function buildStaffApi(
   staffNewsRoutes(app);
   // Owner Q13 (6 Nov): the owner's Price health page, moved from the trader API.
   staffPriceHealthRoutes(app);
+  // Plan 7 Task 14: the daily aggregate statistics (stats.read: the owner), collected now, published later.
+  staffStatsRoutes(app);
   // Plan 5 Task 10 (owner 2026-11-02): a claim's verified dollar figure (senior moderators and the owner).
   staffPastRepRoutes(app);
   staffReviewDisputeRoutes(app);
@@ -213,6 +222,8 @@ export async function buildStaffApi(
     ...(deps.traderEvents ? { traderEvents: deps.traderEvents } : {}),
     ...(deps.appendLog ? { appendLog: deps.appendLog } : {}),
   });
+  // Owner 30 Nov 2026: the case's evidence ciphertexts (a video the moderator plays in staff-web).
+  staffProofRoutes(app);
   // Plan 4 Task 12: rulings (propose, approve, send back) and the appeal's eligible reviewers.
   staffRulingRoutes(app, deps.traderEvents ? { traderEvents: deps.traderEvents } : {});
   // Plan 4 Task 32: the owner's revenue totals from the internal revenue ledger (earnings.read).
@@ -222,6 +233,8 @@ export async function buildStaffApi(
   // B-006 / Plan 4 Task 9: the fee wallet's sweep settings (settings.write; the send waits on Plan 6).
   staffFeeSweepRoutes(app);
   lienRoutes(app);
+  // Owner 26 Nov 2026: a grace lien switched to collecting, or sent to a senior after its 7 days.
+  lienGraceRoutes(app, app.push ? { push: app.push } : {});
   // Plan 4 Task 33 (D-041..D-045): clock-out pay, payout addresses and the owner's pay settings.
   staffPayRoutes(app);
   // Owner 26 Nov 2026: the owner's audit of every trade not deleted yet, by status.

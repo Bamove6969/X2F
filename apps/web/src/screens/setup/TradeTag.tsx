@@ -39,7 +39,7 @@ export const SUGGESTIONS = 3;
  *   online dot, the name, the Vendor tag) with the profile's "member since" (profileCopy.ts);
  * - the kit's stat tiles with its trader stats (traderStats: trades, % positive, XMR traded);
  * - badge seals of real badges (ui/Badges.tsx BADGE_SET), each with its name; the record below
- *   earns every one (Trusted: 200+ trades and 98%+; Veteran: over a year; 100 trades);
+ *   earns every one (Trusted: 200+ trades and 98%+; Veteran: 1+ year; 100 trades);
  * - the profile's lines: typical payment time, "Disputes: none", "Account protected with PGP".
  * The name is the one typed while it passes checkNewTradeTag, else the example name.
  */

@@ -21,7 +21,7 @@
  * `account-disabled` once their login is disabled). Unticking Hold trade keys, the removal and a
  * disabled login also delete every trade key sealed to the member, for every trade of the account,
  * in that transaction, and the lead's device then seals each of those trades again under a new key
- * (migration 950, escrowSync/routes.ts).
+ * (migration 970, escrowSync/routes.ts).
  *
  * 1. Fund the escrow (`trades-fund`, row 23; seller side). Needs Hold trade keys (`trades-escrow-keys`).
  *    a. Confirm token, bound to this trade, from the member's own passkey / security key or PGP key:

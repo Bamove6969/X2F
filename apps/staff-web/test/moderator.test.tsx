@@ -9,7 +9,7 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
 import { decidesProposal } from '../src/screens/ModCase.js';
-import { ageChoices, hhmm, olderThan, oldestWaiting } from '../src/screens/modModel.js';
+import { ageChoices, hhmm, olderThan, oldestWaiting, VIDEO_RULE_LINE, videoEvidenceReady } from '../src/screens/modModel.js';
 import { button, click, fakeApi, field, refused, render, settle, typeInto } from './helpers.js';
 import { honestTapStart } from './helpers.js';
 
@@ -286,7 +286,7 @@ describe('ModCase (board ModCase)', () => {
     });
     await open(`/disputes/${CODE}`);
     const panel = part('ruling')!;
-    expect(panel.querySelectorAll('input[type="radio"]')).toHaveLength(2);
+    expect(panel.querySelectorAll('[data-part="ruling-outcome"] input[type="radio"]')).toHaveLength(2);
     expect(panel.textContent).toContain('Release to buyer');
     expect(panel.textContent).toContain('Refund to seller');
     const send = button('Send ruling for approval', panel)!;
@@ -295,6 +295,8 @@ describe('ModCase (board ModCase)', () => {
     await settle();
     expect(text('reason-hint')).toBe('At least 40 characters. 10 so far.');
     await click(panel.querySelector('input[value="release-to-buyer"]'));
+    // Owner rule 28 Nov: the moderator says what evidence they saw.
+    await click(panel.querySelector('input[value="video"]'));
     typeInto(field('Reason (required, both traders see it)'), REASON);
     typeInto(field('Evidence'), 'Bank statement line 08:51\n\nZelle confirmation');
     await settle();
@@ -316,6 +318,61 @@ describe('ModCase (board ModCase)', () => {
     });
   });
 
+  it('owner rule 28 Nov: the case says video is the rule; photos only is a clear warning with its own tick, never a hard block', async () => {
+    const api = fakeApi({
+      'GET /staff/v1/me': { body: MOD },
+      'GET /staff/v1/disputes/:code': { body: kase({ overLimit: false }) },
+      'POST /staff/v1/taps/start': honestTapStart('tap-1'),
+      'POST /staff/v1/taps/:id/finish': { body: { tapId: 'tap-1' } },
+      'POST /staff/v1/disputes/:code/rulings': { body: { code: CODE, ruling: { proposal: null, sentBack: null } } },
+    });
+    await open(`/disputes/${CODE}`);
+    expect(text('video-evidence')).toBe(VIDEO_RULE_LINE);
+    expect(part('proof')!.contains(part('video-evidence'))).toBe(true);
+    const panel = part('ruling')!;
+    const send = button('Send ruling', panel)!;
+    await click(panel.querySelector('input[value="refund-to-seller"]'));
+    typeInto(field('Reason (required, both traders see it)'), REASON);
+    await settle();
+    // Unanswered: the ruling waits for the moderator to say what they saw.
+    expect(send.disabled).toBe(true);
+    expect(panel.textContent).toContain('Say what evidence you saw to continue.');
+    expect(part('photos-only-warning')).toBeNull();
+    // Photos only: the warning, and the send waits for its tick.
+    await click(panel.querySelector('input[value="photos-only"]'));
+    const warning = part('photos-only-warning')!;
+    expect(warning.getAttribute('role')).toBe('alert');
+    expect(warning.textContent).toContain('No video evidence');
+    expect(warning.textContent).toContain('photos and screenshots can be faked');
+    expect(send.disabled).toBe(true);
+    expect(panel.textContent).toContain('Tick "Rule on photos only" to continue.');
+    await click(panel.querySelector('[data-part="rule-on-photos"]'));
+    expect(send.disabled).toBe(false);
+    // No evidence at all: no tick asked; video: no warning.
+    await click(panel.querySelector('input[value="none"]'));
+    expect(part('photos-only-warning')).toBeNull();
+    expect(send.disabled).toBe(false);
+    await click(panel.querySelector('input[value="video"]'));
+    expect(part('photos-only-warning')).toBeNull();
+    expect(send.disabled).toBe(false);
+    // The answer is the moderator's own check: the ruling and its tap are as before.
+    await click(panel.querySelector('input[value="photos-only"]'));
+    expect(send.disabled).toBe(false);
+    await click(send);
+    await click(button('Tap security key'));
+    const post = api.calls.find((c) => c.method === 'POST' && c.path === `/staff/v1/disputes/${CODE}/rulings`)!;
+    expect(Object.keys(post.body as object).sort()).toEqual(['accountAction', 'evidence', 'outcome', 'reason', 'rulingId', 'tapId']);
+  });
+
+  it('videoEvidenceReady: answered, and photos only only once ticked through', () => {
+    expect(videoEvidenceReady(null, false)).toBe(false);
+    expect(videoEvidenceReady(null, true)).toBe(false);
+    expect(videoEvidenceReady('video', false)).toBe(true);
+    expect(videoEvidenceReady('none', false)).toBe(true);
+    expect(videoEvidenceReady('photos-only', false)).toBe(false);
+    expect(videoEvidenceReady('photos-only', true)).toBe(true);
+  });
+
   it('"Send ruling" below the limit; three outcomes after a refund; the proposer then sees the case waiting', async () => {
     const proposedAt = new Date().toISOString();
     fakeApi({
@@ -324,7 +381,7 @@ describe('ModCase (board ModCase)', () => {
     });
     await open(`/disputes/${CODE}`);
     expect(button('Send ruling', part('ruling')!)).toBeDefined();
-    expect(part('ruling')!.querySelectorAll('input[type="radio"]')).toHaveLength(3);
+    expect(part('ruling')!.querySelectorAll('[data-part="ruling-outcome"] input[type="radio"]')).toHaveLength(3);
 
     fakeApi({
       'GET /staff/v1/me': { body: MOD },
@@ -357,6 +414,7 @@ describe('ModCase (board ModCase)', () => {
     expect(approve.textContent).toContain(REASON);
     expect(approve.textContent).toContain('Bank statement');
     expect(part('ruling')).toBeNull();
+    await click(approve.querySelector('input[value="video"]'));
     await click(button('Approve ruling', approve));
     await click(button('Tap security key'));
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')!.body).toEqual({
@@ -372,6 +430,52 @@ describe('ModCase (board ModCase)', () => {
     expect(api.calls.find((c) => c.path === `/staff/v1/disputes/${CODE}/rulings/r1/send-back`)!.body).toEqual({ note: 'Look at the bank statement again.' });
   });
 
+  it('owner rule 28 Nov: a second approver also says what evidence they saw and sees the photos-only warning with its own tick', async () => {
+    const waiting = kase(
+      { status: 'awaiting-approval', assignedToYou: false, assignee: 'dmitri_k' },
+      { proposal: { rulingId: 'r1', reason: REASON, evidence: ['Bank statement'], proposer: 'p', proposedAt: new Date().toISOString() }, draft: { id: 'r1', outcome: 'refund-to-seller' } },
+    );
+    const api = fakeApi({
+      'GET /staff/v1/me': { body: OWNER },
+      'GET /staff/v1/disputes/:code': { body: waiting },
+      'POST /staff/v1/taps/start': honestTapStart('tap-2'),
+      'POST /staff/v1/taps/:id/finish': { body: { tapId: 'tap-2' } },
+      'POST /staff/v1/disputes/:code/rulings/:id/approve': { body: { code: CODE, ruling: { proposal: null, sentBack: null } } },
+    });
+    await open(`/disputes/${CODE}`);
+    const approve = part('approve')!;
+    const ok = button('Approve ruling', approve)!;
+    // Unanswered: Approve ruling waits for the approver to say what they saw; Send back stays available.
+    expect(ok.disabled).toBe(true);
+    expect(button('Send back', approve)!.disabled).toBe(false);
+    expect(approve.textContent).toContain('Say what evidence you saw to continue.');
+    expect(part('photos-only-warning')).toBeNull();
+    // Photos only: the exact same warning and tick as the propose form.
+    await click(approve.querySelector('input[value="photos-only"]'));
+    const warning = part('photos-only-warning')!;
+    expect(warning.getAttribute('role')).toBe('alert');
+    expect(warning.textContent).toContain('No video evidence');
+    expect(warning.textContent).toContain('photos and screenshots can be faked');
+    expect(warning.querySelector('label.x2f-check [data-part="rule-on-photos"]')).not.toBeNull();
+    expect(ok.disabled).toBe(true);
+    expect(approve.textContent).toContain('Tick "Rule on photos only" to continue.');
+    await click(approve.querySelector('[data-part="rule-on-photos"]'));
+    expect(ok.disabled).toBe(false);
+    // No evidence or video: no warning, approve stays enabled.
+    await click(approve.querySelector('input[value="none"]'));
+    expect(part('photos-only-warning')).toBeNull();
+    expect(ok.disabled).toBe(false);
+    await click(approve.querySelector('input[value="video"]'));
+    expect(part('photos-only-warning')).toBeNull();
+    expect(ok.disabled).toBe(false);
+    // Switching back to photos-only keeps the tick and approves with the same API payload.
+    await click(approve.querySelector('input[value="photos-only"]'));
+    expect(ok.disabled).toBe(false);
+    await click(ok);
+    await click(button('Tap security key'));
+    expect(api.calls.find((c) => c.path === `/staff/v1/disputes/${CODE}/rulings/r1/approve`)!.body).toEqual({ tapId: 'tap-2' });
+  });
+
   // X3 (re-verify round 3, lead call 12 Nov): each KeyTapDialog caller computes its intent's
   // hashes itself, from what the person typed or sees, and shows names next to ids.
   const dialogText = () => document.querySelector('[data-part="key-tap-intent"]')?.textContent ?? '';
@@ -382,6 +486,8 @@ describe('ModCase (board ModCase)', () => {
     await open(`/disputes/${CODE}`);
     const panel = part('ruling')!;
     await click(panel.querySelector('input[value="refund-to-seller"]'));
+    // Owner rule 28 Nov: the moderator says what evidence they saw.
+    await click(panel.querySelector('input[value="video"]'));
     typeInto(field('Reason (required, both traders see it)'), REASON);
     typeInto(field('Evidence'), 'One line\nTwo line');
     await settle();
@@ -411,6 +517,7 @@ describe('ModCase (board ModCase)', () => {
     const approve = part('approve')!;
     expect(approve.textContent).toContain(REASON);
     expect(approve.textContent).toContain('Shown line');
+    await click(approve.querySelector('input[value="video"]'));
     await click(button('Approve ruling', approve));
     expect(dd('reasonSha256')).toContain(sha(REASON));
     expect(dd('evidenceSha256')).toContain(sha(JSON.stringify(['Shown line'])));
@@ -430,6 +537,8 @@ describe('ModCase (board ModCase)', () => {
     expect(document.body.textContent).toContain(mismatch);
     const panel = part('ruling')!;
     await click(panel.querySelector('input[value="refund-to-seller"]'));
+    // Owner rule 28 Nov: the moderator says what evidence they saw.
+    await click(panel.querySelector('input[value="video"]'));
     typeInto(field('Reason (required, both traders see it)'), REASON);
     await settle();
     await click(button('Send ruling', panel));
@@ -444,6 +553,7 @@ describe('ModCase (board ModCase)', () => {
     api = fakeApi({ 'GET /staff/v1/me': { body: OWNER }, 'GET /staff/v1/disputes/:code': { body: waiting }, 'POST /staff/v1/taps/start': honestTapStart('tap-2') });
     await open(`/disputes/${CODE}`);
     expect(document.body.textContent).toContain(mismatch);
+    await click(part('approve')!.querySelector('input[value="video"]'));
     await click(button('Approve ruling', part('approve')!));
     expect(document.querySelector('[data-part="key-tap-intent"]')).toBeNull();
     expect(api.calls.some((c) => c.path === '/staff/v1/taps/start')).toBe(false);
@@ -454,6 +564,8 @@ describe('ModCase (board ModCase)', () => {
     expect(document.body.textContent).not.toContain(mismatch);
     const again = part('ruling')!;
     await click(again.querySelector('input[value="refund-to-seller"]'));
+    // Owner rule 28 Nov: the moderator says what evidence they saw.
+    await click(again.querySelector('input[value="video"]'));
     typeInto(field('Reason (required, both traders see it)'), REASON);
     await settle();
     await click(button('Send ruling', again));
@@ -549,6 +661,8 @@ describe('ModCase (board ModCase)', () => {
       await open(`/disputes/${CODE}`);
       const panel = [...document.querySelectorAll('[data-part="ruling"]')].at(-1)!;
       await click(panel.querySelector('input[value="refund-to-seller"]'));
+      // Owner rule 28 Nov: the moderator says what evidence they saw.
+      await click(panel.querySelector('input[value="video"]'));
       typeInto(field('Reason (required, both traders see it)', panel), REASON);
       await settle();
       await click(button('Send ruling for approval', panel));
@@ -649,7 +763,23 @@ describe('ModCase (board ModCase)', () => {
     const panel = part('second-approval')!;
     expect(panel.textContent).toContain('Release to buyer');
     expect(panel.textContent).toContain(REASON);
-    await click(button('Add the second approval', panel));
+    const add = button('Add the second approval', panel)!;
+    // Owner rule 28 Nov: the rescue second approval also asks what evidence was seen and warns on photos only.
+    expect(add.disabled).toBe(true);
+    expect(panel.textContent).toContain('Say what evidence you saw to continue.');
+    expect(part('photos-only-warning')).toBeNull();
+    await click(panel.querySelector('input[value="photos-only"]'));
+    const warning = part('photos-only-warning')!;
+    expect(warning.getAttribute('role')).toBe('alert');
+    expect(warning.textContent).toContain('No video evidence');
+    expect(add.disabled).toBe(true);
+    expect(panel.textContent).toContain('Tick "Rule on photos only" to continue.');
+    await click(panel.querySelector('[data-part="rule-on-photos"]'));
+    expect(add.disabled).toBe(false);
+    await click(panel.querySelector('input[value="video"]'));
+    expect(part('photos-only-warning')).toBeNull();
+    expect(add.disabled).toBe(false);
+    await click(add);
     await click(button('Tap security key'));
     // Exactly the approve tap of the published ruling: nothing a normal approval would not sign.
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')!.body).toEqual({
@@ -698,6 +828,8 @@ describe('ModCase (board ModCase)', () => {
     );
     const panel = part('re-propose')!;
     await click(panel.querySelector('input[value="refund-to-seller"]'));
+    // Owner rule 28 Nov: the moderator says what evidence they saw.
+    await click(panel.querySelector('input[value="video"]'));
     typeInto(field('Reason (required, both traders see it)'), REASON);
     typeInto(field('Evidence'), 'One line');
     await settle();

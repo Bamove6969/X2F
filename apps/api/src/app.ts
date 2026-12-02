@@ -2,6 +2,7 @@ import type { PayrollWallet } from './staff/payrollWallet.js';
 import type { EarningsWatch, IncomeSource } from './staff/earnings.js';
 import fastifyCookie from '@fastify/cookie';
 import { accountLienRoutes } from './disputes/lienRoutes.js';
+import { accountLienGraceRoutes } from './disputes/lienGrace.js';
 import Fastify, { LogController, type FastifyError, type FastifyInstance, type FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import type { Config } from './config.js';
@@ -30,6 +31,7 @@ import { takeRoutes } from './trades/take.js';
 import type { TradePublisher } from './trades/store.js';
 import { walletRoutes } from './wallets/routes.js';
 import { methodListRoutes, type LiveOfferStats } from './methods/routes.js';
+import { tradeViewProfile } from './methods/profiles.js';
 import { offerRoutes } from './offers/routes.js';
 import { awayRoutes } from './offers/away.js';
 import { reviewRoutes } from './reviews/routes.js';
@@ -46,11 +48,13 @@ import { pastRepRoutes } from './pastrep/routes.js';
 import type { MarketPrices } from './price/market.js';
 import { priceRoutes } from './price/routes.js';
 import { ApiError } from './errors.js';
+import { LIEN_BUSY_RETRY_SECONDS, LienHoldsGrew } from './disputes/lien.js';
 import { accountRoutes } from './routes/account.js';
 import { traderBanRoutes } from './staff/bans.js';
 import { teamRoutes } from './routes/team.js';
 import { installRefusalAudit, teamAuditRoutes } from './routes/teamAudit.js';
 import { accountTypeRoutes } from './routes/accountType.js';
+import { deleteAccountRoutes } from './account/delete.js';
 import { jabberRoutes } from './jabber/routes.js';
 import type { JabberSender } from './jabber/sender.js';
 import { noteRoutes } from './team/notes.js';
@@ -247,7 +251,11 @@ export function installErrorAnswers(app: FastifyInstance): void {
     void reply.code(404).send({ error: 'not-found' });
   });
 
-  app.setErrorHandler((err: FastifyError | ApiError, req, reply) => {
+  app.setErrorHandler((thrown: FastifyError | ApiError | LienHoldsGrew, req, reply) => {
+    // A dispute or lien change whose recovery holds kept growing under it (retryLienHolds gave up):
+    // nothing was written, and the same request goes through once the takes settle. 503 to try again.
+    if (thrown instanceof LienHoldsGrew) req.log.warn({ tradeCodes: thrown.codes }, 'lien busy: recovery holds kept growing');
+    const err = thrown instanceof LienHoldsGrew ? new ApiError(503, 'lien-busy', { retryAfterSeconds: LIEN_BUSY_RETRY_SECONDS }) : thrown;
     if (err instanceof ApiError) {
       req.apiErrorCode = err.code;
       const retry = err.extra?.retryAfterSeconds;
@@ -341,6 +349,8 @@ export async function buildApi(deps: Deps, options: BuildOptions = {}): Promise<
   traderBanRoutes(app);
   // Owner 2 Nov 2026: Trader and Vendor accounts.
   accountTypeRoutes(app);
+  // Plan 7 Task 18: Delete my account.
+  deleteAccountRoutes(app);
   // Plan 2 Task 16: new-device approval (the new device's poll and the logged-in device's decision).
   approvalRoutes(app);
   // J-23 groundwork: the chat-key courier between a person's own strong devices (ciphertext only).
@@ -364,8 +374,9 @@ export async function buildApi(deps: Deps, options: BuildOptions = {}): Promise<
   // Plan 3 Task 19: live events (SSE) and generic Web Push subscriptions.
   eventRoutes(app, events, options.events);
   pushRoutes(app);
-  // Plan 3, Task 6: the trade view and the participants' events route; Task 19 delivers its events.
-  tradeRoutes(app, { publish: tradePublish, ...(options.txConfirmations ? { txConfirmations: options.txConfirmations } : {}) });
+  // Plan 3, Task 6: the trade view and the participants' events route; Task 19 delivers its events;
+  // Task 3's method profile in the view (`tradeViewProfile`: method-level copy only).
+  tradeRoutes(app, { publish: tradePublish, profile: tradeViewProfile, ...(options.txConfirmations ? { txConfirmations: options.txConfirmations } : {}) });
   // GET /v1/trades: the account's own trades list (register D-005).
   tradeListRoute(app);
   // Plan 3, Task 27: opening a dispute, its status and the appeal (Plan 4 adds the staff side); same publisher.
@@ -375,6 +386,8 @@ export async function buildApi(deps: Deps, options: BuildOptions = {}): Promise<
   takeRoutes(app);
   // Lien recovery (owner 16 Nov 2026): what this account owes and is owed.
   accountLienRoutes(app);
+  // Owner 26 Nov 2026: the person owed confirms they were paid the agreed way (a grace lien).
+  accountLienGraceRoutes(app);
   // Plan 3 Task 8: a trade's participant identities and the moderation attestation (traders only).
   tradeIdentityRoutes(app);
   chatRoutes(app);

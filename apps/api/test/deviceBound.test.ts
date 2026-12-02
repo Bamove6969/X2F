@@ -179,6 +179,21 @@ describe('a bound session', () => {
     expect((await me(jar)).statusCode).toBe(200);
   });
 
+  it('a challenge is taken only in its one canonical spelling, so a respelling neither works nor burns it', async () => {
+    const key = device();
+    const { jar } = await login(key);
+    advance(BOUND_TTL_MS);
+    const mine = await challengeOf(jar);
+    // 56 bytes leave 2 spare bits in the last character: its neighbour in the same group of four decodes to the same bytes.
+    const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const last = ALPHA.indexOf(mine.challenge.at(-1)!);
+    const twin: Challenge = { ...mine, challenge: mine.challenge.slice(0, -1) + ALPHA[last ^ 1] };
+    expect(Buffer.from(twin.challenge, 'base64url').equals(Buffer.from(mine.challenge, 'base64url'))).toBe(true);
+    expect(errorOf(await answer(jar, twin, signOf(key, twin)))).toBe('session-proof-invalid');
+    expect(errorOf(await send(jar, 'POST', '/v1/account/session/proof', { challenge: twin.challenge, signature: 'A'.repeat(86) }))).toBe('session-proof-invalid');
+    expect((await answer(jar, mine, signOf(key, mine))).statusCode).toBe(200);
+  });
+
   it('MF1: a challenge is tied to its session (one device key signs for every session of the profile)', async () => {
     const key = device();
     const one = await login(key);

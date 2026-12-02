@@ -33,6 +33,23 @@ export function reasonLabel(by: Party, r: DisputeReason): string {
 /** Owner Q38 via design (board DisputeRoom v119): the line under the hourglass, and on DisputeOpen before filing. COPY-UNSIGNED */
 export const HOURGLASS_LINE = "A moderator steps in within 24 h at the most. Usually it's much sooner.";
 
+/**
+ * Owner rule (28 Nov, demo note on /trade/:code/dispute): "It will be a rule that mods require video
+ * evidence, not just photo evidence to help minimize scams". Shown next to the evidence on
+ * DisputeOpen and DisputeRoom (and in the help library, `dispute-evidence`).
+ * Owner 30 Nov 2026: a video is a standard evidence upload (screens/proof/AddVideo.tsx, on
+ * DisputeRoom once the dispute is open), and X2F doesn't blur or remove anything from videos, so
+ * `keep` echoes VIDEO_PRIVACY_BODY (remove location and edit first). The upload is behind the
+ * proof-upload flag like the rest of the proof pipeline (proof/flag.ts); a build without it shows
+ * `keepOnDevice` instead (VideoEvidenceNotice). COPY-UNSIGNED; DESIGNER-REVIEW (no board draws it).
+ */
+export const VIDEO_EVIDENCE = {
+  title: 'Video evidence is required',
+  body: "Moderators need a video, not only photos or screenshots. Record your screen while you open your bank or payment app and show the payment, or show that it didn't arrive. Photos and screenshots alone can be faked.",
+  keep: "Once the dispute is open, add the recording under Evidence on the dispute screen. X2F doesn't blur or remove anything from videos, so your video is sent exactly as it is: remove location with your video editor or share sheet first, and crop or cover anything you don't want seen.",
+  keepOnDevice: 'Keep the recording on your device until the dispute closes.',
+} as const;
+
 export const NOTE_MAX = 1000;
 /** The board's appeal form enables "Send appeal" from 10 characters (not counting spaces at the ends). */
 export const APPEAL_MIN = 10;

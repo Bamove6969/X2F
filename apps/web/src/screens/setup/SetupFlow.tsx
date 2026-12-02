@@ -4,11 +4,12 @@
  *
  *   0 Terms (`/setup`)  1 the private username, the Login ID (`name`, with the live "is available"
  *   tick)  2 the public Trade Tag (`trade-tag`; its own step since owner demo note #199)
- *   3 login methods (`login`: every one wanted is ticked, owner demo notes 12 Nov 2026), then each
+ *   3 login methods (`login`: at least two kinds ticked, no password, owner 26 Nov 2026), then each
  *   ticked method in turn, still step 3 (kit.ts SIGNUP_ORDER): PGP key and code (`pgp-key`,
  *   `pgp-code`), a security key (`security-key`), a passkey (`passkey`), an authenticator app
- *   (`authenticator`); at least two kinds (owner, 26 Nov 2026: no passwords); the first one makes
- *   the account (a passkey or security key ticked first straight from the `login` screen)  4 backup login (`backup`: the
+ *   (`authenticator`); the first one makes the account (a passkey or security key ticked first
+ *   straight from the `login` screen). The backup, wallet and Welcome steps wait until two kinds
+ *   of login method are set up (kit.ts `needsMoreMethods`, `enoughMethods`)  4 backup login (`backup`: the
  *   recovery code, required (owner S-017), after all the ticked methods, then an optional security
  *   key or second PGP key, "Skip for now")  5 first payout wallet (`wallet`)  then Welcome
  *   (`welcome`) with Start trading back to `returnTo`.
@@ -32,7 +33,7 @@ import { SECOND_METHOD_CODE, SECOND_METHOD_SIGNUP, SECOND_METHOD_TITLE } from '.
 import { authApi } from '../auth/authApi.js';
 import { Backup } from './Backup.js';
 import { TradeTag } from './TradeTag.js';
-import { INITIAL, SetupContext, nextStep, stepOf, stepPath, useSetup, type SetupState, type SignupMethod, type Step } from './kit.js';
+import { INITIAL, SetupContext, needsMoreMethods, nextStep, stepOf, stepPath, useSetup, type SetupState, type SignupMethod, type Step } from './kit.js';
 import { Login } from './Login.js';
 import { errorCode } from './register.js';
 import { AuthenticatorStep, FirstKeySaved, KeyStep } from './MoreMethods.js';
@@ -51,6 +52,14 @@ import { Welcome } from './Welcome.js';
  */
 export function needsBackup(state: Pick<SetupState, 'registered' | 'backup'>): boolean {
   return state.registered && state.backup === null;
+}
+
+/**
+ * Once this flow has made the account, the backup, wallet and Welcome steps wait until at least two
+ * kinds of login method are set up (owner, 26 Nov 2026, restated 2 Dec 2026: kit.ts `needsMoreMethods`).
+ */
+export function owesMethods(state: Pick<SetupState, 'registered' | 'done'>): boolean {
+  return state.registered && needsMoreMethods(state);
 }
 
 /**
@@ -86,7 +95,7 @@ export function SetupFlow() {
   const before = (ok: boolean, el: ReactNode) => (state.registered ? <Navigate to={path(next)} replace /> : need(ok, el));
   // A ticked method's own step, once the account exists: open in SIGNUP_ORDER when that method is next.
   const more = (m: SignupMethod, el: ReactNode) => (state.registered ? (next === stepOf(m) ? el : <Navigate to={path(next)} replace />) : need(false, el));
-  const after = (el: ReactNode) => (needsBackup(state) ? <Navigate to={path(next)} replace /> : el);
+  const after = (el: ReactNode) => (needsBackup(state) || owesMethods(state) ? <Navigate to={path(next)} replace /> : el);
 
   return (
     <SetupContext.Provider value={api}>

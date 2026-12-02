@@ -45,7 +45,8 @@ const LABEL = 'Browser on Linux';
  * apps/web/src/screens/trades/api.ts; Plan 4 Task 27: the ban notice, read by
  * apps/web/src/screens/account/AccountBanned.tsx; sign-up v2, 12 Nov 2026: X2F's signing key as a file to import, a
  * plain download link on the PGP code step; lien recovery review B1/Q2: the quote's lien preview,
- * apps/web/src/screens/quote/api.ts, and the creditor's signed recovery address, apps/web/src/screens/liens/liensApi.ts).
+ * apps/web/src/screens/quote/api.ts, and the creditor's signed recovery address, apps/web/src/screens/liens/liensApi.ts;
+ * GET /v1/trades/:code/settled-statement: the signed settled statement, served for the escrow device check).
  * Any other new route still needs a client method.
  * Param names are spelled as the route tree reports them (srv.serverRoutes): the proof stack's
  * proofs/:id and the blur check's proofs/:proofId share one node, so all three of those routes read
@@ -76,7 +77,6 @@ const NOT_AUTH_CLIENT = [
   'GET /v1/chats/:chat/attestation',
   'GET /v1/chats/:chat/envelopes',
   'GET /v1/chats/:chat/key',
-  'GET /v1/chats/:chat/lane', // private mod chat (#41): apps/web/src/chat/http.ts
   'GET /v1/currencies',
   'GET /v1/escrow-keys/reader', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
   'GET /v1/escrow-keys/readers', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
@@ -108,6 +108,7 @@ const NOT_AUTH_CLIENT = [
   'GET /v1/trades/:code/proofs/:id|:proofId',
   'GET /v1/trades/:code/review',
   'GET /v1/trades/:code/ruling-statement',
+  'GET /v1/trades/:code/settled-statement',
   'PATCH /v1/offers/:id',
   'POST /v1/account/blocks',
   'POST /v1/account/liens/:id/recovery-address',
@@ -134,7 +135,6 @@ const NOT_AUTH_CLIENT = [
   'POST /v1/tickets',
   'POST /v1/tickets/:id/close',
   'POST /v1/tickets/:id/messages',
-  'POST /v1/tickets/compromised', // D-059 compromised-account report: apps/web (Compromised screen)
   'POST /v1/trades/:code/appeal',
   'POST /v1/trades/:code/blur-checks/:proofId',
   'POST /v1/trades/:code/chat',

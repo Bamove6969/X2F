@@ -135,6 +135,11 @@ describe('checkTradeTag', () => {
     },
   );
 
+  // Plan 7 Task 18: a deleted account shows as "Deleted user", so no live account may take that name.
+  test.each(['Deleted user', 'deleted_user', 'DeletedUser', 'Deleted.User', 'de1eted user', 'De1eted_User'])('reserved deleted-account name: %s', (name) => {
+    expect(checkTradeTag(name)).toEqual({ ok: false, reason: 'reserved' });
+  });
+
   test.each(['example_sellers', 'my_example', 'example.k', 'buyer_one', 'seller_42'])('not reserved: %s (only the two example names)', (name) => {
     expect(checkTradeTag(name)).toEqual({ ok: true, name, key: name.toLowerCase() });
   });

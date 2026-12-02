@@ -1,39 +1,87 @@
-/* C-021: the sync-first gate (SyncGate.tsx). NEEDS_DESIGN: no board draws it yet. */
+/*
+ * C-021: the sync-first gate (SyncGate.tsx). Boards BuyerPaidWaiting and BuyerPaidWaiting-Wide,
+ * `sync` tweak (design 12 Nov, docs/design-12nov/backlog.md §5): "Updating…" with an 18 px spinner
+ * (one turn per 900 ms, linear), shown only once a sync has run 400 ms (SYNC_SHOW_AFTER_MS); the
+ * stale banner with a caution border, an 8 % caution tint and a triangle. Either fades in over
+ * 150 ms. Under reduced motion neither moves: the spinner stays still and the banner just appears.
+ */
 :root[data-sync-held] main :is(button, [role='button'], input, select, textarea) {
   cursor: progress;
 }
 
 .x2f-sync {
+  box-sizing: border-box;
+  min-block-size: 44px;
   margin: var(--x2f-space-2) var(--x2f-space-4);
-  padding: var(--x2f-space-2) var(--x2f-space-3);
+  padding: 10px 14px;
   border: 1px solid var(--x2f-line);
   border-radius: var(--x2f-radius-md);
   background: var(--x2f-surface-raised);
   color: var(--x2f-ink-muted);
+  font-size: 15px;
+  line-height: 20px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--x2f-space-2);
+  gap: 10px;
   overflow-wrap: anywhere;
+  animation: x2f-sync-in 150ms ease-out both;
 }
 
 .x2f-sync[data-part='sync-stale'] {
+  gap: var(--x2f-space-3);
+  padding: 10px 10px 10px 14px;
   border-color: var(--x2f-caution);
+  background: color-mix(in srgb, var(--x2f-caution) 8%, var(--x2f-surface-raised));
   color: var(--x2f-ink);
 }
 
 .x2f-sync p {
+  flex: 1 1 0;
   margin: 0;
+}
+
+.x2f-sync__spinner {
+  flex: none;
+  animation: x2f-sync-spin 900ms linear infinite;
+}
+
+.x2f-sync__icon {
+  display: flex;
+  flex: none;
+  color: var(--x2f-caution);
 }
 
 .x2f-sync__retry {
   flex: none;
   min-block-size: 44px;
-  padding: 0 var(--x2f-space-3);
+  padding: 0 var(--x2f-space-4);
   border: 1px solid var(--x2f-line);
   border-radius: var(--x2f-radius-pill);
   background: var(--x2f-surface);
   color: var(--x2f-ink);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
+}
+
+@keyframes x2f-sync-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes x2f-sync-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .x2f-sync,
+  .x2f-sync__spinner {
+    animation: none;
+  }
 }

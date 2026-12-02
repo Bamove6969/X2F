@@ -949,7 +949,8 @@ async function registerFinish(req: FastifyRequest, reply: FastifyReply) {
   try {
     await client.query('begin');
     try {
-      accountId = await createAccount(client, deps.config, { ...names, kind: 'trader', termsVersion: terms.version, termsSignature: terms.signature, now });
+      // Owner Jess, 28 Nov 2026: a passwordless account is held to two login methods (auth/setupOnly.ts).
+      accountId = await createAccount(client, deps.config, { ...names, kind: 'trader', termsVersion: terms.version, termsSignature: terms.signature, now, secondMethodOwed: true });
       await client.query('update accounts set webauthn_user_id = $2 where id = $1', [accountId, Buffer.from(userId, 'base64url')]);
       await insertCredential(client, accountId, cred, cleanLabel(label), now);
       await client.query('commit');

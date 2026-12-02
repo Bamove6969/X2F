@@ -87,6 +87,18 @@ for (const size of PHONES) {
       await page.goto('/sell');
       await expect(page).toHaveURL(/\/welcome$/);
       const screen = page.locator('[data-screen="welcome"]');
+      const hero = screen.locator('[data-part="welcome-hero"]');
+      const heroStyle = await hero.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          backgroundImage: cs.backgroundImage,
+          backgroundColor: cs.backgroundColor,
+          borderWidths: [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth],
+        };
+      });
+      expect(heroStyle.backgroundImage).toBe('none');
+      expect(heroStyle.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+      expect(heroStyle.borderWidths).toEqual(['0px', '0px', '0px', '0px']);
       const lead = screen.locator('[data-part="welcome-lead"]');
       const w1 = lead.locator('[data-part="welcome-word-1"]');
       const w2 = lead.locator('[data-part="welcome-word-2"]');

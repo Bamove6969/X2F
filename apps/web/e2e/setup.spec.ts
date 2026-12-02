@@ -15,6 +15,20 @@ import { expectParity, type ParityViewport } from './parity.js';
 import { PHRASE, passWordQuiz } from './recoveryWords.js';
 
 const PHONES = ['390x844', '360x800'] as const satisfies readonly ParityViewport[];
+
+/**
+ * Reviewer, 28 Nov 2026: /setup/login asks the browser which kinds of key it can make
+ * (setup/deviceKeys.ts) before anything is made. These journeys run on a device with its own passkey
+ * store: Chrome's virtual authenticator where a key is made, and this answer where only the ticks
+ * are checked. A test that needs another device adds its own script after this one.
+ */
+async function deviceWithPasskeys(page: Page, platform = true): Promise<void> {
+  await page.addInitScript((p) => {
+    const pkc = (window as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } }).PublicKeyCredential;
+    if (pkc) pkc.isUserVerifyingPlatformAuthenticatorAvailable = async () => p;
+  }, platform);
+}
+test.beforeEach(async ({ page }) => deviceWithPasskeys(page));
 /** The server's one recovery code (hold model v3): 16 words since the owner's proposal of 2 Dec 2026. */
 const RECOVERY_CODE = PHRASE;
 
@@ -68,6 +82,79 @@ async function addAuthenticator(page: Page): Promise<void> {
   await page.fill('#totp-code', '123456');
   await page.click('[data-part="totp-finish"]');
   await page.click('[data-part="totp-continue"]');
+}
+
+/**
+ * Owner demo notes (12 Nov 2026): the login methods are checkboxes. Owner Jess, 28 Nov 2026: at
+ * least two ticked; tick exactly `ids`.
+ */
+async function choose(page: Page, ids: readonly ('pgp' | 'security-key' | 'passkey' | 'totp')[]): Promise<void> {
+  for (const id of ['pgp', 'security-key', 'passkey', 'totp'] as const) {
+    const box = page.locator(`[data-method="${id}"] input[type="checkbox"]`);
+    if (ids.includes(id)) await box.check();
+    else await box.uncheck();
+  }
+}
+
+/**
+ * WebAuthn needs a real domain for its relying party (never an IP address such as the baseURL's
+ * 127.0.0.1), so a journey that makes a passkey or a security key runs on localhost.
+ */
+const LOCAL = `http://localhost:${process.env.X2F_E2E_PORT ?? 4317}`;
+
+/** Registration options as the API sends them for a passkey or a security key. */
+function keyOptions(kind: 'passkey' | 'security-key') {
+  return {
+    challenge: 'AQIDBAUGBwgJCgsMDQ4PEA',
+    rp: { name: 'X2F', id: 'localhost' },
+    user: { id: 'BwcH', name: 'lumen-login-7', displayName: 'lumen.kai' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+    authenticatorSelection:
+      kind === 'passkey'
+        ? { residentKey: 'required', userVerification: 'required' }
+        : { authenticatorAttachment: 'cross-platform', residentKey: 'discouraged', requireResidentKey: false, userVerification: 'required' },
+    attestation: 'none',
+    timeout: 10000,
+  };
+}
+
+/** Chrome's virtual authenticator (CDP WebAuthn domain) stands in for the device's passkey store. */
+async function passkeyDevice(page: Page): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+}
+
+/**
+ * The passkey step after the PGP key (owner, 26 Nov 2026: at least two kinds of login method). With
+ * only two ticked it cannot be left for later; the passkey is saved, then Continue goes on.
+ */
+async function addPasskey(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/setup\/passkey\?/);
+  await expect(page.locator('[data-screen="setup-passkey"]')).toBeVisible();
+  await expect(page.locator('[data-part="method-later"]')).toHaveCount(0);
+  await page.click('[data-part="key-add"]');
+  await expect(page.locator('[data-part="key-saved"]')).toHaveText('Passkey saved');
+  // Owner 25 Nov: the key is named first (KeySaved), then Continue.
+  await page.click('[data-part="key-name-save"]');
+  await page.click('[data-part="key-continue"]');
+}
+
+/** Terms, names, PGP and a passkey ticked, the PGP key made and verified: lands on /setup/passkey. */
+async function toPasskeyStep(page: Page, display: string, login: string): Promise<void> {
+  await acceptTerms(page);
+  await pickNames(page, display, login);
+  await choose(page, ['pgp', 'passkey']);
+  await page.click('[data-part="method-continue"]');
+  await page.fill('#pub', realKey);
+  await expect(page.locator('[data-part="key-check"]')).toContainText('Ed25519');
+  await page.click('[data-part="key-continue"]');
+  await page.fill('#phrase', '1234-5678-9ABC');
+  await page.click('[data-part="pgp-verify"]');
+  await page.click('[data-part="pgp-continue"]');
+  await expect(page).toHaveURL(/\/setup\/passkey\?/);
 }
 
 const TERMS_VERSION = '2026-11-26b';
@@ -173,6 +260,39 @@ async function stubApi(page: Page, o: { signedIn?: boolean; methods?: string[]; 
     s.methods = ['pgp'];
     return json({ tradeTag: b.tradeTag }, 201)(r);
   });
+  // A security key or passkey ticked first makes the account (sign-up).
+  await page.route('**/v1/register/webauthn/start', (r) => {
+    const b = JSON.parse(r.request().postData() ?? '{}') as { kind: 'passkey' | 'security-key' };
+    record('webauthn-start', r);
+    return json({ challengeId: 'w1', options: keyOptions(b.kind) })(r);
+  });
+  await page.route('**/v1/register/webauthn/finish', (r) => {
+    record('webauthn-finish', r);
+    const kind = (s.bodies['webauthn-start']?.at(-1) as { kind: string }).kind;
+    s.registered = true;
+    s.methods = [kind];
+    return json({ tradeTag: 'lumen.kai' }, 201)(r);
+  });
+  // A later passkey or security key, added to the account the first method made.
+  await page.route('**/v1/account/webauthn/start', (r) => {
+    const b = JSON.parse(r.request().postData() ?? '{}') as { kind: 'passkey' | 'security-key' };
+    record('webauthn-add-start', r);
+    return json({ challengeId: 'a1', options: keyOptions(b.kind) })(r);
+  });
+  await page.route('**/v1/account/webauthn/finish', (r) => {
+    record('webauthn-add', r);
+    const kind = (s.bodies['webauthn-add-start']?.at(-1) as { kind: string }).kind;
+    s.methods = [...s.methods, kind];
+    return json({ ok: true }, 201)(r);
+  });
+  await page.route('**/v1/account/webauthn/label', (r) => {
+    record('webauthn-label', r);
+    const b = JSON.parse(r.request().postData() ?? '{}') as { label: string };
+    return json({ label: b.label })(r);
+  });
+  await page.route('**/v1/account/methods', (r) =>
+    json(s.methods.filter((m) => m !== 'recovery-codes').map((m, i) => ({ type: m, id: `${m}-${i}`, label: '', createdAt: null, lastUsedAt: null })))(r),
+  );
   await page.route('**/v1/account/recovery-codes', (r) => {
     record('recovery-codes', r);
     s.methods = [...s.methods, 'recovery-codes'];
@@ -903,6 +1023,43 @@ test.describe('review fix round', () => {
   // PGP key is added in Settings, and that refusal stays covered by pgp.test.ts (adding a key already
   // on another account → key-in-use at finish).
 
+  test('I2: after the second login method, Back never reopens it or the sign-up steps, or registers again', async ({ page }) => {
+    const s = await stubApi(page);
+    await page.goto(`${LOCAL}/setup?returnTo=${encodeURIComponent('/post')}`);
+    await passkeyDevice(page);
+    await toPasskeyStep(page, 'lumen.kai', 'lumen-login-7');
+    await addPasskey(page);
+    await expect(page).toHaveURL(/\/setup\/backup\?/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/setup\/backup\?/);
+    await page.goBack();
+    await expect(page.locator('[data-part="key-add"]')).toHaveCount(0);
+    await expect(page.locator('[data-part="method-continue"]')).toHaveCount(0);
+    expect(s.bodies['pgp-finish']).toHaveLength(1);
+    expect(s.bodies['webauthn-add']).toHaveLength(1);
+  });
+
+  // Owner, 26 Nov 2026 (restated 2 Dec 2026): setup does not finish until two kinds of login method are set up.
+  test('with one login method set up, the recovery code, the wallet and Welcome all wait for the second', async ({ page }) => {
+    const s = await stubApi(page);
+    await page.goto(`/setup?returnTo=${encodeURIComponent('/post')}`);
+    await toPasskeyStep(page, 'lumen.kai', 'lumen-login-7');
+    await expect(page.locator('[data-part="method-later"]')).toHaveCount(0);
+    await expect(page.locator('[data-part="method-second"]')).toHaveText('Every X2F account sets up at least two different kinds of login method, so this one comes before your recovery code.');
+    for (const step of ['backup', 'wallet', 'welcome']) {
+      await page.goto(`/setup/${step}?returnTo=%2Fpost`);
+      await expect(page).toHaveURL(/\/setup\/passkey\?returnTo=%2Fpost$/);
+    }
+    // A device that cannot make a passkey can use a security key, or the authenticator app, instead.
+    await expect(page.locator('[data-part="method-instead"]')).toHaveText(['Use a security key instead', 'Use the authenticator app instead']);
+    await page.click('[data-part="method-instead"][data-kind="security-key"]');
+    await expect(page).toHaveURL(/\/setup\/security-key\?/);
+    await expect(page.locator('[data-part="method-later"]')).toHaveCount(0);
+    await expect(page.locator('[data-part="method-instead"]')).toHaveText(['Use a passkey instead', 'Use the authenticator app instead']);
+    expect(s.bodies['recovery-codes']).toBeUndefined();
+    expect(s.bodies.wallets).toBeUndefined();
+  });
+
   test('I2: after a PGP sign-up, Back never reopens the key step or starts a second sign-up', async ({ page }) => {
     const s = await stubApi(page);
     await toPgpCode(page);
@@ -989,6 +1146,106 @@ test.describe('review fix round', () => {
     await page.click('[data-part="method-continue"]');
     await expect(page.locator('[data-part="register-error"]')).toContainText('pick another way to log in');
     await expect(page).toHaveURL(/\/setup\/login\?/);
+  });
+
+  test('the login step offers only the keys this device can make, and a device with none is told so before anything is made', async ({ page }) => {
+    const s = await stubApi(page);
+    // A device without its own passkey store: no passkey to tick.
+    await deviceWithPasskeys(page, false);
+    await page.goto('/setup');
+    await acceptTerms(page);
+    await pickNames(page, 'lumen.kai', 'lumen-login-7');
+    const passkey = page.locator('[data-method="passkey"] input[type="checkbox"]');
+    await expect(passkey).toBeDisabled();
+    await expect(page.locator('[data-method="passkey"] [data-part="method-cant"]')).toHaveText("Your device can't make a passkey here.");
+    await choose(page, ['pgp', 'security-key']);
+    await expect(page.locator('[data-part="method-continue"]')).toBeEnabled();
+    // No WebAuthn at all: no key can be ticked, but a PGP key and the authenticator app still make two.
+    await page.addInitScript(() => {
+      delete (window as { PublicKeyCredential?: unknown }).PublicKeyCredential;
+    });
+    await page.reload();
+    await acceptTerms(page);
+    await pickNames(page, 'lumen.kai', 'lumen-login-7');
+    await expect(page.locator('[data-method="security-key"] input[type="checkbox"]')).toBeDisabled();
+    await expect(page.locator('[data-part="method-none"]')).toHaveText('Tick one more way to log in.');
+    await expect(page.locator('[data-part="method-continue"]')).toBeDisabled();
+    await choose(page, ['pgp', 'totp']);
+    await expect(page.locator('[data-part="method-continue"]')).toBeEnabled();
+    expect(s.requests.filter((r) => r.includes('/register/') && !r.endsWith('/register/name-check'))).toEqual([]);
+  });
+
+  // Owner, 2 Dec 2026: kinds, not keys. A second security key is no second kind, so the way on from
+  // a passkey that cannot be made here is the authenticator app (it needs nothing from the device).
+  test('no dead end: a security key made the account and no passkey can be made, so the authenticator app is the second kind', async ({ page }) => {
+    const s = await stubApi(page);
+    // The passkey fails on this device; the security key works.
+    await page.route('**/v1/account/webauthn/start', (r) =>
+      (JSON.parse(r.request().postData() ?? '{}') as { kind: string }).kind === 'passkey' ? json({ error: 'webauthn-failed' }, 401)(r) : r.fallback(),
+    );
+    await page.goto(`${LOCAL}/setup?returnTo=%2Fpost`);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'usb', hasResidentKey: false, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    await acceptTerms(page);
+    await pickNames(page, 'lumen.kai', 'lumen-login-7');
+    await choose(page, ['security-key', 'passkey']);
+    await page.click('[data-part="method-continue"]');
+    await expect(page.locator('[data-screen="setup-key-saved"] [data-part="key-saved"]')).toHaveText('Security key saved');
+    await page.click('[data-part="key-name-save"]');
+    await page.click('[data-part="key-continue"]');
+    // The passkey step: it cannot be left for later, and the passkey fails here.
+    await expect(page).toHaveURL(/\/setup\/passkey\?/);
+    await expect(page.locator('[data-part="method-later"]')).toHaveCount(0);
+    await page.click('[data-part="key-add"]');
+    await expect(page.locator('[data-part="key-error"]')).toBeVisible();
+    // Every way on is offered: the authenticator app (never another security key), and the way out.
+    await expect(page.locator('[data-part="method-instead"]')).toHaveText(['Use the authenticator app instead']);
+    await expect(page.locator('[data-part="method-elsewhere"]')).toHaveText('Finish on another device');
+    // Leaving for the recovery code is still closed.
+    await page.goto(`${LOCAL}/setup/backup?returnTo=%2Fpost`);
+    await expect(page).toHaveURL(/\/setup\/passkey\?/);
+    await page.click('[data-part="method-instead"]');
+    await addAuthenticator(page);
+    // A security key and the authenticator app are two kinds: the recovery code is next.
+    await expect(page).toHaveURL(/\/setup\/backup\?/);
+    // The refused passkey start was answered by this test's own route, before the stub records it.
+    expect(s.bodies['webauthn-add-start']).toBeUndefined();
+    expect(s.bodies['totp-finish']).toHaveLength(1);
+  });
+
+  test('no dead end: when the key fails, "Finish on another device" logs out and keeps the account', async ({ page }) => {
+    const s = await stubApi(page);
+    await page.route('**/v1/account/webauthn/start', json({ error: 'webauthn-failed' }, 401));
+    // This device makes security keys but has no passkey store.
+    await deviceWithPasskeys(page, false);
+    await page.goto(`${LOCAL}/setup?returnTo=%2Fpost`);
+    await acceptTerms(page);
+    await pickNames(page, 'lumen.kai', 'lumen-login-7');
+    await choose(page, ['pgp', 'security-key']);
+    await page.click('[data-part="method-continue"]');
+    await page.fill('#pub', realKey);
+    await expect(page.locator('[data-part="key-check"]')).toContainText('Ed25519');
+    await page.click('[data-part="key-continue"]');
+    await page.fill('#phrase', '1234-5678-9ABC');
+    await page.click('[data-part="pgp-verify"]');
+    await page.click('[data-part="pgp-continue"]');
+    await expect(page).toHaveURL(/\/setup\/security-key\?/);
+    // The authenticator app is still a way on (owner, 2 Dec 2026); the way out shows once the key fails.
+    await expect(page.locator('[data-part="method-instead"]')).toHaveText(['Use the authenticator app instead']);
+    await expect(page.locator('[data-part="method-elsewhere"]')).toHaveCount(0);
+    await page.click('[data-part="key-add"]');
+    await expect(page.locator('[data-part="key-error"]')).toBeVisible();
+    await page.click('[data-part="method-elsewhere"]');
+    await expect(page.locator('[data-part="method-elsewhere-note"]')).toContainText('Your account stays safe behind the login method you set up.');
+    await page.click('[data-part="method-elsewhere-go"]');
+    await expect(page).toHaveURL(/\/login$/);
+    expect(s.requests).toContain('POST /v1/logout');
+    // No recovery code was made and nothing else was skipped on the way out.
+    expect(s.bodies['recovery-codes']).toBeUndefined();
+    expect(await page.evaluate(() => sessionStorage.getItem('x2f.signup.backup-pending'))).toBeNull();
   });
 
   test('M6: Terms that change during setup send the person back to read them; the retry sends the version read', async ({ page }) => {

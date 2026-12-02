@@ -62,6 +62,11 @@ export type ConfirmAction =
    */
   | { kind: 'fund-trade'; tradeCode: string }
   /**
+   * Plan 7 Task 18 (owner Q7): the account holder deletes the account for good. The account
+   * owner's full session only.
+   */
+  | { kind: 'delete-account' }
+  /**
    * Owner demo note #94, security review of wip/lead-notes-all L1: "Test this key now". Only a
    * passkey or security key confirms it (`WEBAUTHN_ONLY_ACTIONS`), and the server issues no token
    * for it: the confirm ceremony is only the server's check of the key's answer.
@@ -145,6 +150,9 @@ export function describeAction(a: ConfirmAction): string {
     case 'fund-trade':
       // COPY-UNSIGNED
       return `fund the escrow on trade ${a.tradeCode}`;
+    case 'delete-account':
+      // COPY-UNSIGNED (Plan 7 Task 18)
+      return 'delete your account for good';
     case 'key-test':
       return 'test your security key';
   }

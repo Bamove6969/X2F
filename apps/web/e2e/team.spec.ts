@@ -168,7 +168,7 @@ test('a member on old Terms re-accepts on /terms with the tick and a signature',
     accepted = r.request().postDataJSON();
     return r.fulfill({ status: 204 });
   });
-  await page.goto('/terms?returnTo=%2Falerts');
+  await page.goto('/terms?returnTo=%2Fsettings%2Falerts');
   const accept = page.locator('[data-part="terms-accept"]');
   await expect(page.locator('[data-part="signature-pad"]')).toBeVisible();
   await page.check('[data-part="terms-tick"]');
@@ -178,7 +178,7 @@ test('a member on old Terms re-accepts on /terms with the tick and a signature',
   await expect(accept).toBeEnabled();
   await accept.click();
   await expect.poll(() => accepted).toEqual({ version: TERMS_TEXT_VERSION, signature: { kind: 'typed', name: 'AK' } });
-  await expect(page).toHaveURL(/\/alerts$/);
+  await expect(page).toHaveURL(/\/settings\/alerts$/);
 });
 
 test('a 4th member is refused through CantDoThat (too-many-members), from the server and from a full list', async ({ page }) => {

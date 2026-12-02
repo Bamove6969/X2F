@@ -131,7 +131,7 @@ function fakeApi(readers: Reader[], me: string, reseal: string[] = []) {
       const had = copies.get(code)?.version ?? 0;
       if (body.version <= had) return { stale: had };
       copies.set(code, body);
-      // The PUT clears the reseal flag (migration 950).
+      // The PUT clears the reseal flag (migration 970).
       if (reseal.includes(code)) reseal.splice(reseal.indexOf(code), 1);
       return { ok: true };
     },

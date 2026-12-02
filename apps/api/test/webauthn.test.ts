@@ -208,6 +208,28 @@ describe('passkey sign-up and discoverable login', () => {
     expect(alerts.rows[0].detail).toMatchObject({ method: 'passkey' });
   });
 
+  it('registers a passkey with an all-zero or unknown AAGUID when strict MDS metadata is loaded', async () => {
+    const zeroAaguid = '00000000-0000-0000-0000-000000000000';
+    for (const [label, aaguid, storedAaguid] of [
+      ['zero AAGUID', zeroAaguid, null],
+      ['unknown AAGUID', NO_STATEMENT, NO_STATEMENT],
+    ] as const) {
+      const b = new Browser();
+      const username = uniqueName('passkeyaaguid');
+      const auth = createSoftAuthenticator({ backedUp: true, userVerified: true, attestation: { aaguid, none: true } });
+      const start = await b.post('/v1/register/webauthn/start', { ...names(username), kind: 'passkey' });
+      expect(start.statusCode, label).toBe(200);
+      const { challengeId, options } = start.json();
+      const res = await b.post('/v1/register/webauthn/finish', {
+        challengeId, response: auth.register(options, ORIGIN), deviceLabel: 'Phone', acceptedTerms: TERMS,
+      });
+      expect(res.statusCode, label).toBe(201);
+      const accountId = (await accountIdByLoginName(deps, username))!;
+      const { rows } = await deps.db.query('select kind, attested, aaguid from webauthn_credentials where account_id = $1', [accountId]);
+      expect(rows, label).toEqual([{ kind: 'passkey', attested: false, aaguid: storedAaguid }]);
+    }
+  });
+
   it('requires the current Terms before creating anything (R10)', async () => {
     const b = new Browser();
     const username = uniqueName('terms');

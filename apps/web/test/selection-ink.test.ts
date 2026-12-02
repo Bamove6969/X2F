@@ -64,12 +64,17 @@ const ORANGE_ALLOWED = [
   // Links and text buttons (boards: a { color: var(--monero-ink) }).
   'ui/ui.css .x2f-link',
   'ui/ui.css .x2f-link:hover',
-  'screens/browse/browse.css .x2f-text-button',
-  'screens/browse/browse.css .x2f-text-button:hover',
+  'ui/ui.css .x2f-text-button',
+  'ui/ui.css .x2f-text-button:hover',
+  // Owner 17 Nov black+orange rule: the front door's help-link tiles' labels are links.
+  'ui/ui.css .x2f-help-links__link',
+  'ui/ui.css .x2f-help-links__link:hover',
   'screens/setup/setup.css .x2f-start__textbutton',
   'screens/setup/setup.css .x2f-start__textbutton:hover',
   // Sign-up v2: the PGP code step's "X2F's signing key" download is a link.
   'screens/setup/setup.css .x2f-start__signing-link',
+  // Owner, 2 Dec 2026: the recovery-word quiz marks the picked word orange, matching the orange Next.
+  'screens/screens.css .x2f-quiz__choice--picked, .x2f-quiz__choice--picked:hover',
   'screens/quote/quote.css .x2f-quote__switch, .x2f-quote__max',
   'screens/quote/quote.css .x2f-quote__add',
   'screens/dispute/dispute.css .dispute-retry',

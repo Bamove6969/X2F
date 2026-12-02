@@ -17,7 +17,7 @@ const SITE = 'https://x2f.test';
 const OCR_CSP = "default-src 'none'; script-src https://x2f.test/ocr/ 'wasm-unsafe-eval'; connect-src https://x2f.test/ocr/; worker-src 'none'";
 const CSP =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; " +
-  `connect-src 'self' ${RELAY} ${NODE}; img-src 'self' data:; style-src 'self'; font-src 'self'; ` +
+  `connect-src 'self' ${RELAY} ${NODE}; img-src 'self' data:; media-src blob:; style-src 'self'; font-src 'self'; ` +
   "manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 let app: FastifyInstance;
@@ -591,10 +591,10 @@ describe('cspFor', () => {
     expect(cspFor({ relayOrigin: RELAY, nodeProxyOrigin: NODE })).toBe(CSP);
   });
 
-  it('review m-1: exactly 11 directives, one policy (no comma)', () => {
+  it('review m-1: exactly 12 directives (media-src blob: since owner 30 Nov 2026), one policy (no comma)', () => {
     const csp = cspFor({ relayOrigin: RELAY, nodeProxyOrigin: NODE });
-    expect(csp.split('; ')).toHaveLength(11);
-    expect(csp.split(';')).toHaveLength(11);
+    expect(csp.split('; ')).toHaveLength(12);
+    expect(csp.split(';')).toHaveLength(12);
     expect(csp).not.toContain(',');
   });
 

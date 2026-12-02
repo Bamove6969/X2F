@@ -11,7 +11,7 @@ import { countTradeTotals, lockPartyTotals } from '../traders/tradedTotal.js';
 import { accrueDisputePay } from '../staff/payAccrual.js';
 import type { MarketPrices } from '../price/market.js';
 import { usdCentsOf } from '../traders/stage.js';
-import { applyLienRules } from './lien.js';
+import { applyLienRules, checkLienHoldTrades, retryLienHolds } from './lien.js';
 import { disputeSettings } from './settings.js';
 
 /** The next dispute number for a trade (108: a dispute is (code, seq); the current one is the highest seq). */
@@ -278,7 +278,17 @@ export interface DisputeDeps extends Pick<Deps, 'db' | 'clock'> {
  */
 export async function withDispute(
   deps: DisputeDeps,
-  target: { code: string; seq?: number },
+  target: { code: string; seq?: number; lockAccount?: string },
+  fn: (d: Dispute, client: pg.PoolClient, now: Date, rec: DisputeRecord) => Promise<Dispute>,
+): Promise<Dispute> {
+  // fix-attest-void-lock: a hold committed on one of the dispute's liens between the upfront trade
+  // lock and the lien lock is a fresh try (before `fn` runs), never a trade lock after the liens'.
+  return retryLienHolds(() => withDisputeOnce(deps, target, fn));
+}
+
+async function withDisputeOnce(
+  deps: DisputeDeps,
+  target: { code: string; seq?: number; lockAccount?: string },
   fn: (d: Dispute, client: pg.PoolClient, now: Date, rec: DisputeRecord) => Promise<Dispute>,
 ): Promise<Dispute> {
   const client = await deps.db.connect();
@@ -293,7 +303,20 @@ export async function withDispute(
       // totals rows. A decided save (saveDispute) erases a reversed trade's reviews and moves those
       // totals, and `fn` appends to the log before it: every lock that work needs is taken here,
       // before the site-wide log lock, so nothing after the append waits on a contended lock (N3).
-      await client.query('select 1 from trades where code = $1 for update', [target.code]);
+      // fix-attest-void-lock: with it, in one `code`-ordered statement, every trade with an open
+      // hold on one of this trade's liens, which a lien void releases (applyLienVoid) and
+      // POST /internal/v1/reports attests under the trade lock.
+      const locked = await client.query<{ code: string }>(
+        `select code from trades
+          where code = $1
+             or code in (
+               select h.trade_code from lien_recovery_holds h
+                 join liens l on l.id = h.lien_id
+                where l.from_code = $1 and h.status = 'open'
+             )
+          order by code for update`,
+        [target.code],
+      );
       const rec = await loadDisputeRecord(client, target.code, { ...(target.seq === undefined ? {} : { seq: target.seq }), lock: true });
       if (rec === null) throw new DisputeRuleError('wrong-state');
       await lockPartyTotals(client, target.code);
@@ -302,12 +325,38 @@ export async function withDispute(
       // liens' and owed fees' foreign keys take FOR KEY SHARE on them), in id order, then this
       // dispute's liens. Order with the reputation branch's withDispute: trade, dispute, totals,
       // accounts, liens.
-      await client.query(
-        `select 1 from accounts where id in (select seller_account_id from trades where code = $1 union select buyer_account_id from trades where code = $1)
-          order by id for key share`,
-        [target.code],
+      if (target.lockAccount === undefined) {
+        await client.query(
+          `select 1 from accounts where id in (select seller_account_id from trades where code = $1 union select buyer_account_id from trades where code = $1)
+            order by id for key share`,
+          [target.code],
+        );
+      } else {
+        const { rows: acctRows } = await client.query<{ id: string }>(
+          `select id::text as id from (
+             select seller_account_id as id from trades where code = $1
+             union select buyer_account_id as id from trades where code = $1
+             union select $2::uuid as id
+           ) u order by id`,
+          [target.code, target.lockAccount],
+        );
+        for (const { id } of acctRows) {
+          await client.query(
+            id === target.lockAccount
+              ? 'select 1 from accounts where id = $1 for no key update'
+              : 'select 1 from accounts where id = $1 for key share',
+            [id],
+          );
+        }
+      }
+      const liens = await client.query<{ id: string }>(
+        'select id::text from liens where from_code = $1 and dispute_seq = $2 order by id for update',
+        [rec.dispute.code, rec.dispute.seq],
       );
-      await client.query('select 1 from liens where from_code = $1 and dispute_seq = $2 order by id for update', [rec.dispute.code, rec.dispute.seq]);
+      // The liens locked, no hold can be added on them until the commit: a trade not locked above
+      // with an open hold on one of them is LienHoldsGrew (rolled back below, tried again).
+      const held = new Set(locked.rows.map((r) => r.code));
+      await checkLienHoldTrades(client, liens.rows.map((r) => r.id), held);
       const now = deps.clock();
       before = rec.dispute;
       next = await fn(rec.dispute, client, now, rec);
@@ -317,7 +366,7 @@ export async function withDispute(
       }
       // Task 25 (J-06): the liens and owed fees this change brings, in the same transaction, for
       // every path that changes a dispute (rulings, the appeal, the timers).
-      await applyLienRules(client, rec.dispute, next, now);
+      await applyLienRules(client, rec.dispute, next, now, held);
       await saveDispute(client, next, now);
       const t = await client.query<{ seller: string; buyer: string; state: string; closed: boolean }>(
         'select seller_account_id::text as seller, buyer_account_id::text as buyer, state, closed_at is not null as closed from trades where code = $1',

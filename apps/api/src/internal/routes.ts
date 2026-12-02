@@ -12,8 +12,10 @@ import {
   afterRefundStatementBytes,
   isAfterRefundStatement,
   isRulingStatement,
+  isSettledStatement,
   lienStatementValid,
   rulingStatementBytes,
+  settledStatementBytes,
   SETTLE_KINDS,
   settleKindFor,
   TradeRuleError,
@@ -481,9 +483,10 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
   // timer loop's next pass writes its `paused_at`, so the moderator decides nothing in that gap.
   // Also `chat` (chat shred review I1): the code of the chat linked to the trade, or null (none, or
   // purged); moderation records the link while the trade is live and holds a shred by it.
+  // Also `closed` (finding F1): the trade record's `closed_at` is set.
   app.get('/internal/v1/watch', guard('/internal/v1/watch', async (_req, reply) => {
-    const { rows } = await o.db.query<{ code: string; chat: string | null; state: TradeState; settling: SettleKind | null; paused_at: Date | null; site_paused: boolean; lock_held: boolean }>(
-      `select t.code, c.code as chat, t.state, t.settling, t.paused_at,
+    const { rows } = await o.db.query<{ code: string; chat: string | null; state: TradeState; settling: SettleKind | null; closed_at: Date | null; paused_at: Date | null; site_paused: boolean; lock_held: boolean }>(
+      `select t.code, c.code as chat, t.state, t.settling, t.closed_at, t.paused_at,
               (t.closed_at is null and exists (select 1 from site_flags where maintenance_since is not null)) as site_paused,
               ${tradeHeldSql('t')} as lock_held
          from trades t
@@ -499,6 +502,10 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
         chat: r.chat,
         state: r.state,
         settleKind: settleKindFor({ state: r.state, settling: r.settling }),
+        // Finding F1: whether the trade record is closed (`closed_at` set). A coinless `lapsed` trade
+        // is closed although its state is not one of CLOSED_STATES; the watcher reads closedness
+        // through isClosed(state, closed), so a lapsed trade with coins stays open.
+        closed: r.closed_at !== null,
         // D-059 (J-14 J8, ported): a trade of a locked account counts as paused from the lock's
         // commit on, before the timer loop writes its `paused_at`: the moderator decides nothing.
         paused: r.paused_at !== null || r.site_paused || r.lock_held,
@@ -527,6 +534,8 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
           where a.code is null and r.code is null
             and t.state = 'setup' and t.closed_at is null
             and t.buyer_payout is not null and t.seller_refund is not null
+            and (t.seller_lien_recovery_atomic = 0
+                 or exists (select 1 from lien_recovery_holds h where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open'))
           order by w.served_at nulls first, t.taken_at, t.code
           limit $1
        ), served as (
@@ -795,6 +804,56 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
     const kept = rows[0];
     if (kept === undefined || kept.sig !== sig || canonicalJson(kept.statement) !== canonicalJson(s)) throw new Refused(409, 'statement-conflict');
     log({ reason: 'internal-after-refund-statement' });
+    return reply.code(201).send({ ok: true });
+  };
+
+  /**
+   * Settled-without-device proof, phase 1 (lead call: option C, hybrid): `{ kind:
+   * 'settled-statement', trade, statement, sig }`, the moderation process's signed statement of the
+   * sweep its watcher counted for this trade (`@x2f/trade` SettledStatement: the escrow address, the
+   * kind, the tx and its secret key). A trader's device that took no part in the settlement reads it
+   * after the close and verifies it itself (the pinned key, its own trade and escrow), then proves the
+   * tx on its own daemon with the key, so the API's closed kind is never enough. The API keeps it
+   * only when it is signed by MOD_SIGNING_PUBLIC (`bad-statement`), for this trade (`wrong-trade`),
+   * whose escrow address it names (`wrong-escrow`), whose recorded sweep is this tx (`wrong-tx`: the
+   * `settled` report came first) and whose record agrees with the kind (`wrong-kind`: a ruling's
+   * payout leaves no settlement named; any other kind is the one the trade settled as; a closed
+   * trade went the kind's way). One per trade and tx: the same again is 201, any other (another
+   * key) 409 `statement-conflict`, and the first stays.
+   */
+  const settledStatement = async (body: Record<string, unknown>, reply: { code(n: number): { send(b: unknown): unknown } }): Promise<unknown> => {
+    if (!keysAre(body, ['kind', 'trade', 'statement', 'sig'])) throw new Refused(400, 'bad-body');
+    const code = typeof body.trade === 'string' ? normalizeTradeCode(body.trade) : null;
+    if (code === null) throw new Refused(400, 'bad-body');
+    const s = body.statement;
+    const sig = body.sig;
+    if (!isSettledStatement(s) || typeof sig !== 'string' || !/^[0-9a-f]{128}$/.test(sig)) throw new Refused(400, 'bad-statement');
+    let sigOk = false;
+    try {
+      sigOk = sodium.crypto_sign_verify_detached(sodium.from_hex(sig), settledStatementBytes(s), modKey);
+    } catch {
+      sigOk = false;
+    }
+    if (!sigOk) throw new Refused(400, 'bad-statement');
+    if (normalizeTradeCode(s.trade) !== code) throw new Refused(400, 'wrong-trade');
+    const t = await loadTrade(o.db, code);
+    if (t === null) throw new Refused(404, 'not-found');
+    if (t.escrowAddress === null || t.escrowAddress !== s.escrowAddress) throw new Refused(409, 'wrong-escrow');
+    if (t.txHash === null || t.txHash !== s.txHash) throw new Refused(409, 'wrong-tx');
+    const paysBuyer = s.kind === 'release' || s.kind === 'dispute-buyer';
+    const kindOk =
+      (isRulingKind(s.kind) ? t.settling === null : t.settling === s.kind) &&
+      !(t.state === 'released' && !paysBuyer) &&
+      !(t.state === 'refunded' && paysBuyer);
+    if (!kindOk) throw new Refused(409, 'wrong-kind');
+    await o.db.query(
+      'insert into settled_statements (code, tx_hash, statement, sig, created_at) values ($1, $2, $3, $4, now()) on conflict (code, tx_hash) do nothing',
+      [code, s.txHash, s, sig],
+    );
+    const { rows } = await o.db.query<{ statement: unknown; sig: string }>('select statement, sig from settled_statements where code = $1 and tx_hash = $2', [code, s.txHash]);
+    const kept = rows[0];
+    if (kept === undefined || kept.sig !== sig || canonicalJson(kept.statement) !== canonicalJson(s)) throw new Refused(409, 'statement-conflict');
+    log({ reason: 'internal-settled-statement' });
     return reply.code(201).send({ ok: true });
   };
 
@@ -1110,7 +1169,8 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
   // An attestation the moderation service signed. Stored only if it is signed by MOD_SIGNING_PUBLIC,
   // names a known trade, and lists exactly the buyer and seller keys the two traders registered
   // (so even a buggy moderation cannot bind a key the real trader never registered), with channels
-  // that equal channelFor(trade, kind), and terms equal to the trade record's (409 terms-mismatch).
+  // that equal channelFor(trade, kind), and terms equal to the trade record's (409 terms-mismatch),
+  // never for a sale whose seller lien hold was released before signing (409 seller-lien-released).
   //
   // Or the moderation service's terminal refusal of a trade: exactly `{ kind: 'refused', trade,
   // reason }`, authenticated like every internal request by the moderation request signature over
@@ -1130,6 +1190,7 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
     if (isPlainObject(body) && body.kind === 'log-checkpoint') return logCheckpoint(body, reply);
     if (isPlainObject(body) && body.kind === 'log-alarm') return logAlarm(body, reply);
     if (isPlainObject(body) && body.kind === 'ruling-statement') return rulingStatement(body, reply);
+    if (isPlainObject(body) && body.kind === 'settled-statement') return settledStatement(body, reply);
     if (isPlainObject(body) && body.kind === 'ruling-wait') return rulingWait(body, reply);
     if (isPlainObject(body) && body.kind === 'ruling-refused') return rulingRefused(body, reply);
     if (isPlainObject(body) && body.kind === 'after-refund-statement') return afterRefundStatement(body, reply);
@@ -1155,41 +1216,64 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
     const code = typeof a.trade === 'string' ? normalizeTradeCode(a.trade) : null;
     if (code === null) throw new Refused(400, 'bad-attestation');
     if (!isAttestedTerms(a.terms)) throw new Refused(400, 'bad-attestation');
-    const { rows } = await o.db.query<RegisteredRow>(
-      `select t.code,
-              bi.sign_public as buyer_sign, bi.box_public as buyer_box, bi.proof as buyer_proof,
-              si.sign_public as seller_sign, si.box_public as seller_box, si.proof as seller_proof,
-              ${TERMS_COLUMNS}
-         from trades t
-         join trade_identities bi on bi.code = t.code and bi.role = 'buyer'
-         join trade_identities si on si.code = t.code and si.role = 'seller'
-        where t.code = $1`,
-      [code],
-    );
-    const reg = rows[0];
-    if (!reg) throw new Refused(409, 'not-ready');
-    const p = a.participants;
-    if (
-      typeof p !== 'object' || p === null ||
-      p.buyer?.signPublic !== reg.buyer_sign || p.buyer?.boxPublic !== reg.buyer_box ||
-      p.seller?.signPublic !== reg.seller_sign || p.seller?.boxPublic !== reg.seller_box
-    ) {
-      throw new Refused(409, 'participant-mismatch');
-    }
-    if (a.channels?.escrow !== (await channelFor(code, 'escrow')) || a.channels?.signals !== (await channelFor(code, 'signals'))) {
-      throw new Refused(400, 'bad-channel');
-    }
-    if (reg.buyer_payout === null || reg.seller_refund === null || !sameTerms(a.terms, termsOf(reg))) throw new Refused(409, 'terms-mismatch');
+    const expectedEscrow = await channelFor(code, 'escrow');
+    const expectedSignals = await channelFor(code, 'signals');
+    const client = await o.db.connect();
+    try {
+      await client.query('begin');
+      // Lock the trade row FOR UPDATE in a separate statement first so attestation and lien
+      // void/uncollectible (applyLienVoid / applyLienUncollectible) serialise on the trade row
+      // and the subsequent SELECT sees any committed hold release in a fresh snapshot.
+      await client.query('select 1 from trades where code = $1 for update', [code]);
+      const { rows } = await client.query<RegisteredRow & { seller_lien_void: boolean }>(
+        `select t.code,
+                bi.sign_public as buyer_sign, bi.box_public as buyer_box, bi.proof as buyer_proof,
+                si.sign_public as seller_sign, si.box_public as seller_box, si.proof as seller_proof,
+                ${TERMS_COLUMNS},
+                (t.seller_lien_recovery_atomic > 0
+                 and not exists (select 1 from lien_recovery_holds h where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open')) as seller_lien_void
+           from trades t
+           join trade_identities bi on bi.code = t.code and bi.role = 'buyer'
+           join trade_identities si on si.code = t.code and si.role = 'seller'
+          where t.code = $1`,
+        [code],
+      );
+      const reg = rows[0];
+      if (!reg) throw new Refused(409, 'not-ready');
+      const p = a.participants;
+      if (
+        typeof p !== 'object' || p === null ||
+        p.buyer?.signPublic !== reg.buyer_sign || p.buyer?.boxPublic !== reg.buyer_box ||
+        p.seller?.signPublic !== reg.seller_sign || p.seller?.boxPublic !== reg.seller_box
+      ) {
+        throw new Refused(409, 'participant-mismatch');
+      }
+      if (a.channels?.escrow !== expectedEscrow || a.channels?.signals !== expectedSignals) {
+        throw new Refused(400, 'bad-channel');
+      }
+      if (reg.buyer_payout === null || reg.seller_refund === null || !sameTerms(a.terms, termsOf(reg))) throw new Refused(409, 'terms-mismatch');
+      // Review of #83: a sale whose seller lien extra is fixed on the trade but whose seller hold is no
+      // longer open (voided or written off before signing) is never work (GET /internal/v1/work), and
+      // if one slips through it is never attested either: its terms would carry no extra while its
+      // funding plan keeps it. The timer loop cancels it (stalledSellerLienSales).
+      if (reg.seller_lien_void) throw new Refused(409, 'seller-lien-released');
 
-    const refused = await o.db.query('select 1 from trade_refusals where code = $1', [code]);
-    if (refused.rows.length > 0) throw new Refused(409, 'refused');
+      const refused = await client.query('select 1 from trade_refusals where code = $1', [code]);
+      if (refused.rows.length > 0) throw new Refused(409, 'refused');
 
-    await o.db.query(
-      `insert into trade_attestations (code, attestation, sig, created_at)
-       values ($1, $2, $3, now()) on conflict (code) do nothing`,
-      [code, attestation, sig],
-    );
-    await o.db.query('delete from trade_work_served where code = $1', [code]);
+      await client.query(
+        `insert into trade_attestations (code, attestation, sig, created_at)
+         values ($1, $2, $3, now()) on conflict (code) do nothing`,
+        [code, attestation, sig],
+      );
+      await client.query('delete from trade_work_served where code = $1', [code]);
+      await client.query('commit');
+    } catch (e) {
+      await client.query('rollback').catch(() => undefined);
+      throw e;
+    } finally {
+      client.release();
+    }
     log({ reason: 'internal-attested' });
     return reply.code(201).send({ ok: true });
   }));

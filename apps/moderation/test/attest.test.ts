@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { newTradeCode, type Role } from '@x2f/core';
+import type { PartyHandle } from '@x2f/escrow';
 import { generateIdentity, type Identity } from '@x2f/protocol';
 import {
   attestationBytes,
@@ -13,6 +14,8 @@ import {
   LIEN_BUYER_KEEPS_ATOMIC,
   LIEN_DEFAULT_RATE_BPS,
   LIEN_RECOVERY_MIN_ATOMIC,
+  expectedRecovery,
+  expectedSellerRecovery,
   lienStatementValid,
   signRecoveryAddress,
   verifyAttestation,
@@ -37,7 +40,7 @@ import {
   type ModerationHandle,
   type WorkItem,
 } from '../src/main.js';
-import { freeLienRecoveries } from '../src/lienRecovery.js';
+import { checkLienRecoveries, freeLienRecoveries, LienRefused, recordLienRecovery } from '../src/lienRecovery.js';
 import { MOD_TEMPLATE_DB } from './setup/postgres.js';
 
 const API = 'http://api-internal.test';
@@ -92,7 +95,7 @@ async function trader(code: string, role: 'buyer' | 'seller'): Promise<{ id: Ide
  * the injected fetch. It CHECKS every moderation signature exactly as the real listeners do, and
  * records what was posted.
  */
-function fakeNetwork(work: () => WorkItem[]) {
+function fakeNetwork(work: () => WorkItem[], watch?: () => unknown[]) {
   const reports: Array<{ attestation: Attestation; sig: string }> = [];
   const registered: Array<{ channel: string; signPublics: Record<Role, string> }> = [];
   const refused: string[] = [];
@@ -100,6 +103,8 @@ function fakeNetwork(work: () => WorkItem[]) {
   const refusals: Array<{ trade: string; reason: string }> = [];
   /** Review B1: the moderation service's signed lien statements, posted after an attestation. */
   const lienStatements: Array<{ statement: LienStatement; sig: string }> = [];
+  /** The watcher's reports (chain, settled, ...), when a watch list is served. */
+  const watchReports: Array<{ kind: string; trade: string }> = [];
   const modKey = sodium.from_hex(modSign.public);
   const fetch: Fetch = async (url, init) => {
     const reply = (status: number, body: unknown = {}) => ({ status, json: async () => body });
@@ -113,9 +118,11 @@ function fakeNetwork(work: () => WorkItem[]) {
         return reply(401);
       }
       if (init.method === 'GET' && u.pathname === '/internal/v1/work') return reply(200, { work: work() });
+      if (init.method === 'GET' && u.pathname === '/internal/v1/watch' && watch) return reply(200, { trades: watch() });
       if (init.method === 'POST' && u.pathname === '/internal/v1/reports') {
         const body = JSON.parse(init.body ?? '{}') as { kind: string; attestation: Attestation; sig: string; trade: string; reason: string; statement: LienStatement };
-        if (body.kind === 'refused') refusals.push({ trade: body.trade, reason: body.reason });
+        if (watch && body.kind !== 'attestation' && body.kind !== 'refused' && body.kind !== 'lien-statement') watchReports.push({ kind: body.kind, trade: body.trade });
+        else if (body.kind === 'refused') refusals.push({ trade: body.trade, reason: body.reason });
         else if (body.kind === 'lien-statement') lienStatements.push({ statement: body.statement, sig: body.sig });
         else reports.push({ attestation: body.attestation, sig: body.sig });
         return reply(201, { ok: true });
@@ -133,9 +140,10 @@ function fakeNetwork(work: () => WorkItem[]) {
       registered.push({ channel: body.channel, signPublics: body.signPublics });
       return reply(201, { ok: true });
     }
+    if (u.origin === RELAY && u.pathname === '/v1/admin/trades/close' && watch) return reply(200, { ok: true });
     return reply(404);
   };
-  return { fetch, reports, registered, refused, refusals, lienStatements };
+  return { fetch, reports, registered, refused, refusals, lienStatements, watchReports };
 }
 
 /** The running service: one at a time (instance lock, security review 7 Nov finding 2), so a new start is a restart. */
@@ -148,17 +156,17 @@ async function moderation(
   fetch: Fetch,
   runParty: (a: ModPartyArgs) => void = () => {},
   log?: (e: { reason: string }) => void,
-  extra: Pick<ModerationDeps, 'lienRulings' | 'lienRates'> & { lienRecovery?: boolean | 'unset' } = {},
+  extra: Pick<ModerationDeps, 'lienRulings' | 'lienRates' | 'now' | 'intervalMs' | 'startParty'> & { lienRecovery?: boolean | 'unset'; db?: pg.Pool } = {},
 ): Promise<ModerationHandle> {
   // Re-review N1: the lien suites run with MOD_LIEN_RECOVERY=on unless they say otherwise; 'unset' leaves the option out (the production default).
-  const { lienRecovery = true, ...deps } = extra;
+  const { lienRecovery = true, db: modDb = db, ...deps } = extra;
   await Promise.all(live.splice(0).map((h) => h.stop()));
   const h = await startModeration(
     {
       apiInternalUrl: API,
       relayAdminUrl: RELAY,
       daemonUri: 'http://127.0.0.1:1',
-      db,
+      db: modDb,
       keystoreKey,
       signingSecret: modSign.secret,
       feeWallet: '5'.repeat(95),
@@ -549,9 +557,9 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
       ['lien-refused-bad-source', await debtorTrade(null, ok, creditorBuyer)],
       ['lien-refused-bad-source', await debtorTrade(rec(FULL), { fromCode: src.code, creditor: 'buyer' }, creditorBuyer)],
       ['lien-refused-source-unknown', await debtorTrade(rec(FULL), await sourceOf({ code: newTradeCode(), creditor: src.creditor }), creditorBuyer)],
-      // Inflated: one atomic unit under the exact figure; one over it, which at the 100% default is
-      // also over the cap (lienRecoveryCap); all of the proceeds; under 0.01 XMR.
-      ['lien-refused-not-expected', await debtorTrade(rec(FULL - 1n), ok, creditorBuyer)],
+      // Inflated: one atomic unit over the exact figure, which at the 100% default is also over the
+      // cap (lienRecoveryCap); all of the proceeds; under 0.01 XMR. (A figure under the exact one is
+      // signed: fix-lien-reserve-order, below.)
       ['lien-refused-over-rate', await debtorTrade(rec(FULL + 1n), ok, creditorBuyer)],
       ['lien-refused-over-rate', await debtorTrade(rec(250_000_000_000n), ok, creditorBuyer)],
       ['lien-refused-over-rate', await debtorTrade(rec(9_999_999_999n), ok, creditorBuyer)],
@@ -629,6 +637,256 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
     expect((await db.query('select rate_bps from mod_liens where lien_id = $1', [LIEN])).rows).toEqual([{ rate_bps: 2500 }]);
   });
 
+  it('fix-rate-spend: applying an older approval spends only that tap and older ones, keeping newer approvals unspent for subsequent trades', async () => {
+    const src = await sourceTrade();
+    const t50 = { rateBps: 5000, nonce: 'c1'.repeat(32) };
+    const t25 = { rateBps: 2500, nonce: 'c2'.repeat(32) };
+    const lienRates = { approvals: async () => [t50, t25] };
+
+    // In-flight trade reserved at 50% arrives after 25% was approved.
+    const a = await debtorTrade(rec(HALF), await sourceOf(src, { rateBps: 5000 }), creditorBuyer, { lienRates });
+    expect(a.signed).toBe(true);
+    await freeLienRecoveries(db, a.code);
+
+    // The newer 25% tap must not have been spent by trade a.
+    const QUARTER = 62_500_000_000n;
+    const b = await debtorTrade(rec(QUARTER), await sourceOf(src, { rateBps: 2500 }), creditorBuyer, { lienRates });
+    expect(b.signed).toBe(true);
+    expect(b.net.lienStatements[0]!.statement.rateBps).toBe(2500);
+  });
+
+  it('fix-rate-spend: repeated rate [25%, 50%, 25%] uses the last matching index and spends exact nonces', async () => {
+    const QUARTER = 62_500_000_000n;
+    const spentNonces = async (lienId: string) =>
+      (await db.query<{ nonce: string }>('select nonce from mod_lien_rate_taps where lien_id = $1 order by nonce', [lienId])).rows.map((r) => r.nonce);
+
+    // Case 1: applying 25% against [25%, 50%, 25%] matches the last 25% approval and spends all three.
+    const src1 = await sourceTrade();
+    const d1 = { rateBps: 2500, nonce: 'd1'.repeat(32) };
+    const d2 = { rateBps: 5000, nonce: 'd2'.repeat(32) };
+    const d3 = { rateBps: 2500, nonce: 'd3'.repeat(32) };
+    const rates1 = { approvals: async () => [d1, d2, d3] };
+    const a = await debtorTrade(rec(QUARTER), await sourceOf(src1, { rateBps: 2500 }), creditorBuyer, { lienRates: rates1 });
+    expect(a.signed).toBe(true);
+    expect(await spentNonces(LIEN)).toEqual([d1.nonce, d2.nonce, d3.nonce]);
+    await freeLienRecoveries(db, a.code);
+    // The intermediate 50% tap was spent as older than the latest 25%, so 50% cannot be replayed.
+    const replay50 = await debtorTrade(rec(HALF), await sourceOf(src1, { rateBps: 5000 }), creditorBuyer, { lienRates: rates1 });
+    expect(replay50.signed).toBe(false);
+    expect(replay50.reasons).toContain('lien-refused-rate-unverified');
+
+    // Case 2: applying 50% against [25%, 50%, 25%] spends the first 25% and 50%, leaving the newer 25% pending.
+    const src2 = await sourceTrade();
+    const lien2 = randomUUID();
+    const e1 = { rateBps: 2500, nonce: 'e1'.repeat(32) };
+    const e2 = { rateBps: 5000, nonce: 'e2'.repeat(32) };
+    const e3 = { rateBps: 2500, nonce: 'e3'.repeat(32) };
+    const rates2 = { approvals: async () => [e1, e2, e3] };
+    const b = await debtorTrade(rec(HALF), await sourceOf(src2, { lienId: lien2, rateBps: 5000 }), creditorBuyer, { lienRates: rates2 });
+    expect(b.signed).toBe(true);
+    expect(await spentNonces(lien2)).toEqual([e1.nonce, e2.nonce]);
+    await freeLienRecoveries(db, b.code);
+    // The newer 25% approval (e3) is still pending and can be applied on a subsequent trade.
+    const c = await debtorTrade(rec(QUARTER), await sourceOf(src2, { lienId: lien2, rateBps: 2500 }), creditorBuyer, { lienRates: rates2 });
+    expect(c.signed).toBe(true);
+    expect(c.net.lienStatements[0]!.statement.rateBps).toBe(2500);
+    expect(await spentNonces(lien2)).toEqual([e1.nonce, e2.nonce, e3.nonce]);
+  });
+
+  it('fix-lien-recovery-race: interleaved check-then-commit sequence cannot overwrite a newer pinned rate with an older one', async () => {
+    const src = await sourceTrade();
+    const SIXTY = 150_000_000_000n;
+    const QUARTER = 62_500_000_000n;
+    const t60 = { rateBps: 6000, nonce: 'f1'.repeat(32) };
+    const t25 = { rateBps: 2500, nonce: 'f2'.repeat(32) };
+    const deps = {
+      enabled: true,
+      db,
+      feeWallet: '5'.repeat(95),
+      payrollWallet: '6'.repeat(95),
+      rulings: creditorBuyer,
+      rates: { approvals: async () => [t60, t25] },
+    };
+
+    const code60 = newTradeCode();
+    const code25 = newTradeCode();
+    const work60 = {
+      trade: code60,
+      terms: { ...N_TERMS, lienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: SIXTY.toString() } },
+      lienSource: await sourceOf(src, { rateBps: 6000 }),
+    };
+    const work25 = {
+      trade: code25,
+      terms: { ...N_TERMS, lienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: QUARTER.toString() } },
+      lienSource: await sourceOf(src, { rateBps: 2500 }),
+    };
+
+    // Both trades pass checkLienRecoveries before either enters the DB transaction.
+    const [rec60] = await checkLienRecoveries(work60, deps);
+    const [rec25] = await checkLienRecoveries(work25, deps);
+    expect(rec60).toBeDefined();
+    expect(rec25).toBeDefined();
+
+    const commitInTx = async (code: string, recovery: NonNullable<typeof rec25>) => {
+      const client = await db.connect();
+      try {
+        await client.query('begin');
+        await client.query('insert into signed_terms (trade, attestation, sig, created_at) values ($1, $2, $3, $4)', [code, {}, 'sig', NOW]);
+        await recordLienRecovery(client, code, recovery, { signingSecret: modSign.secret, now: NOW });
+        await client.query('commit');
+      } catch (e) {
+        await client.query('rollback');
+        throw e;
+      } finally {
+        client.release();
+      }
+    };
+
+    // The 25% trade commits first, pinning 2500 and spending both [t60, t25].
+    await commitInTx(code25, rec25!);
+
+    // The stale 60% trade now enters recordLienRecovery: must be refused and rolled back.
+    const err = await commitInTx(code60, rec60!).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LienRefused);
+    expect(err).toMatchObject({ reason: 'rate-unverified', message: 'lien-refused-rate-unverified' });
+
+    // mod_liens must stay pinned at 2500, and code60 must have no signed_terms or recovery row.
+    expect((await db.query('select rate_bps from mod_liens where lien_id = $1', [LIEN])).rows).toEqual([{ rate_bps: 2500 }]);
+    expect((await db.query('select 1 from signed_terms where trade = $1', [code60])).rows).toEqual([]);
+    expect((await db.query('select trade from mod_lien_recoveries where lien_id = $1', [LIEN])).rows).toEqual([{ trade: code25 }]);
+  });
+
+  it('fix-lien-first-sight: in-tx lien-changed check rejects mismatched fields both when kept exists and on concurrent first-sight upsert', async () => {
+    const deps = {
+      enabled: true,
+      db,
+      feeWallet: '5'.repeat(95),
+      payrollWallet: '6'.repeat(95),
+      rulings: creditorBuyer,
+    };
+    const commitInTx = async (
+      code: string,
+      recovery: Awaited<ReturnType<typeof checkLienRecoveries>>[number],
+      beforeInsertModLiens?: () => Promise<void>,
+    ) => {
+      const client = await db.connect();
+      const wrapped = beforeInsertModLiens === undefined
+        ? client
+        : new Proxy(client, {
+            get(target, prop, receiver) {
+              if (prop === 'query') {
+                return async (...args: unknown[]) => {
+                  if (typeof args[0] === 'string' && args[0].includes('insert into mod_liens')) await beforeInsertModLiens();
+                  return (target.query as (...a: unknown[]) => unknown)(...args);
+                };
+              }
+              const v = Reflect.get(target, prop, receiver);
+              return typeof v === 'function' ? v.bind(target) : v;
+            },
+          });
+      try {
+        await client.query('begin');
+        await client.query('insert into signed_terms (trade, attestation, sig, created_at) values ($1, $2, $3, $4)', [code, {}, 'sig', NOW]);
+        await recordLienRecovery(wrapped, code, recovery, { signingSecret: modSign.secret, now: NOW });
+        await client.query('commit');
+      } catch (e) {
+        await client.query('rollback');
+        throw e;
+      } finally {
+        client.release();
+      }
+    };
+
+    // Sub-case 1: `kept !== undefined` field mismatch under the lock (interleaved checkLienRecoveries on same source).
+    const src = await sourceTrade();
+    const otherDebtor = '44444444-4444-4444-8444-444444444444';
+    const codeA = newTradeCode();
+    const codeB = newTradeCode();
+    const [recA] = await checkLienRecoveries(
+      { trade: codeA, terms: { ...N_TERMS, lienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: FULL.toString() } }, lienSource: await sourceOf(src) },
+      deps,
+    );
+    const [recB] = await checkLienRecoveries(
+      {
+        trade: codeB,
+        terms: { ...N_TERMS, lienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: FULL.toString() } },
+        lienSource: await sourceOf(src, { debtorAccount: otherDebtor, buyerAccount: otherDebtor }),
+      },
+      deps,
+    );
+    await commitInTx(codeA, recA!);
+    const errKept = await commitInTx(codeB, recB!).catch((e: unknown) => e);
+    expect(errKept).toBeInstanceOf(LienRefused);
+    expect(errKept).toMatchObject({ reason: 'lien-changed', message: 'lien-refused-lien-changed' });
+    expect((await db.query('select debtor from mod_liens where lien_id = $1', [LIEN])).rows).toEqual([{ debtor: DEBTOR }]);
+    expect((await db.query('select trade from mod_lien_recoveries where lien_id = $1', [LIEN])).rows).toEqual([{ trade: codeA }]);
+
+    // Sub-case 2: true concurrent first-sight race with same lienId but different source:creditor (different advisory locks).
+    const src1 = await sourceTrade();
+    const src2 = await sourceTrade();
+    const raceLien = randomUUID();
+    const code1 = newTradeCode();
+    const code2 = newTradeCode();
+    const [rec1] = await checkLienRecoveries(
+      { trade: code1, terms: { ...N_TERMS, lienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: FULL.toString() } }, lienSource: await sourceOf(src1, { lienId: raceLien }) },
+      deps,
+    );
+    const [rec2] = await checkLienRecoveries(
+      { trade: code2, terms: { ...N_TERMS, lienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: FULL.toString() } }, lienSource: await sourceOf(src2, { lienId: raceLien }) },
+      deps,
+    );
+    // Barrier ensures both connections pass `select ... from mod_liens for update` (seeing kept === undefined) before either inserts.
+    let arrived = 0;
+    let release!: () => void;
+    const bothAtInsert = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const waitAtInsert = async () => {
+      if (++arrived === 2) release();
+      await bothAtInsert;
+    };
+    const [r1, r2] = await Promise.allSettled([
+      commitInTx(code1, rec1!, waitAtInsert),
+      commitInTx(code2, rec2!, waitAtInsert),
+    ]);
+    const fulfilled = [r1, r2].filter((r) => r.status === 'fulfilled');
+    const rejected = [r1, r2].filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]!.reason).toBeInstanceOf(LienRefused);
+    expect(rejected[0]!.reason).toMatchObject({ reason: 'lien-changed', message: 'lien-refused-lien-changed' });
+    const pinned = (await db.query<{ source_code: string; from_code: string }>(`select source_code, statement ->> 'fromCode' as from_code from mod_liens where lien_id = $1`, [raceLien])).rows;
+    expect(pinned).toHaveLength(1);
+    expect(pinned[0]!.source_code).toBe(pinned[0]!.from_code);
+    expect((await db.query('select trade from mod_lien_recoveries where lien_id = $1', [raceLien])).rows).toHaveLength(1);
+  });
+
+  it('fix-lien-first-sight: mod_lien_rate_taps.applied_at uses clock_timestamp() rather than transaction start now()', async () => {
+    const src = await sourceTrade();
+    const t50 = { rateBps: 5000, nonce: 'f3'.repeat(32) };
+    const code = newTradeCode();
+    const [rec50] = await checkLienRecoveries(
+      { trade: code, terms: { ...N_TERMS, lienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: HALF.toString() } }, lienSource: await sourceOf(src, { rateBps: 5000 }) },
+      { enabled: true, db, feeWallet: '5'.repeat(95), payrollWallet: '6'.repeat(95), rulings: creditorBuyer, rates: { approvals: async () => [t50] } },
+    );
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      const txStart = (await client.query<{ t: Date }>('select now() as t')).rows[0]!.t;
+      await new Promise((r) => setTimeout(r, 15));
+      await client.query('insert into signed_terms (trade, attestation, sig, created_at) values ($1, $2, $3, $4)', [code, {}, 'sig', NOW]);
+      await recordLienRecovery(client, code, rec50!, { signingSecret: modSign.secret, now: NOW });
+      const appliedAt = (await client.query<{ applied_at: Date }>('select applied_at from mod_lien_rate_taps where lien_id = $1', [LIEN])).rows[0]!.applied_at;
+      await client.query('commit');
+      expect(appliedAt.getTime()).toBeGreaterThan(txStart.getTime());
+    } catch (e) {
+      await client.query('rollback');
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
   it('pins the lien\'s parties on first sight: a later item naming another debtor or creditor for the same lien is refused', async () => {
     const src = await sourceTrade();
     const first = await debtorTrade(rec(FULL), await sourceOf(src, { lienId: LIEN }), creditorBuyer);
@@ -654,6 +912,139 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
     expect(d.signed).toBe(true);
   });
 
+  // fix-lien-reserve-order (audit, medium): the API reserves at take against every open hold of the
+  // lien, also the holds of trades whose terms this service has not signed yet; this service counts
+  // only what it signed. Trade A is taken first and reserves all it can; B, taken before A is signed,
+  // reserves the rest. Whatever order the two are signed in, both are signed, and the total never
+  // passes the lien. The figures are the API's own arithmetic (pickRecovery: expectedRecovery on
+  // owed − recovered − open holds; apps/api take.test.ts covers the API side of the same story).
+  describe('fix-lien-reserve-order: the figure the API reserved while another trade was unsigned', () => {
+    const OWED = 250_000_000_000n; // the source trade's XMR
+    const PROCEEDS = 250_000_000_000n; // N_TERMS: each of the debtor's buys pays 0.25 XMR
+    const holdA = expectedRecovery({ proceedsAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED });
+    const holdB = expectedRecovery({ proceedsAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED - holdA });
+    const signedTotal = async () =>
+      BigInt((await db.query<{ s: string }>('select coalesce(sum(amount_atomic), 0)::text as s from mod_lien_recoveries where lien_id = $1 and freed_at is null', [LIEN])).rows[0]!.s);
+
+    it('the API figures: A reserves all it can, B (taken before A is signed) the rest, at least 0.01 XMR', () => {
+      expect(holdA).toBe(FULL);
+      expect(holdB).toBe(OWED - FULL);
+      expect(holdB).toBeGreaterThanOrEqual(LIEN_RECOVERY_MIN_ATOMIC);
+      expect(holdB).toBeLessThan(holdA);
+    });
+
+    for (const order of ['A then B', 'B then A'] as const) {
+      it(`${order}: both are signed with the figures the buyers accepted, and the total is the lien`, async () => {
+        const src = await sourceTrade();
+        const ok = await sourceOf(src);
+        const first = order === 'A then B' ? holdA : holdB;
+        const second = order === 'A then B' ? holdB : holdA;
+        const x = await debtorTrade(rec(first), ok, creditorBuyer);
+        expect(x.reasons.filter((m) => m.startsWith('lien-refused'))).toEqual([]);
+        expect([x.signed, x.done]).toEqual([true, [x.code]]);
+        const y = await debtorTrade(rec(second), ok, creditorBuyer);
+        expect(y.reasons.filter((m) => m.startsWith('lien-refused'))).toEqual([]);
+        expect([y.signed, y.done]).toEqual([true, [y.code]]);
+        for (const [t, amount] of [[x, first], [y, second]] as const) {
+          const report = t.net.reports.find((r) => r.attestation.trade === t.code)!;
+          expect(report.attestation.terms?.lienRecovery).toEqual({ address: CREDITOR_ADDRESS, amountAtomic: amount.toString() });
+        }
+        expect(await signedTotal()).toBe(OWED);
+        // Nothing more for the lien: a third trade's figure (any, even the 0.01 XMR floor) is refused.
+        const z = await debtorTrade(rec(LIEN_RECOVERY_MIN_ATOMIC), ok, creditorBuyer);
+        expect(z.signed).toBe(false);
+        expect(z.reasons).toContain('lien-refused-over-owed');
+        expect(await signedTotal()).toBe(OWED);
+      });
+    }
+
+    it('A is cancelled before it is signed: B is still signed (it no longer waits for good), and the next trade gets what A had', async () => {
+      const src = await sourceTrade();
+      const ok = await sourceOf(src);
+      // A never comes up as work (the API released its hold at the cancel). B does.
+      const b = await debtorTrade(rec(holdB), ok, creditorBuyer);
+      expect(b.reasons).not.toContain('lien-refused-not-expected');
+      expect([b.signed, b.done]).toEqual([true, [b.code]]);
+      // The API's next figure: owed − B's hold, as this service now counts it too.
+      const holdC = expectedRecovery({ proceedsAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED - holdB });
+      expect(holdC).toBe(holdA);
+      const c = await debtorTrade(rec(holdC), ok, creditorBuyer);
+      expect([c.signed, c.done]).toEqual([true, [c.code]]);
+      expect(await signedTotal()).toBe(OWED);
+    });
+
+    it('never more than its own figure: one atomic unit over what is left at an approved 50% rate is refused, under it is signed', async () => {
+      const src = await sourceTrade();
+      const lienRates = { approvals: async () => [{ rateBps: 5000, nonce: 'c1'.repeat(32) }] };
+      const half = await sourceOf(src, { rateBps: 5000 });
+      // At 50% the rate figure (HALF) is under the cap, so a figure over it is not-expected, not over-rate.
+      const over = await debtorTrade(rec(HALF + 1n), half, creditorBuyer, { lienRates });
+      expect(over.signed).toBe(false);
+      expect(over.reasons).toContain('lien-refused-not-expected');
+      const under = await debtorTrade(rec(HALF - 1n), half, creditorBuyer, { lienRates });
+      expect(under.signed).toBe(true);
+      // What is left is now OWED − (HALF − 1) = HALF + 1: the next figure is HALF again; HALF + 1 is past the rate.
+      const next = await debtorTrade(rec(HALF + 1n), half, creditorBuyer, { lienRates });
+      expect(next.signed).toBe(false);
+      expect(next.reasons).toContain('lien-refused-not-expected');
+      expect(await signedTotal()).toBe(HALF - 1n);
+    });
+
+    it('recordLienRecovery itself (the audit\'s probe): a lower figure is recorded; over what is left, or under 0.01 XMR, is refused', async () => {
+      const src = await sourceTrade();
+      const secret = sodium.crypto_sign_keypair().privateKey;
+      const base = {
+        side: 'buyer' as const, source: src.code, creditor: 'buyer' as const, owedAtomic: OWED, proceedsAtomic: PROCEEDS,
+        lienId: LIEN, debtor: DEBTOR, creditorAccount: CREDITOR, rateBps: LIEN_DEFAULT_RATE_BPS, rateApprovals: [],
+      };
+      const attempt = async (amountAtomic: bigint, trade = newTradeCode()) => {
+        const c = await db.connect();
+        try {
+          await c.query('begin');
+          const out = await recordLienRecovery(c, trade, { ...base, amountAtomic }, { signingSecret: secret, now: NOW }).then(() => 'ok', (e: unknown) => e);
+          await c.query(out === 'ok' ? 'commit' : 'rollback');
+          return out;
+        } finally {
+          c.release();
+        }
+      };
+      for (const bad of [LIEN_RECOVERY_MIN_ATOMIC - 1n, 0n, FULL + 1n]) {
+        const e = await attempt(bad);
+        expect(e, String(bad)).toBeInstanceOf(LienRefused);
+      }
+      expect(((await attempt(FULL + 1n)) as LienRefused).reason).toBe('not-expected');
+      expect(await attempt(holdB)).toBe('ok');
+      // Left is now FULL: one atomic unit more is refused, the figure itself is recorded.
+      expect(((await attempt(FULL + 1n)) as LienRefused).reason).toBe('over-owed');
+      expect(await attempt(FULL)).toBe('ok');
+      expect(await signedTotal()).toBe(OWED);
+    });
+
+    it('a seller who owes: a sale taken while another was unsigned (the rest of the lien) is signed first, then the other', async () => {
+      // The seller's extra is the same remainder (pickFor): A reserves the whole lien, B the rest; with
+      // a 0.25 XMR take and lien, B's rest is under the floor, so here A is a buy and B a sale.
+      const src = await sourceTrade();
+      const sale = expectedSellerRecovery({ takeAmountAtomic: PROCEEDS, rateBps: LIEN_DEFAULT_RATE_BPS, leftAtomic: OWED - holdA });
+      expect(sale).toBe(OWED - FULL);
+      const { buyerAccount: _b, ...rest } = await sourceOf(src);
+      const code = newTradeCode();
+      const buyer = await trader(code, 'buyer');
+      const seller = await trader(code, 'seller');
+      const item = {
+        trade: code, participants: { buyer: buyer.reg, seller: seller.reg },
+        terms: { ...N_TERMS, sellerLienRecovery: { address: CREDITOR_ADDRESS, amountAtomic: sale.toString() } },
+        sellerLienSource: { ...rest, sellerAccount: DEBTOR },
+      } as WorkItem;
+      const r = reasonsOf();
+      const net = fakeNetwork(() => [item]);
+      expect(await (await moderation(net.fetch, () => {}, r.log, { lienRulings: creditorBuyer })).tick()).toEqual([code]);
+      expect(r.reasons.filter((m) => m.startsWith('lien-refused'))).toEqual([]);
+      const a = await debtorTrade(rec(holdA), await sourceOf(src), creditorBuyer);
+      expect(a.signed).toBe(true);
+      expect(await signedTotal()).toBe(OWED);
+    });
+  });
+
   it('a restart re-posts a trade it already signed without counting its recovery twice', async () => {
     const src = await sourceTrade();
     const a = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
@@ -676,7 +1067,7 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
     async function sellerTrade(
       srec: { address: string; amountAtomic: bigint } | null,
       sellerLienSource: unknown,
-      over: { lienRecovery?: { address: string; amountAtomic: bigint }; lienSource?: unknown; lienRecoveryOn?: boolean } = {},
+      over: { lienRecovery?: { address: string; amountAtomic: bigint }; lienSource?: unknown; lienRecoveryOn?: boolean; lienRates?: ModerationDeps['lienRates'] } = {},
     ) {
       const code = newTradeCode();
       const buyer = await trader(code, 'buyer');
@@ -693,7 +1084,11 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
       } as WorkItem;
       const net = fakeNetwork(() => [item]);
       const r = reasonsOf();
-      const done = await (await moderation(net.fetch, () => {}, r.log, { lienRulings: creditorBuyer, ...(over.lienRecoveryOn === false ? { lienRecovery: false } : {}) })).tick();
+      const done = await (await moderation(net.fetch, () => {}, r.log, {
+        lienRulings: creditorBuyer,
+        ...(over.lienRecoveryOn === false ? { lienRecovery: false } : {}),
+        ...(over.lienRates !== undefined ? { lienRates: over.lienRates } : {}),
+      })).tick();
       const signed = (await db.query('select 1 from signed_terms where trade = $1', [code])).rows.length === 1;
       return { code, done, signed, reasons: r.reasons, net, item, seller };
     }
@@ -725,7 +1120,6 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
         // The buyer's source shape (buyerAccount) is not a seller source.
         ['lien-refused-bad-source', await sellerTrade(rec(TAKE), await sourceOf(src))],
         ['lien-refused-not-debtor', await sellerTrade(rec(TAKE), await sellerSourceOf(src, { sellerAccount: '33333333-3333-4333-8333-333333333333' }))],
-        ['lien-refused-not-expected', await sellerTrade(rec(TAKE - 1n), ok)],
         ['lien-refused-over-rate', await sellerTrade(rec(TAKE + 1n), ok)],
         ['lien-refused-over-rate', await sellerTrade(rec(LIEN_RECOVERY_MIN_ATOMIC - 1n), ok)],
         ['lien-refused-wrong-address', await sellerTrade(rec(TAKE, '4'.padEnd(95, 'Z')), ok)],
@@ -749,6 +1143,49 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
       const left = TAKE - FULL; // 0.010000000001 XMR: at least the 0.01 XMR floor
       const b = await sellerTrade(rec(left), await sellerSourceOf(src));
       expect(b.signed).toBe(true);
+    });
+
+    it("finding F1: a sale that lapsed with no coin frees the seller's extra once the watcher sees it closed, and the debtor's next sale attests", async () => {
+      const src = await sourceTrade();
+      const a = await sellerTrade(rec(TAKE), await sellerSourceOf(src));
+      expect(a.signed).toBe(true);
+      // The whole lien is in a's extra: another sale's is over-owed while it counts.
+      const blocked = await sellerTrade(rec(TAKE), await sellerSourceOf(src));
+      expect(blocked.signed).toBe(false);
+      expect(blocked.reasons).toContain('lien-refused-over-owed');
+      // a's escrow is set up and never gets a coin; past fundBy the API lapses it with its record
+      // closed (`closedAt`, the watch list's `closed`) and stops counting the seller's hold.
+      const api = { state: 'funding', closed: false };
+      const net = fakeNetwork(() => [], () => [{ trade: a.code, chat: null, settleKind: null, paused: false, ...api }]);
+      const coinless = {
+        ready: async () => '5'.padEnd(95, 'E'),
+        settle: async () => null,
+        funds: async () => ({ balance: 0n, unlocked: 0n, incoming: [], chainHeight: 100, outgoing: [] }),
+        spendInfo: async () => {
+          throw new Error('not used');
+        },
+        importSpendInfo: async () => {
+          throw new Error('not used');
+        },
+        stop: async () => {},
+      } as unknown as PartyHandle;
+      const r = reasonsOf();
+      const mod = await moderation(net.fetch, () => {}, r.log, { lienRulings: creditorBuyer, startParty: async () => coinless });
+      const freed = async () =>
+        (await db.query<{ f: boolean }>(`select freed_at is not null as f from mod_lien_recoveries where trade = $1 and debtor_side = 'seller'`, [a.code])).rows[0]!.f;
+      await expect.poll(async () => {
+        await mod.watch();
+        return net.watchReports.some((x) => x.trade === a.code && x.kind === 'chain');
+      }).toBe(true);
+      expect(await freed()).toBe(false);
+      api.state = 'lapsed';
+      api.closed = true;
+      await mod.watch();
+      expect(await freed()).toBe(true);
+      const next = await sellerTrade(rec(TAKE), await sellerSourceOf(src));
+      expect(next.reasons).not.toContain('lien-refused-over-owed');
+      expect(next.signed).toBe(true);
+      expect(next.done).toEqual([next.code]);
     });
 
     it('both parties owe: one trade carries both recoveries, each checked against its own lien and recorded by side', async () => {
@@ -777,6 +1214,85 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
       expect(same.signed).toBe(false);
       expect(same.reasons).toContain('lien-refused-wrong-address');
     });
+
+    it('fix-lien-first-sight: main.ts records multiple recoveries in deterministic source:creditor lock order', async () => {
+      const s1 = await sourceTrade();
+      const s2 = await sourceTrade();
+      const [low, high] = s1.code < s2.code ? [s1, s2] : [s2, s1];
+      const buyerLien = LIEN;
+      const sellerLien = randomUUID();
+      const BUYER_DEBTOR = '55555555-5555-4555-8555-555555555555';
+      // checkLienRecoveries returns buyer (high) before seller (low); main.ts must sort to low before high.
+      const n = await sellerTrade(
+        rec(TAKE, '4'.padEnd(95, 'Q')),
+        await sellerSourceOf(low, { lienId: sellerLien, address: await signedAddress(low, low.creditor, '4'.padEnd(95, 'Q')) }),
+        { lienRecovery: rec(FULL), lienSource: await sourceOf(high, { lienId: buyerLien, debtorAccount: BUYER_DEBTOR, buyerAccount: BUYER_DEBTOR }) },
+      );
+      expect(n.done).toEqual([n.code]);
+      const { rows } = await db.query<{ source_code: string; debtor_side: string }>(
+        'select source_code, debtor_side from mod_lien_recoveries where trade = $1 order by id',
+        [n.code],
+      );
+      expect(rows).toEqual([
+        { source_code: low.code, debtor_side: 'seller' },
+        { source_code: high.code, debtor_side: 'buyer' },
+      ]);
+    });
+
+    it('senior-approved lower share (#45) scales the seller extra, spends the request approval once, and rejects unapproved rates', async () => {
+      const src = await sourceTrade();
+      const quarter = (TAKE * 2500n) / 10_000n; // 0.0625 XMR
+      // Without an approval, a 25% seller recovery is refused.
+      const unapproved = await sellerTrade(rec(quarter), await sellerSourceOf(src, { rateBps: 2500 }));
+      expect(unapproved.signed).toBe(false);
+      expect(unapproved.reasons).toContain('lien-refused-rate-unverified');
+
+      // With a tap-less senior rate-request approval (`req:<lienId>:<reqId>`), 25% is accepted and pinned.
+      const reqNonce = `req:${LIEN}:${randomUUID()}`;
+      const lienRates = { approvals: async () => [{ rateBps: 2500, nonce: reqNonce }] };
+      const ok = await sellerTrade(rec(quarter), await sellerSourceOf(src, { rateBps: 2500 }), { lienRates });
+      expect(ok.signed).toBe(true);
+      expect((await db.query('select rate_bps from mod_liens where lien_id = $1', [LIEN])).rows).toEqual([{ rate_bps: 2500 }]);
+      expect((await db.query('select nonce, rate_bps, from_rate_bps from mod_lien_rate_taps where lien_id = $1', [LIEN])).rows)
+        .toEqual([{ nonce: reqNonce, rate_bps: 2500, from_rate_bps: LIEN_DEFAULT_RATE_BPS }]);
+      await freeLienRecoveries(db, ok.code);
+
+      // Immediately after lowering 100% -> 25%, an in-flight sale reserved at 100% still passes during LIEN_RATE_GRACE_HOURS without reverting the pinned 25% rate.
+      const inFlight = await sellerTrade(rec(TAKE), await sellerSourceOf(src, { rateBps: LIEN_DEFAULT_RATE_BPS }), { lienRates });
+      expect(inFlight.signed).toBe(true);
+      expect((await db.query('select rate_bps from mod_liens where lien_id = $1', [LIEN])).rows).toEqual([{ rate_bps: 2500 }]);
+      await freeLienRecoveries(db, inFlight.code);
+
+      // Past the 24-hour grace window, 100% without a new approval is refused.
+      await db.query(`update mod_lien_rate_taps set applied_at = now() - interval '25 hours' where lien_id = $1`, [LIEN]);
+      const expired = await sellerTrade(rec(TAKE), await sellerSourceOf(src, { rateBps: LIEN_DEFAULT_RATE_BPS }), { lienRates });
+      expect(expired.signed).toBe(false);
+      expect(expired.reasons).toContain('lien-refused-rate-unverified');
+    });
+
+    it('never more than its own figure: one atomic unit over expected at an approved rate below 100% is refused not-expected', async () => {
+      const src = await sourceTrade();
+      const lienRates = { approvals: async () => [{ rateBps: 5000, nonce: `req:${LIEN}:${randomUUID()}` }] };
+      const halfSrc = await sellerSourceOf(src, { rateBps: 5000 });
+      const expected = expectedSellerRecovery({ takeAmountAtomic: TAKE, rateBps: 5000, leftAtomic: TAKE });
+      expect(expected).toBe(HALF);
+      // At 50% the expected seller recovery (HALF) is under the 100% cap (TAKE), so expected + 1n passes
+      // checkSide and is refused in recordLienRecovery as not-expected (not over-rate).
+      const over = await sellerTrade(rec(expected + 1n), halfSrc, { lienRates });
+      expect(over.done).toEqual([]);
+      expect(over.signed).toBe(false);
+      expect(over.reasons).toContain('lien-refused-not-expected');
+      expect(over.net.reports).toEqual([]);
+      // Under expected is signed, and a subsequent sale 1 atomic unit above expected (still within owed) is also refused not-expected.
+      const under = await sellerTrade(rec(expected - 1n), halfSrc, { lienRates });
+      expect(under.signed).toBe(true);
+      const nextOver = await sellerTrade(rec(expected + 1n), halfSrc, { lienRates });
+      expect(nextOver.done).toEqual([]);
+      expect(nextOver.signed).toBe(false);
+      expect(nextOver.reasons).toContain('lien-refused-not-expected');
+      const { rows } = await db.query<{ s: string }>('select coalesce(sum(amount_atomic), 0)::text as s from mod_lien_recoveries where lien_id = $1 and freed_at is null', [LIEN]);
+      expect(BigInt(rows[0]!.s)).toBe(expected - 1n);
+    });
   });
 
   it('the co-signing devices refuse what an API could get past nothing else: the buyer accepts only its own figure (review B1)', async () => {
@@ -788,5 +1304,254 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
     await expect(verifyAttestation(report.attestation, report.sig, modSign.public, { ...base, deal: { ...DEAL, lienRecoveryAtomic: FULL } })).resolves.toBeUndefined();
     await expect(verifyAttestation(report.attestation, report.sig, modSign.public, { ...base, deal: DEAL })).rejects.toMatchObject({ code: 'wrong-terms' });
     await expect(verifyAttestation(report.attestation, report.sig, modSign.public, { ...base, deal: { ...DEAL, lienRecoveryAtomic: FULL - 1n } })).rejects.toMatchObject({ code: 'wrong-terms' });
+  });
+
+  it('fix-lien-statements-tick: tick() posts unposted mod_liens rows even when pullWork() returns []', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
+    expect(n.done).toEqual([n.code]);
+    // Simulate a transient failure or restart that left the signed statement unposted.
+    await db.query('update mod_liens set posted_at = null where lien_id = $1', [LIEN]);
+
+    const net = fakeNetwork(() => []);
+    const mod = await moderation(net.fetch);
+    expect(await mod.tick()).toEqual([]);
+    expect(net.lienStatements).toHaveLength(1);
+    expect(net.lienStatements[0]!.statement).toMatchObject({ lienId: LIEN, debtor: DEBTOR });
+    const { rows } = await db.query<{ posted_at: Date | null }>('select posted_at from mod_liens where lien_id = $1', [LIEN]);
+    expect(rows[0]!.posted_at).not.toBeNull();
+  });
+
+  it('fix-lien-statements-tick: permanent 409 lien-mismatch backs off and does not spam logs on repeated tick() calls', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
+    expect(n.done).toEqual([n.code]);
+    await db.query('update mod_liens set posted_at = null where lien_id = $1', [LIEN]);
+
+    let atMs = NOW.getTime();
+    let posts = 0;
+    let mode: '409' | '500' | '201' = '409';
+    const baseNet = fakeNetwork(() => []);
+    const fetch: Fetch = async (url, init) => {
+      const u = new URL(url);
+      if (u.origin === API && init.method === 'POST' && u.pathname === '/internal/v1/reports') {
+        const body = JSON.parse(init.body ?? '{}') as { kind?: string };
+        if (body.kind === 'lien-statement') {
+          posts += 1;
+          if (mode === '409') return { status: 409, json: async () => ({ error: 'lien-mismatch' }) };
+          if (mode === '500') return { status: 500, json: async () => ({ error: 'boom' }) };
+          return baseNet.fetch(url, init);
+        }
+      }
+      return baseNet.fetch(url, init);
+    };
+
+    const r = reasonsOf();
+    const mod = await moderation(fetch, () => {}, r.log, { now: () => new Date(atMs) });
+
+    // Five consecutive ticks at the same time: only one attempt and one log line.
+    for (let i = 0; i < 5; i++) await mod.tick();
+    expect(posts).toBe(1);
+    expect(r.reasons.filter((x) => x === 'lien-statement-refused-409')).toEqual(['lien-statement-refused-409']);
+
+    // Even after the backoff window elapses and a retry still returns 409 lien-mismatch, no duplicate log is emitted.
+    atMs += 61_000;
+    await mod.tick();
+    expect(posts).toBe(2);
+    expect(r.reasons.filter((x) => x === 'lien-statement-refused-409')).toEqual(['lien-statement-refused-409']);
+
+    // Backoff doubled (2 minutes): ticking +61s later still skips.
+    atMs += 61_000;
+    await mod.tick();
+    expect(posts).toBe(2);
+
+    // Once the next backoff elapses and the API accepts (201), it marks posted and stops retrying.
+    mode = '201';
+    atMs += 61_000;
+    await mod.tick();
+    expect(posts).toBe(3);
+    expect(baseNet.lienStatements).toHaveLength(1);
+    const { rows } = await db.query<{ posted_at: Date | null }>('select posted_at from mod_liens where lien_id = $1', [LIEN]);
+    expect(rows[0]!.posted_at).not.toBeNull();
+  });
+
+  /** The test pool, with the queries `fail` picks rejected (a database error on exactly those). */
+  const failingDb = (fail: (sql: string, params: unknown[]) => boolean): pg.Pool =>
+    new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === 'query') {
+          return async (...args: unknown[]) => {
+            if (typeof args[0] === 'string' && fail(args[0], Array.isArray(args[1]) ? args[1] : [])) throw new Error('db down');
+            return (target.query as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        }
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+  const UNPOSTED_SQL = 'from mod_liens where posted_at is null';
+
+  it('fix-lien-statements-tick: a new signature inside the 409 backoff window is posted on the next tick, with a fresh backoff', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
+    expect(n.done).toEqual([n.code]);
+    await db.query('update mod_liens set posted_at = null where lien_id = $1', [LIEN]);
+
+    let atMs = NOW.getTime();
+    const sent: string[] = [];
+    let mode: '409' | '201' = '409';
+    const baseNet = fakeNetwork(() => []);
+    const fetch: Fetch = async (url, init) => {
+      const u = new URL(url);
+      if (u.origin === API && init.method === 'POST' && u.pathname === '/internal/v1/reports') {
+        const body = JSON.parse(init.body ?? '{}') as { kind?: string; sig?: string };
+        if (body.kind === 'lien-statement') {
+          sent.push(body.sig!);
+          if (mode === '409') return { status: 409, json: async () => ({ error: 'lien-mismatch' }) };
+        }
+      }
+      return baseNet.fetch(url, init);
+    };
+    const r = reasonsOf();
+    const mod = await moderation(fetch, () => {}, r.log, { now: () => new Date(atMs) });
+
+    await mod.tick();
+    const oldSig = (await db.query<{ sig: string }>('select sig from mod_liens where lien_id = $1', [LIEN])).rows[0]!.sig;
+    expect(sent).toEqual([oldSig]);
+    await mod.tick(); // inside the 60 s window: skipped
+    expect(sent).toEqual([oldSig]);
+
+    // Re-signed (a new statement, e.g. a rate change) while the old one is still backing off.
+    const newSig = 'cd'.repeat(64);
+    await db.query('update mod_liens set sig = $2, posted_at = null where lien_id = $1', [LIEN, newSig]);
+    await mod.tick();
+    expect(sent).toEqual([oldSig, newSig]);
+    // Refused again: a new refusal for the new signature is logged, and its backoff starts afresh at 60 s.
+    expect(r.reasons.filter((x) => x === 'lien-statement-refused-409')).toHaveLength(2);
+
+    mode = '201';
+    atMs += 61_000;
+    await mod.tick();
+    expect(sent).toEqual([oldSig, newSig, newSig]);
+    expect(baseNet.lienStatements.map((x) => x.sig)).toEqual([newSig]);
+    expect((await db.query<{ posted_at: Date | null }>('select posted_at from mod_liens where lien_id = $1', [LIEN])).rows[0]!.posted_at).not.toBeNull();
+  });
+
+  it('fix-lien-statements-tick: a transient refusal (500) or network error (status 0) is retried on every tick without backoff and logged once', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
+    expect(n.done).toEqual([n.code]);
+    await db.query('update mod_liens set posted_at = null where lien_id = $1', [LIEN]);
+
+    let posts = 0;
+    let mode: '500' | 'throw' | '201' = '500';
+    const baseNet = fakeNetwork(() => []);
+    const fetch: Fetch = async (url, init) => {
+      const u = new URL(url);
+      if (u.origin === API && init.method === 'POST' && u.pathname === '/internal/v1/reports') {
+        const body = JSON.parse(init.body ?? '{}') as { kind?: string };
+        if (body.kind === 'lien-statement') {
+          posts += 1;
+          if (mode === '500') return { status: 500, json: async () => ({ error: 'boom' }) };
+          if (mode === 'throw') throw new Error('ECONNRESET');
+        }
+      }
+      return baseNet.fetch(url, init);
+    };
+    const r = reasonsOf();
+    // The clock never moves: a backoff of any length would skip every retry.
+    const mod = await moderation(fetch, () => {}, r.log, { now: () => NOW });
+
+    for (let i = 0; i < 3; i++) await mod.tick();
+    expect(posts).toBe(3);
+    expect(r.reasons.filter((x) => x === 'lien-statement-refused-500')).toEqual(['lien-statement-refused-500']);
+
+    mode = 'throw';
+    for (let i = 0; i < 3; i++) await mod.tick();
+    expect(posts).toBe(6);
+    expect(r.reasons.filter((x) => x === 'lien-statement-refused-0')).toEqual(['lien-statement-refused-0']);
+
+    mode = '201';
+    await mod.tick();
+    expect(posts).toBe(7);
+    expect(baseNet.lienStatements).toHaveLength(1);
+    expect((await db.query<{ posted_at: Date | null }>('select posted_at from mod_liens where lien_id = $1', [LIEN])).rows[0]!.posted_at).not.toBeNull();
+  });
+
+  it('fix-lien-statements-tick: statements are posted even when pullWork() fails', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
+    expect(n.done).toEqual([n.code]);
+    await db.query('update mod_liens set posted_at = null where lien_id = $1', [LIEN]);
+
+    const baseNet = fakeNetwork(() => []);
+    const fetch: Fetch = async (url, init) => {
+      const u = new URL(url);
+      if (u.origin === API && init.method === 'GET' && u.pathname === '/internal/v1/work') return { status: 503, json: async () => ({}) };
+      return baseNet.fetch(url, init);
+    };
+    const r = reasonsOf();
+    const mod = await moderation(fetch, () => {}, r.log);
+    expect(await mod.tick()).toEqual([]);
+    expect(r.reasons).toContain('work-unavailable');
+    expect(baseNet.lienStatements).toHaveLength(1);
+    expect((await db.query<{ posted_at: Date | null }>('select posted_at from mod_liens where lien_id = $1', [LIEN])).rows[0]!.posted_at).not.toBeNull();
+  });
+
+  it('fix-lien-statements-tick: a failing mod_liens query is logged once, tick() still resolves with its work, and the pass goes on to the other ticks', async () => {
+    const code = newTradeCode();
+    const buyer = await trader(code, 'buyer');
+    const seller = await trader(code, 'seller');
+    const net = fakeNetwork(() => [{ trade: code, participants: { buyer: buyer.reg, seller: seller.reg }, terms: TERMS }]);
+    const r = reasonsOf();
+    const broken = failingDb((sql) => sql.includes(UNPOSTED_SQL));
+    const mod = await moderation(net.fetch, () => {}, r.log, { db: broken });
+    await expect(mod.tick()).resolves.toEqual([code]);
+    await expect(mod.tick()).resolves.toEqual([code]);
+    expect(r.reasons.filter((x) => x === 'lien-statements-failed')).toEqual(['lien-statements-failed']);
+    await mod.stop();
+
+    // The running loop: the chat work (the pass after tick) is still asked for.
+    let chatAsked!: () => void;
+    const asked = new Promise<void>((resolve) => (chatAsked = resolve));
+    const fetch: Fetch = async (url, init) => {
+      if (new URL(url).pathname === '/internal/v1/chat-work') chatAsked();
+      return net.fetch(url, init);
+    };
+    const looping = reasonsOf();
+    await moderation(fetch, () => {}, looping.log, { db: broken, intervalMs: 5 });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([asked, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('chatTick never ran')), 2_000)))]);
+    clearTimeout(timer);
+    expect(looping.reasons).toContain('lien-statements-failed');
+    expect(looping.reasons).not.toContain('work-pass-failed');
+  });
+
+  it('fix-lien-statements-tick: a failure marking one lien posted does not stop the others being posted', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade(rec(FULL), await sourceOf(src), creditorBuyer);
+    expect(n.done).toEqual([n.code]);
+    // This lien comes first (oldest updated_at), then another unposted one.
+    await db.query(`update mod_liens set posted_at = null, updated_at = now() - interval '1 hour' where lien_id = $1`, [LIEN]);
+    const other = randomUUID();
+    await db.query(
+      `insert into mod_liens (lien_id, source_code, creditor_side, debtor, creditor, amount_atomic, rate_bps, statement, sig)
+       values ($1, 'SRCE-0000-0000-0000', 'buyer', 'debtor', 'creditor', 1000000, 5000, '{}', $2)`,
+      [other, 'ab'.repeat(64)],
+    );
+
+    const net = fakeNetwork(() => []);
+    const r = reasonsOf();
+    const broken = failingDb((sql, params) => sql.includes('update mod_liens set posted_at = now()') && params[0] === LIEN);
+    const mod = await moderation(net.fetch, () => {}, r.log, { db: broken });
+    await expect(mod.tick()).resolves.toEqual([]);
+    await expect(mod.tick()).resolves.toEqual([]);
+    expect(r.reasons.filter((x) => x === 'lien-statements-failed')).toEqual(['lien-statements-failed']);
+    const posted = async (id: string) => (await db.query<{ posted_at: Date | null }>('select posted_at from mod_liens where lien_id = $1', [id])).rows[0]!.posted_at;
+    expect(await posted(LIEN)).toBeNull();
+    expect(await posted(other)).not.toBeNull();
+    expect(net.lienStatements.map((x) => x.statement.lienId ?? null)).toEqual([LIEN, null, LIEN]);
+    // Leave nothing unposted for the tests after this one.
+    await db.query('update mod_liens set posted_at = now() where lien_id = $1', [LIEN]);
   });
 });

@@ -1,4 +1,4 @@
-import { CHAT_KEY_ERROR_CODES, ChatKeyError, type CaseChatAnswer, type ChatKeyErrorCode, type ChatView, type DevicePublic, type Lane, type SealedModMessage } from './types.js';
+import { CHAT_KEY_ERROR_CODES, ChatKeyError, type CaseChatAnswer, type ChatKeyErrorCode, type ChatView, type DevicePublic, type Lane, type EvidenceUploader, type OpenedVideo, type SealedModMessage } from './types.js';
 
 /**
  * Design build task 10: the page's side of the chat key worker (keys/chatWorker.ts). The page asks
@@ -15,6 +15,16 @@ export interface ChatKeys {
    * With `to`: a private message to that trader only (its lane's key; `seq` is that lane's).
    */
   seal(handle: string, text: string, now: Date, seq: number, to?: Lane): Promise<SealedModMessage>;
+  /**
+   * Owner 27 Nov (follow-up): seals the lane control message `{type: 'chat.mode', payload: {on}}` to
+   * trader `to` (its lane's key; `seq` is that lane's), countersigned by this device, dated `now`.
+   */
+  sealMode(handle: string, to: Lane, on: boolean, now: Date, seq: number): Promise<SealedModMessage>;
+  /**
+   * Owner 30 Nov 2026: decrypts and type-checks a video piece of evidence of the opened chat (its
+   * ciphertext from the API, the trade code it is bound to) in the worker; answers its bytes and type.
+   */
+  openVideo(handle: string, code: string, proofId: string, ciphertext: Uint8Array, uploader: EvidenceUploader): Promise<OpenedVideo>;
   /** Wipes the opened chat's key in the worker. */
   forget(handle: string): void;
 }
@@ -58,6 +68,8 @@ export function connectChatKeys(ep: Endpoint): ChatKeys & { fail(code: ChatKeyEr
     device: () => ask<DevicePublic>('device', []),
     open: (answer) => ask<ChatView>('open', [answer]),
     seal: (handle, text, now, seq, to) => ask<SealedModMessage>('seal', to === undefined ? [handle, text, now.toISOString(), seq] : [handle, text, now.toISOString(), seq, to]),
+    sealMode: (handle, to, on, now, seq) => ask<SealedModMessage>('seal-mode', [handle, to, on, now.toISOString(), seq]),
+    openVideo: (handle, code, proofId, ciphertext, uploader) => ask<OpenedVideo>('open-video', [handle, code, proofId, ciphertext, uploader]),
     forget: (handle) => void ask('forget', [handle]).catch(() => undefined),
     fail(code) {
       dead = code;
@@ -77,7 +89,7 @@ export function browserChatKeys(): ChatKeys {
     worker = new Worker(new URL('../keys/chatWorker.ts', import.meta.url), { type: 'module', name: 'x2f-chat-keys' });
   } catch {
     const no = () => Promise.reject(new ChatKeyError('unavailable'));
-    return { device: no, open: no, seal: no, forget: () => undefined };
+    return { device: no, open: no, seal: no, sealMode: no, openVideo: no, forget: () => undefined };
   }
   const keys = connectChatKeys(worker as unknown as Endpoint);
   // A worker that cannot start or dies: every call waiting, and every call after, is refused.

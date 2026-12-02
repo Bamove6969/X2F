@@ -25,6 +25,7 @@
 import { cleanImage } from './clean.js';
 import { PROOF_MAX_SIDE } from './payloads.js';
 import { PROOF_MAX_CIPHERTEXT } from './seal.js';
+import { VIDEO_MAX_BYTES, type VideoMime, isVideoMime, sniffVideo } from './video.js';
 
 export type ReceiveMime = 'image/png' | 'image/jpeg' | 'image/webp';
 export const RECEIVE_MIMES: readonly ReceiveMime[] = ['image/png', 'image/jpeg', 'image/webp'];
@@ -514,4 +515,34 @@ export async function receiveProof(bytes: Uint8Array, declared: ReceiveDeclared,
       // A close that throws changes nothing about the result.
     }
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Video evidence (owner 30 Nov 2026; video.ts).
+
+/**
+ * The trader's picked video, before it is encrypted: its type from the bytes. Throws
+ * ProofReceiveError `too-large` over VIDEO_MAX_BYTES, `unsupported` when the bytes are not MP4,
+ * QuickTime or WebM, `undecodable` for an empty file.
+ */
+export function readVideoInput(bytes: Uint8Array): VideoMime {
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw new ProofReceiveError('undecodable');
+  if (bytes.length > VIDEO_MAX_BYTES) throw new ProofReceiveError('too-large');
+  const mime = sniffVideo(bytes);
+  if (mime === null) throw new ProofReceiveError('unsupported');
+  return mime;
+}
+
+/**
+ * The receiving device's check of a decrypted video, before it is played: the declared type must be
+ * a video type we take, the bytes no larger than VIDEO_MAX_BYTES, and the magic bytes the declared
+ * type. Returns that type (the one the player is told; never the file's or the browser's word).
+ * Unlike a picture there is no redraw: the player gets these bytes, so the type check is the gate.
+ */
+export function receiveVideo(bytes: Uint8Array, declared: string): VideoMime {
+  if (!(bytes instanceof Uint8Array)) throw new ProofReceiveError('undecodable');
+  if (!isVideoMime(declared)) throw new ProofReceiveError('unsupported');
+  if (bytes.length > VIDEO_MAX_BYTES) throw new ProofReceiveError('too-large');
+  if (sniffVideo(bytes) !== declared) throw new ProofReceiveError('unsupported');
+  return declared;
 }

@@ -29,9 +29,11 @@ import {
 import './Wallets.css';
 import { OwnerOnly } from './settings/OwnerOnly.js';
 import { ChoiceGroup } from '../ui/Choice.js';
-import { ADD_SWAPPED, DEFAULT_TAG, IN_USE_NOTE, IN_USE_WORD, KEEP_FOR, MAKE_DEFAULT, MAKE_DEFAULT_FAILED, NOT_MATCHING, ONE_TIME_TAG, RENAME, walletNameHelp } from './walletsCopy.js';
+import { ADD_SWAPPED, DEFAULT_TAG, IN_USE_NOTE, IN_USE_WORD, KEEP_FOR, MAKE_DEFAULT, MAKE_DEFAULT_FAILED, MAKE_DEFAULT_WAITING, NOT_MATCHING, ONE_TIME_TAG, RENAME, walletNameHelp } from './walletsCopy.js';
 import { RenameSheet } from './WalletRename.js';
 import { matchesRecord, recordTypedAddress } from './walletRecord.js';
+import { DB_NAME as ESCROW_DB, TRADES as TRADES_STORE } from '../escrow/store.js';
+import { onEscrowChanged } from '../escrow/changed.js';
 
 /** An address already in the list (was the error on Save; live since owner demo note #219). */
 export const ADDRESS_REPEATED = 'That address is already in your list.';
@@ -59,6 +61,11 @@ function addCantDo(e: unknown): CantDoCode | null {
 }
 
 const ADD_FAILED = 'That could not be saved. Check the addresses and try again.';
+/**
+ * Audit 28 Nov 2026: 409 `recovery-address-refused` on an add, an address that is another account's
+ * lien recovery address. It never says whose or why: the address is someone else's. COPY-UNSIGNED
+ */
+export const ADDRESS_NOT_YOURS = 'One of those addresses belongs to someone else on X2F. Use an address from your own wallet app.';
 
 /** The add's error line (shared with the quote's new-address sheet, owner note #6). */
 export function addError(e: unknown): string {
@@ -66,6 +73,7 @@ export function addError(e: unknown): string {
     if (e.code === 'address-invalid') return "One of those doesn't look like a Monero address on this network.";
     if (e.code === 'address-integrated') return 'Use a plain address, not an integrated address.';
     if (e.code === 'wallet-exists') return 'One of those wallets is already linked.';
+    if (e.code === 'recovery-address-refused') return ADDRESS_NOT_YOURS;
     if (e.code === 'confirm-invalid') return CONFIRM_INVALID_WALLETS;
   }
   // Task 30's wording for a wait after too many tries, and the rest.
@@ -73,20 +81,15 @@ export function addError(e: unknown): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Open escrow keys, read from escrowStore's IndexedDB (Task 12, apps/web/src/escrow/store.ts).
+// Open escrow keys, read from escrowStore's IndexedDB (Task 12, apps/web/src/escrow/store.ts):
+// database DB_NAME, one record per open trade in TRADES keyed by its trade code, both records
+// deleted when the trade closes. The names are the store's own exports, never copies; the reader
+// is tested against the real store in escrow-store.test.ts.
 //
-// TRIPWIRE / TODO(Task 12 merge): escrowStore is built on a different branch. The documented
-// interface (plan 3, "Task 12") is: IndexedDB database `x2f-escrow`, one record per open trade
-// keyed by its trade code, in a store separate from `x2f-escrow-secrets`; both records are deleted
-// when the trade closes. This reader depends only on that contract and on a `x2f:escrow-changed`
-// window event the store should dispatch on add/remove (we also re-read on focus/visibility). At
-// merge, confirm the store's object-store name and that its keys are the trade codes, and that it
-// fires `x2f:escrow-changed`; drop this note once wired.
-// 10 Nov 2026 (J-23 follow-up): the object-store name is confirmed as `trades` (escrow/store.ts
-// TRADES, keys are the trade codes; tested in escrow-store.test.ts). The event is still open.
+// The list re-reads when a record is added or deleted (escrow/changed.ts: the worker's
+// `escrow-changed` message for this tab, a BroadcastChannel for the others), and on focus and
+// visibility as a fallback.
 // ---------------------------------------------------------------------------------------------
-const ESCROW_DB = 'x2f-escrow';
-const TRADES_STORE = 'trades';
 
 /**
  * Exported for tests (`idb` defaults to the browser's). Lead 10 Nov: the short-lived connection also
@@ -165,12 +168,12 @@ function useOpenEscrowKeys(): string[] {
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
-    window.addEventListener('x2f:escrow-changed', refresh);
+    const offChanged = onEscrowChanged(refresh);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       live = false;
-      window.removeEventListener('x2f:escrow-changed', refresh);
+      offChanged();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -491,10 +494,11 @@ function WalletsScreen() {
   async function makeDefault(w: WalletView) {
     setError(null);
     try {
+      // Owner Q12 (27 Nov 2026): applies at once from any login, never staged; the API alerts it.
       await api<unknown>(`/v1/wallets/${encodeURIComponent(w.id)}/default`, { method: 'PUT', body: {} });
       void api<WalletView[]>('/v1/wallets').then(setWallets, () => undefined);
-    } catch {
-      setError(MAKE_DEFAULT_FAILED);
+    } catch (e) {
+      setError((e instanceof ApiCallError || e instanceof AuthApiError) && e.code === 'wallet-not-ready' ? MAKE_DEFAULT_WAITING : MAKE_DEFAULT_FAILED);
     }
   }
 

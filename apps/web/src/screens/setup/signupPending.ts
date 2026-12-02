@@ -18,15 +18,25 @@ export interface PendingSignup {
 }
 
 const isMethod = (m: unknown): m is SignupMethod => typeof m === 'string' && (SIGNUP_ORDER as readonly string[]).includes(m);
+/**
+ * The methods sign-up still offers, from a stored list. A marker written before passwords went
+ * (owner, 26 Nov 2026) may also name `password`: it is dropped, not the marker.
+ */
+const methodsOf = (v: unknown): SignupMethod[] | null =>
+  Array.isArray(v) && v.every((m) => typeof m === 'string') ? SIGNUP_ORDER.filter((m) => v.includes(m)) : null;
 
 export function readPendingSignup(): PendingSignup | null {
   try {
     const raw = window.sessionStorage.getItem(KEY);
     if (raw === null) return null;
     const v = JSON.parse(raw) as Partial<PendingSignup>;
+    // An account made with a password (before 28 Nov 2026) has no marker any more: that is the
+    // migration question for existing password accounts, not this tab's sign-up.
     if (typeof v.tradeTag !== 'string' || !isMethod(v.method) || (v.method as SignupMethod) === 'totp') return null;
-    if (!Array.isArray(v.methods) || !v.methods.every(isMethod) || !Array.isArray(v.done) || !v.done.every(isMethod)) return null;
-    return { tradeTag: v.tradeTag, method: v.method, methods: v.methods, done: v.done };
+    const methods = methodsOf(v.methods);
+    const done = methodsOf(v.done);
+    if (methods === null || done === null) return null;
+    return { tradeTag: v.tradeTag, method: v.method, methods, done };
   } catch {
     return null;
   }

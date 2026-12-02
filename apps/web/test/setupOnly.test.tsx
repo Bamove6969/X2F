@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-// Security review of wip/lead-notes-all, M2 (owner 26 Nov 2026: fewer than two kinds of login
-// method does not finish sign-up). A setup-only session (me.setupOnly: the account holds fewer than
-// two kinds) is told on Security to add another way to log in, and sees none of the session screens it may not open;
-// the sign-up's end (POST /v1/account/onboarding/end) is no longer ignored when it fails.
+// Security review of wip/lead-notes-all, M2: fewer than two kinds of login method does not finish
+// sign-up (owner, 26 Nov 2026, restated 2 Dec 2026: at least two kinds, `enoughMethods`; no
+// passwords). A setup-only session (me.setupOnly: a trader account holding fewer than two kinds,
+// its sign-up window over) is told on Security to add another way to log in, and sees none
+// of the session screens it may not open; the sign-up's end (POST /v1/account/onboarding/end) is no
+// longer ignored when it fails.
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +16,7 @@ import { refreshSession } from '../src/session/useSession.js';
 import { fire, render, waitFor, waitUntil } from './render.js';
 
 let setupOnly = true;
+let methods: string[] = ['pgp'];
 let endAnswer: () => Response = () => new Response(null, { status: 204 });
 const ends: number[] = [];
 
@@ -23,20 +26,20 @@ function json(status: number, body: unknown): Response {
 
 beforeEach(() => {
   setupOnly = true;
+  methods = ['pgp'];
   ends.length = 0;
   endAnswer = () => json(200, { ok: true });
   refreshSession();
   vi.stubGlobal('fetch', async (input: string) => {
     const url = String(input).split('?')[0]!;
     if (url === '/v1/account/me') {
-      return json(200, { kind: 'trader', level: 'full', termsCurrent: true, tradeTag: 'Calcium', methods: ['pgp'], hasBackup: false, suggestions: [], member: null, setupOnly });
+      return json(200, { kind: 'trader', level: 'full', termsCurrent: true, tradeTag: 'Calcium', methods, hasBackup: false, suggestions: [], member: null, setupOnly });
     }
     if (url === '/v1/account/onboarding/end') {
       ends.push(1);
       return endAnswer();
     }
-    if (url === '/v1/account/methods') return json(200, [{ type: 'pgp', id: 'pgp-1', label: 'PGP key', createdAt: null, lastUsedAt: null }]);
-    if (url === '/v1/account/hold') return json(200, { level: 'none', count: 0, changes: [] });
+    if (url === '/v1/account/methods') return json(200, methods.map((type) => ({ type, id: type, label: '', createdAt: null, lastUsedAt: null })));
     if (url === '/v1/wallets/rule') return json(200, { firstWallet: true, strongMethods: ['pgp'] });
     return json(403, { error: 'second-method-required' });
   });
@@ -68,6 +71,17 @@ describe('review M2: Security for a setup-only session', () => {
     const note = await waitFor(host, '[data-part="setup-only"]');
     expect(note.textContent).toContain('Add a second way to log in');
     expect(note.textContent).toContain(SECOND_METHOD_MESSAGE);
+    expect(host.querySelector('[data-part="methods"]')).not.toBeNull();
+    expect(host.querySelector('[data-part="devices-link"]')).toBeNull();
+  });
+
+  it('owner Jess, 28 Nov 2026: an account with one passkey is told it owes a second login method', async () => {
+    methods = ['passkey'];
+    const host = await security();
+    const note = await waitFor(host, '[data-part="setup-only"]');
+    expect(note.textContent).toContain('Add a second way to log in');
+    expect(note.textContent).toContain(SECOND_METHOD_MESSAGE);
+    expect(note.textContent).not.toContain('password');
     expect(host.querySelector('[data-part="methods"]')).not.toBeNull();
     expect(host.querySelector('[data-part="devices-link"]')).toBeNull();
   });
@@ -106,11 +120,12 @@ describe('review M2: the end of sign-up is not ignored', () => {
     expect(host.querySelector('[data-part="end-signup-failed"]')).toBeNull();
   });
 
-  it('409 two-methods-required: says why, and goes on to Security to add another way to log in', async () => {
-    endAnswer = () => json(409, { error: 'two-methods-required' });
+  it('owner Jess, 28 Nov 2026: 409 second-method-required says why in its own words, and goes on to Security', async () => {
+    endAnswer = () => json(409, { error: 'second-method-required' });
     const host = welcome();
-    await waitUntil(() => (document.body.textContent ?? '').includes(SECOND_METHOD_SIGNUP), 'the two-methods message');
+    await waitUntil(() => (document.body.textContent ?? '').includes(SECOND_METHOD_SIGNUP), 'the second-method message');
     expect(host.querySelector('[data-part="welcome-child"]')).toBeNull();
+    expect(host.querySelector('[data-part="end-signup-failed"]')).toBeNull();
     const close = [...document.body.querySelectorAll('button')].find((b) => /close|ok|got it/i.test(b.textContent ?? ''));
     expect(close, 'a close button on the message').toBeDefined();
     fire(close!, new MouseEvent('click', { bubbles: true }));

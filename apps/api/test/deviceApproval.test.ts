@@ -1,6 +1,7 @@
 // Plan 2 Task 16: new-device approval, number matching, the 3-device limit and "One device at a
 // time". Logins here use passkeys (the gate is the same function for PGP keys and security keys:
 // `completeLogin`'s trader branch).
+import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import type { AccountKind } from '@x2f/accounts';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
@@ -306,6 +307,93 @@ describe('binding to the new browser', () => {
     expect((await new Browser().post('/v1/login/approval/not-a-uuid/poll')).json()).toEqual({ error: 'not-found' });
     // The real browser still collects it.
     expect((await b.post(url)).json()).toEqual({ status: 'ok', loggedOut: [] });
+  });
+
+  it('cancel rejects wrong browser or missing/wrong cookies without cancelling the real approval; valid cancel makes poll return expired with no session', async () => {
+    const { a, name } = await signUp();
+    const b = new Browser();
+    const w = await waitFor(b, name);
+    const saved = { [DEVICE_COOKIE]: b.cookies[DEVICE_COOKIE]!, [APPROVAL_COOKIE]: b.cookies[APPROVAL_COOKIE]! };
+    const cancelUrl = `/v1/login/approval/${w.approvalId}/cancel`;
+
+    // Missing DEVICE_COOKIE (has APPROVAL_COOKIE only).
+    const noDevice = new Browser();
+    noDevice.cookies[APPROVAL_COOKIE] = saved[APPROVAL_COOKIE];
+    const rNoDevice = await noDevice.post(cancelUrl);
+    expect([rNoDevice.statusCode, rNoDevice.json()]).toEqual([404, { error: 'not-found' }]);
+
+    // Wrong browser (its own DEVICE_COOKIE + b's APPROVAL_COOKIE).
+    const wrongBrowser = new Browser();
+    wrongBrowser.cookies[DEVICE_COOKIE] = a.cookies[DEVICE_COOKIE]!;
+    wrongBrowser.cookies[APPROVAL_COOKIE] = saved[APPROVAL_COOKIE];
+    const rWrongBrowser = await wrongBrowser.post(cancelUrl);
+    expect([rWrongBrowser.statusCode, rWrongBrowser.json()]).toEqual([404, { error: 'not-found' }]);
+
+    // Missing APPROVAL_COOKIE (has b's DEVICE_COOKIE only).
+    const noSecret = new Browser();
+    noSecret.cookies[DEVICE_COOKIE] = saved[DEVICE_COOKIE];
+    const rNoSecret = await noSecret.post(cancelUrl);
+    expect([rNoSecret.statusCode, rNoSecret.json()]).toEqual([404, { error: 'not-found' }]);
+
+    // Wrong APPROVAL_COOKIE (has b's DEVICE_COOKIE + wrong 43-char secret).
+    const wrongSecret = new Browser();
+    wrongSecret.cookies[DEVICE_COOKIE] = saved[DEVICE_COOKIE];
+    wrongSecret.cookies[APPROVAL_COOKIE] = 'A'.repeat(43);
+    const rWrongSecret = await wrongSecret.post(cancelUrl);
+    expect([rWrongSecret.statusCode, rWrongSecret.json()]).toEqual([404, { error: 'not-found' }]);
+
+    // None of those cancelled the real pending approval.
+    expect((await b.post(`/v1/login/approval/${w.approvalId}/poll`)).json()).toEqual({ status: 'waiting', expiresAt: w.expiresAt });
+    expect(((await a.get('/v1/account/approvals')).json() as Array<{ id: string }>).map((v) => v.id)).toEqual([w.approvalId]);
+
+    // Valid cancel succeeds, clears APPROVAL_COOKIE, and subsequent /poll grants no session.
+    const ok = await b.post(cancelUrl);
+    expect([ok.statusCode, ok.json()]).toEqual([200, { ok: true }]);
+    expect(b.cookies[APPROVAL_COOKIE]).toBeUndefined();
+    const afterB = await b.post(`/v1/login/approval/${w.approvalId}/poll`);
+    expect([afterB.statusCode, afterB.json()]).toEqual([404, { error: 'not-found' }]);
+    const replay = new Browser();
+    replay.cookies = { ...saved };
+    const afterSaved = await replay.post(`/v1/login/approval/${w.approvalId}/poll`);
+    expect([afterSaved.statusCode, afterSaved.json()]).toEqual([200, { status: 'expired' }]);
+    expect(afterSaved.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
+    expect((await replay.me()).statusCode).toBe(401);
+  });
+
+  it('cancel handles unknown, non-UUID, expired, and already-approved IDs cleanly', async () => {
+    const { a, name } = await signUp();
+    const b = new Browser();
+    const w = await waitFor(b, name);
+
+    // Non-UUID and unknown UUID -> 404 not-found.
+    for (const id of ['not-a-uuid', randomUUID()]) {
+      const res = await b.post(`/v1/login/approval/${id}/cancel`);
+      expect([res.statusCode, res.json()]).toEqual([404, { error: 'not-found' }]);
+    }
+
+    // Expired approval: idempotent 200 clears cookie, and a second cancel without cookie is 404.
+    setNow(new Date(now.getTime() + APPROVAL_TTL_MS));
+    const exp = await b.post(`/v1/login/approval/${w.approvalId}/cancel`);
+    expect([exp.statusCode, exp.json()]).toEqual([200, { ok: true }]);
+    expect(b.cookies[APPROVAL_COOKIE]).toBeUndefined();
+    const expAgain = await b.post(`/v1/login/approval/${w.approvalId}/cancel`);
+    expect([expAgain.statusCode, expAgain.json()]).toEqual([404, { error: 'not-found' }]);
+
+    // Already-approved (uncollected): cancel clears the cookie without overwriting outcome = 'approved'.
+    const b2 = new Browser();
+    const w2 = await waitFor(b2, name);
+    expect((await a.post(`/v1/account/approvals/${w2.approvalId}`, { choice: w2.number })).json()).toEqual({ outcome: 'approved' });
+    const afterApproved = await b2.post(`/v1/login/approval/${w2.approvalId}/cancel`);
+    expect([afterApproved.statusCode, afterApproved.json()]).toEqual([200, { ok: true }]);
+    expect(b2.cookies[APPROVAL_COOKIE]).toBeUndefined();
+    const { rows } = await deps.db.query<{ outcome: string }>('select outcome from login_approvals where id = $1', [w2.approvalId]);
+    expect(rows[0]!.outcome).toBe('approved');
+    // Already-approved and collected: cookie was cleared on poll, so cancel returns 404 not-found.
+    const b3 = new Browser();
+    const w3 = await waitFor(b3, name);
+    await approveAndCollect(a, b3, w3);
+    const afterCollected = await b3.post(`/v1/login/approval/${w3.approvalId}/cancel`);
+    expect([afterCollected.statusCode, afterCollected.json()]).toEqual([404, { error: 'not-found' }]);
   });
 
   it('another account cannot see or decide an approval', async () => {

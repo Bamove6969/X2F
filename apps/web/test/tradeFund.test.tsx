@@ -71,6 +71,7 @@ const base: TradeView = {
 };
 
 let current: TradeView | { status: number; error: string } = base;
+let postResult: TradeView | null = null;
 const posted: unknown[] = [];
 
 function respond(body: unknown, status = 200): Response {
@@ -82,12 +83,13 @@ beforeEach(() => {
   localStorage.clear();
   posted.length = 0;
   current = base;
+  postResult = null;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init?: RequestInit) => {
       if (init?.method === 'POST') {
         posted.push({ path, body: JSON.parse(String(init.body)) });
-        return respond({ ...base, state: 'cancelled' });
+        return respond(postResult ?? { ...base, state: 'cancelled' });
       }
       if ('error' in current) return respond({ error: current.error }, current.status);
       return respond(current);
@@ -175,6 +177,41 @@ describe('TradeFund (seller)', () => {
     host = await room();
     noFundingTraces(host);
   });
+
+  // `funding` is the seller's only while unfunded (apps/api/src/trades/view.ts: setup, funding), so
+  // the fallback runs once the escrow is funded: `securing`, before this device has the deal again
+  // (a reload). The seller's own poster fee and lien extra are both in what they sent.
+  const securedSeller = (over: Partial<TradeView> = {}): TradeView => ({
+    ...base,
+    state: 'securing',
+    role: 'seller',
+    poster: 'seller',
+    fee: { atomic: '12500000000' },
+    funding: null,
+    fundingSeenAt: '2026-10-25T11:20:00.000Z',
+    fundStartedAt: '2026-10-25T11:18:00.000Z',
+    confirmations: 3,
+    ...over,
+  });
+
+  it('in securing with no deal on this device, the seller total includes amount, fee, and sellerLienRecoveryAtomic', async () => {
+    // 1.25 + 0.0125 fee + 0.5 extra, all received.
+    current = securedSeller({ sellerLienRecoveryAtomic: '500000000000', receivedAtomic: '1762500000000' });
+    setTradeEscrowHook(() => escrow({ deal: null }));
+    const host = await room();
+    expect(host.textContent).toContain('1.762500 XMR');
+  });
+
+  // The API leaves the field out when there is no extra; '0' (an older or other build) reads the same.
+  for (const [label, lien] of [['field absent', {}], ["'0'", { sellerLienRecoveryAtomic: '0' }]] as const) {
+    it(`in securing with no deal on this device and no seller lien (${label}), the total is amount plus fee only`, async () => {
+      current = securedSeller({ ...lien, receivedAtomic: '1262500000000' });
+      setTradeEscrowHook(() => escrow({ deal: null }));
+      const host = await room();
+      expect(host.textContent).toContain('1.262500 XMR');
+      expect(host.textContent).not.toContain('1.762500');
+    });
+  }
 
   it('when short: "Received 1.000000 of 1.250000 XMR, send the rest"', async () => {
     current = { ...base, receivedAtomic: '1000000000000' };
@@ -831,6 +868,7 @@ describe('the buyer while waiting for funding (design proto review P1, 8 Nov)', 
 
   it('with coins already in the escrow, the cancel also starts the refund on this device', async () => {
     current = buyerView({ receivedAtomic: '600000000000' });
+    postResult = buyerView({ state: 'settling', settling: 'buyer-cancel', receivedAtomic: '600000000000' });
     const buyerCancel = vi.fn(async () => undefined);
     setTradeEscrowHook(() => verified({ buyerCancel }));
     const host = await room();
@@ -840,6 +878,52 @@ describe('the buyer while waiting for funding (design proto review P1, 8 Nov)', 
     // final call 10 Nov keeps it once anything is held.
     expect(sheet.textContent).toContain('The 0.600000 XMR in escrow is returned and this trade closes.');
     expect(sheet.textContent).not.toContain('Nothing is in escrow yet');
+    await act(async () => [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Cancel trade')!.click());
+    await flush();
+    expect(posted).toEqual([{ path: `/v1/trades/${CODE}/events`, body: { type: 'buyer-cancel' } }]);
+    expect(buyerCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('branches on the POST response state: starts escrow.buyerCancel when coins arrived after the last poll, and skips it when cancelled', async () => {
+    // 1. Stale view has receivedAtomic === '0', but POST returns state: 'settling' (coins arrived in between).
+    current = buyerView({ receivedAtomic: '0' });
+    postResult = buyerView({ state: 'settling', settling: 'buyer-cancel', receivedAtomic: '1000' });
+    const cancelSettling = vi.fn(async () => undefined);
+    setTradeEscrowHook(() => verified({ buyerCancel: cancelSettling }));
+    const host1 = await room();
+    await act(async () => button(host1, 'Cancel trade')!.click());
+    const sheet1 = document.querySelector<HTMLElement>('[data-sheet="cancel-final"]')!;
+    await act(async () => [...sheet1.querySelectorAll('button')].find((b) => b.textContent === 'Cancel trade')!.click());
+    await flush();
+    expect(cancelSettling).toHaveBeenCalledTimes(1);
+
+    // 2. When POST returns state: 'cancelled', escrow.buyerCancel is NOT called.
+    current = buyerView({ receivedAtomic: '0' });
+    postResult = buyerView({ state: 'cancelled' });
+    const cancelClosed = vi.fn(async () => undefined);
+    setTradeEscrowHook(() => verified({ buyerCancel: cancelClosed }));
+    const host2 = await room();
+    await act(async () => button(host2, 'Cancel trade')!.click());
+    const sheet2 = document.querySelector<HTMLElement>('[data-sheet="cancel-final"]')!;
+    await act(async () => [...sheet2.querySelectorAll('button')].find((b) => b.textContent === 'Cancel trade')!.click());
+    await flush();
+    expect(cancelClosed).not.toHaveBeenCalled();
+  });
+
+  // Seller lien (owner 27 Nov 2026; apps/api/src/trades/view.ts buyerSeesReceived): the buyer's
+  // `receivedAtomic` leaves out the seller's extra, so with only the extra in the escrow the buyer
+  // reads '0' (not stale: never more). The server sees coins and starts the refund (`settling`),
+  // which this device must build.
+  it("a seller-lien trade where the escrow holds only the seller's extra: the buyer reads 0, the cancel still starts the refund", async () => {
+    current = buyerView({ receivedAtomic: '0' });
+    postResult = buyerView({ state: 'settling', settling: 'buyer-cancel', receivedAtomic: '0' });
+    const buyerCancel = vi.fn(async () => undefined);
+    setTradeEscrowHook(() => verified({ buyerCancel }));
+    const host = await room();
+    await act(async () => button(host, 'Cancel trade')!.click());
+    const sheet = document.querySelector<HTMLElement>('[data-sheet="cancel-final"]')!;
+    // Never told of the seller's lien: nothing in escrow as far as the buyer is shown.
+    expect(sheet.textContent).toContain('Nothing is in escrow yet, so nothing needs refunding.');
     await act(async () => [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Cancel trade')!.click());
     await flush();
     expect(posted).toEqual([{ path: `/v1/trades/${CODE}/events`, body: { type: 'buyer-cancel' } }]);

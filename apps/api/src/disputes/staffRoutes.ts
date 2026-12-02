@@ -17,10 +17,12 @@ import { cancelFigures } from '../traders/tradedTotal.js';
 import { ModerationError, type ModerationClient } from './moderationClient.js';
 import { rulingExtras } from './rulingDrafts.js';
 import { COMPLY_LAPSED_SQL, complianceOf, hasAfterRefundStatement } from './comply.js';
+import { GRACE_WAITING_SQL, caseLiens } from './lienCase.js';
 import { appealWaiting, eligibleReviewers, reviewerCandidates } from './appeals.js';
 import { disputeSettings } from './settings.js';
 import { POOL_SINCE_SQL } from './autoAssign.js';
-import { gateValueOf, loadDisputeRecord, withDispute, type DisputeRecord } from './store.js';
+import { gateValueOf, loadDispute, loadDisputeRecord, withDispute, type DisputeRecord } from './store.js';
+import { LIEN_NOT_COLLECTING_SQL } from './lien.js';
 
 /**
  * Plan 4 Task 11: the moderator's queue and case view, messages to both traders, the
@@ -138,6 +140,20 @@ export function mayWork(d: Dispute, req: FastifyRequest): boolean {
   const id = req.staff.accountId;
   if (d.round === 2 && d.round1 !== null && d.round1.involved.includes(id)) return false;
   return d.assignee === id || isSeniorOrOwner(req.staff.role);
+}
+
+/**
+ * Owner 30 Nov 2026 (video evidence): whether this staff member may read the case's evidence
+ * ciphertexts (apps/api/src/proofs/staffRoutes.ts), by the same rule as the logged chat read: the
+ * case exists, this person may work it (`mayWork`), and it is not closed. Throws ApiError 404
+ * not-found, 403 forbidden-case or 409 wrong-state. A read only: no lock, nothing written. The key
+ * that opens the ciphertext is in the chat, which the person read through `chat.read` (logged).
+ */
+export async function staffMayReadEvidence(req: FastifyRequest, code: string): Promise<void> {
+  const d = await loadDispute(req.server.deps.db, code);
+  if (d === null) throw new ApiError(404, 'not-found');
+  if (!mayWork(d, req)) throw new ApiError(403, 'forbidden-case');
+  if (d.status === 'closed') throw new ApiError(409, 'wrong-state');
 }
 
 /** A method's display name from the one catalog (`getMethod`), or its id when the catalog has none. */
@@ -292,12 +308,17 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
     const lapsed = isSeniorOrOwner(req.staff.role)
       ? `(d.seq = (select max(x.seq) from disputes x where x.code = d.code) and ${COMPLY_LAPSED_SQL})`
       : 'false';
+    // Owner 26 Nov 2026 (grace): a lien's 7 days passed without the person owed confirming payment.
+    // The moderator who ruled finds the case in their queue; once they send it up, seniors and the owner do.
+    const graceWaiting = isSeniorOrOwner(req.staff.role)
+      ? `(${GRACE_WAITING_SQL(false, '$3::uuid')} or ${GRACE_WAITING_SQL(true, null)})`
+      : GRACE_WAITING_SQL(false, '$3::uuid');
     const { rows } = await deps.db.query<{
       code: string; incident_id: string; status: string; round: number; amount_atomic: string; usd_cents: string; limit_usd_cents: string;
       locked_currency: string; locked_cents_per_xmr: string;
       method_id: string; opened_by: string; opened_at: Date; appealed_at: Date | null; reply_due_at: Date; ruling_due_at: Date;
       first_reply_at: Date | null; assignee: string | null; assignee_name: string | null; ruling: { proposer?: string } | null; proposer_name: string | null; mine: boolean;
-      involved: string[] | null; comply_lapsed: boolean; pooled_since: Date; auto_assigned: boolean;
+      involved: string[] | null; comply_lapsed: boolean; pooled_since: Date; auto_assigned: boolean; grace_lapsed: boolean; paused: boolean;
     }>(
       `select d.code, d.incident_id, d.status, d.round, t.amount_atomic::text as amount_atomic, d.usd_cents::text as usd_cents,
               t.locked_currency, t.locked_cents_per_xmr::text as locked_cents_per_xmr,
@@ -305,13 +326,14 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
               d.reply_due_at, d.ruling_due_at, d.first_reply_at, d.assignee::text as assignee, a.${PUBLIC_NAME_COLUMN} as assignee_name,
               d.ruling, p.${PUBLIC_NAME_COLUMN} as proposer_name, coalesce(d.assignee = $3::uuid, false) as mine,
               case when d.round1 is null then null else array(select jsonb_array_elements_text(d.round1->'involved')) end as involved,
-              ${COMPLY_LAPSED_SQL} as comply_lapsed, ${POOL_SINCE_SQL} as pooled_since, d.auto_assigned
+              ${COMPLY_LAPSED_SQL} as comply_lapsed, ${POOL_SINCE_SQL} as pooled_since, d.auto_assigned, (${GRACE_WAITING_SQL(false, null)} or ${GRACE_WAITING_SQL(true, null)}) as grace_lapsed,
+              (d.paused_since is not null or ${tradeHeldSql('t')} or exists (select 1 from site_flags f where f.maintenance_since is not null)) as paused
          from disputes d
          join trades t on t.code = d.code
          left join dispute_appeals ap on ap.code = d.code and ap.seq = d.seq
          left join accounts a on a.id = d.assignee
          left join accounts p on d.ruling ? 'proposer' and p.id::text = d.ruling->>'proposer'
-        where (${current} or ${lapsed}) and ${where}
+        where (${current} or ${lapsed} or ${graceWaiting}) and ${where}
         order by case when d.first_reply_at is null then d.reply_due_at else d.ruling_due_at end, d.opened_at, d.code
         limit $2`,
       [QUEUE_STATUSES, QUEUE_MAX, me],
@@ -366,9 +388,11 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
           noReviewer: r.status === 'appealed' && appealReviewers(candidates, r.involved ?? []).length === 0,
           // A6: the seller did not prove the ordered payment in time (senior moderators and the owner only).
           complyLapsed: r.comply_lapsed,
+          // Owner 26 Nov 2026: a lien's 7 days to pay passed; the moderator decides (collect or send up).
+          graceLapsed: r.grace_lapsed,
           // Owner 26 Nov 2026: when the timer gives this free case to the least-busy moderator on
           // shift (it may be later: nobody eligible on shift); null when taken, or auto-assign is off.
-          autoAssignAt: settings.autoAssignOn && r.assignee === null && (r.status === 'open' || r.status === 'appealed')
+          autoAssignAt: settings.autoAssignOn && !r.paused && r.assignee === null && (r.status === 'open' || r.status === 'appealed')
             ? new Date(r.pooled_since.getTime() + settings.autoAssignMin * 60_000).toISOString()
             : null,
           // The current assignee got it from the timer ("Assigned to you automatically").
@@ -531,6 +555,8 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
         gateRefusal: await gateRefusalOf(deps.db, d, me.id),
       },
       freezes: await freezesOf(deps.db, t, code),
+      // Owner 26 Nov 2026: the dispute's liens, their grace, collecting share and pending rate request.
+      liens: await caseLiens(deps.db, code, d.seq, me.id),
     };
   });
 
@@ -625,7 +651,9 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
       nextSeq: g.nextSeq,
       attestation: att === undefined ? null : { attestation: att.attestation, sig: att.sig },
       record: { v: 1, chat: channel, tkh: k.tkh, by: k.created_by_role, wrapBuyer: k.wrap_buyer, wrapSeller: k.wrap_seller, sig: k.sig },
-      lanes: lanes.map((l) => ({ to: l.to, pkh: l.pkh, wrap: l.wrap, nextSeq: l.nextSeq })),
+      // The moderator-signed lane record goes with each lane: staff-web checks it itself, so a key
+      // and pkh of the API's own are refused there too.
+      lanes: lanes.map((l) => ({ to: l.to, pkh: l.pkh, wrap: l.wrap, nextSeq: l.nextSeq, record: l.record })),
       envelopes: envs.map((e) => ({ id: e.id, senderRole: e.sender_role, to: e.to_role, envelope: e.envelope, at: e.created_at.toISOString() })),
       olderNotShown,
     };
@@ -654,8 +682,8 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
   // the caller's certified staff device, logged, signed as the moderator by the moderation process,
   // stored as the chat's mod envelope, and the dispute's reply (the first one stops the first-reply clock).
   app.post('/staff/v1/disputes/:code/messages', { preHandler: guard, config: cfg }, async (req, reply: FastifyReply) => {
-    const b = body(req, [...MESSAGE_KEYS, 'to'], MESSAGE_KEYS);
-    if ((b.to !== undefined && !isLane(b.to)) || typeof b.deviceKeyId !== 'string' || !DEVICE_KEY_ID.test(b.deviceKeyId) || typeof b.seq !== 'number' || !Number.isSafeInteger(b.seq) || b.seq < 0
+    const b = body(req, [...MESSAGE_KEYS, 'to', 'mode'], MESSAGE_KEYS);
+    if ((b.to !== undefined && !isLane(b.to)) || (b.mode !== undefined && typeof b.mode !== 'boolean') || typeof b.deviceKeyId !== 'string' || !DEVICE_KEY_ID.test(b.deviceKeyId) || typeof b.seq !== 'number' || !Number.isSafeInteger(b.seq) || b.seq < 0
       || typeof b.nonce !== 'string' || !B64.test(b.nonce) || typeof b.ct !== 'string' || !B64.test(b.ct) || b.ct.length > 90_000
       || typeof b.ctSha256 !== 'string' || !HEX64.test(b.ctSha256) || typeof b.requestId !== 'string' || !HEX32.test(b.requestId)
       || typeof b.issuedAt !== 'string' || !ISO_MS.test(b.issuedAt) || typeof b.sig !== 'string' || !HEX128.test(b.sig)) {
@@ -663,6 +691,8 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
     }
     const sealed = { seq: b.seq, nonce: b.nonce, ct: b.ct, ctSha256: b.ctSha256, requestId: b.requestId, issuedAt: b.issuedAt, sig: b.sig };
     const to: Lane | null = b.to === undefined ? null : (b.to as Lane);
+    const mode = b.mode === true;
+    if (mode && (to === null || sealed.ct.length !== 364)) throw new ApiError(400, 'bad-request');
     const deviceKeyId = b.deviceKeyId;
     const deps = req.server.deps;
     const code = await codeOf(deps.db, req);
@@ -673,7 +703,13 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
     if (to !== null && (await deps.db.query('select 1 from chat_private_lanes where chat = $1 and to_role = $2', [chat, to])).rows.length === 0) {
       throw new ApiError(409, 'no-lane');
     }
-    const logEntryId = await logged(req, code, 'chat.message-requested', {}, workable(req));
+    const logEntryId = await logged(
+      req,
+      code,
+      'chat.message-requested',
+      to === null ? {} : mode ? { to, mode: true } : { to },
+      workable(req),
+    );
     let envelope: unknown;
     try {
       ({ envelope } = await o.moderation.chatSend({ code, logEntryId, staffAccountId: req.staff.accountId, deviceKeyId, ...sealed, ...(to === null ? {} : { to }) }));
@@ -696,9 +732,15 @@ export function staffDisputeRoutes(app: FastifyInstance, o: StaffDisputeDeps): v
       await withDispute(disputeDeps(req), { code }, async (d, client, now) => {
         workable(req)(d);
         id = await storeModEnvelope(client, chat, env, to, now);
-        await log(client, { at: now, actor: me, tradeCode: code, action: 'chat.message-sent', detail: to === null ? { envelopeId: id } : { envelopeId: id, to } });
-        // A private message is the dispute's reply as a shared one is.
-        return applyDispute(d, { type: 'reply' }, me, now, await disputeSettings(client));
+        await log(client, {
+          at: now,
+          actor: me,
+          tradeCode: code,
+          action: 'chat.message-sent',
+          detail: to === null ? { envelopeId: id } : mode ? { envelopeId: id, to, mode: true } : { envelopeId: id, to },
+        });
+        // A private message is the dispute's reply as a shared one is, except a chat.mode-only switch.
+        return mode ? d : applyDispute(d, { type: 'reply' }, me, now, await disputeSettings(client));
       });
     } catch (err) {
       ruleError(err);
@@ -872,7 +914,12 @@ async function freezeAllowed(q: Queryable, d: Dispute, side: Side, reason: 'no-r
     // Only a payment the ruling ordered and the seller let lapse (`seller-sends-xmr`, COMPLY_H).
     if (!(side === 'seller' && d.status === 'complying' && d.complyBy !== null && d.compliedAt === null && now.getTime() >= d.complyBy.getTime())) return false;
     // Review p4t22 residual (b): and only once the seller's app could show the pay form (the signed statement exists).
-    return d.ruling !== null && (await hasAfterRefundStatement(q, d.ruling.id));
+    if (!(d.ruling !== null && (await hasAfterRefundStatement(q, d.ruling.id)))) return false;
+    const { rows: liens } = await q.query(
+      `select 1 from liens l where l.from_code = $1 and l.dispute_seq = $2 and ${LIEN_NOT_COLLECTING_SQL('l')}`,
+      [d.code, d.seq],
+    );
+    return liens.length === 0;
   }
   const { rows } = await q.query<{ last: Date | null }>(
     `select max(e.created_at) as last from chat_envelopes e join chats c on c.code = e.chat

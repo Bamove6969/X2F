@@ -40,20 +40,21 @@ const part = (p: string) => document.querySelector(`[data-part="${p}"]`);
 const navTexts = () => [...document.querySelectorAll('nav[aria-label="Staff"] a')].map((a) => a.textContent);
 
 describe('Tickets in the menu', () => {
-  it('labels and path; a helper with the grant has Tickets first, without it nothing', async () => {
+  it('labels and path; a helper with the grant has Tickets first, without it nothing (but their own My pay)', async () => {
     expect(NAV_LABELS.tickets).toBe('Tickets');
     expect(NAV_PATHS.tickets).toBe('/tickets');
     expect(NAV.owner).toContain('tickets');
     fakeApi({ 'GET /staff/v1/me': { body: BARE_HELPER } });
     await open('/');
-    expect(navTexts()).toEqual([]);
+    expect(navTexts()).toEqual(['My pay']);
     expect(part('nothing-for-role')).not.toBeNull();
   });
 
   it('a helper with the grant lands on the queue', async () => {
     fakeApi({ 'GET /staff/v1/me': { body: HELPER }, 'GET /staff/v1/tickets': { body: { items: [] } } });
     await open('/');
-    expect(navTexts()).toEqual(['Tickets']);
+    // Board StaffMyPay: every paid role's own My pay follows its pages.
+    expect(navTexts()).toEqual(['Tickets', 'My pay']);
     expect(document.querySelector('[data-screen="ticket-queue"]')).not.toBeNull();
   });
 

@@ -16,8 +16,8 @@ import './quote.css';
 // Owner demo note #6 (16 Nov 2026): the owner's question (`question`) and the rule for adding a
 // new address sit under the legend. The account's owner gets "Add a new address" on the quote itself
 // (`onAddNew`, the new-address sheet); a team member keeps the link to Settings → Your wallets.
-// Owner, 27 Nov 2026: there is no security rating any more (every trader account holds two kinds of
-// login method, one a key), so no "?" tip and no rated words. A one-time wallet says so. The default
+// Owner, 27 Nov 2026: there is no security rating any more (every trader account holds two login
+// methods, one a key), so no "?" tip and no rated words. A one-time wallet says so. The default
 // wallet (the API's `isDefault`) is marked; the quote picks it first.
 
 /** The app's name for an app code from the API, or undefined for a code this build does not know. */

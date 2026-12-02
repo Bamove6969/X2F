@@ -33,6 +33,8 @@ const KIND_WORDS: Record<string, string> = {
   'wallet-restored': 'A one-trade wallet is back in your list',
   // Owner demo note #226: a wallet renamed. COPY-UNSIGNED
   'wallet-renamed': 'A payout wallet was renamed',
+  // Review 17 Nov (b) B1. COPY-UNSIGNED
+  'wallet-default': 'Your default payout wallet was changed',
   'device-key-added': 'A trade signing key was added',
   // Plan 2 Task 16.
   'login-approval': 'A new device asked to log in',
@@ -55,6 +57,8 @@ const KIND_WORDS: Record<string, string> = {
   'team-member-login': 'A team member logged in',
   // J-20 (owner p11-27). COPY-UNSIGNED // DESIGN: wording
   'team-member-first-login': 'A team member logged in for the first time',
+  // Review of feat/lien-grace item 9. COPY-UNSIGNED
+  'lien-collecting': 'What you are owed is now collected from their trades',
 };
 
 const count = (n: unknown, one: string, many: string): string | null =>
@@ -90,6 +94,8 @@ export function alertDetail(kind: string, detail: unknown): string | null {
       if (a === null) return null;
       return dropped > 0 ? `${a} applied. ${count(dropped, 'change', 'changes')} could not be applied and were dropped.` : `${a} applied.`;
     }
+    case 'lien-collecting':
+      return 'The 7 days to pay the agreed way are over. Choose the wallet your recoveries go to in Settings, What you owe.';
     case 'recovery-code-renewed':
       return 'Your used recovery code was replaced. Write down the new one on the Security screen.';
     default:

@@ -579,8 +579,9 @@ function parseAddressAdd(body: unknown): { address: string; tapId: string } {
  * - `GET` and `PUT /staff/v1/pay/settings` (settings.write, the owner; tap `pay-settings`);
  * - `GET /staff/v1/pay/staff` (earnings.read, the owner): each member's unpaid net and whether they
  *   owe (the clawback debt kept when someone leaves).
- * NEEDS_DESIGN_CLOCK_OUT: the clock-out sheet, MyPay and PaySetup boards are not drawn (D-041 NOT
- * DRAWN); apps/staff-web has a plain first version only.
+ * Boards (docs/design-12nov/backlog.md section 4): StaffMyPay draws the clock-out sheet and the
+ * MyPay page (apps/staff-web ClockOut.tsx and screens/MyPay.tsx), StaffPaySetup the owner's pay
+ * settings and who is owed.
  */
 export function staffPayRoutes(app: FastifyInstance): void {
   const self = { config: { perm: 'self' as const }, preHandler: requireStaff('self') };

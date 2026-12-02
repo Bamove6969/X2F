@@ -441,8 +441,9 @@ describe('xmppSender: OMEMO is mandatory (owner ruling p11-31); never a plaintex
     const phone = new OmemoDevice(11, 20);
     const laptop = new OmemoDevice(12, 20);
     const omemo = realOmemo();
+    const preKeys = new PreKeyLedger();
     const s = await setup({ devices: [{ id: 11, bundle: phone.bundleXml() }, { id: 12, bundle: laptop.bundleXml() }], opts: omemo });
-    await s.sender.send('mira@xmpp.example.org', { kind: 'account-change' });
+    await s.sender.send('mira@xmpp.example.org', { kind: 'account-change' }, { preKeys });
     const messages = messagesIn(s.all());
     expect(messages).toHaveLength(1);
     const encrypted = /<encrypted[\s\S]*?<\/encrypted>/.exec(messages[0]!)![0];
@@ -463,7 +464,7 @@ describe('xmppSender: OMEMO is mandatory (owner ruling p11-31); never a plaintex
     }
     expect(s.all().indexOf('<publish ')).toBeLessThan(s.all().indexOf(`<items node='${OMEMO_NS}.devicelist'/>`));
     // A test code goes the same way, and a second notice is a fresh session (another prekey), which the device also reads.
-    await s.sender.send('mira@xmpp.example.org', { kind: 'test-code', code: '123456' });
+    await s.sender.send('mira@xmpp.example.org', { kind: 'test-code', code: '123456' }, { preKeys });
     const second = /<encrypted[\s\S]*?<\/encrypted>/.exec(messagesIn(s.all())[1]!)![0];
     expect(phone.decrypt(second)).toBe('Your X2F test code is 123456.');
     expect(s.all()).not.toContain('123456');

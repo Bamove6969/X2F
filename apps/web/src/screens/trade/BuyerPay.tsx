@@ -22,7 +22,7 @@
  */
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { formatXmr } from '@x2f/trade';
-import { ApiCallError } from '../../api/client.js';
+import { ApiCallError, type ApiErrorCode } from '../../api/client.js';
 import { getTrade } from '../../api/trade.js';
 import { Button } from '../../ui/Button.js';
 import { Countdown } from '../../ui/Countdown.js';
@@ -63,7 +63,7 @@ export const TASK23_SLOTS: readonly TradeSlot[] = [
   { owner: 'Task 23', role: 'buyer', states: ['settling'], when: (v) => v.settling === 'buyer-cancel' || v.settling === 'mutual-cancel', screen: BuyerCancelling },
 ];
 
-const REFUSALS: Record<string, string> = {
+const REFUSALS: Partial<Record<ApiErrorCode, string>> = {
   'too-late': "It's too late for that now.",
   // not-a-refusal: the trade state machine (see NOT_REFUSAL_CODES)
   'wrong-state': "The trade has moved on. It can't do that now.",

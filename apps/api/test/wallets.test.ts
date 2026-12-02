@@ -830,6 +830,33 @@ describe('the default payout wallet (owner, 17 Nov 2026: answer to note #6 Q1)',
     expect(await defaults(b)).toEqual([first.id]);
   });
 
+  it('B1: a wallet chosen while it still waited never outranks a usable one', async () => {
+    const { id, b } = await trader();
+    const { wallet: first } = await addConfirmed(b);
+    const { wallet: waiting } = await addConfirmed(b);
+    // A wallet from before no wallet waited (owner, 26 Nov 2026), chosen as the default while it waited.
+    await deps.db.query('update wallets set is_default = true, usable_from = $2 where id = $1', [waiting.id, at(DAY)]);
+    expect((await list(b)).find((w) => w.id === waiting.id)!.isDefault).toBe(false);
+    expect(await defaults(b)).toEqual([first.id]);
+    // Its wait over, the choice stands.
+    setNow(at(DAY + 1000));
+    expect(await defaults(await relogin(id))).toEqual([waiting.id]);
+  });
+
+  it('B1: writes one wallet-default alert with the end of the address but never all of it', async () => {
+    const { id, b } = await trader();
+    await addConfirmed(b);
+    setNow(at(1000));
+    const { wallet: c } = await addReady(b);
+    expect((await makeDefault(b, c.id)).statusCode).toBe(204);
+    const { rows } = await deps.db.query<{ detail: unknown }>(`select detail from alerts where account_id = $1 and kind = 'wallet-default'`, [id]);
+    expect(rows.map((r) => r.detail)).toEqual([{ app: 'feather', label: 'Main', addressEnd: c.addressEnd }]);
+    expect(JSON.stringify(rows)).not.toContain(c.address);
+    // Choosing the same default again changes nothing and tells nobody again.
+    expect((await makeDefault(b, c.id)).statusCode).toBe(204);
+    expect((await deps.db.query(`select 1 from alerts where account_id = $1 and kind = 'wallet-default'`, [id])).rows).toHaveLength(1);
+  });
+
   it('keeps one default per account even when two are chosen at once', async () => {
     const { id, b } = await trader();
     const { wallet: a } = await addConfirmed(b);

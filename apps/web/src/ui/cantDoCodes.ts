@@ -12,7 +12,7 @@
  * This file is the refusal text map: tools/copy-lint.ts judges refusal wording everywhere else
  * piece by piece, and passes it here. A plain module (no React, no CSS) so the lint can read it.
  */
-import { LAUNCH_TRADE_CAP_USD_CENTS } from '@x2f/trade';
+import { BAN_REASON_TEXT, LAUNCH_TRADE_CAP_USD_CENTS, type BanReasonCode } from '@x2f/trade';
 import { formatDateTime } from './dates.js';
 
 /** The launch cap as words ("$5,000"), from the one constant the API enforces. */
@@ -36,9 +36,11 @@ export const CANT_DO_CODES = [
   'security-key-limit',
   'login-name-set',
   'last-login-method',
-  // Owner, 26 Nov 2026 (no passwords): at least two kinds of login method (removing one below that,
-  // ending sign-up without two, and a setup-only session's other routes).
-  'two-methods-required',
+  // Owner, 26 Nov 2026 (no passwords; restated 2 Dec 2026): at least two kinds of login method.
+  // Removing one below that:
+  'methods-minimum',
+  // Ending sign-up without two kinds, and a setup-only session's other routes:
+  'second-method-required',
   'method-not-allowed',
   'account-disabled',
   // A new device with nothing to approve it and no passkey, security key or PGP key (API only so
@@ -100,6 +102,15 @@ export const CANT_DO_CODES = [
   'fingerprint-claimed',
   // Plan 4 Task 30: the account already has TICKET_OPEN_AT_ONCE support tickets not closed (Tickets.tsx).
   'too-many-tickets',
+  // Owner 30 Nov 2026 (review N3): a side's evidence allowance in a dispute (and its video cap inside it).
+  'too-many-proofs',
+  // Plan 7 Task 18 (owner Q7; P7-A12): Delete my account waits for open trades, disputes, appeal
+  // windows, the window to dispute a refund, and a team (deleteAccountCantDoText; `lien` is above).
+  'trade-open',
+  'dispute-open',
+  'appeal-window',
+  'refund-dispute-window',
+  'team-not-empty',
 ] as const;
 export type CantDoCode = (typeof CANT_DO_CODES)[number];
 
@@ -108,9 +119,15 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   // Trade key backup (owner, 26 Nov 2026): the person's own key did not unlock or cannot be used; they pick another key on the same screen.
   'no-prf': 'the chosen passkey or security key cannot make a backup key (no PRF); the person picks another key (inline on the trade key backup section)',
   'bad-unlock': 'the key or pasted text did not open the trade key backup; the person tries again or picks another key (inline)',
+  // Escrow-key sync (Plan 3 Task 42; apps/api escrowSync/routes.ts): answers to the browser's own
+  // background sync (escrow/keySync.ts), never to something the person tapped.
+  'unlock-method-not-allowed': 'the sync offered an unlock method the API does not take (a passkey or security key PRF, or a PGP key only); a fault in the sync, retried quietly',
+  'holder-wrap-missing': "the sync's copy was not sealed to the account holder's own reader key; a fault in the sync, retried quietly",
+  'reader-not-assigned': 'the sync sealed a copy to a member no longer assigned the trade-keys box; it re-reads the readers and seals again (quietly)',
+  'stale-version': "another device wrote a newer copy of the trade's escrow record first; the sync reads it and merges (quietly)",
   // Lien recovery (review B1, provisional owner answers 17 Nov 2026).
   'lien-recovery-changed': 'the lien recovery the quote showed moved before the take; the quote reads it again and asks for a fresh tap (inline, like price-changed)',
-  'recovery-address-refused': "a creditor's recovery wallet that another account holds; they pick another wallet (inline on the liens screen)",
+  'recovery-address-refused': "a creditor's recovery wallet that another account holds; they pick another wallet (inline on the liens screen). Audit 28 Nov 2026: also a wallet add of an address that is another account's lien recovery address (inline on Wallets and the new-address sheet, `addError`, as wallet-exists)",
   // Plan 4 Tasks 5 and 7: staff-API answers traders never get (their words come with the staff web
   // app, Plan 4 Task 16).
   'tap-invalid': 'a staff security-key tap (staff app only)',
@@ -158,8 +175,11 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   unsupported: 'an input check on the picked proof image',
   // Proof review M2: a proof's post got no answer (it may have been stored); shown as PROOF_SEND_UNCERTAIN.
   uncertain: 'a fault: no answer, so the send may have gone through',
+  // Private lanes (A1): the moderator's private mode changed while the trader typed; the draft stays (ChatPanel's SEND_ERRORS).
+  'mode-changed': "the chat's state moved on: the private mode changed since the trader started typing",
   internal: 'a server fault',
   busy: 'the server is busy (try again)',
+  'lien-busy': 'the server is busy (try again): a dispute change raced new lien recovery holds, nothing was written',
   'trade-tag-invalid': 'an input check on a typed name',
   'trade-tag-reserved': 'an input check on a typed name',
   'trade-tag-taken': 'an input check on a typed name',
@@ -338,6 +358,33 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   // it paused, never why; lead default, owner question pending); a staff answer on a report.
   'trade-held': 'never sent to a trader (review of feat/lockout, item 5): system paths only; a party gets wrong-state, as on any paused trade',
   'account-locked': 'a staff answer: the report cannot close while its account is locked (staff app only)',
+  // fix-cantdo-lint (2 Dec 2026): codes the error-code test missed while it read ApiErrorCode only
+  // up to a comment's semicolon (42 of its codes). None is X2F's rule stopping a trader.
+  // Lien recovery on the staff API (disputes/lienRoutes.ts, lienGrace.ts).
+  'request-pending': 'a staff answer: the lien already has a share change waiting for a decision (staff app only)',
+  'review-chat-first': "a staff answer: the decider reads the open dispute's chat before approving a lower share (staff app only)",
+  'lien-in-grace': 'a staff answer: a lien in its 7 days to pay the agreed way takes its share with the switch to collecting (staff app only)',
+  'lien-recovery-in-flight':
+    "a state race: a trade still carries a signed recovery for the lien, so it waits for that trade to end (staff and system paths; the creditor's \"I've been paid\" needs a lien in grace, which collects nothing)",
+  // P-012/P-013: @x2f/proof BlurCheckError codes on the "Was this proof blurred correctly?" answer (proof/blurCheck.ts).
+  'comment-on-yes': 'an input check on the blur-check answer: a comment only goes with a No',
+  'comment-too-long': 'an input check on the blur-check comment',
+  'comment-bad-character': 'an input check on the blur-check comment',
+  // Plan 5 Task 14: proof storage (proofs/routes.ts).
+  'proof-exists': 'a double submit; the web never maps it (an unanswered first send is PROOF_SEND_UNCERTAIN)',
+  'not-requested': "a stale screen: the moderator's request for an unblurred copy was answered or the dispute closed (its state)",
+  // Plan 5 Task 5: @x2f/reputation BadgeError codes (badgeRoutes.ts). The BadgeSettings screen offers neither.
+  'new-is-fixed': "an input check the app never sends: the New badge's row has no controls",
+  'not-earned': 'a stale screen: the settings list only earned badges',
+  // Staff API only: owner first-run setup, the moderator's case work and the moderation process.
+  'setup-locked': "a staff answer: the owner's first-run setup is already done (staff app only)",
+  'owner-needs-pgp': 'a staff setup step: the owner account adds a PGP key to finish (staff app only)',
+  'forbidden-case': 'a staff answer: not the assignee, or involved in round 1 of an appealed case (staff app only)',
+  'not-refused': 'a staff answer: the moderation process no longer asks for a second approval (staff app only)',
+  'freeze-not-allowed': "a staff answer: the trader has not ignored the dispute or the ruling (staff app only)",
+  'no-chat': 'a staff answer: the moderation process has no chat for this case (staff app only)',
+  'no-proof': 'a staff answer kept in the union, sent by no route today (staff app only)',
+  'moderation-unavailable': 'the moderation process could not be reached (a fault; staff app only)',
 };
 
 export function isCantDoCode(code: unknown): code is CantDoCode {
@@ -369,6 +416,10 @@ export const CANT_DO_TITLE = {
   chat: "This chat can't open",
   team: "This can't be done on the team",
   accountType: "You can't switch to a vendor account",
+  // Plan 7 Task 18 (board DeleteAccount, blocked state). COPY-UNSIGNED
+  deleteAccount: "You can't delete your account yet",
+  // Board DeleteAccount, blocked state, word for word. COPY-UNSIGNED
+  deleteAccountOpen: "You can't delete your account while a trade or dispute is open",
   // Design build review 7 Nov: a title that says why (CantDoThat titles). COPY-UNSIGNED
   teamOwnerOnly: 'Only the owner can do this',
   // COPY-UNSIGNED: 'forbidden' is a role issue, not an owner-only one (lead's review, 7 Nov).
@@ -381,23 +432,47 @@ export const CANT_DO_TITLE = {
   notes: "This note can't be saved",
   // J-14 (D-059): the compromised form's own budget or its per-name daily cap. COPY-UNSIGNED
   compromised: "This report can't be sent yet",
+  // Owner 30 Nov 2026 (review N3): a video over a side's evidence allowance. COPY-UNSIGNED
+  evidence: "This video can't be added",
+  // Design 12 Nov (CantDoThat board, example trade-ban; D-020's trade-ban headline): every
+  // `trade-ban` popup, on take and on post (CantDoThat sets it). COPY-UNSIGNED
+  tradeBan: "You can't trade right now",
 } as const;
 
 /**
- * Plan 4 Task 27: a trade ban on take and post. COPY-UNSIGNED. The plan wants the ban's reason and
- * end on this popup too; the popup texts take only the code today (lead question), so it points to
- * the notice that has them.
+ * Owner 30 Nov 2026 (review N3): a video the API refused with 409 `too-many-proofs`: the side's
+ * evidence allowance (the API's EVIDENCE_MAX_PER_SIDE, 5) or its video cap inside it (@x2f/proof
+ * EVIDENCE_VIDEO_MAX_PER_SIDE, 2; written here because this plain module imports no crypto package,
+ * and test/videoEvidence.test.tsx checks the numbers agree). COPY-UNSIGNED
  */
-export const TRADE_BAN_TEXT = 'Your account has been banned from trading for now. Trades you already started carry on. See Account banned for the reason and when it ends.';
+export const EVIDENCE_TOO_MANY_CODE = 'too-many-proofs' satisfies CantDoCode;
+export const EVIDENCE_TOO_MANY_TEXT =
+  'Each side can add up to 5 pieces of evidence to a dispute, and at most 2 of them can be videos. You have reached that. You can still write to the moderator in the chat.';
 
-/** The general reasons a ban shows (Revision 2026-10-29b, lead default list). COPY-UNSIGNED */
-export const BAN_REASON_TEXT = {
-  terms: 'Breaking the Terms of Service',
-  'trade-problems': 'Problems in trades',
-  abuse: 'Abuse of other traders',
-  'account-security': 'Account security',
-} as const;
-export type BanReasonCode = keyof typeof BAN_REASON_TEXT;
+/**
+ * Plan 4 Task 27: a trade ban on take and post, when the refusal carries no reason or end (an older
+ * API). The board's words (design 12 Nov, CantDoThat example trade-ban); the popup's ban-notice line
+ * points to the notice that has them. COPY-UNSIGNED
+ */
+export const TRADE_BAN_TEXT = 'Your account is banned from trading for now. Trades you already started carry on.';
+
+/** The trade-ban refusal code: CantDoThat gives it the ban's title and the ban-notice line. */
+export const TRADE_BAN_CODE = 'trade-ban' satisfies CantDoCode;
+
+/** The ban notice's address (screens/account/AccountBanned.tsx BANNED_PATH; a test keeps them equal). */
+export const BAN_NOTICE_PATH = '/account/banned';
+
+/**
+ * Design 12 Nov (CantDoThat board, example trade-ban): a trade ban swaps the feedback line for this
+ * one, "ban notice" linking to the notice (a ban isn't a feature to improve). COPY-UNSIGNED
+ */
+export const TRADE_BAN_NOTICE_LINE = { before: 'Think this is a mistake? See your ', link: 'ban notice', after: ' to reach a moderator.' } as const;
+
+/**
+ * The general reasons a ban shows (Revision 2026-10-29b, lead default list). COPY-UNSIGNED. In
+ * @x2f/trade (banNotice.ts) so the staff app's ban preview shows these very words.
+ */
+export { BAN_REASON_TEXT, type BanReasonCode };
 
 /** What a 409 `trade-ban` carries (lead call, Task 27 Q4): the general reason and the end (null: lifetime). */
 export interface TradeBan {
@@ -559,19 +634,30 @@ export const LAST_METHOD_CODE = 'last-login-method' satisfies CantDoCode;
 /** 409 `last-login-method` (and the client's own check before asking): the account's only way to log in. */
 export const LAST_METHOD_MESSAGE = 'That is your only way to log in. Add another login method before removing this one.';
 
-/** Owner, 26 Nov 2026: the code for an account short of two kinds of login method. */
-export const SECOND_METHOD_CODE = 'two-methods-required' satisfies CantDoCode;
+/** Owner, 26 Nov 2026 (restated 2 Dec 2026): the code for an account short of two kinds of login method. */
+export const SECOND_METHOD_CODE = 'second-method-required' satisfies CantDoCode;
+
+/** The code for a removal that would leave a trader account with fewer than two kinds of login method (owner, 26 Nov 2026). */
+export const METHODS_MINIMUM_CODE = 'methods-minimum' satisfies CantDoCode;
+
+/** 409 `methods-minimum`: the server counted fewer than the list showed (a PGP key not usable now, a change elsewhere). COPY-UNSIGNED */
+export const METHODS_MINIMUM_MESSAGE = 'Your account needs at least two kinds of login method. Add another one before removing this.';
+
+/** Under Login methods while Remove is off on the rows that would leave fewer than two kinds (owner, 26 Nov 2026). COPY-UNSIGNED */
+export const METHODS_MINIMUM_NOTE = 'Your account needs at least two kinds of login method. To remove one, add another kind first.';
 
 /** What a setup-only session is told, above Login methods. COPY-UNSIGNED */
 export const SECOND_METHOD_TITLE = 'Add a second way to log in';
 export const SECOND_METHOD_MESSAGE =
   'Your account needs at least two ways to log in. Add a security key, a passkey, a PGP key or the authenticator app below. Until then you can only add one, write down your recovery code, or log out.';
 
-/** Sign-up reached its end with fewer than two kinds (409 `two-methods-required` from onboarding/end). COPY-UNSIGNED */
+/** Sign-up reached its end with fewer than two kinds of login method (409 `second-method-required` from onboarding/end). COPY-UNSIGNED */
 export const SECOND_METHOD_SIGNUP = 'Your sign-up needs at least two ways to log in. Add a second one: a security key, a passkey, a PGP key or the authenticator app.';
 
-/** 409 `two-methods-required` when removing a method (and the client's own check before asking). COPY-UNSIGNED */
-export const SECOND_METHOD_REMOVE = 'Your account needs at least two kinds of login method. Add another one before removing this.';
+/** The setup-only words (owner, 26 Nov 2026: at least two kinds of login method): above Login methods, and at the end of sign-up. */
+export function secondMethodWords(): { message: string; signup: string } {
+  return { message: SECOND_METHOD_MESSAGE, signup: SECOND_METHOD_SIGNUP };
+}
 
 /** 409 `no-extensions-left` (Plan 3 Task 6): the payment time was already extended as often as allowed. */
 export const NO_EXTENSIONS_LEFT = 'This trade has had all the extra time it can get. Cancel and get your refund, or keep waiting for the payment.';
@@ -816,6 +902,64 @@ export function accountTypeCantDoText(code: CantDoCode): string {
       return teamCantDoText(code);
     default:
       return "Your account can't switch to a vendor account right now.";
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Delete my account (Plan 7 Task 18; owner Q7; P7-A12 lead defaults; board DeleteAccount).
+
+/** Every code that can refuse a delete (the API's DELETE_REFUSALS). */
+export const DELETE_ACCOUNT_REFUSALS = ['trade-open', 'appeal-window', 'dispute-open', 'lien', 'refund-dispute-window', 'team-not-empty'] as const satisfies readonly CantDoCode[];
+
+/** The title for a delete refusal: the board's for an open trade or dispute, else the general one. COPY-UNSIGNED */
+export function deleteAccountCantDoTitle(code: CantDoCode): string {
+  return code === 'trade-open' || code === 'dispute-open' ? CANT_DO_TITLE.deleteAccountOpen : CANT_DO_TITLE.deleteAccount;
+}
+
+/**
+ * The blocked card's one way out per refusal (lead review 59395550): where each is settled. The
+ * paths are the routes' own (LIENS_PATH in screens/liens/Liens.tsx, TEAM_PATH in teamCopy.ts; the
+ * web test pins them to those). Any other code, a refusal the web does not know among them, takes
+ * `trade-open`'s.
+ */
+export const DELETE_ACCOUNT_WAY: Record<(typeof DELETE_ACCOUNT_REFUSALS)[number], { to: string; label: string; part: string }> = {
+  'trade-open': { to: '/trades', label: 'See my open trades', part: 'see-trades' },
+  'dispute-open': { to: '/trades', label: 'See my open trades', part: 'see-trades' },
+  // COPY-UNSIGNED: an appeal or refund window (the trade itself is closed).
+  'appeal-window': { to: '/trades', label: 'See my trades', part: 'see-trades' },
+  'refund-dispute-window': { to: '/trades', label: 'See my trades', part: 'see-trades' },
+  // COPY-UNSIGNED: a lien, an unpaid fee or a freeze (Settings > What you owe).
+  lien: { to: '/settings/liens', label: 'See what you owe', part: 'see-liens' },
+  // COPY-UNSIGNED: team members or an open invite (Settings > Team).
+  'team-not-empty': { to: '/settings/team', label: 'Go to Team', part: 'see-team' },
+};
+
+/** The way out for a delete refusal (`trade-open`'s for any code outside DELETE_ACCOUNT_REFUSALS). */
+export function deleteAccountWay(code: CantDoCode): { to: string; label: string; part: string } {
+  return (DELETE_ACCOUNT_REFUSALS as readonly CantDoCode[]).includes(code)
+    ? DELETE_ACCOUNT_WAY[code as (typeof DELETE_ACCOUNT_REFUSALS)[number]]
+    : DELETE_ACCOUNT_WAY['trade-open'];
+}
+
+/** Why the account can't be deleted yet, and what to do. COPY-UNSIGNED (board DeleteAccount for the first two). */
+export function deleteAccountCantDoText(code: CantDoCode): string {
+  switch (code) {
+    case 'trade-open':
+      return 'You have an open trade. The other trader still needs to reach you, and the XMR in escrow has to be released or returned first. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.';
+    case 'dispute-open':
+      return 'You have an open dispute. The other trader and the moderator still need to reach you. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.';
+    case 'appeal-window':
+      return 'A ruling in one of your trades can still be appealed. Once the 48 hours to appeal are over, you can delete your account.';
+    case 'lien':
+      return 'Your account still has a lien, an unpaid fee or a freeze from a dispute, owed by you or to you. Once it is settled, you can delete your account.';
+    case 'refund-dispute-window':
+      return 'A refunded trade of yours can still be disputed by the buyer. Once that window is over, you can delete your account.';
+    case 'team-not-empty':
+      return 'Your account still has team members or an open invite. Remove them in Settings, Team, then you can delete your account.';
+    case 'owner-only':
+      return teamCantDoText(code);
+    default:
+      return "Your account can't be deleted right now.";
   }
 }
 

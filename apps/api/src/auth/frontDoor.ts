@@ -11,7 +11,7 @@ import { requireSession } from './sessions.js';
  * reviews, news, the site banner) runs behind `requireInside`: a live full session of a trader
  * account on the current Terms. A team member passes as the account they work for (their session
  * is a row of that account). Without one: 401 `not-authenticated`, a setup-only session 403
- * `two-methods-required`, stale Terms 403 `terms-required` (the web sends that to the Terms screen),
+ * `second-method-required`, stale Terms 403 `terms-required` (the web sends that to the Terms screen),
  * and never any data.
  *
  * It does not touch the session (`touch: false`): reading lists and prices, some of them polled,
@@ -51,7 +51,7 @@ export const OWN_DATA_READS: Readonly<Record<string, string>> = {
   'GET /v1/account/approvals': 'my own pending new-device login approvals',
   'GET /v1/account/approvals/:id': 'one of my own pending new-device login approvals',
   'GET /v1/account/badges': "my own earned badges, their levels and my next milestones (Plan 5 Task 5); the account owner only",
-  'GET /v1/account/ban': "my own account's bans in force (kind, general reason code, end), my own unfinished trades under a site ban, and the moderator contact links; never the rule, the note or anyone else's ban (Task 27)",
+  'GET /v1/account/ban': "my own account's bans in force (kind, general reason code, when placed, end), my own unfinished trades under a site ban, and the moderator contact links; never the rule, the note or anyone else's ban (Task 27)",
   'GET /v1/account/blocks': 'the traders I blocked, when, and my own private note on each (S-093)',
   // Escrow-key sync (migration 864): ciphertext the API cannot open, each reader its own wrap only.
   'GET /v1/escrow-keys/reader': "my own reader key's public half and my own unlock envelopes (ciphertext the API cannot open); the holder, or a member the holder assigned",
@@ -73,6 +73,8 @@ export const OWN_DATA_READS: Readonly<Record<string, string>> = {
   'GET /v1/account/past-rep': 'my own imported past reputation',
   'GET /v1/account/profile/traded-total': 'my own traded-total display setting',
   'GET /v1/account/away': 'my own Away switch: whether it is on and since when (the account owner only)',
+  // Plan 7 Task 18.
+  'GET /v1/account/delete': 'whether my own account may be deleted now: one refusal code or null (the account owner only)',
   'GET /v1/account/push': 'my own push subscription state and the VAPID public key',
   'GET /v1/account/record': "my own signed reputation record (Plan 5 Task 12); the account owner only, once a minute",
   'GET /v1/account/security/devices': 'my own trusted devices',
@@ -102,6 +104,7 @@ export const OWN_DATA_READS: Readonly<Record<string, string>> = {
   'GET /v1/trades/:code/blur-checks': 'one of my own trades (participants only): my side\'s blur-check asks',
   'GET /v1/trades/:code/dispute': 'one of my own trades (participants only)',
   'GET /v1/trades/:code/ruling-statement': 'one of my own trades (participants only)',
+  'GET /v1/trades/:code/settled-statement': 'one of my own trades (participants only)',
   // Review p4t22 M2: the signed after-refund ruling statement the seller's app verifies.
   'GET /v1/trades/:code/after-refund-statement': 'one of my own trades (participants only)',
   'GET /v1/trades/:code/review': 'one of my own trades (participants only)',
@@ -141,8 +144,12 @@ export const OWN_DATA_WRITES: Readonly<Record<string, string>> = {
   'PUT /v1/account/idle-reminder': 'my own idle reminder; answers it',
   // Owner 2 Nov 2026: Trader and Vendor accounts.
   'PUT /v1/account/type': 'switches my own account to a vendor account; answers its type',
+  // Plan 7 Task 18.
+  'POST /v1/account/delete': 'deletes my own account for good; answers that it is gone (the account owner only)',
   // Lien recovery, provisional owner answer Q2 (17 Nov 2026): the address recoveries owed to me go to.
   'POST /v1/account/liens/:id/recovery-address': "sets where recoveries on a lien owed to me are paid, signed by my own device's identity in the disputed trade; no data back",
+  // Owner 26 Nov 2026 (lien grace): the person owed confirms they were paid the agreed way.
+  'POST /v1/account/liens/:id/paid': 'ends a lien owed to me as paid the agreed way; no data back',
   'POST /v1/confirm/pgp/start': 'a confirm challenge bound to my own session, for my own key',
   'POST /v1/confirm/pgp/finish': 'a confirm token bound to my own session',
   'POST /v1/confirm/webauthn/start': 'confirm options bound to my own session, for my own keys',

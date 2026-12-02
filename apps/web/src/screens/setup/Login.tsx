@@ -7,17 +7,24 @@
  * code; a passkey or a security key ticked first is registered right here with the browser's own
  * prompt, a later one on its own step (SetupKey.tsx).
  *
- * Owner, 26 Nov 2026 (no passwords): at least two different kinds must be ticked
- * (`enoughMethods`, @x2f/accounts): any two of PGP key, security key, passkey and the
- * authenticator app. There is one authenticator app at most, and it logs in only with the
- * username and never confirms (owner, 27 Nov 2026), so two kinds always include a key that does. The recovery code comes after and does not count.
+ * Owner, 26 Nov 2026 (no passwords; restated 2 Dec 2026): Continue needs at least two different
+ * kinds ticked (`enoughMethods`, MIN_METHOD_KINDS, @x2f/accounts loginRule.ts) from PGP key,
+ * security key, passkey and the authenticator app, and the later steps hold sign-up until two
+ * kinds are set up. There is one authenticator app at most, and it logs in only with the username and
+ * never confirms (owner, 27 Nov 2026), so two always include a key that does. The recovery code
+ * comes after and does not count.
+ *
+ * Reviewer, 28 Nov 2026 (no dead end): before anything is made, the screen asks the browser which
+ * kinds of key it can make (deviceKeys.ts). A kind it cannot make is not offered; a PGP key and the
+ * authenticator app need nothing from the device, so every device can still reach two kinds.
  */
 import { useId, useState } from 'react';
-import { enoughMethods } from '@x2f/auth-client';
 import { refreshSession } from '../../session/useSession.js';
 import { Button } from '../../ui/Button.js';
 import { keyErrorText } from '../auth/keyErrors.js';
 import { KEY_SAVED_COPY } from '../auth/KeySaved.js';
+import { DEVICE_CANT, useDeviceKeys } from './deviceKeys.js';
+import { enoughMethods } from '@x2f/auth-client';
 import { RegisterError, SIGNUP_ORDER, SetupFrame, SetupIntro, useSetup, type LoginMethod, type SignupMethod } from './kit.js';
 import { errorCode, registerWebAuthn, setupError, termsChanged, type SetupError } from './register.js';
 
@@ -131,11 +138,17 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<SetupError | null>(null);
   const id = useId();
-  const chosen = ordered(picks);
-  // SIGNUP_ORDER puts the authenticator app last, so the first ticked one is a key whenever two kinds are ticked.
+  // Which kinds of key this device can make; null while the browser is asked, when no key counts
+  // yet, so Continue waits for the answer.
+  const device = useDeviceKeys();
+  // A PGP key and the authenticator app need nothing from the device, so any device can make two.
+  const able = (m: SignupMethod) => m === 'pgp' || m === 'totp' || (device !== null && device[m]);
+  const chosen = ordered(picks).filter(able);
+  // SIGNUP_ORDER puts the authenticator app last, so the first ticked one is a key whenever two are ticked.
   const first = chosen[0] as LoginMethod | undefined;
-  const enough = enoughMethods(chosen);
-  const current = first !== undefined && enough ? METHODS.find((m) => m.id === first)! : null;
+  // Owner, 26 Nov 2026: at least two kinds, one of them a key.
+  const short = !enoughMethods(chosen);
+  const current = first !== undefined && !short ? METHODS.find((m) => m.id === first)! : null;
 
   const toggle = (m: MethodDef, on: boolean) => {
     setPicks((p) => {
@@ -147,7 +160,7 @@ export function Login() {
   };
 
   const next = async () => {
-    if (first === undefined || !enough) return;
+    if (first === undefined || short) return;
     update({ methods: chosen, done: [], method: first });
     if (first === 'pgp') return go('pgp-key');
     setBusy(true);
@@ -195,14 +208,16 @@ export function Login() {
       </SetupIntro>
       <div className="x2f-start__choices" role="group" aria-label="Login methods">
         {METHODS.map((m) => {
-          const on = picks.has(m.id);
+          const can = able(m.id);
+          const on = can && picks.has(m.id);
           return (
-            <label key={m.id} className="x2f-start__choice x2f-start__choice--check" data-method={m.id} data-checked={on ? 'true' : 'false'}>
+            <label key={m.id} className="x2f-start__choice x2f-start__choice--check" data-method={m.id} data-checked={on ? 'true' : 'false'} data-able={can ? 'true' : 'false'}>
               <span className="x2f-start__choice-head">
                 <input
                   type="checkbox"
                   className="x2f-start__tick"
                   checked={on}
+                  disabled={!can}
                   onChange={(e) => toggle(m, e.target.checked)}
                   aria-describedby={`${id}-${m.id}`}
                   data-part="method-pick"
@@ -226,14 +241,19 @@ export function Login() {
                 {m.warn !== undefined ? <span className="x2f-start__choice-warn"> {m.warn}</span> : null}
               </span>
               {on && m.later !== undefined ? <span className="x2f-start__choice-later">{m.later}</span> : null}
+              {device !== null && !can && (m.id === 'security-key' || m.id === 'passkey') ? (
+                <span className="x2f-start__choice-later" data-part="method-cant">
+                  {DEVICE_CANT[m.id]}
+                </span>
+              ) : null}
             </label>
           );
         })}
       </div>
-      {current === null ? (
-        // COPY-UNSIGNED (owner, 26 Nov 2026: at least two kinds)
+      {short ? (
+        // COPY-UNSIGNED (owner, 26 Nov 2026: at least two kinds of login method)
         <p className="x2f-start__help" role="status" data-part="method-none">
-          Tick at least two ways to log in.
+          {chosen.length === 0 ? 'Tick two ways to log in.' : 'Tick one more way to log in.'}
         </p>
       ) : null}
       {busy && (first === 'security-key' || first === 'passkey') ? (

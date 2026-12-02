@@ -1,7 +1,9 @@
 // Badge seal, chip, "+N", row, phone sheet and desktop hover card from the design kit handoff
 // (8 Nov 2026) §3, with the head designer's rulings 1 (Trusted is 200+), 4 (the card is a dialog
-// with a body-text label) and 5 (the 28 px seal). The badge names and meanings are the kit's draft
-// copy (COPY-UNSIGNED). Sizes and tones live in kit.css.
+// with a body-text label) and 5 (the 28 px seal). The badge names and meanings are @x2f/reputation's
+// BADGES (the catalogue the API earns them from, as the browse card's CARD_BADGES takes them); the
+// kit adds only the full stop, the glyphs and the tones. Sizes and tones live in kit.css.
+import { BADGES as REP_BADGES, type CatalogueId } from '@x2f/reputation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { KitGlyph, type KitGlyphName } from './kitGlyphs.js';
 import { Sheet } from './Sheet.js';
@@ -18,38 +20,60 @@ export interface BadgeDef {
   meaning: string;
 }
 
-const milestone = (n: number, num = String(n), num40?: string): BadgeDef => {
-  const count = n.toLocaleString('en-US');
-  return { key: `m${n}`, name: `${count} trades`, tone: 'ink', glyph: num40 ? { num, num40 } : { num }, meaning: `Completed ${count} trades.` };
-};
+/** A catalogue badge's label and meaning, the meaning as the kit's sentence ("200+ trades and 98%+ positive."). */
+const words = (id: CatalogueId): { name: string; meaning: string } => ({ name: REP_BADGES[id].label, meaning: `${REP_BADGES[id].meaning}.` });
+
+const kit = (key: string, id: CatalogueId, tone: BadgeTone, glyph: BadgeDef['glyph']): BadgeDef => ({ key, ...words(id), tone, glyph });
+
+const milestone = (n: 10 | 50 | 100 | 500 | 1000, num = String(n), num40?: string): BadgeDef =>
+  kit(`m${n}`, `trades-${n}`, 'ink', num40 ? { num, num40 } : { num });
 
 /** The kit's badge set (3.1). Families: reputation escrow, speed caution, security and milestones ink; New is its own grey (neutral) family (design ruling 8 Nov). */
 export const BADGE_SET = {
-  trusted: { key: 'trusted', name: 'Trusted', tone: 'escrow', glyph: 'trusted', meaning: '200+ trades and 98%+ positive.' },
-  clean: { key: 'clean', name: 'Clean record', tone: 'escrow', glyph: 'clean', meaning: 'No lost disputes in 100 trades.' },
-  veteran: { key: 'veteran', name: 'Veteran', tone: 'escrow', glyph: 'veteran', meaning: 'Trading on X2F for over a year.' },
-  // COPY-UNSIGNED: Fast's meaning under R-042 (owner p11-20), the same words as @x2f/reputation BADGES.fast (review n3).
-  fast: { key: 'fast', name: 'Fast', tone: 'caution', glyph: 'fast', meaning: 'Paid in under half the time allowed, 30+ times' },
-  pgp: { key: 'pgp', name: 'PGP verified', tone: 'ink', glyph: 'pgp', meaning: 'Logs in with a verified PGP key.' },
-  hw: { key: 'hw', name: 'Security key', tone: 'ink', glyph: 'hw', meaning: 'Protects the account with a hardware key.' },
+  trusted: kit('trusted', 'trusted', 'escrow', 'trusted'),
+  clean: kit('clean', 'clean-record', 'escrow', 'clean'),
+  // The API earns Veteran by step (veteran-1, -3, -5: @x2f/reputation P5-A12); each step keeps its own words, on the one Veteran glyph.
+  veteran: kit('veteran', 'veteran-1', 'escrow', 'veteran'),
+  veteran3: kit('veteran3', 'veteran-3', 'escrow', 'veteran'),
+  veteran5: kit('veteran5', 'veteran-5', 'escrow', 'veteran'),
+  fast: kit('fast', 'fast', 'caution', 'fast'),
+  pgp: kit('pgp', 'pgp', 'ink', 'pgp'),
+  hw: kit('hw', 'security-key', 'ink', 'hw'),
   m10: milestone(10),
   m50: milestone(50),
   m100: milestone(100),
   m500: milestone(500),
   // Design ruling 8 Nov: "1k" in the 22 and 28 px seals, "1,000" at 40.
   m1000: milestone(1000, '1k', '1,000'),
-  new: { key: 'new', name: 'New', tone: 'ink-muted', glyph: 'sprout', meaning: 'Joined in the last 30 days.' },
+  new: kit('new', 'new', 'ink-muted', 'sprout'),
 } as const satisfies Record<string, BadgeDef>;
 
 export type BadgeKey = keyof typeof BADGE_SET;
 
-/** API badge ids (spec 5.4) to the kit's set; ids the app does not know are left off (null). */
+/** The kit badge for each @x2f/reputation catalogue id. */
+const KIT_KEY: Record<CatalogueId, BadgeKey> = {
+  new: 'new',
+  'trades-10': 'm10',
+  'trades-50': 'm50',
+  'trades-100': 'm100',
+  'trades-500': 'm500',
+  'trades-1000': 'm1000',
+  'veteran-1': 'veteran',
+  'veteran-3': 'veteran3',
+  'veteran-5': 'veteran5',
+  trusted: 'trusted',
+  fast: 'fast',
+  'clean-record': 'clean',
+  pgp: 'pgp',
+  'security-key': 'hw',
+};
+
+/** The catalogue id each kit badge takes its words from (the inverse of KIT_KEY). */
+export const CATALOGUE_ID = Object.fromEntries(Object.entries(KIT_KEY).map(([id, key]) => [key, id])) as Record<BadgeKey, CatalogueId>;
+
+/** API badge ids (spec 5.4, the @x2f/reputation catalogue ids) to the kit's set; ids the catalogue does not have are left off (null). */
 export function badgeFromApi(id: string): BadgeDef | null {
-  const alias: Record<string, BadgeKey> = { 'security-key': 'hw', 'clean-record': 'clean' };
-  const m = /^trades-(\d+)$/.exec(id);
-  // The API earns Veteran by step (veteran-1, -3, -5: @x2f/reputation P5-A12); the kit has one Veteran.
-  const key = (m ? `m${m[1]}` : /^veteran-\d+$/.test(id) ? 'veteran' : (alias[id] ?? id)) as BadgeKey;
-  return Object.hasOwn(BADGE_SET, key) ? BADGE_SET[key] : null;
+  return Object.hasOwn(KIT_KEY, id) ? BADGE_SET[KIT_KEY[id as CatalogueId]] : null;
 }
 
 export type SealSize = 22 | 28 | 40;
