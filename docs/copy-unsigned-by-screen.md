@@ -5529,397 +5529,397 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4590** across **228** source
 
 ### `apps/web/src/ui/cantDoCodes.ts` (97)
 
-**Marker (line 407):** CantDoThat's title on each screen that shows refusals. COPY-UNSIGNED
+**Marker (line 408):** CantDoThat's title on each screen that shows refusals. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:409` | `This trade can't start` |
-| `apps/web/src/ui/cantDoCodes.ts:410` | `This offer can't be posted` |
-| `apps/web/src/ui/cantDoCodes.ts:411` | `Wallets can't be added` |
-| `apps/web/src/ui/cantDoCodes.ts:412` | `That login method can't be removed` |
-| `apps/web/src/ui/cantDoCodes.ts:413` | `You can't nudge yet` |
-| `apps/web/src/ui/cantDoCodes.ts:414` | `You can't give more time` |
-| `apps/web/src/ui/cantDoCodes.ts:415` | `You can't block this trader` |
-| `apps/web/src/ui/cantDoCodes.ts:416` | `Some offers can't be turned on` |
-| `apps/web/src/ui/cantDoCodes.ts:419` | `You can't log in here yet` |
-| `apps/web/src/ui/cantDoCodes.ts:420` | `This login can't be let in` |
-| `apps/web/src/ui/cantDoCodes.ts:421` | `This chat can't open` |
-| `apps/web/src/ui/cantDoCodes.ts:422` | `This can't be done on the team` |
-| `apps/web/src/ui/cantDoCodes.ts:423` | `You can't switch to a vendor account` |
+| `apps/web/src/ui/cantDoCodes.ts:410` | `This trade can't start` |
+| `apps/web/src/ui/cantDoCodes.ts:411` | `This offer can't be posted` |
+| `apps/web/src/ui/cantDoCodes.ts:412` | `Wallets can't be added` |
+| `apps/web/src/ui/cantDoCodes.ts:413` | `That login method can't be removed` |
+| `apps/web/src/ui/cantDoCodes.ts:414` | `You can't nudge yet` |
+| `apps/web/src/ui/cantDoCodes.ts:415` | `You can't give more time` |
+| `apps/web/src/ui/cantDoCodes.ts:416` | `You can't block this trader` |
+| `apps/web/src/ui/cantDoCodes.ts:417` | `Some offers can't be turned on` |
+| `apps/web/src/ui/cantDoCodes.ts:420` | `You can't log in here yet` |
+| `apps/web/src/ui/cantDoCodes.ts:421` | `This login can't be let in` |
+| `apps/web/src/ui/cantDoCodes.ts:422` | `This chat can't open` |
+| `apps/web/src/ui/cantDoCodes.ts:423` | `This can't be done on the team` |
+| `apps/web/src/ui/cantDoCodes.ts:424` | `You can't switch to a vendor account` |
 
-**Marker (line 417):** Design session 2 Nov 2026: a Turn on that a trading hold refused for every offer. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:418` | `You can't turn offers on during a trading hold` |
-
-**Marker (line 424):** Plan 7 Task 18 (board DeleteAccount, blocked state). COPY-UNSIGNED
+**Marker (line 418):** Design session 2 Nov 2026: a Turn on that a trading hold refused for every offer. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:425` | `You can't delete your account yet` |
+| `apps/web/src/ui/cantDoCodes.ts:419` | `You can't turn offers on during a trading hold` |
 
-**Marker (line 426):** Board DeleteAccount, blocked state, word for word. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:427` | `You can't delete your account while a trade or dispute is open` |
-
-**Marker (line 428):** Design build review 7 Nov: a title that says why (CantDoThat titles). COPY-UNSIGNED
+**Marker (line 425):** Plan 7 Task 18 (board DeleteAccount, blocked state). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:429` | `Only the owner can do this` |
+| `apps/web/src/ui/cantDoCodes.ts:426` | `You can't delete your account yet` |
 
-**Marker (line 430):** COPY-UNSIGNED: 'forbidden' is a role issue, not an owner-only one (lead's review, 7 Nov).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:431` | `Your role doesn't include this` |
-
-**Marker (line 432):** Owner Jess, 2 Dec 2026 (trade access ends at once). COPY-UNSIGNED
+**Marker (line 427):** Board DeleteAccount, blocked state, word for word. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:433` | `Your trade access has ended` |
+| `apps/web/src/ui/cantDoCodes.ts:428` | `You can't delete your account while a trade or dispute is open` |
 
-**Marker (line 434):** COPY-UNSIGNED: the design review's title for shot 19 (too-many-members, now a server fallback).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:435` | `Your team is full` |
-
-**Marker (line 436):** Job 1c (owner S-094, p7-8): notes on traders. COPY-UNSIGNED
+**Marker (line 429):** Design build review 7 Nov: a title that says why (CantDoThat titles). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:437` | `This note can't be saved` |
+| `apps/web/src/ui/cantDoCodes.ts:430` | `Only the owner can do this` |
 
-**Marker (line 438):** J-14 (D-059): the compromised form's own budget or its per-name daily cap. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:439` | `This report can't be sent yet` |
-
-**Marker (line 440):** Owner 30 Nov 2026 (review N3): a video over a side's evidence allowance. COPY-UNSIGNED
+**Marker (line 431):** COPY-UNSIGNED: 'forbidden' is a role issue, not an owner-only one (lead's review, 7 Nov).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:441` | `This video can't be added` |
+| `apps/web/src/ui/cantDoCodes.ts:432` | `Your role doesn't include this` |
 
-**Marker (line 443):** `trade-ban` popup, on take and on post (CantDoThat sets it). COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:444` | `You can't trade right now` |
-
-**Marker (line 447):** Owner 30 Nov 2026 (review N3): a video the API refused with 409 `too-many-proofs`: the side's evidence allowance (the API's EVIDENCE_MAX_PER_SIDE, 5) or its video cap inside it (@x2f/proof EVIDENCE_VIDEO_MAX_PER_SIDE, 2; written here because this plain module imports no crypto package, and test/videoEvidence.test.tsx checks the numbers agree). COPY-UNSIGNED
+**Marker (line 433):** Owner Jess, 2 Dec 2026 (trade access ends at once). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:455` | `Each side can add up to 5 pieces of evidence to a dispute, and at most 2 of them can be videos. You have reached that. You can still write to the moderator in the chat.` |
+| `apps/web/src/ui/cantDoCodes.ts:434` | `Your trade access has ended` |
 
-**Marker (line 457):** Plan 4 Task 27: a trade ban on take and post, when the refusal carries no reason or end (an older API). The board's words (design 12 Nov, CantDoThat example trade-ban); the popup's ban-notice line points to the notice that has them. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:462` | `Your account is banned from trading for now. Trades you already started carry on.` |
-
-**Marker (line 470):** Design 12 Nov (CantDoThat board, example trade-ban): a trade ban swaps the feedback line for this one, "ban notice" linking to the notice (a ban isn't a feature to improve). COPY-UNSIGNED
+**Marker (line 435):** COPY-UNSIGNED: the design review's title for shot 19 (too-many-members, now a server fallback).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:474` | `Think this is a mistake? See your` |
-| `apps/web/src/ui/cantDoCodes.ts:474` | `ban notice` |
-| `apps/web/src/ui/cantDoCodes.ts:474` | `to reach a moderator.` |
+| `apps/web/src/ui/cantDoCodes.ts:436` | `Your team is full` |
 
-**Marker (line 498):** The trade-ban popup with the reason and the end, else the general words. COPY-UNSIGNED
+**Marker (line 437):** Job 1c (owner S-094, p7-8): notes on traders. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:501` | `Reason: ${BAN_REASON_TEXT[ban.reasonCode]}. Trades you already started carry on.` |
-| `apps/web/src/ui/cantDoCodes.ts:503` | `Your account is permanently banned from trading. ${reason}` |
-| `apps/web/src/ui/cantDoCodes.ts:504` | `Your account is banned from trading until ${formatDateTime(new Date(ban.until))}. ${reason}` |
+| `apps/web/src/ui/cantDoCodes.ts:438` | `This note can't be saved` |
 
-**Marker (line 519):** COPY-UNSIGNED (Plan 4 Task 26: the trader sees their own cap only, never the reason).
+**Marker (line 439):** J-14 (D-059): the compromised form's own budget or its per-name daily cap. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:520` | `Your account has a limit${o.capText === null ? '' : ` of ${o.capText}`} per trade. Try a smaller amount.` |
+| `apps/web/src/ui/cantDoCodes.ts:440` | `This report can't be sent yet` |
 
-**Marker (line 522):** COPY-UNSIGNED (owner p11-6: the launch cap; design writes the final words).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:523` | `For now, one trade can be worth at most ${LAUNCH_CAP_TEXT}. Try a smaller amount.` |
-
-**Marker (line 531):** COPY-UNSIGNED (J-06, owner D-008: no trading until the lien is repaid)
+**Marker (line 441):** Owner 30 Nov 2026 (review N3): a video over a side's evidence allowance. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:531` | `Your account has a lien from a dispute, so it can't start trades until you pay back what the ruling says you owe.` |
+| `apps/web/src/ui/cantDoCodes.ts:442` | `This video can't be added` |
 
-**Marker (line 561):** COPY-UNSIGNED (lead's brief, Plan 5 Task 6)
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:561` | `Rate your last trade to continue` |
-
-**Marker (line 562):** COPY-UNSIGNED
+**Marker (line 444):** `trade-ban` popup, on take and on post (CantDoThat sets it). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:562` | `Each completed trade needs a rating, or a tap on Skip review, before your next trade starts.` |
+| `apps/web/src/ui/cantDoCodes.ts:445` | `You can't trade right now` |
+
+**Marker (line 448):** Owner 30 Nov 2026 (review N3): a video the API refused with 409 `too-many-proofs`: the side's evidence allowance (the API's EVIDENCE_MAX_PER_SIDE, 5) or its video cap inside it (@x2f/proof EVIDENCE_VIDEO_MAX_PER_SIDE, 2; written here because this plain module imports no crypto package, and test/videoEvidence.test.tsx checks the numbers agree). COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:456` | `Each side can add up to 5 pieces of evidence to a dispute, and at most 2 of them can be videos. You have reached that. You can still write to the moderator in the chat.` |
+
+**Marker (line 458):** Plan 4 Task 27: a trade ban on take and post, when the refusal carries no reason or end (an older API). The board's words (design 12 Nov, CantDoThat example trade-ban); the popup's ban-notice line points to the notice that has them. COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:463` | `Your account is banned from trading for now. Trades you already started carry on.` |
+
+**Marker (line 471):** Design 12 Nov (CantDoThat board, example trade-ban): a trade ban swaps the feedback line for this one, "ban notice" linking to the notice (a ban isn't a feature to improve). COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:475` | `Think this is a mistake? See your` |
+| `apps/web/src/ui/cantDoCodes.ts:475` | `ban notice` |
+| `apps/web/src/ui/cantDoCodes.ts:475` | `to reach a moderator.` |
+
+**Marker (line 499):** The trade-ban popup with the reason and the end, else the general words. COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:502` | `Reason: ${BAN_REASON_TEXT[ban.reasonCode]}. Trades you already started carry on.` |
+| `apps/web/src/ui/cantDoCodes.ts:504` | `Your account is permanently banned from trading. ${reason}` |
+| `apps/web/src/ui/cantDoCodes.ts:505` | `Your account is banned from trading until ${formatDateTime(new Date(ban.until))}. ${reason}` |
+
+**Marker (line 520):** COPY-UNSIGNED (Plan 4 Task 26: the trader sees their own cap only, never the reason).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:521` | `Your account has a limit${o.capText === null ? '' : ` of ${o.capText}`} per trade. Try a smaller amount.` |
+
+**Marker (line 523):** COPY-UNSIGNED (owner p11-6: the launch cap; design writes the final words).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:524` | `For now, one trade can be worth at most ${LAUNCH_CAP_TEXT}. Try a smaller amount.` |
+
+**Marker (line 532):** COPY-UNSIGNED (J-06, owner D-008: no trading until the lien is repaid)
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:532` | `Your account has a lien from a dispute, so it can't start trades until you pay back what the ruling says you owe.` |
+
+**Marker (line 562):** COPY-UNSIGNED (lead's brief, Plan 5 Task 6)
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:562` | `Rate your last trade to continue` |
 
 **Marker (line 563):** COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:563` | `Rate your last trade, or skip rating it, before you start a new one.` |
+| `apps/web/src/ui/cantDoCodes.ts:563` | `Each completed trade needs a rating, or a tap on Skip review, before your next trade starts.` |
 
-**Marker (line 564):** Over the card while more than one trade waits. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:565` | `${n} trades to rate` |
-
-**Marker (line 580):** COPY-UNSIGNED
+**Marker (line 564):** COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:580` | `You can have 3 buying and 3 selling offers.` |
+| `apps/web/src/ui/cantDoCodes.ts:564` | `Rate your last trade, or skip rating it, before you start a new one.` |
 
-**Marker (line 598):** O-028 (owner 28 Oct 2026, Q14): the limit pop-up opens in the owner's words, "Sorry, you're limited to N offers per side ..." (his number then was 2; the cap is 3 + 3 since Q31, and owner settings may set each side apart). CantDoThat adds his feedback line and link, and the feedback form's thank-you is his too (screens/Feedback.tsx FEEDBACK_THANKS). COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:606` | `Sorry, you're limited to ${buy} ${buy === 1 ? 'offer' : 'offers'} per side: ${buy} buying and ${sell} selling.` |
-| `apps/web/src/ui/cantDoCodes.ts:607` | `Sorry, you're limited to ${buy} buying and ${sell} selling ${sell === 1 ? 'offer' : 'offers'}.` |
-
-**Marker (line 616):** COPY-UNSIGNED (J-06)
+**Marker (line 565):** Over the card while more than one trade waits. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:616` | `Your account has a lien from a dispute, so you can't post offers until you pay back what the ruling says you owe.` |
+| `apps/web/src/ui/cantDoCodes.ts:566` | `${n} trades to rate` |
 
-**Marker (line 620):** COPY-UNSIGNED (O-028)
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:620` | `${offerLimitLine(caps)} Remove one you no longer need, then post this one.` |
-
-**Marker (line 622):** COPY-UNSIGNED (owner p11-6: the launch cap; design writes the final words).
+**Marker (line 581):** COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:623` | `For now, one trade can be worth at most ${LAUNCH_CAP_TEXT}. Lower your offer's maximum to ${LAUNCH_CAP_TEXT} or less.` |
+| `apps/web/src/ui/cantDoCodes.ts:581` | `You can have 3 buying and 3 selling offers.` |
 
-**Marker (line 648):** 409 `methods-minimum`: the server counted fewer than the list showed (a PGP key not usable now, a change elsewhere). COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:649` | `Your account needs at least two kinds of login method. Add another one before removing this.` |
-
-**Marker (line 651):** Under Login methods while Remove is off on the rows that would leave fewer than two kinds (owner, 26 Nov 2026). COPY-UNSIGNED
+**Marker (line 599):** O-028 (owner 28 Oct 2026, Q14): the limit pop-up opens in the owner's words, "Sorry, you're limited to N offers per side ..." (his number then was 2; the cap is 3 + 3 since Q31, and owner settings may set each side apart). CantDoThat adds his feedback line and link, and the feedback form's thank-you is his too (screens/Feedback.tsx FEEDBACK_THANKS). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:652` | `Your account needs at least two kinds of login method. To remove one, add another kind first.` |
+| `apps/web/src/ui/cantDoCodes.ts:607` | `Sorry, you're limited to ${buy} ${buy === 1 ? 'offer' : 'offers'} per side: ${buy} buying and ${sell} selling.` |
+| `apps/web/src/ui/cantDoCodes.ts:608` | `Sorry, you're limited to ${buy} buying and ${sell} selling ${sell === 1 ? 'offer' : 'offers'}.` |
 
-**Marker (line 654):** What a setup-only session is told, above Login methods. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:655` | `Add a second way to log in` |
-
-**Marker (line 659):** Sign-up reached its end with fewer than two kinds of login method (409 `second-method-required` from onboarding/end). COPY-UNSIGNED
+**Marker (line 617):** COPY-UNSIGNED (J-06)
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:660` | `Your sign-up needs at least two ways to log in. Add a second one: a security key, a passkey, a PGP key or the authenticator app.` |
+| `apps/web/src/ui/cantDoCodes.ts:617` | `Your account has a lien from a dispute, so you can't post offers until you pay back what the ruling says you owe.` |
 
-**Marker (line 684):** A block the API refuses: 400 (yourself) or 404 (the account was closed) on POST /v1/account/blocks. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:685` | `That trader cannot be blocked.` |
-
-**Marker (line 687):** My offers (Plan 3 Task 36): why ticked offers stayed off, in CantDoThat. `n` is how many offers the refusal kept off. COPY-UNSIGNED
+**Marker (line 621):** COPY-UNSIGNED (O-028)
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:694` | `Only vendor accounts can turn offers on. Switch to a vendor account in Settings, Account type.` |
-| `apps/web/src/ui/cantDoCodes.ts:696` | `Your account has a trading hold while a dispute is open, so your offers stay off until it's resolved.` |
-| `apps/web/src/ui/cantDoCodes.ts:711` | `Your account can't turn these offers on right now.` |
+| `apps/web/src/ui/cantDoCodes.ts:621` | `${offerLimitLine(caps)} Remove one you no longer need, then post this one.` |
 
-**Marker (line 698):** COPY-UNSIGNED (J-06)
+**Marker (line 623):** COPY-UNSIGNED (owner p11-6: the launch cap; design writes the final words).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:698` | `Your account has a lien from a dispute, so your offers stay off until you pay back what the ruling says you owe.` |
+| `apps/web/src/ui/cantDoCodes.ts:624` | `For now, one trade can be worth at most ${LAUNCH_CAP_TEXT}. Lower your offer's maximum to ${LAUNCH_CAP_TEXT} or less.` |
 
-**Marker (line 701):** limit pop-up words (the bulk result carries no cap, so the default 3 + 3). COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:703` | `${offerLimitLine(null)} Remove one you no longer need, then turn this one on.` |
-| `apps/web/src/ui/cantDoCodes.ts:704` | `${offerLimitLine(null)} Remove ones you no longer need, then turn these on.` |
-
-**Marker (line 705):** J-20 review F2: a team member turning on an offer outside their band. COPY-UNSIGNED // DESIGN: wording
+**Marker (line 649):** 409 `methods-minimum`: the server counted fewer than the list showed (a PGP key not usable now, a change elsewhere). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:708` | `This offer is outside the trade sizes the account owner set for you, so it stays off. Ask the account owner to turn it on.` |
-| `apps/web/src/ui/cantDoCodes.ts:709` | `These offers are outside the trade sizes the account owner set for you, so they stay off. Ask the account owner to turn them on.` |
+| `apps/web/src/ui/cantDoCodes.ts:650` | `Your account needs at least two kinds of login method. Add another one before removing this.` |
 
-**Marker (line 715):** The short line under each offer a CantDoThat refusal kept off (the popup gives the reason in full). COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:719` | `Stayed off: only vendor accounts can turn offers on.` |
-| `apps/web/src/ui/cantDoCodes.ts:721` | `Stayed off: your account has a trading hold.` |
-| `apps/web/src/ui/cantDoCodes.ts:729` | `Stayed off.` |
-
-**Marker (line 723):** COPY-UNSIGNED (J-06)
+**Marker (line 652):** Under Login methods while Remove is off on the rows that would leave fewer than two kinds (owner, 26 Nov 2026). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:723` | `Stayed off: your account has a lien.` |
+| `apps/web/src/ui/cantDoCodes.ts:653` | `Your account needs at least two kinds of login method. To remove one, add another kind first.` |
 
-**Marker (line 725):** C2-A1: per side, not per market. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:725` | `Stayed off: over the offer limit.` |
-
-**Marker (line 727):** J-20 review F2. COPY-UNSIGNED // DESIGN: wording
+**Marker (line 655):** What a setup-only session is told, above Login methods. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:727` | `Stayed off: outside the trade sizes set for you.` |
+| `apps/web/src/ui/cantDoCodes.ts:656` | `Add a second way to log in` |
 
-**Marker (line 733):** My offers' other lines about an offer that is off or hidden: not "can't do that" refusals (maintenance, a missing wallet, a method off the catalog, an offer gone; NOT_REFUSAL_CODES), so they are said in the row with no popup. Kept here beside the refusal words they sit next to. COPY-UNSIGNED
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:743` | `Trading is paused for maintenance, so this offer stays off for now. Try again soon.` |
-| `apps/web/src/ui/cantDoCodes.ts:745` | `Add a payout wallet before turning offers on.` |
-| `apps/web/src/ui/cantDoCodes.ts:747` | `This payment method isn't available right now, so this offer stays off.` |
-| `apps/web/src/ui/cantDoCodes.ts:749` | `This offer was removed.` |
-| `apps/web/src/ui/cantDoCodes.ts:751` | `Something went wrong and this offer wasn't changed. Try again.` |
-
-**Marker (line 755):** My offers during a moderator's trading hold (design session 2 Nov 2026), COPY-UNSIGNED. The hold has no end date in the API (trading_holds has only created_at and lifted_at; a lead API follow-up), so the agreed "until the hold ends on &lt;date>" clause is said without its date.
+**Marker (line 660):** Sign-up reached its end with fewer than two kinds of login method (409 `second-method-required` from onboarding/end). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:761` | `Your offers are paused during a trading hold` |
-| `apps/web/src/ui/cantDoCodes.ts:762` | `Nobody can see or take them until the hold ends. Trades already started carry on.` |
-| `apps/web/src/ui/cantDoCodes.ts:763` | `They stay paused until the hold ends. Trades already started carry on.` |
+| `apps/web/src/ui/cantDoCodes.ts:661` | `Your sign-up needs at least two ways to log in. Add a second one: a security key, a passkey, a PGP key or the authenticator app.` |
 
-**Marker (line 769):** Why a live offer is hidden (Task 36 review M4, `hidden` on GET /v1/account/offers), as its status line. COPY-UNSIGNED
+**Marker (line 685):** A block the API refuses: 400 (yourself) or 404 (the account was closed) on POST /v1/account/blocks. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:771` | `On, hidden while trading is paused` |
-| `apps/web/src/ui/cantDoCodes.ts:772` | `On, hidden while your account has a trading hold` |
-| `apps/web/src/ui/cantDoCodes.ts:776` | `On, hidden: this payment method isn't available right now` |
+| `apps/web/src/ui/cantDoCodes.ts:686` | `That trader cannot be blocked.` |
 
-**Marker (line 773):** COPY-UNSIGNED (J-06, owner D-008)
+**Marker (line 688):** My offers (Plan 3 Task 36): why ticked offers stayed off, in CantDoThat. `n` is how many offers the refusal kept off. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:773` | `On, hidden while your account has a lien` |
+| `apps/web/src/ui/cantDoCodes.ts:695` | `Only vendor accounts can turn offers on. Switch to a vendor account in Settings, Account type.` |
+| `apps/web/src/ui/cantDoCodes.ts:697` | `Your account has a trading hold while a dispute is open, so your offers stay off until it's resolved.` |
+| `apps/web/src/ui/cantDoCodes.ts:712` | `Your account can't turn these offers on right now.` |
 
-**Marker (line 774):** COPY-UNSIGNED (Plan 4 Task 27)
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:774` | `On, hidden while your account is banned from trading` |
-
-**Marker (line 775):** COPY-UNSIGNED (Plan 5 Task 3 review M3)
+**Marker (line 699):** COPY-UNSIGNED (J-06)
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:775` | `On, hidden until you rate your last trade` |
+| `apps/web/src/ui/cantDoCodes.ts:699` | `Your account has a lien from a dispute, so your offers stay off until you pay back what the ruling says you owe.` |
 
-**Marker (line 777):** COPY-UNSIGNED (J-16; Task 34 review M4): none of the offer's currencies has a market price now.
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:778` | `On, hidden: no market price for its currencies right now` |
-
-**Marker (line 795):** COPY-UNSIGNED
+**Marker (line 702):** limit pop-up words (the bulk result carries no cap, so the default 3 + 3). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:797` | `You can't open another ticket yet` |
-| `apps/web/src/ui/cantDoCodes.ts:798` | `You can have ${n} tickets open at a time. Close one you no longer need, or wait for X2F to answer.` |
+| `apps/web/src/ui/cantDoCodes.ts:704` | `${offerLimitLine(null)} Remove one you no longer need, then turn this one on.` |
+| `apps/web/src/ui/cantDoCodes.ts:705` | `${offerLimitLine(null)} Remove ones you no longer need, then turn these on.` |
 
-**Marker (line 813):** What a member is told when the API refuses a trade step or the trade keys with `trade-access-ended`; their device has just deleted the account's trade keys it held. COPY-UNSIGNED (owner 2 Dec 2026) // DESIGN: wording
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:819` | `The account owner took away your access to trades. It ended on every trade at once, including ones you already opened, and the trade keys on this device are deleted.` |
-
-**Marker (line 843):** Owner question trades-release (26 Nov 2026). COPY-UNSIGNED // DESIGN: wording
+**Marker (line 706):** J-20 review F2: a team member turning on an offer outside their band. COPY-UNSIGNED // DESIGN: wording
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:845` | `Release coins only works together with Hold trade keys. Tick both for this member, or neither.` |
+| `apps/web/src/ui/cantDoCodes.ts:709` | `This offer is outside the trade sizes the account owner set for you, so it stays off. Ask the account owner to turn it on.` |
+| `apps/web/src/ui/cantDoCodes.ts:710` | `These offers are outside the trade sizes the account owner set for you, so they stay off. Ask the account owner to turn them on.` |
 
-**Marker (line 846):** Owner 26 Nov 2026 18:41 UTC. COPY-UNSIGNED // DESIGN: wording
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:848` | `Fund the escrow only works together with Hold trade keys. Tick both for this member, or neither.` |
-
-**Marker (line 851):** J-20 (owner p7-4). COPY-UNSIGNED // DESIGN: wording
+**Marker (line 716):** The short line under each offer a CantDoThat refusal kept off (the popup gives the reason in full). COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:853` | `This is outside the trade sizes the account owner set for you. Ask the account owner to do this step.` |
+| `apps/web/src/ui/cantDoCodes.ts:720` | `Stayed off: only vendor accounts can turn offers on.` |
+| `apps/web/src/ui/cantDoCodes.ts:722` | `Stayed off: your account has a trading hold.` |
+| `apps/web/src/ui/cantDoCodes.ts:730` | `Stayed off.` |
 
-**Marker (line 854):** J-20 (owner p7-11, review S-m4). COPY-UNSIGNED // DESIGN: wording
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:856` | `Your working hours end before then, so your session cannot run that long.` |
-
-**Marker (line 933):** COPY-UNSIGNED: an appeal or refund window (the trade itself is closed).
+**Marker (line 724):** COPY-UNSIGNED (J-06)
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:934` | `See my trades` |
+| `apps/web/src/ui/cantDoCodes.ts:724` | `Stayed off: your account has a lien.` |
 
-**Marker (line 936):** COPY-UNSIGNED: a lien, an unpaid fee or a freeze (Settings > What you owe).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:937` | `See what you owe` |
-
-**Marker (line 938):** COPY-UNSIGNED: team members or an open invite (Settings > Team).
+**Marker (line 726):** C2-A1: per side, not per market. COPY-UNSIGNED
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:939` | `Go to Team` |
+| `apps/web/src/ui/cantDoCodes.ts:726` | `Stayed off: over the offer limit.` |
 
-**Marker (line 949):** Why the account can't be deleted yet, and what to do. COPY-UNSIGNED (board DeleteAccount for the first two).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/ui/cantDoCodes.ts:953` | `You have an open trade. The other trader still needs to reach you, and the XMR in escrow has to be released or returned first. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.` |
-| `apps/web/src/ui/cantDoCodes.ts:955` | `You have an open dispute. The other trader and the moderator still need to reach you. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.` |
-| `apps/web/src/ui/cantDoCodes.ts:957` | `A ruling in one of your trades can still be appealed. Once the 48 hours to appeal are over, you can delete your account.` |
-| `apps/web/src/ui/cantDoCodes.ts:959` | `Your account still has a lien, an unpaid fee or a freeze from a dispute, owed by you or to you. Once it is settled, you can delete your account.` |
-| `apps/web/src/ui/cantDoCodes.ts:961` | `A refunded trade of yours can still be disputed by the buyer. Once that window is over, you can delete your account.` |
-| `apps/web/src/ui/cantDoCodes.ts:963` | `Your account still has team members or an open invite. Remove them in Settings, Team, then you can delete your account.` |
-| `apps/web/src/ui/cantDoCodes.ts:967` | `Your account can't be deleted right now.` |
-
-**Marker (line 976):** What setup, Backup and Settings say for it (screens/auth/keyErrors.ts). COPY-UNSIGNED
+**Marker (line 728):** J-20 review F2. COPY-UNSIGNED // DESIGN: wording
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:977` | `This key model isn't accepted yet. Use a different security key.` |
+| `apps/web/src/ui/cantDoCodes.ts:728` | `Stayed off: outside the trade sizes set for you.` |
+
+**Marker (line 734):** My offers' other lines about an offer that is off or hidden: not "can't do that" refusals (maintenance, a missing wallet, a method off the catalog, an offer gone; NOT_REFUSAL_CODES), so they are said in the row with no popup. Kept here beside the refusal words they sit next to. COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:744` | `Trading is paused for maintenance, so this offer stays off for now. Try again soon.` |
+| `apps/web/src/ui/cantDoCodes.ts:746` | `Add a payout wallet before turning offers on.` |
+| `apps/web/src/ui/cantDoCodes.ts:748` | `This payment method isn't available right now, so this offer stays off.` |
+| `apps/web/src/ui/cantDoCodes.ts:750` | `This offer was removed.` |
+| `apps/web/src/ui/cantDoCodes.ts:752` | `Something went wrong and this offer wasn't changed. Try again.` |
+
+**Marker (line 756):** My offers during a moderator's trading hold (design session 2 Nov 2026), COPY-UNSIGNED. The hold has no end date in the API (trading_holds has only created_at and lifted_at; a lead API follow-up), so the agreed "until the hold ends on &lt;date>" clause is said without its date.
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:762` | `Your offers are paused during a trading hold` |
+| `apps/web/src/ui/cantDoCodes.ts:763` | `Nobody can see or take them until the hold ends. Trades already started carry on.` |
+| `apps/web/src/ui/cantDoCodes.ts:764` | `They stay paused until the hold ends. Trades already started carry on.` |
+
+**Marker (line 770):** Why a live offer is hidden (Task 36 review M4, `hidden` on GET /v1/account/offers), as its status line. COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:772` | `On, hidden while trading is paused` |
+| `apps/web/src/ui/cantDoCodes.ts:773` | `On, hidden while your account has a trading hold` |
+| `apps/web/src/ui/cantDoCodes.ts:777` | `On, hidden: this payment method isn't available right now` |
+
+**Marker (line 774):** COPY-UNSIGNED (J-06, owner D-008)
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:774` | `On, hidden while your account has a lien` |
+
+**Marker (line 775):** COPY-UNSIGNED (Plan 4 Task 27)
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:775` | `On, hidden while your account is banned from trading` |
+
+**Marker (line 776):** COPY-UNSIGNED (Plan 5 Task 3 review M3)
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:776` | `On, hidden until you rate your last trade` |
+
+**Marker (line 778):** COPY-UNSIGNED (J-16; Task 34 review M4): none of the offer's currencies has a market price now.
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:779` | `On, hidden: no market price for its currencies right now` |
+
+**Marker (line 796):** COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:798` | `You can't open another ticket yet` |
+| `apps/web/src/ui/cantDoCodes.ts:799` | `You can have ${n} tickets open at a time. Close one you no longer need, or wait for X2F to answer.` |
+
+**Marker (line 814):** What a member is told when the API refuses a trade step or the trade keys with `trade-access-ended`; their device has just deleted the account's trade keys it held. COPY-UNSIGNED (owner 2 Dec 2026) // DESIGN: wording
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:820` | `The account owner took away your access to trades. It ended on every trade at once, including ones you already opened, and the trade keys on this device are deleted.` |
+
+**Marker (line 844):** Owner question trades-release (26 Nov 2026). COPY-UNSIGNED // DESIGN: wording
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:846` | `Release coins only works together with Hold trade keys. Tick both for this member, or neither.` |
+
+**Marker (line 847):** Owner 26 Nov 2026 18:41 UTC. COPY-UNSIGNED // DESIGN: wording
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:849` | `Fund the escrow only works together with Hold trade keys. Tick both for this member, or neither.` |
+
+**Marker (line 852):** J-20 (owner p7-4). COPY-UNSIGNED // DESIGN: wording
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:854` | `This is outside the trade sizes the account owner set for you. Ask the account owner to do this step.` |
+
+**Marker (line 855):** J-20 (owner p7-11, review S-m4). COPY-UNSIGNED // DESIGN: wording
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:857` | `Your working hours end before then, so your session cannot run that long.` |
+
+**Marker (line 934):** COPY-UNSIGNED: an appeal or refund window (the trade itself is closed).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:935` | `See my trades` |
+
+**Marker (line 937):** COPY-UNSIGNED: a lien, an unpaid fee or a freeze (Settings > What you owe).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:938` | `See what you owe` |
+
+**Marker (line 939):** COPY-UNSIGNED: team members or an open invite (Settings > Team).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:940` | `Go to Team` |
+
+**Marker (line 950):** Why the account can't be deleted yet, and what to do. COPY-UNSIGNED (board DeleteAccount for the first two).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:954` | `You have an open trade. The other trader still needs to reach you, and the XMR in escrow has to be released or returned first. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.` |
+| `apps/web/src/ui/cantDoCodes.ts:956` | `You have an open dispute. The other trader and the moderator still need to reach you. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.` |
+| `apps/web/src/ui/cantDoCodes.ts:958` | `A ruling in one of your trades can still be appealed. Once the 48 hours to appeal are over, you can delete your account.` |
+| `apps/web/src/ui/cantDoCodes.ts:960` | `Your account still has a lien, an unpaid fee or a freeze from a dispute, owed by you or to you. Once it is settled, you can delete your account.` |
+| `apps/web/src/ui/cantDoCodes.ts:962` | `A refunded trade of yours can still be disputed by the buyer. Once that window is over, you can delete your account.` |
+| `apps/web/src/ui/cantDoCodes.ts:964` | `Your account still has team members or an open invite. Remove them in Settings, Team, then you can delete your account.` |
+| `apps/web/src/ui/cantDoCodes.ts:968` | `Your account can't be deleted right now.` |
+
+**Marker (line 977):** What setup, Backup and Settings say for it (screens/auth/keyErrors.ts). COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/ui/cantDoCodes.ts:978` | `This key model isn't accepted yet. Use a different security key.` |
 
 ---
 
