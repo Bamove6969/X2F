@@ -466,6 +466,18 @@ textarea.x2f-textarea--tall {
   outline-offset: 2px;
 }
 
+/* Owner, 2 Dec 2026: the picked word is marked; the orange Next below lights up. */
+.x2f-quiz__choice--picked,
+.x2f-quiz__choice--picked:hover {
+  border: 2px solid var(--x2f-monero);
+  color: var(--x2f-monero);
+}
+
+.x2f-quiz > .x2f-quiz__next {
+  align-self: stretch;
+  margin-top: var(--x2f-space-3);
+}
+
 .x2f-quiz--passed {
   align-items: center;
   padding-top: var(--x2f-space-4);

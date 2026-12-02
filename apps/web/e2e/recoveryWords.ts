@@ -20,7 +20,11 @@ export async function answerQuiz(scope: Page | Locator, phrase: string, o: { wro
   expect(choices).toHaveLength(4);
   expect(choices).toContain(right);
   const pick = o.wrong ? choices.find((c) => c !== right)! : right;
+  // Owner, 2 Dec 2026: Next stays faded until a word is picked.
+  await expect(quiz.locator('[data-part="quiz-next"]')).toBeDisabled();
   await quiz.locator(`[data-part="quiz-choice"][data-word="${pick}"]`).click();
+  await expect(quiz.locator('[data-part="quiz-next"]')).toBeEnabled();
+  await quiz.locator('[data-part="quiz-next"]').click();
   return n;
 }
 

@@ -45,8 +45,22 @@ function useFocusOnMount<T extends HTMLElement>() {
   return ref;
 }
 
-function Question({ round, index, onPick }: { round: QuizRound; index: number; onPick: (word: string) => void }) {
+function Question({
+  round,
+  index,
+  primary,
+  onPick,
+}: {
+  round: QuizRound;
+  index: number;
+  primary: ButtonVariant;
+  onPick: (word: string) => void;
+}) {
   const h = useFocusOnMount<HTMLHeadingElement>();
+  // Owner, 2 Dec 2026: tapping a word picks it; the orange Next at the bottom stays faded until a word
+  // is picked, then lights up. Any word lights it (lighting only on the right one would give the
+  // answer away); Next then checks the pick.
+  const [picked, setPicked] = useState<string | null>(null);
   return (
     <div className="x2f-quiz" data-part="recovery-quiz" data-round={index + 1} data-n={round.n}>
       <p className="x2f-quiz__progress" data-part="quiz-progress">
@@ -59,13 +73,31 @@ function Question({ round, index, onPick }: { round: QuizRound; index: number; o
       <p className="x2f-quiz__question" data-part="quiz-question" id={`quiz-q-${index}`}>
         {W.question(round.n)}
       </p>
-      <div className="x2f-quiz__choices" role="group" aria-labelledby={`quiz-q-${index}`}>
+      <div className="x2f-quiz__choices" role="radiogroup" aria-labelledby={`quiz-q-${index}`}>
         {round.choices.map((w) => (
-          <button type="button" className="x2f-quiz__choice" key={w} data-part="quiz-choice" data-word={w} onClick={() => onPick(w)}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={picked === w}
+            className={picked === w ? 'x2f-quiz__choice x2f-quiz__choice--picked' : 'x2f-quiz__choice'}
+            key={w}
+            data-part="quiz-choice"
+            data-word={w}
+            onClick={() => setPicked(w)}
+          >
             {w}
           </button>
         ))}
       </div>
+      <Button
+        variant={primary}
+        className="x2f-quiz__next"
+        disabled={picked === null}
+        onClick={() => picked !== null && onPick(picked)}
+        data-part="quiz-next"
+      >
+        {W.next}
+      </Button>
     </div>
   );
 }
@@ -150,7 +182,7 @@ export function WordCheck({
   if (stage === 'quiz' && quiz !== null) {
     return (
       <div className="x2f-field" data-screen-part="quiz">
-        <Question key={round} round={quiz[round]!} index={round} onPick={pick} />
+        <Question key={round} round={quiz[round]!} index={round} primary={primary} onPick={pick} />
       </div>
     );
   }

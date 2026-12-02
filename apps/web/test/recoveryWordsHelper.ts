@@ -32,6 +32,7 @@ export function answer(host: ParentNode, phrase: string, o: { wrong?: boolean } 
   const right = phrase.split(' ')[n - 1]!;
   const pick = o.wrong ? choices.find((c) => c !== right)! : right;
   click(host.querySelector(`[data-part="quiz-choice"][data-word="${pick}"]`));
+  click(host.querySelector('[data-part="quiz-next"]'));
   return n;
 }
 
