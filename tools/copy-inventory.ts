@@ -1,5 +1,7 @@
 // `tsx tools/copy-inventory.ts` (owner p5-1, Job 7): scans `apps/web/src`, `apps/staff-web/src`,
-// and `packages/<pkg>/src` for every user-facing string marked `COPY-UNSIGNED`, groups them by
+// and `packages/<pkg>/src` for every user-facing string marked `COPY-UNSIGNED` (plus the payment
+// method profiles' `checkPlace`/`checkPlaceMine` in data/payment-method-profiles.json while its
+// note marks them COPY-UNSIGNED), groups them by
 // screen/route in user-journey order, and writes `docs/copy-unsigned-by-screen.md` so the owner
 // can review and sign off wording screen by screen.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -105,7 +107,7 @@ const SCREEN_GROUPS: readonly { test: RegExp; group: ScreenGroup }[] = [
     group: { id: 'trades', order: 18, title: 'Trades List (Open & Past Trades)', route: '`/trades`' },
   },
   {
-    test: /^(?:apps\/web\/src\/screens\/trade\/|apps\/web\/src\/chat\/|apps\/web\/src\/screens\/proof\/|apps\/web\/src\/screens\/review\/|apps\/web\/src\/screens\/profile\/|packages\/trade\/src\/payFields\.ts$|packages\/proof\/|packages\/reputation\/)/,
+    test: /^(?:apps\/web\/src\/screens\/trade\/|apps\/web\/src\/chat\/|apps\/web\/src\/screens\/proof\/|apps\/web\/src\/screens\/review\/|apps\/web\/src\/screens\/profile\/|packages\/trade\/src\/payFields\.ts$|data\/payment-method-profiles\.json$|packages\/proof\/|packages\/reputation\/)/,
     group: { id: 'trade-room', order: 19, title: 'Trade Room, Chat, Payment Details, Proof & Ratings', route: '`/trade/:id`, `/profile/:name`' },
   },
   {
@@ -698,8 +700,38 @@ const DEFAULT_DIRS = [
   'packages/trade/src',
 ];
 
+/** Data files whose user-facing strings are not in code: data/payment-method-profiles.json. */
+export const PAYMENT_PROFILES = 'data/payment-method-profiles.json';
+const PROFILE_PLACE_KEYS = /^\s*"(checkPlace|checkPlaceMine)"\s*:\s*("(?:[^"\\]|\\.)*")/;
+
+/**
+ * The seller's check place per payment method profile (`checkPlace` "your bank account",
+ * `checkPlaceMine` "my bank account"), listed while the file's top-level `note` marks them
+ * COPY-UNSIGNED. The marker is the note's parenthetical that holds COPY-UNSIGNED, on the note's line.
+ */
+export function scanPaymentProfiles(src: string, relFile = PAYMENT_PROFILES): UnsignedCopyItem[] {
+  const parsed = JSON.parse(src) as { note?: unknown };
+  const fullNote = typeof parsed.note === 'string' ? parsed.note : '';
+  if (!fullNote.includes('COPY-UNSIGNED')) return [];
+  const note = /\(([^()]*COPY-UNSIGNED[^()]*)\)/.exec(fullNote)?.[1] ?? 'COPY-UNSIGNED';
+  const lines = src.split(/\r?\n/);
+  const commentLine = lines.findIndex((l) => /^\s*"note"\s*:/.test(l)) + 1;
+  const screen = screenForFile(relFile);
+  const out: UnsignedCopyItem[] = [];
+  lines.forEach((l, i) => {
+    const m = PROFILE_PLACE_KEYS.exec(l);
+    if (m) out.push({ file: relFile, line: i + 1, commentLine, text: JSON.parse(m[2]!) as string, note, screen });
+  });
+  return out;
+}
+
 export function collectUnsignedCopy(repoRoot = REPO_ROOT): UnsignedCopyItem[] {
   const items: UnsignedCopyItem[] = [];
+  try {
+    items.push(...scanPaymentProfiles(readFileSync(join(repoRoot, PAYMENT_PROFILES), 'utf8')));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+  }
   for (const relDir of DEFAULT_DIRS) {
     const absDir = join(repoRoot, relDir);
     let entries;
