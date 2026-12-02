@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Plan 6 Task 18: the escrow-key backup card. No PGP key: the plan's "No backup" sentence. A key not
-// pinned yet: its fingerprint end shown, pinned only on the user's tap. A pinned key: said so. The
+// pinned yet: its whole fingerprint shown, pinned only on the user's tap. A pinned key: said so. The
 // restore part hands the pasted text to the escrow worker and says how it went.
 import { act } from 'react';
 import { describe, expect, it } from 'vitest';
@@ -15,13 +15,15 @@ const OTHER = 'ffffffffffffffffffffffffffffffffffffffff';
 function deps(o: { keys?: { fingerprint: string; publicKey: string }[]; pinned?: string | null; restore?: RestoreResult; backup?: { armored: string } | null } = {}) {
   let pinned = o.pinned ?? null;
   const restored: string[] = [];
+  let backupAlls = 0;
   const d: EscrowBackupDeps = {
     keys: async () => o.keys ?? [],
     pin: { get: async () => pinned, set: async (fp) => void (pinned = fp) },
     getBackup: async () => o.backup ?? null,
     restore: async (text) => (restored.push(text), o.restore ?? { ok: true, code: 'K7Q2-M9XA-3PRT-W8DN' }),
+    backupAll: () => void backupAlls++,
   };
-  return { d, pinned: () => pinned, restored };
+  return { d, pinned: () => pinned, restored, backupAlls: () => backupAlls };
 }
 
 async function flush() {
@@ -47,24 +49,55 @@ describe('the escrow backup card', () => {
     expect(host.querySelector('[data-part="no-key"]')?.textContent).toBe('No backup: add a PGP key in Settings to back up trades in progress.');
   });
 
-  it('shows the key\'s fingerprint end and pins it only on the tap', async () => {
+  it('shows the key\'s whole fingerprint, pins it only on the tap, then backs up every trade at once', async () => {
     const t = deps({ keys: [{ fingerprint: FP, publicKey: 'k' }] });
     const { host } = render(<EscrowBackup deps={t.d} />);
     await flush();
-    expect(host.textContent).toContain('Back up to your PGP key ending 89AB CDEF 0123 4567?');
+    expect(host.textContent).toContain('Back up to your PGP key 0123 4567 89AB CDEF 0123 4567 89AB CDEF 0123 4567?');
+    expect(host.querySelector('[data-part="stopped"]')).toBeNull();
     expect(t.pinned()).toBeNull();
+    expect(t.backupAlls()).toBe(0);
     fire(button(host, C.useKey), new MouseEvent('click', { bubbles: true }));
     await flush();
     expect(t.pinned()).toBe(FP);
+    expect(t.backupAlls()).toBe(1);
     expect(host.querySelector('[data-part="pinned"]')?.textContent).toBe('Trades in progress are backed up to your PGP key ending 89AB CDEF 0123 4567.');
   });
 
-  it('a pinned key the API no longer offers is asked about again, never silently replaced', async () => {
-    const t = deps({ keys: [{ fingerprint: OTHER, publicKey: 'k' }], pinned: FP });
+  it('a pinned key still on the account: said so, nothing asked, nothing backed up again', async () => {
+    const t = deps({ keys: [{ fingerprint: OTHER, publicKey: 'o' }, { fingerprint: FP.toUpperCase(), publicKey: 'k' }], pinned: FP });
     const { host } = render(<EscrowBackup deps={t.d} />);
     await flush();
-    expect(host.querySelector('[data-part="confirm-key"]')).not.toBeNull();
+    expect(host.querySelector('[data-part="pinned"]')).not.toBeNull();
+    expect(host.querySelector('[data-part="confirm-key"]')).toBeNull();
+    expect(t.backupAlls()).toBe(0);
+  });
+
+  it('a pinned key the API no longer offers: says backups stopped and lets the user choose among the keys, never a silent first key', async () => {
+    const THIRD = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    const t = deps({ keys: [{ fingerprint: OTHER, publicKey: 'o' }, { fingerprint: THIRD, publicKey: 't' }], pinned: FP });
+    const { host } = render(<EscrowBackup deps={t.d} />);
+    await flush();
+    expect(host.querySelector('[data-part="stopped"]')?.textContent).toBe(C.stopped);
+    expect(host.querySelectorAll('[data-part="key-choice"]')).toHaveLength(2);
+    expect(host.textContent).toContain('FFFF FFFF FFFF FFFF FFFF FFFF FFFF FFFF FFFF FFFF');
+    expect(host.textContent).toContain('EEEE EEEE EEEE EEEE EEEE EEEE EEEE EEEE EEEE EEEE');
     expect(t.pinned()).toBe(FP);
+    // The user picks the second key: that one is pinned.
+    const choice = host.querySelectorAll('[data-part="key-choice"]')[1]!;
+    fire(choice.querySelector('button')!, new MouseEvent('click', { bubbles: true }));
+    await flush();
+    expect(t.pinned()).toBe(THIRD);
+    expect(t.backupAlls()).toBe(1);
+    expect(host.querySelector('[data-part="stopped"]')).toBeNull();
+  });
+
+  it('a pinned key with no PGP key left on the account: backups stopped, and the "No backup" sentence', async () => {
+    const t = deps({ keys: [], pinned: FP });
+    const { host } = render(<EscrowBackup deps={t.d} />);
+    await flush();
+    expect(host.querySelector('[data-part="stopped"]')?.textContent).toBe(C.stopped);
+    expect(host.querySelector('[data-part="no-key"]')).not.toBeNull();
   });
 
   it('restore: hands the pasted text over and says how it went', async () => {

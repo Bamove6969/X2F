@@ -8,6 +8,8 @@ export const ESCROW_BACKUP_COPY = {
   noKey: 'No backup: add a PGP key in Settings to back up trades in progress.', // COPY-UNSIGNED
   confirmIntro: 'X2F can back up the escrow keys of your trades in progress, encrypted on this device so only your PGP key can open them.', // COPY-UNSIGNED
   useKey: 'Use this key', // COPY-UNSIGNED
+  // not-a-refusal: a status (the pinned key left the account), with the choice of a new key beside it
+  stopped: 'Backups stopped: the PGP key they went to is no longer on your account. Choose a key to back up to.', // COPY-UNSIGNED
   pinned: (end: string) => `Trades in progress are backed up to your PGP key ending ${end}.`, // COPY-UNSIGNED
   restoreTitle: 'Restore a trade on this device', // COPY-UNSIGNED
   restoreIntro: 'Lost the device a trade was running on? Get its backup, decrypt it with your PGP key, then paste the text below.', // COPY-UNSIGNED
@@ -24,7 +26,7 @@ export const ESCROW_BACKUP_COPY = {
   loadFailed: 'Could not load your backup settings. Try again.', // COPY-UNSIGNED
 } as const;
 
-/** "Back up to your PGP key ending 89AB CDEF 0123 4567?" COPY-UNSIGNED */
-export function confirmKeyText(end: string): string {
-  return `Back up to your PGP key ending ${end}?`; // COPY-UNSIGNED
+/** "Back up to your PGP key 0123 4567 ... 4567?" with the whole fingerprint. COPY-UNSIGNED */
+export function confirmKeyText(fingerprint: string): string {
+  return `Back up to your PGP key ${fingerprint}?`; // COPY-UNSIGNED
 }
