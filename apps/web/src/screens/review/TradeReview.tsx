@@ -20,9 +20,12 @@ import { REVIEW_COPY } from './copy.js';
  * nothing was saved, so a neutral line, no feedback, and the trade's review state is read again
  * (review m2); read again as still reviewable, the card shows again.
  *
- * TODO(review 18 Nov m5): `reviewable` is read on mount only. On the dispute ruling screen, kept
- * open while the appeal window closes and the dispute turns final, no card appears until a reload.
- * The gate's sheet still asks at the next take, so it is cosmetic; left as is on the lead's call.
+ * Review 18 Nov m5: `reviewable` is read again whenever `watch` changes. The screen around it
+ * passes what decides it from the reads it already makes (the ruling screen: the dispute's status,
+ * round and outcome and the trade's state, which its room or route re-reads on the live event, on
+ * POLL_MS and on resume). So a dispute that turns final while the ruling stays open shows the card
+ * without a reload, and one appealed meanwhile hides it. No poll of its own here. A failed re-read
+ * keeps what was shown.
  */
 export function TradeReview({
   code,
@@ -30,6 +33,7 @@ export function TradeReview({
   rated,
   load = fetchTradeReview,
   completed = fetchCompletedTrades,
+  watch,
 }: {
   code: string;
   counterparty: string;
@@ -37,6 +41,8 @@ export function TradeReview({
   rated: Side;
   load?: (code: string, signal?: AbortSignal) => Promise<TradeReviewView>;
   completed?: () => Promise<number | null>;
+  /** Changes when the screen's own re-read changed what decides `reviewable`: the review state is read again. */
+  watch?: string;
 }) {
   const [view, setView] = useState<TradeReviewView | null>(null);
   const [outcome, setOutcome] = useState<ReviewOutcome | null>(null);
@@ -50,13 +56,13 @@ export function TradeReview({
       (v) => {
         if (ac.signal.aborted) return;
         setView(v);
-        // Read again after `gone`: still reviewable here, so the card comes back.
-        if (reads > 0 && v.reviewable) setOutcome((o) => (o === 'gone' ? null : o));
+        // Read again after `gone` (or after `watch` changed): reviewable here, so the card comes back.
+        if (v.reviewable) setOutcome((o) => (o === 'gone' ? null : o));
       },
       () => undefined,
     );
     return () => ac.abort();
-  }, [code, load, reads]);
+  }, [code, load, reads, watch]);
 
   useEffect(() => {
     if (outcome !== 'rated' && outcome !== 'neutral') return;

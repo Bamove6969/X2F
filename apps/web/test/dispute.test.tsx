@@ -476,6 +476,7 @@ describe('which dispute screen a trade gets (fix round I1)', () => {
 });
 
 describe('DisputeRuling appeal form', () => {
+  afterEach(() => vi.unstubAllGlobals());
   it('offers the appeal only on a ruled dispute (fix round, Minor 3)', () => {
     const t = trade({ state: 'disputed', dispute: { by: 'buyer', at: iso(130) } });
     for (const status of ['open', 'final', 'closed'] as const) {
@@ -483,6 +484,36 @@ describe('DisputeRuling appeal form', () => {
       expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Appeal this ruling'), status).toBe(false);
       expect(host.textContent, status).toContain('This ruling is final.');
     }
+  });
+
+  it('review 18 Nov m5: the rating card appears once a re-read shows the dispute final, without a reload', async () => {
+    let reviewable = false;
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(String(input));
+        const body = { reviewable, mine: null, theirs: null, skipped: false, held: false };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+    const t = trade({ state: 'disputed', dispute: { by: 'buyer', at: iso(130) } });
+    const ui = (d: DisputeView) => inRouter(<DisputeRuling trade={t} methodName="Zelle" dispute={d} serverClock={at(400 + 48 * 60 + 5)} onAppeal={async () => undefined} />);
+    const { host, rerender } = render(ui(ruled()));
+    await act(async () => undefined);
+    expect(host.querySelector('[data-part="review-card"]')).toBeNull();
+    // The room's poll brings the same ruling again: no extra review read.
+    rerender(ui(ruled()));
+    await act(async () => undefined);
+    const reads = urls.filter((u) => u.endsWith('/review')).length;
+    expect(reads).toBe(1);
+    // The appeal window closed and the server made the dispute final; the trade is now reviewable.
+    reviewable = true;
+    rerender(ui(ruled({}, { status: 'final' })));
+    await act(async () => undefined);
+    await act(async () => undefined);
+    expect(urls.filter((u) => u.endsWith('/review')).length).toBe(2);
+    expect(host.querySelector('[data-part="review-card"]')).not.toBeNull();
   });
 
   it('keeps Send appeal disabled at 9 characters and enables it at 10', async () => {
