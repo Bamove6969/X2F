@@ -5,6 +5,7 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../../src/app.js';
+import { hasActiveLien } from '../../src/disputes/lien.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { SESSION_COOKIE, StaffBrowser, TRADER_ORIGIN, errorOf, insertSession, logEntries, seedStaff, seedTap, staffApps } from '../helpers/staffApp.js';
 import { XMR, seedTrade } from '../helpers/trades.js';
@@ -132,6 +133,81 @@ describe('GET /v1/account/liens (rules 1-3: what the debtor owes and the credito
     expect(JSON.stringify(c)).not.toContain(T0.toISOString());
     expect(JSON.stringify(c)).not.toContain('rateBps');
     expect(JSON.stringify(c)).not.toContain(l.debtor);
+  });
+
+  it('written-off (uncollectible) liens are visible to both debtor and creditor with remainingAtomic 0 and no active grace or actions; unrelated traders still cannot see them', async () => {
+    const l = await lien(2n * XMR, true);
+    // Partial recovery plus an active grace window before the owner writes it off.
+    await deps.db.query(`insert into lien_recoveries (lien_id, trade_code, amount_atomic, at) values ($1, 'EEEE-FFFF-1111-2222', $2, $3)`, [l.id, (XMR / 2n).toString(), T0]);
+    await deps.db.query(
+      `update liens set grace_method = 'Bank transfer', grace_until = $2 where id = $1`,
+      [l.id, new Date(T0.getTime() + 7 * 86_400_000)],
+    );
+    const asTrader = async (id: string) => {
+      const token = (await insertSession(deps, id, 'trader')).token;
+      const headers = { cookie: `${SESSION_COOKIE}=${token}`, origin: TRADER_ORIGIN };
+      return {
+        get: async (url: string) => trader.inject({ method: 'GET', url, headers }),
+        post: async (url: string, payload: Record<string, unknown>) => trader.inject({ method: 'POST', url, headers, payload }),
+      };
+    };
+
+    const debtorClient = await asTrader(l.debtor);
+    const before = (await debtorClient.get('/v1/account/liens')).json() as { owes: Array<{ grace?: { mode?: string } }> };
+    expect(before.owes[0]?.grace?.mode).toBe('grace');
+
+    const ownerId = (await deps.db.query<{ id: string }>("select id::text from accounts where kind = 'owner'")).rows[0]?.id ?? (await seedStaff(deps, { role: 'owner' })).id;
+    const ob = new StaffBrowser(app).withSession((await insertSession(deps, ownerId, 'staff')).token);
+    const tapId = await seedTap(deps, ownerId, { kind: 'lien-uncollectible', lienId: l.id });
+    const wo = await ob.post(`/staff/v1/liens/${l.id}/uncollectible`, { tapId });
+    expect(wo.statusCode, wo.body).toBe(200);
+
+    const dRes = await debtorClient.get('/v1/account/liens');
+    expect(dRes.statusCode, dRes.body).toBe(200);
+    const d = dRes.json() as { owes: Record<string, unknown>[]; owedTo: Record<string, unknown>[] };
+    expect(d.owedTo).toEqual([]);
+    expect(d.owes).toEqual([
+      expect.objectContaining({
+        id: l.id,
+        status: 'uncollectible',
+        amountAtomic: (2n * XMR).toString(),
+        recoveredAtomic: (XMR / 2n).toString(),
+        remainingAtomic: '0',
+      }),
+    ]);
+    expect(d.owes[0]).not.toHaveProperty('grace');
+    expect(JSON.stringify(d)).not.toContain(l.creditor);
+
+    const creditorClient = await asTrader(l.creditor);
+    const cRes = await creditorClient.get('/v1/account/liens');
+    expect(cRes.statusCode, cRes.body).toBe(200);
+    const c = cRes.json() as { owes: Record<string, unknown>[]; owedTo: Record<string, unknown>[] };
+    expect(c.owes).toEqual([]);
+    expect(c.owedTo).toEqual([
+      {
+        id: l.id,
+        status: 'uncollectible',
+        amountAtomic: (2n * XMR).toString(),
+        recoveredAtomic: (XMR / 2n).toString(),
+        remainingAtomic: '0',
+        fromCode: expect.any(String),
+        recoveryAddressSet: false,
+      },
+    ]);
+    expect(c.owedTo[0]).not.toHaveProperty('grace');
+    expect(JSON.stringify(c)).not.toContain(l.debtor);
+    expect(JSON.stringify(c)).not.toContain('rateBps');
+
+    // Unrelated trader sees nothing.
+    const stranger = await seedAccount(deps, { loginName: `s${Math.random().toString(36).slice(2, 10)}` });
+    const sRes = await (await asTrader(stranger)).get('/v1/account/liens');
+    expect(sRes.statusCode, sRes.body).toBe(200);
+    expect(sRes.json()).toEqual({ owes: [], owedTo: [] });
+
+    // Excluded from active debt and active repayment/recovery actions.
+    expect(await hasActiveLien(deps.db, l.debtor)).toBe(false);
+    expect(errorOf(await creditorClient.post(`/v1/account/liens/${l.id}/paid`, {}))).toBe('wrong-state');
+    expect(errorOf(await creditorClient.post(`/v1/account/liens/${l.id}/recovery-address`, { statement: {}, sig: '00' }))).toBe('wrong-state');
   });
 });
 

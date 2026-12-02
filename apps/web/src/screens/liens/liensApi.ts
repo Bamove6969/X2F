@@ -24,7 +24,7 @@ export interface OwedLien {
   /** Ended as settled off the platform (by staff, or the person owed); nothing is left. */
   paidOffPlatform?: true;
   id: string;
-  status: 'active' | 'suspended';
+  status: 'active' | 'suspended' | 'uncollectible';
   amountAtomic: bigint;
   recoveredAtomic: bigint;
   remainingAtomic: bigint;
@@ -41,7 +41,7 @@ export interface OwedToMe {
   grace?: LienGrace;
   paidOffPlatform?: true;
   id: string;
-  status: 'active' | 'suspended' | 'repaid';
+  status: 'active' | 'suspended' | 'repaid' | 'uncollectible';
   amountAtomic: bigint;
   recoveredAtomic: bigint;
   remainingAtomic: bigint;
@@ -89,9 +89,14 @@ function graceOf(l: Record<string, unknown>): { grace?: LienGrace; paidOffPlatfo
   return { ...paid, grace: { mode: g.mode, method, graceUntil, lapsed: g.lapsed, paidOffPlatform: g.paidOffPlatform } };
 }
 
-/** Rule 2 as the device can check it: recovered + remaining is what is owed, or nothing is left once paid off the platform. */
-function figuresOk(a: { amountAtomic: bigint; recoveredAtomic: bigint; remainingAtomic: bigint }, g: { grace?: LienGrace; paidOffPlatform?: true }): boolean {
-  if (g.grace?.paidOffPlatform === true || g.paidOffPlatform === true) return a.remainingAtomic === 0n && a.recoveredAtomic <= a.amountAtomic;
+/** Rule 2 as the device can check it: recovered + remaining is what is owed, or nothing is left once paid off the platform or written off. */
+function figuresOk(
+  a: { status: string; amountAtomic: bigint; recoveredAtomic: bigint; remainingAtomic: bigint },
+  g: { grace?: LienGrace; paidOffPlatform?: true },
+): boolean {
+  if (a.status === 'uncollectible' || g.grace?.paidOffPlatform === true || g.paidOffPlatform === true) {
+    return a.remainingAtomic === 0n && a.recoveredAtomic <= a.amountAtomic;
+  }
   return a.recoveredAtomic + a.remainingAtomic === a.amountAtomic;
 }
 
@@ -100,25 +105,25 @@ export function parseLiens(raw: unknown): MyLiens {
   const owes = list(o.owes).map((x): OwedLien => {
     const l = rec(x);
     const status = l.status;
-    if (status !== 'active' && status !== 'suspended') throw new LiensShapeError('status');
+    if (status !== 'active' && status !== 'suspended' && status !== 'uncollectible') throw new LiensShapeError('status');
     const rateBps = l.rateBps;
     if (typeof rateBps !== 'number' || !Number.isSafeInteger(rateBps) || rateBps < 1 || rateBps > 10_000) throw new LiensShapeError('rateBps');
     const amountAtomic = big(l, 'amountAtomic');
     const recoveredAtomic = big(l, 'recoveredAtomic');
     const remainingAtomic = big(l, 'remainingAtomic');
     const g = graceOf(l);
-    if (!figuresOk({ amountAtomic, recoveredAtomic, remainingAtomic }, g)) throw new LiensShapeError('figures');
+    if (!figuresOk({ status, amountAtomic, recoveredAtomic, remainingAtomic }, g)) throw new LiensShapeError('figures');
     return { id: str(l, 'id'), status, amountAtomic, recoveredAtomic, remainingAtomic, rateBps, fromCode: str(l, 'fromCode'), ...g };
   });
   const owedTo = list(o.owedTo).map((x): OwedToMe => {
     const l = rec(x);
     const status = l.status;
-    if (status !== 'active' && status !== 'suspended' && status !== 'repaid') throw new LiensShapeError('status');
+    if (status !== 'active' && status !== 'suspended' && status !== 'repaid' && status !== 'uncollectible') throw new LiensShapeError('status');
     const amountAtomic = big(l, 'amountAtomic');
     const recoveredAtomic = big(l, 'recoveredAtomic');
     const remainingAtomic = big(l, 'remainingAtomic');
     const g = graceOf(l);
-    if (!figuresOk({ amountAtomic, recoveredAtomic, remainingAtomic }, g)) throw new LiensShapeError('figures');
+    if (!figuresOk({ status, amountAtomic, recoveredAtomic, remainingAtomic }, g)) throw new LiensShapeError('figures');
     if (typeof l.recoveryAddressSet !== 'boolean') throw new LiensShapeError('recoveryAddressSet');
     return { id: str(l, 'id'), status, amountAtomic, recoveredAtomic, remainingAtomic, fromCode: str(l, 'fromCode'), recoveryAddressSet: l.recoveryAddressSet, ...g };
   });

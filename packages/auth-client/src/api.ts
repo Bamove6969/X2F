@@ -506,7 +506,7 @@ export interface JabberEvents {
  */
 export interface LienView {
   id: string;
-  status: 'active' | 'suspended' | 'repaid';
+  status: 'active' | 'suspended' | 'repaid' | 'uncollectible';
   amountAtomic: string;
   recoveredAtomic: string;
   remainingAtomic: string;
