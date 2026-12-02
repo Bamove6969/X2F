@@ -88,10 +88,13 @@ export function JabberSetup() {
       try {
         setStatus(await authApi.verifyJabber({ code }));
       } catch (e) {
-        // The address is refused and its code spent: back to typing another one.
+        // The address is refused and its code spent. An address proven before stays on: show it as
+        // done; with none, back to typing another one.
         if (e instanceof AuthApiError && e.code === 'jabber-address-unavailable') {
           setCode('');
-          setStep('address');
+          const s = await authApi.getJabber().catch(() => null);
+          if (s !== null) setStatus(s);
+          setStep(s !== null && (s.state === 'on' || s.state === 'paused') ? 'done' : 'address');
         }
         throw e;
       }

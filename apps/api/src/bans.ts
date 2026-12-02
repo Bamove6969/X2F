@@ -26,9 +26,12 @@
  * - Jabber: `jabberBanned` (409 `jabber-address-unavailable`) in the Jabber alert set-up
  *   (jabber/routes.ts), at `POST /v1/account/jabber/verify` once the code proved the address. Never
  *   at the test message, for the same reason as keys: it would answer anyone logged in, with no proof.
+ *   An address proven before the ban stays live on the account that proved it (the check runs only
+ *   when an address is proven, never on sending): the banned account's own alerts keep going to it,
+ *   as its own PGP keys still log it in (review MF2).
  *
- * The ban action itself is staff-side (Plan 4) and calls `recordBan` in its own transaction; on
- * this branch nothing calls `recordBan` yet (the staff ban route is Plan 4 Task 27's).
+ * The ban action itself is staff-side: a permanent site ban (staff/bans.ts) calls `recordBan` in
+ * its own transaction.
  */
 import { domainToASCII } from 'node:url';
 import { createHmac } from 'node:crypto';
@@ -38,6 +41,7 @@ import type { Deps } from './app.js';
 import type { Config } from './config.js';
 import type { Queryable } from './db/pool.js';
 import { ApiError } from './errors.js';
+import { openJid } from './jabber/address.js';
 
 export type BannedKind = 'display-name' | 'login-name' | 'pgp-fingerprint' | 'jabber';
 
@@ -240,9 +244,10 @@ async function insertTag(db: Queryable, r: { kind: BannedKind; keyId: number; ta
  * Puts a banned account's identifiers on the ban list (the internal function Plan 4's ban action
  * calls, in its transaction when given one): its display name, its login name (its stored tag,
  * copied as it is: the plaintext is never kept), what it controls of each PGP key on it
- * (`bannableFingerprints`; and the keys the 60-day close kept, M2), and
- * `jabber` when given (the account's Jabber address; there is no column for it yet), and for a team
- * account each member login's login name and PGP keys (owner G27). Nothing else.
+ * (`bannableFingerprints`; and the keys the 60-day close kept, M2), its proven Jabber alert address
+ * (`jabber_contacts.jid_sealed`, opened under X2F_JABBER_KEYS; none when the deployment has no keys
+ * or the blob no longer opens) and `jabber` when given, and for a team account each member login's
+ * login name, PGP keys and proven Jabber address (owner G27). Nothing else.
  * Idempotent. Returns how many rows were new.
  */
 export async function recordBan(
@@ -274,7 +279,26 @@ export async function recordBan(
     if (bare === null) throw new ApiError(400, 'bad-request');
     recorded += await recordBannedValues(db, config, { kind: 'jabber', values: [bare], accountId, now });
   }
+  for (const id of [accountId, ...members.rows.map((m) => m.id)]) {
+    const bare = await provenJabber(deps, id);
+    if (bare !== null) recorded += await recordBannedValues(db, config, { kind: 'jabber', values: [bare], accountId: id, now });
+  }
   return { recorded };
+}
+
+/** The account's proven Jabber alert address, normalized; null when it has none or it cannot be opened. */
+async function provenJabber(deps: Pick<Deps, 'db' | 'config'>, accountId: string): Promise<string | null> {
+  const ring = deps.config.jabberKeys;
+  if (ring === null) return null;
+  const { rows } = await deps.db.query<{ jid_sealed: Buffer | null }>('select jid_sealed from jabber_contacts where account_id = $1', [accountId]);
+  const sealed = rows[0]?.jid_sealed ?? null;
+  if (sealed === null) return null;
+  try {
+    return normalizeJabber(openJid(ring, accountId, sealed));
+  } catch {
+    // Sealed under a key the ring no longer holds (status `broken`): nothing to read.
+    return null;
+  }
 }
 
 /** One account's login name (its stored tag, copied as it is) and what a ban records of its PGP keys. */

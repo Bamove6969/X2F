@@ -7,6 +7,8 @@ import { issueConfirmToken } from '../src/auth/confirm.js';
 import { insertPgpKey, storableKey } from '../src/auth/pgp.js';
 import { assertKeyNotBanned, jabberBanned, keyFingerprints, normalizeJabber, recordBan, recordBannedValues } from '../src/bans.js';
 import { ApiError } from '../src/errors.js';
+import { sealJid } from '../src/jabber/address.js';
+import type { JabberMessage, JabberSender } from '../src/jabber/sender.js';
 import { seedAccount } from './helpers/accounts.js';
 import { testApp } from './helpers/app.js';
 import { codeOf, decrypt, genKey } from './helpers/pgpKeys.js';
@@ -324,6 +326,76 @@ describe('Jabber (seam: no Jabber alert account in the code yet)', () => {
     expect(await jabberBanned(deps.db, deps.config, 'EVIL@jabber.example/laptop')).toBe(true);
     expect(await jabberBanned(deps.db, deps.config, 'good@jabber.example')).toBe(false);
     expect(await jabberBanned(deps.db, deps.config, 'garbage')).toBe(false);
+  });
+});
+
+describe("recordBan records the account's own proven Jabber address (the staff ban passes none)", () => {
+  const sent: Array<{ to: string; message: JabberMessage }> = [];
+  const fake: JabberSender = {
+    async send(to, message) {
+      sent.push({ to, message });
+    },
+  };
+  const lastCode = () => (sent.at(-1)!.message as { code: string }).code;
+  const err = (r: { statusCode: number; json(): unknown }) => ({ status: r.statusCode, ...(r.json() as object) });
+  async function loggedIn(): Promise<{ id: string; browser: Browser }> {
+    const id = await seedAccount(deps, { loginName: uniq('jab'), displayName: uniq('Jab') });
+    const browser = new Browser(app);
+    expect((await browser.post('/t/login', { accountId: id })).statusCode).toBe(200);
+    return { id, browser };
+  }
+  async function prove(b: Browser, address: string) {
+    expect((await b.post('/v1/account/jabber/test', { address })).statusCode).toBe(202);
+    await new Promise((res) => setImmediate(res));
+    return b.post('/v1/account/jabber/verify', { code: lastCode() });
+  }
+
+  it('an address proven, then its account banned: another account proving it gets 409 jabber-address-unavailable; the banned account keeps it', async () => {
+    deps.jabberSender = fake;
+    try {
+      const bad = await loggedIn();
+      const jid = `${uniq('banned-jid')}@xmpp.example.org`;
+      expect((await prove(bad.browser, ` ${jid.toUpperCase()} `)).statusCode).toBe(200);
+      expect((await recordBan(deps, bad.id)).recorded).toBe(2 + 1); // display + login + jabber
+      expect(await jabberBanned(deps.db, deps.config, `${jid}/phone`)).toBe(true);
+      const other = await loggedIn();
+      expect(err(await prove(other.browser, jid))).toEqual({ status: 409, error: 'jabber-address-unavailable' });
+      // Proven before the ban: it stays live on the banned account.
+      expect((await bad.browser.get('/v1/account/jabber')).json()).toMatchObject({ state: 'on' });
+      expect((await recordBan(deps, bad.id)).recorded).toBe(0);
+    } finally {
+      delete deps.jabberSender;
+    }
+  });
+
+  it("a team account's ban records each member login's proven address; no keys, or a blob that no longer opens, records none", async () => {
+    const team = await seedAccount(deps, { loginName: uniq('teamjab'), displayName: uniq('TeamJab') });
+    const member = await seedAccount(deps, { loginName: uniq('memberjab'), kind: 'member' });
+    await deps.db.query(
+      `insert into team_members (account_id, display_name, display_key, abilities, invite_expires_at, member_account_id, joined_at, created_at)
+       values ($1, 'Sam', 'sam', '{trades-see-active}', $2, $3, $2, $2)`,
+      [team, deps.clock(), member],
+    );
+    const jid = `${uniq('member-jid')}@xmpp.example.org`;
+    await deps.db.query('insert into jabber_contacts (account_id, jid_sealed, enabled, verified_at) values ($1, $2, true, $3)', [
+      member, sealJid(deps.config.jabberKeys!, member, jid), deps.clock(),
+    ]);
+    // Sealed for another account: it does not open under this one, so nothing is recorded for it.
+    await deps.db.query('insert into jabber_contacts (account_id, jid_sealed, enabled, verified_at) values ($1, $2, true, $3)', [
+      team, sealJid(deps.config.jabberKeys!, member, `${uniq('wrong-blob')}@xmpp.example.org`), deps.clock(),
+    ]);
+    const ring = deps.config.jabberKeys;
+    (deps.config as { jabberKeys: typeof ring }).jabberKeys = null;
+    try {
+      expect((await recordBan(deps, team)).recorded).toBe(2 + 1); // team display + login; member login
+    } finally {
+      (deps.config as { jabberKeys: typeof ring }).jabberKeys = ring;
+    }
+    expect(await jabberBanned(deps.db, deps.config, jid)).toBe(false);
+    expect((await recordBan(deps, team)).recorded).toBe(1);
+    expect(await jabberBanned(deps.db, deps.config, jid.toUpperCase())).toBe(true);
+    const { rows } = await deps.db.query<{ n: number }>("select count(*)::int as n from banned_identifiers where kind = 'jabber' and account_id = $1", [member]);
+    expect(rows[0]!.n).toBe(1);
   });
 });
 

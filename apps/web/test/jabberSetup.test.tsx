@@ -70,7 +70,7 @@ describe('JabberSetup', () => {
   it('an address refused at the code (jabber-address-unavailable) goes back to the address step, saying so', async () => {
     api.getJabber.mockResolvedValue(OFF);
     api.sendJabberTest.mockResolvedValue({ pendingAddress: 'mira…@xmpp.example.org', resendAfterSeconds: 60 });
-    api.verifyJabber.mockRejectedValue(new AuthApiError(409, 'jabber-address-unavailable' as never, {}));
+    api.verifyJabber.mockRejectedValue(new AuthApiError(409, 'jabber-address-unavailable', {}));
     const { host } = render(<MemoryRouter><JabberSetup /></MemoryRouter>);
     await flush();
     type(host.querySelector('#js-jid') as HTMLInputElement, 'mira.lee@xmpp.example.org');
@@ -80,6 +80,24 @@ describe('JabberSetup', () => {
     click(part(host, 'jabber-turn-on')!);
     await flush();
     expect(host.querySelector('[data-step]')!.getAttribute('data-step')).toBe('address');
+    expect(host.textContent).toContain('That Jabber address is not accepted on X2F. Use a different address.');
+  });
+
+  it('refused while an address proven before is on: refreshes and stays on "done" with that address', async () => {
+    api.getJabber.mockResolvedValueOnce(OFF).mockResolvedValue(ON);
+    api.sendJabberTest.mockResolvedValue({ pendingAddress: 'newa…@xmpp.example.org', resendAfterSeconds: 60 });
+    api.verifyJabber.mockRejectedValue(new AuthApiError(409, 'jabber-address-unavailable', {}));
+    const { host } = render(<MemoryRouter><JabberSetup /></MemoryRouter>);
+    await flush();
+    type(host.querySelector('#js-jid') as HTMLInputElement, 'new.address@xmpp.example.org');
+    click(part(host, 'jabber-send-test')!);
+    await flush();
+    type(host.querySelector('#js-code') as HTMLInputElement, '123456');
+    click(part(host, 'jabber-turn-on')!);
+    await flush();
+    expect(api.getJabber).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-step]')!.getAttribute('data-step')).toBe('done');
+    expect(host.textContent).toContain('mira…@xmpp.example.org');
     expect(host.textContent).toContain('That Jabber address is not accepted on X2F. Use a different address.');
   });
 
