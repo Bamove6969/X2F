@@ -11,7 +11,7 @@ import type { OwnerAlertDeps } from '../push/ownerAlert.js';
 import { consumeKeyTap } from '../staff/keyTap.js';
 import { requireStaff } from '../staff/guard.js';
 import { ownerDeviceOnly } from '../team/perms.js';
-import { proposeLienRate, rateDeciders } from './lien.js';
+import { expirePendingRateRequests, proposeLienRate, rateDeciders } from './lien.js';
 export { GRACE_WAITING_SQL, graceOf, remainingWith, type GraceView } from './lienCase.js';
 import { releaseStaleHolds } from './recovery.js';
 import { actorOf, body as bodyOf } from './staffRoutes.js';
@@ -377,11 +377,15 @@ async function endOffPlatform(c: pg.PoolClient, id: string, l: LockedLien, now: 
   }
   const open = await c.query(`select 1 from lien_recovery_holds where lien_id = $1 and status = 'open' limit 1`, [id]);
   if ((open.rowCount ?? 0) > 0) throw new ApiError(409, 'lien-recovery-in-flight');
+  const expired = await expirePendingRateRequests(c, id, now);
   const ends = BigInt(l.fee_atomic) === 0n;
   await c.query(
     `update liens set repaid_off_platform_at = $2${ends ? `, status = 'repaid', changed_at = $2, lifted_at = $2` : ''} where id = $1`,
     [id, now],
   );
   await appendLog(c, { at: now, actor, tradeCode: l.from_code, action: 'lien.repaid-off-platform', detail: { lienId: id } });
+  for (const requestId of expired) {
+    await appendLog(c, { at: now, actor: { kind: 'system' }, tradeCode: l.from_code, action: 'lien.rate-expired', detail: { lienId: id, requestId } });
+  }
   return { status: ends ? 'repaid' : 'active', repaidOffPlatformAt: now.toISOString() };
 }

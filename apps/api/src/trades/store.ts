@@ -500,7 +500,7 @@ export async function applyEvent(
       // so it is held only for the commit, never while `within` or anything else is awaited.
       const action = `trade.${e.type}` as const;
       await appendLog(client, { at: now, actor: actorOfBy(by), tradeCode: code, action, detail: tradeLogDetail(record, action) });
-      for (const l of recoveryLogs) await appendLog(client, { at: now, actor: { kind: 'system' }, tradeCode: code, action: l.action, detail: l.detail });
+      for (const l of recoveryLogs) await appendLog(client, { at: now, actor: { kind: 'system' }, tradeCode: l.tradeCode ?? code, action: l.action, detail: l.detail });
       await client.query('commit');
     } catch (err) {
       await client.query('rollback');

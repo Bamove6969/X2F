@@ -5,12 +5,14 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../../src/app.js';
-import { applyLienVoid, hasActiveLien, LIEN_HOLD_LOCK_ATTEMPTS, LienHoldsGrew, retryLienHolds } from '../../src/disputes/lien.js';
-import { applyDispute } from '@x2f/staff';
+import { withTx } from '../../src/auth/liveSession.js';
+import { applyLienRules, applyLienVoid, hasActiveLien, LIEN_HOLD_LOCK_ATTEMPTS, LienHoldsGrew, retryLienHolds } from '../../src/disputes/lien.js';
+import { applyDispute, type Dispute } from '@x2f/staff';
 import { WATCH_CLOSED_DAYS } from '@x2f/trade';
 import { DISPUTE_DEFAULTS } from '../../src/disputes/settings.js';
 import { startDispute, withDispute } from '../../src/disputes/store.js';
 import { disputeTimerJob } from '../../src/disputes/timers.js';
+import { verifyLogChain } from '../../src/log/verify.js';
 import { revenueReport } from '../../src/staff/revenue.js';
 import { appealDirect, executeDirect, publishRuling } from '../helpers/disputes.js';
 import { lockFree, sideClient, waitBlockedBy } from '../helpers/locks.js';
@@ -291,6 +293,38 @@ describe('the seller pays the XMR (complied, through withDispute; review L6)', (
     expect(await liens(code)).toMatchObject([{ status: 'repaid', lifted: true }]);
     expect(await hasActiveLien(deps.db, seller.id)).toBe(false);
     expect((await lienLog(code)).map((e) => e.action)).toEqual(['lien.placed', 'lien.repaid']);
+  });
+
+  it('complied through applyLienRules expires a pending rate request and logs lien.rate-expired once (idempotent on re-run)', async () => {
+    const { seller, code } = await disputed({ afterRefund: true, poster: 'buyer' });
+    await publishRuling(deps, code, { outcome: 'seller-sends-xmr' });
+    const lienId = (await deps.db.query<{ id: string }>('select id::text from liens where from_code = $1', [code])).rows[0]!.id;
+    const reqId = (await deps.db.query<{ id: string }>(
+      `insert into lien_rate_requests (lien_id, proposed_bps, reason, proposed_by, proposed_at) values ($1, 2500, 'Hardship', $2, $3) returning id::text`,
+      [lienId, seller.id, deps.clock()],
+    )).rows[0]!.id;
+    await deps.db.query(
+      `insert into alerts (account_id, kind, detail, created_at) values ($1, 'lien-rate-requested', $2::jsonb, $3)`,
+      [seller.id, JSON.stringify({ trade: code, lienId, requestId: reqId }), deps.clock()],
+    );
+    const S = { appealWindowH: DISPUTE_DEFAULTS.appealWindowH, firstResponseH: DISPUTE_DEFAULTS.firstResponseH };
+    let prev!: Dispute;
+    let next!: Dispute;
+    await withDispute(deps, { code }, async (d, _client, now) => {
+      prev = d;
+      next = applyDispute(d, { type: 'complied' }, { kind: 'system' }, now, S);
+      return next;
+    });
+    expect(await liens(code)).toMatchObject([{ status: 'repaid', lifted: true }]);
+    expect((await deps.db.query<{ status: string }>('select status from lien_rate_requests where id = $1', [reqId])).rows[0]!.status).toBe('expired');
+    expect((await deps.db.query(`select 1 from alerts where kind = 'lien-rate-requested' and detail->>'requestId' = $1 and seen_at is null`, [reqId])).rowCount).toBe(0);
+    expect((await lienLog(code)).filter((e) => e.action === 'lien.rate-expired')).toEqual([
+      { action: 'lien.rate-expired', actor: 'system', detail: { lienId, requestId: reqId } },
+    ]);
+    // Re-running applyLienRules after expiry writes no second lien.rate-expired entry.
+    await withTx(deps.db, (c) => applyLienRules(c, prev, next, deps.clock(), new Set()));
+    expect((await lienLog(code)).filter((e) => e.action === 'lien.rate-expired')).toHaveLength(1);
+    expect((await verifyLogChain(deps.db)).ok).toBe(true);
   });
 });
 

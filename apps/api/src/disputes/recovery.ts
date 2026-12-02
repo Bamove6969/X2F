@@ -7,7 +7,7 @@ import type { LogAction } from '../log/actions.js';
 import { ApiError } from '../errors.js';
 import { appendLog } from '../log/append.js';
 import type { RetentionJob } from '../retention.js';
-import { LIEN_COLLECTING_SQL, LIENS_ON_SQL } from './lien.js';
+import { LIEN_COLLECTING_SQL, LIENS_ON_SQL, expirePendingRateRequests } from './lien.js';
 
 /**
  * Lien recovery (owner rules 16 Nov 2026; docs/lien-recovery.md; arithmetic in @x2f/staff
@@ -74,6 +74,7 @@ export interface Reserved {
 export interface PendingLog {
   action: Extract<LogAction, `lien.${string}`>;
   detail: Record<string, string>;
+  tradeCode?: string | null;
 }
 
 interface OpenLien {
@@ -493,11 +494,17 @@ async function settleSide(c: pg.PoolClient, code: string, side: DebtorSide, end:
   // carried its recovery: the money moved, so it is recorded, and flagged for staff (no clawback).
   if (lien.status !== 'active') logs.push({ action: 'lien.recovered-after-end', detail: { lienId: hold.lien_id, status: lien.status, amountAtomic: hold.amount_atomic } });
   if (remaining === 0n && BigInt(lien.fee_atomic) === 0n && lien.status === 'active') {
+    const expired = await expirePendingRateRequests(c, hold.lien_id, now);
     const r = await c.query(
       `update liens set status = 'repaid', changed_at = $2, lifted_at = $2, repayment_code = $3 where id = $1 and status = 'active'`,
       [hold.lien_id, now, code],
     );
-    if ((r.rowCount ?? 0) === 1) logs.push({ action: 'lien.repaid', detail: { lienId: hold.lien_id, repaymentCode: code } });
+    if ((r.rowCount ?? 0) === 1) {
+      logs.push({ action: 'lien.repaid', detail: { lienId: hold.lien_id, repaymentCode: code } });
+      for (const requestId of expired) {
+        logs.push({ action: 'lien.rate-expired', tradeCode: lien.from_code, detail: { lienId: hold.lien_id, requestId } });
+      }
+    }
   }
   return logs;
 }
