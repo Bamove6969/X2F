@@ -430,6 +430,7 @@ function BanPreview({ name, kind, until, reasonCode }: { name: string; kind: Ban
         </dd>
       </dl>
       <Button variant="quiet" aria-expanded={open} aria-controls={noticeId} onClick={() => setOpen((o) => !o)}>
+        {/* COPY-UNSIGNED */}
         See their notice
       </Button>
       {open ? (
@@ -518,6 +519,7 @@ function BanSheet({ name, bans, kinds, onCancel, onReview }: {
           options={bans.rules.map((x) => ({ value: x.id, label: x.label, note: traderSeesText(x) }))}
         />
         <p className="x2f-staff-hint" data-part="ban-rule-hint">
+          {/* COPY-UNSIGNED */}
           The trader sees only the general reason (shown under each rule), never the rule or your note.
         </p>
         {choice !== null ? (
