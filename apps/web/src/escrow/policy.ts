@@ -277,3 +277,23 @@ export function outcomeFor(kind: SettleKind, ctx: PolicyContext): Outcome | null
   const o: Outcome = { kind: 'release', to, ...ROUTE[kind] };
   return cosignPolicy(ctx, o) ? o : null;
 }
+
+/**
+ * Settled-without-device proof, phase 2: the payouts a sweep of `kind` must make over `ctx.balance`
+ * (the whole escrow as this device read it), worked out exactly as this device builds or approves
+ * that settlement (`payoutsFor` over its own facts and the signed terms, never the statement's), or
+ * null when this device cannot work them out (its own address is not the signed one, an underfunded
+ * release, missing facts). The runtime checks the statement's tx against every payout of it, so the
+ * whole escrow is accounted for, this device's own payout included when it is a payee.
+ */
+export function settledPayouts(kind: SettleKind | RulingKind, ctx: PolicyContext): Payout[] | null {
+  try {
+    const mine = ctx.role === 'buyer' ? ctx.own.payout : ctx.own.refund;
+    const signedMine = ctx.role === 'buyer' ? ctx.signedTerms.payout : ctx.signedTerms.refund;
+    if (typeof mine !== 'string' || mine === '' || mine !== signedMine) return null;
+    if (typeof ctx.balance !== 'bigint' || ctx.balance <= 0n) return null;
+    return expected(kind, ctx);
+  } catch {
+    return null;
+  }
+}

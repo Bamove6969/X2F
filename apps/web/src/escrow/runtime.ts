@@ -35,7 +35,8 @@ import {
 } from '@x2f/trade';
 import sodium from 'libsodium-wrappers';
 import { parseTradeView, type EscrowTradeView } from './adapters.js';
-import { cosignPolicy, deviceAmount, outcomeFor, rulingOutcomeFor, type Deal, type PolicyContext } from './policy.js';
+import { cosignPolicy, deviceAmount, outcomeFor, rulingOutcomeFor, settledPayouts, type Deal, type PolicyContext } from './policy.js';
+import { checkSettled, settledKindsFor, settledVerdict, statementExpected, type SettledKind } from './settled.js';
 import { runSignals, sameDeal, type SignalsHandle, type UserSignal } from './signals.js';
 import type { EscrowRecord, EscrowStore, StoredIntent } from './store.js';
 
@@ -233,6 +234,14 @@ export interface EscrowApi {
    * asked, so the pay form never shows.
    */
   getAfterRefundStatement?(code: string): Promise<{ statement: unknown; sig: unknown } | null>;
+  /**
+   * Settled-without-device proof, phase 2: GET /v1/trades/:code/settled-statement, the moderation
+   * service's signed statement of the sweep that settled the trade (untrusted: verified on this device
+   * and its tx proven on its own daemon, settled.ts); null while it answers 204. Asked only once the
+   * trade is closed in a way that needed nothing from this device, and only for a trade that expects
+   * one. Absent: never asked, so such a trade is never proven settled (escrow-failed after the grace).
+   */
+  getSettledStatement?(code: string): Promise<{ statement: unknown; sig: unknown } | null>;
 }
 
 export interface RuntimeConfig {
@@ -440,6 +449,13 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
      */
     private afterRefund: { amountAtomic: bigint; address: string } | null = null;
     private afterRefundAskedAt: number | null = null;
+    /**
+     * Settled-without-device proof, phase 2: when this run last asked for the settled statement, and
+     * when it first judged the trade closed by the other two parties with a statement due (the grace
+     * runs from then; device clock, ms, in memory: a reload starts the grace again).
+     */
+    private settledAskedAt: number | null = null;
+    private statementWaitSince: number | null = null;
     private view: EscrowTradeView | null = null;
     /** The view's payment instructions as last checked against the attested hash (review I1); null while the view has none. */
     private instructions: { text: string | null; ok: boolean } | null = null;
@@ -1511,7 +1527,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       this.set('idle');
     }
 
-    private async afterClose(f: { balance: bigint; unlocked: bigint; incoming: { confirmations: number }[] }, v: EscrowTradeView): Promise<boolean> {
+    private async afterClose(f: { balance: bigint; unlocked: bigint; incoming: { txHash: string; amountAtomic: bigint; confirmations: number }[] }, v: EscrowTradeView): Promise<boolean> {
       const r = this.rec;
       const t = now();
       let changed = false;
@@ -1567,8 +1583,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       // Settled by the other two parties in a way that needs nothing from this device: the seller
       // in a buyer cancel; a buyer that never tapped "I've paid" in an auto or lapse refund. Only
       // with no tapped settle of its own still open. Not a failure (the 30-day rule applies).
-      // TODO(lead, pending): prove it with the builder's signed txHash and an OutProof checked on
-      // this device's own daemon (needs a Task 10 signal); until then the API's closed kind decides.
+      // Phase 2 (settled.ts): for a trade that expects the moderation service's settled statement it
+      // is proven below with that statement's tx key on this device's own daemon; only an older trade
+      // (no statement will ever come) is still decided by the API's closed kind.
       const tappedOpen = r.intent !== null && !r.intent.auto && r.intent.outcome !== null && !r.intent.done;
       // Plan 4 rulings (Task 21 fix): a ruling's payout closes the disputed trade with `settling` null
       // (the machine's `settled` for a RulingKind): released pays the buyer, refunded the seller. Owner
@@ -1576,8 +1593,8 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       // other trader's co-sign may be the one that lands. Review M1: only for a device that verified
       // the signed statement (`rulingWinner`, or `rulingLost` from before 26 Nov) and only for a close
       // in that winner's direction; a device that never verified one is judged as any emptying below
-      // (escrow-failed, fail closed: lead call 22 Nov). The same TODO(lead, pending) as above: an
-      // OutProof from the moderator's signed txHash and tx key would prove this close instead of the API's kind.
+      // (escrow-failed, fail closed: lead call 22 Nov). Phase 2: for a trade that expects a settled
+      // statement the close is proven with its tx key too (below), never by the API's kind alone.
       const winner = r.rulingWinner ?? (r.rulingLost === true ? (r.role === 'buyer' ? 'seller' : 'buyer') : null);
       const rulingByOthers =
         winner !== null && v.settling === null && ((winner === 'buyer' && v.state === 'released') || (winner === 'seller' && v.state === 'refunded'));
@@ -1586,7 +1603,29 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         (v.state === 'refunded' &&
           ((r.role === 'seller' && v.settling === 'buyer-cancel') ||
             (r.role === 'buyer' && (v.settling === 'auto-refund' || v.settling === 'lapse-refund') && (r.acceptedAtomic ?? null) === null)));
-      if (emptyInBlock && !ownDone && byOthers && !tappedOpen && !this.error) {
+      // Settled-without-device proof, phase 2 (settled.ts): for a trade that expects the moderation
+      // service's signed settled statement, the API's closed kind is never enough. The statement must
+      // verify for this trade, escrow and a kind this device's own state allows, and its tx must pay,
+      // on this device's own daemon, every payout this device works out for that kind over the whole
+      // escrow it read; else escrow-failed (integrity) once `settledElsewhereMs` ran out. No wallet
+      // reading of an empty escrow is needed: a wallet that took no part never sees the spend (it holds
+      // no key images), the proof covers the whole escrow instead. Older trades: the rule below.
+      const kinds = settledKindsFor({ role: r.role, state: v.state, settling: v.settling, rulingWinner: winner, acceptedAtomic: r.acceptedAtomic ?? null });
+      const expectStatement = byOthers && kinds !== null && this.statementExpected(v);
+      if (expectStatement && !ownDone && !tappedOpen && !this.error) {
+        this.emptiedWhileSettling = null;
+        if (r.settledWithoutDevice !== true) {
+          this.statementWaitSince ??= t;
+          const check = await this.proveSettled(f, kinds!);
+          if (this.stopped) return false;
+          const verdict = settledVerdict({ check, since: this.statementWaitSince, now: t, graceMs: settledElsewhereMs });
+          if (verdict === 'settled') {
+            r.settledWithoutDevice = true;
+            this.statementWaitSince = null;
+            changed = true;
+          } else if (verdict === 'failed') this.fail('escrow-failed', { integrity: true });
+        }
+      } else if (!expectStatement && emptyInBlock && !ownDone && byOthers && !tappedOpen && !this.error) {
         this.emptiedWhileSettling = null;
         if (r.settledWithoutDevice !== true) {
           r.settledWithoutDevice = true;
@@ -1611,6 +1650,57 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         return true;
       }
       return false;
+    }
+
+    /**
+     * Settled-without-device proof, phase 2: a settled statement is due for this trade (settled.ts
+     * `statementExpected`): the API says so, or the attestation this run verified against the pinned
+     * key was issued at or after SETTLED_STATEMENT_REQUIRED_FROM. The API can only add to it.
+     */
+    private statementExpected(v: EscrowTradeView): boolean {
+      const att = this.attested !== null ? (this.rec.attestation?.attestation as { issuedAt?: unknown } | undefined) : undefined;
+      return statementExpected({ apiSays: v.settledStatementExpected, attestedAt: typeof att?.issuedAt === 'string' ? att.issuedAt : null });
+    }
+
+    /**
+     * Settled-without-device proof, phase 2: reads the settled statement (at most once per
+     * `rulingPollMs`) and checks it (settled.ts `checkSettled`): verified against the pinned key, this
+     * trade, the escrow address this device's own party derived and `kinds`, and its tx proven on this
+     * device's own daemon against this device's own payouts for that kind over the whole escrow. Null
+     * when nothing was asked this time.
+     */
+    private async proveSettled(f: { incoming: { txHash: string; amountAtomic: bigint; confirmations: number }[] }, kinds: SettledKind[]): Promise<Awaited<ReturnType<typeof checkSettled>> | null> {
+      const t = now();
+      if (this.settledAskedAt !== null && t - this.settledAskedAt < rulingPollMs) return null;
+      this.settledAskedAt = t;
+      const get = deps.api.getSettledStatement;
+      const party = this.party;
+      // The address this device's own party derived: from ready(), else as its saved state holds it
+      // (a run resumed over a closed relay, whose ready() never resolves).
+      const escrowAddress = this.address ?? this.rec.partyState?.address ?? null;
+      if (get === undefined || party?.keyPays === undefined || escrowAddress === null) return null;
+      let got: { statement: unknown; sig: unknown } | null;
+      try {
+        got = await get.call(deps.api, this.code);
+      } catch {
+        return null;
+      }
+      if (this.stopped) return null;
+      return checkSettled({
+        got,
+        modSigningPublic: deps.config.modSigningPublic,
+        trade: this.code,
+        escrowAddress,
+        kinds,
+        incoming: f.incoming,
+        payouts: (kind, total) => {
+          // A buyer ruling's set depends on the trade amount (rulingAmount, as its co-sign would); every
+          // other kind pays the whole escrow to the seller's signed refund address, whatever the amount.
+          const ctx = this.context(total, kind !== 'dispute-buyer', kind === 'dispute-buyer');
+          return ctx === null ? null : settledPayouts(kind, ctx);
+        },
+        keyPays: (h, k, to) => party.keyPays!(h, k, to),
+      });
     }
 
     /**

@@ -1,8 +1,8 @@
 // Stubs for the escrow runtime tests: an in-memory API and relay, a spy party, and a test mod key.
 import type { Role } from '@x2f/core';
-import { TransportClosedError, type EscrowEngine, type Incoming, type Outcome, type PartyArgs, type PartyHandle, type Transport } from '@x2f/escrow';
+import { TransportClosedError, type EscrowEngine, type Incoming, type Outcome, type PartyArgs, type PartyHandle, type Payout, type Transport } from '@x2f/escrow';
 import { canonicalJson, type Envelope, type Identity, type Participants } from '@x2f/protocol';
-import { attestationBytes, channelFor, escrowPlan, instructionsSha256, signAfterRefundStatement, type AfterRefundStatement, type Attestation } from '@x2f/trade';
+import { attestationBytes, channelFor, escrowPlan, instructionsSha256, signAfterRefundStatement, signSettledStatement, type AfterRefundStatement, type Attestation, type SettledStatement } from '@x2f/trade';
 import { IDBFactory } from 'fake-indexeddb';
 import sodium from 'libsodium-wrappers';
 import { createEscrowRuntime, type ConfirmedTrade, type EscrowRuntime, type EscrowStatus } from '../src/escrow/runtime.js';
@@ -136,6 +136,12 @@ export class Parties {
   /** When set, decides landed(o) per role and outcome (else landedFor). */
   landedFn: ((role: Role, o: Outcome) => string | null) | null = null;
   /**
+   * Settled-without-device proof, phase 2: what keyPays(txHash, txKey, to) answers per role (the
+   * check_tx_key proof on the device's own daemon); null: the party has no keyPays. Every call is recorded.
+   */
+  keyPaysFn: ((role: Role, txHash: string, txKey: string, to: Payout[]) => boolean | 'unavailable' | Promise<boolean | 'unavailable'>) | null = null;
+  keyPaysCalls: { role: Role; txHash: string; txKey: string; to: Payout[] }[] = [];
+  /**
    * What each role's party answers to committedBuilder() (the builder of a tx set it built or
    * accepted, so it can no longer switch outcomes); null when absent. A role in `noCommittedBuilder`
    * gets a party without the method (an older party: counts as committed, fail closed).
@@ -203,6 +209,14 @@ export class Parties {
         if (this.landedFn) return this.landedFn(args.role, o);
         return this.landedFor[args.role] ?? null;
       },
+      ...(this.keyPaysFn !== null
+        ? {
+            keyPays: async (txHash: string, txKey: string, to: Payout[]) => {
+              this.keyPaysCalls.push({ role: args.role, txHash, txKey, to: structuredClone(to) });
+              return this.keyPaysFn!(args.role, txHash, txKey, to);
+            },
+          }
+        : {}),
       // The runtime never calls these: the escrow party sends its post-release info to the mod itself (Task 9 I/O).
       spendInfo: async () => {
         throw new Error('not used by the runtime');
@@ -252,6 +266,16 @@ export interface ApiState {
   rulingReads?: Partial<Record<'buyer' | 'seller', number>>;
   /** Review p4t22 M2: what GET /v1/trades/:code/after-refund-statement serves; absent or null: 204. */
   afterRefundStatement?: { statement: unknown; sig: unknown } | null;
+  /** Settled-without-device proof, phase 2: what GET /v1/trades/:code/settled-statement serves; absent or null: 204. */
+  settledStatement?: { statement: unknown; sig: unknown } | null;
+  /** How many times each role asked for the settled statement. */
+  settledReads?: Partial<Record<'buyer' | 'seller', number>>;
+}
+
+/** Settled-without-device proof, phase 2: the moderation service's signed settled statement for this trade. */
+export async function settledFor(secret: Uint8Array, o: Partial<SettledStatement> = {}): Promise<{ statement: unknown; sig: unknown }> {
+  const statement: SettledStatement = { v: 1, trade: CODE, escrowAddress: ESCROW_ADDRESS, kind: 'buyer-cancel', txHash: 'd'.repeat(64), txKey: 'e'.repeat(64), ...o };
+  return { statement, sig: await signSettledStatement(statement, secret) };
 }
 
 /** Review p4t22 M2: the moderation service's signed after-refund `seller-sends-xmr` statement for this trade. */
@@ -331,6 +355,11 @@ export async function makeApi(mod: { publicHex: string; secret: Uint8Array }, st
       return state.rulingStatement ?? null;
     },
     getAfterRefundStatement: async () => state.afterRefundStatement ?? null,
+    getSettledStatement: async () => {
+      state.settledReads ??= {};
+      state.settledReads[role] = (state.settledReads[role] ?? 0) + 1;
+      return state.settledStatement ?? null;
+    },
     getAttestation: async () => {
       if (state.refuse?.attestation) throw Object.assign(new Error('api 409'), { status: 409, code: state.refuse.attestation });
       return attest(role);
