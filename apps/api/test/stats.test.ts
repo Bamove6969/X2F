@@ -23,6 +23,7 @@ import {
 import { seedAccount } from './helpers/accounts.js';
 import { testConfig } from './helpers/app.js';
 import { testDb } from './helpers/db.js';
+import { sideClient, waitBlockedBy } from './helpers/locks.js';
 import { insertOffer } from './helpers/offers.js';
 import { StaffBrowser, errorOf, insertSession, seedStaff, staffApps, uniqueName } from './helpers/staffApp.js';
 import { AMOUNT, seedTrade } from './helpers/trades.js';
@@ -334,5 +335,78 @@ describe('GET /staff/v1/stats', () => {
       expect(res.body, role).not.toContain('zelle');
     }
     expect((await new StaffBrowser(app).get('/staff/v1/stats')).statusCode).toBe(401);
+  });
+});
+
+describe('the trade purge waits for the statistics (Plan 7 Task 2: daily stats hold a trade before it is deleted)', () => {
+  const exists = async (c: Ctx, code: string): Promise<boolean> => (await c.db.query('select 1 from trades where code = $1', [code])).rowCount === 1;
+
+  it('after downtime: a trade past the horizon on a day not collected yet is kept; once the collector catches up it goes', async () => {
+    const c = await fresh();
+    try {
+      // Day D is collected; then the API is down for 100 days.
+      const counted = await trade(c, { takenAt: at(D, 0, 3600_000), state: 'released', closedAt: at(D, 0, 2 * 3600_000) });
+      const later = await trade(c, { takenAt: at(D, 1, 3600_000), state: 'released', closedAt: at(D, 1, 2 * 3600_000) });
+      // Closed on D (collected), but its dispute closed on D+1 (not collected).
+      const disputed = await trade(c, { takenAt: at(D, 0, 3600_000), state: 'released', closedAt: at(D, 0, 3 * 3600_000) });
+      await dispute(c, disputed, { openedAt: at(D, 0, 3600_000), closedAt: at(D, 1, 3600_000) });
+      expect(await collectDailyStats(c.db, AFTER_D)).toBeGreaterThan(0);
+      expect(new Set((await all(c)).map((r) => r.day))).toEqual(new Set(['2026-11-10']));
+
+      // Back up at D+100, the purge alone (as if the collector had stepped aside): only D's trade goes.
+      expect(await purgeTrades(c.db, at(D, 100))).toBe(1);
+      expect(await exists(c, counted)).toBe(false);
+      expect(await exists(c, later)).toBe(true);
+      expect(await exists(c, disputed)).toBe(true);
+
+      // The collector catches up D+1 .. D+99, counting both; then the purge deletes them.
+      expect(await collectDailyStats(c.db, at(D, 100, 60_000))).toBeGreaterThan(0);
+      expect(asMap(dayRows(await all(c), '2026-11-11'))).toMatchObject({ 'trades_completed USD zelle': '1', 'trades_started USD zelle': '1', 'disputes_closed USD zelle': '1' });
+      expect(await purgeTrades(c.db, at(D, 100, 120_000))).toBe(2);
+      expect(await exists(c, later)).toBe(false);
+      expect(await exists(c, disputed)).toBe(false);
+    } finally {
+      await c.db.end();
+    }
+  });
+
+  it('nothing is purged before the first collection; its first run frees every older trade', async () => {
+    const c = await fresh();
+    try {
+      const code = await trade(c, { takenAt: at(D, 0, 3600_000), state: 'released', closedAt: at(D, 0, 2 * 3600_000) });
+      expect(await purgeTrades(c.db, at(D, 40))).toBe(0);
+      expect(await exists(c, code)).toBe(true);
+      // The first run collects only yesterday (D+39); stats start there, so D's trade is free to go.
+      await collectDailyStats(c.db, at(D, 40, 60_000));
+      expect(await purgeTrades(c.db, at(D, 40, 120_000))).toBe(1);
+      expect(await exists(c, code)).toBe(false);
+    } finally {
+      await c.db.end();
+    }
+  });
+
+  it('a collection in flight blocks the delete until it commits', async () => {
+    const c = await fresh();
+    const { c: holder, pid } = await sideClient(c.db);
+    try {
+      const code = await trade(c, { takenAt: at(D, 0, 3600_000), state: 'released', closedAt: at(D, 0, 2 * 3600_000) });
+      await collectDailyStats(c.db, AFTER_D);
+      // A collector at work holds STATS_LOCK exclusively, as collectDailyStats does.
+      await holder.query('begin');
+      await holder.query('select pg_advisory_xact_lock($1)', [STATS_LOCK]);
+      let done = false;
+      const purge = purgeTrades(c.db, at(D, 40)).finally(() => {
+        done = true;
+      });
+      await waitBlockedBy(c.db, pid, 'the trade purge', () => done);
+      expect(await exists(c, code)).toBe(true);
+      await holder.query('commit');
+      expect(await purge).toBe(1);
+      expect(await exists(c, code)).toBe(false);
+    } finally {
+      await holder.query('rollback').catch(() => undefined);
+      await holder.end();
+      await c.db.end();
+    }
   });
 });

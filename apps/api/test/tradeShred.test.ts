@@ -16,6 +16,7 @@ import { seedAccount } from './helpers/accounts.js';
 import { testConfig } from './helpers/app.js';
 import { testDb } from './helpers/db.js';
 import { seedTrade } from './helpers/trades.js';
+import { markStatsCollected } from './helpers/stats.js';
 
 const DAY = 86_400_000;
 let now = new Date('2026-06-01T12:00:00Z');
@@ -40,6 +41,7 @@ async function signed(method: 'GET' | 'POST', path: string, body?: unknown, on: 
 beforeAll(async () => {
   await sodium.ready;
   deps = { db: await testDb(), clock: () => now, config: testConfig() };
+  await markStatsCollected(deps.db);
   const kp = sodium.crypto_sign_keypair();
   modSecret = kp.privateKey;
   modPublic = sodium.to_hex(kp.publicKey);
