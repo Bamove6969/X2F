@@ -202,12 +202,18 @@ export async function applyLienRules(client: pg.PoolClient, prev: Dispute, next:
           break;
         }
         const over = c.status === 'void' || c.status === 'repaid';
+        const expired = over ? await expirePendingRateRequests(client, s.id, now) : [];
         const r = await client.query(
           `update liens set status = $2, changed_at = $3, lifted_at = case when $4 then $3::timestamptz end
             where id = $1 and status = any($5::text[])`,
           [s.id, c.status, now, over, c.from],
         );
-        if ((r.rowCount ?? 0) === 1) await appendLog(client, { at: now, actor: system, tradeCode: next.code, action: c.action, detail: { lienId: s.id } });
+        if ((r.rowCount ?? 0) === 1) {
+          await appendLog(client, { at: now, actor: system, tradeCode: next.code, action: c.action, detail: { lienId: s.id } });
+          for (const requestId of expired) {
+            await appendLog(client, { at: now, actor: system, tradeCode: next.code, action: 'lien.rate-expired', detail: { lienId: s.id, requestId } });
+          }
+        }
       }
     }
   }
@@ -256,6 +262,32 @@ export async function proposeLienRate(c: pg.PoolClient, a: { lienId: string; rat
   await alertRateDeciders(c, { lienId: a.lienId, requestId: r.rows[0]!.id, proposer: a.by, now: a.now });
   await appendLog(c, { at: a.now, actor: { kind: 'system' }, tradeCode: a.logCode, action: 'lien.rate-proposed', detail: { lienId: a.lienId, requestId: r.rows[0]!.id, rateBps: a.rateBps } });
   return true;
+}
+
+/**
+ * Review of feat/lien-grace item 7: expire any pending lower-rate request on `lienId` inside the
+ * caller's transaction right before the `liens` row is ended (`repaid`, `void`, `uncollectible`,
+ * or `repaid_off_platform_at`). Returns the expired request ids so the caller can append
+ * `lien.rate-expired` in the same transaction; migration 900's `liens_expire_rate_requests` trigger
+ * remains as a safety net for raw SQL and is a no-op once this runs. Caller must already hold
+ * `FOR UPDATE` on the `liens` row (canonical lock order: trades -> disputes -> totals -> accounts -> liens).
+ */
+export async function expirePendingRateRequests(c: pg.PoolClient, lienId: string, now: Date): Promise<string[]> {
+  const { rows } = await c.query<{ id: string }>(
+    `update lien_rate_requests set status = 'expired', decided_at = $2
+      where lien_id = $1 and status = 'pending'
+        and exists (select 1 from liens where id = $1 and status in ('active', 'suspended') and repaid_off_platform_at is null)
+      returning id::text`,
+    [lienId, now],
+  );
+  if (rows.length > 0) {
+    await c.query(
+      `update alerts set seen_at = $2
+        where kind = 'lien-rate-requested' and seen_at is null and detail ->> 'lienId' = $1`,
+      [lienId, now],
+    );
+  }
+  return rows.map((r) => r.id);
 }
 
 /**
@@ -399,6 +431,7 @@ export async function applyLienVoid(client: pg.PoolClient, id: string, held: Rea
       returning h.trade_code, h.amount_atomic::text`,
     [id, now],
   );
+  const expired = await expirePendingRateRequests(client, id, now);
   const r = await client.query(
     `update liens set status = 'void', changed_at = $2, lifted_at = $2 where id = $1 and status in ('active', 'suspended') returning from_code`,
     [id, now],
@@ -408,7 +441,13 @@ export async function applyLienVoid(client: pg.PoolClient, id: string, held: Rea
     await appendLog(client, { at: now, actor: system, tradeCode: h.trade_code, action: 'lien.recovery-released', detail: { lienId: id, amountAtomic: h.amount_atomic } });
   }
   const changed = (r.rowCount ?? 0) === 1;
-  if (changed) await appendLog(client, { at: now, actor: system, tradeCode: logCode ?? (r.rows[0] as { from_code: string }).from_code, action: 'lien.voided', detail: { lienId: id } });
+  if (changed) {
+    const tradeCode = logCode ?? (r.rows[0] as { from_code: string }).from_code;
+    await appendLog(client, { at: now, actor: system, tradeCode, action: 'lien.voided', detail: { lienId: id } });
+    for (const requestId of expired) {
+      await appendLog(client, { at: now, actor: system, tradeCode, action: 'lien.rate-expired', detail: { lienId: id, requestId } });
+    }
+  }
   return changed;
 }
 
@@ -434,6 +473,7 @@ export async function applyLienUncollectible(
       returning h.trade_code, h.amount_atomic::text`,
     [id, now],
   );
+  const expired = await expirePendingRateRequests(client, id, now);
   const r = await client.query<{ from_code: string }>(
     `update liens set status = 'uncollectible', changed_at = $2, lifted_at = $2, written_off_by = $3, written_off_tap = $4
       where id = $1 and status in ('active', 'suspended') returning from_code`,
@@ -443,5 +483,11 @@ export async function applyLienUncollectible(
   for (const h of released.rows) {
     await appendLog(client, { at: now, actor: system, tradeCode: h.trade_code, action: 'lien.recovery-released', detail: { lienId: id, amountAtomic: h.amount_atomic } });
   }
-  return r.rows[0]?.from_code ?? null;
+  const fromCode = r.rows[0]?.from_code ?? null;
+  if (fromCode !== null) {
+    for (const requestId of expired) {
+      await appendLog(client, { at: now, actor: system, tradeCode: fromCode, action: 'lien.rate-expired', detail: { lienId: id, requestId } });
+    }
+  }
+  return fromCode;
 }

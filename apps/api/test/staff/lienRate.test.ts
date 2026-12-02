@@ -5,6 +5,11 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../../src/app.js';
+import { withTx } from '../../src/auth/liveSession.js';
+import { applyLienVoid, expirePendingRateRequests } from '../../src/disputes/lien.js';
+import { settleRecovery } from '../../src/disputes/recovery.js';
+import { appendLog } from '../../src/log/append.js';
+import { verifyLogChain } from '../../src/log/verify.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { SESSION_COOKIE, StaffBrowser, TRADER_ORIGIN, errorOf, insertSession, logEntries, seedStaff, seedTap, staffApps } from '../helpers/staffApp.js';
 import { XMR, seedTrade } from '../helpers/trades.js';
@@ -215,5 +220,111 @@ describe('review of feat/lien-grace items 5 and 7', () => {
       // Nothing left to decide.
       expect(errorOf(await senior.post(`/staff/v1/liens/${l.id}/rate/${req}/approve`, {}))).toBe('wrong-state');
     }
+  });
+});
+
+describe('lien.rate-expired activity log', () => {
+  const fromCodeOf = async (lienId: string) =>
+    (await deps.db.query<{ from_code: string }>('select from_code from liens where id = $1', [lienId])).rows[0]!.from_code;
+
+  const expiredLogsFor = async (lienId: string) =>
+    (await deps.db.query<{ actor_kind: string; trade_code: string | null; detail: string }>(
+      `select actor_kind, trade_code, detail from activity_log where action = 'lien.rate-expired' and detail::jsonb ->> 'lienId' = $1 order by id`,
+      [lienId],
+    )).rows.map((r) => ({ actorKind: r.actor_kind, tradeCode: r.trade_code, detail: JSON.parse(r.detail) as Record<string, unknown> }));
+
+  const existingOwner = async () => {
+    const id = (await deps.db.query<{ id: string }>(`select id::text from accounts where kind = 'owner' limit 1`)).rows[0]!.id;
+    return { id, b: new StaffBrowser(app).withSession((await insertSession(deps, id, 'staff')).token) };
+  };
+
+  it('logs lien.rate-expired when a lien is written off as uncollectible, and is idempotent', async () => {
+    const owner = await existingOwner();
+    const l = await lien(2n * XMR, true);
+    const code = await fromCodeOf(l.id);
+    const req = ((await mod.post(`/staff/v1/liens/${l.id}/rate`, { rateBps: 2500, reason: 'Hardship' })).json() as { id: string }).id;
+    const tapId = await seedTap(deps, owner.id, { kind: 'lien-uncollectible', lienId: l.id });
+    const res = await owner.b.post(`/staff/v1/liens/${l.id}/uncollectible`, { tapId });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await expiredLogsFor(l.id)).toEqual([{ actorKind: 'system', tradeCode: code, detail: { lienId: l.id, requestId: req } }]);
+    expect((await deps.db.query(`select 1 from alerts where kind = 'lien-rate-requested' and detail->>'requestId' = $1 and seen_at is null`, [req])).rowCount).toBe(0);
+    // Re-running is refused and writes no duplicate log entry.
+    const tap2 = await seedTap(deps, owner.id, { kind: 'lien-uncollectible', lienId: l.id });
+    expect(errorOf(await owner.b.post(`/staff/v1/liens/${l.id}/uncollectible`, { tapId: tap2 }))).toBe('wrong-state');
+    expect(await expiredLogsFor(l.id)).toHaveLength(1);
+    expect((await verifyLogChain(deps.db)).ok).toBe(true);
+  });
+
+  it('logs lien.rate-expired when a lien is ended as paid off the platform, and is idempotent', async () => {
+    const l = await lien(2n * XMR, true);
+    const code = await fromCodeOf(l.id);
+    const req = ((await mod.post(`/staff/v1/liens/${l.id}/rate`, { rateBps: 3000, reason: 'Lower share' })).json() as { id: string }).id;
+    const tapId = await seedTap(deps, seniorId, { kind: 'lien-paid-off-platform', lienId: l.id });
+    const res = await senior.post(`/staff/v1/liens/${l.id}/paid-off-platform`, { tapId });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await expiredLogsFor(l.id)).toEqual([{ actorKind: 'system', tradeCode: code, detail: { lienId: l.id, requestId: req } }]);
+    expect((await deps.db.query(`select 1 from alerts where kind = 'lien-rate-requested' and detail->>'requestId' = $1 and seen_at is null`, [req])).rowCount).toBe(0);
+    // Re-running is refused and writes no duplicate log entry.
+    const tap2 = await seedTap(deps, seniorId, { kind: 'lien-paid-off-platform', lienId: l.id });
+    expect(errorOf(await senior.post(`/staff/v1/liens/${l.id}/paid-off-platform`, { tapId: tap2 }))).toBe('wrong-state');
+    expect(await expiredLogsFor(l.id)).toHaveLength(1);
+    expect((await verifyLogChain(deps.db)).ok).toBe(true);
+  });
+
+  it('logs lien.rate-expired when a lien is voided, and re-running is idempotent', async () => {
+    const l = await lien(2n * XMR, true);
+    const code = await fromCodeOf(l.id);
+    const req = ((await mod.post(`/staff/v1/liens/${l.id}/rate`, { rateBps: 4000, reason: 'Appeal pending' })).json() as { id: string }).id;
+    const changed = await withTx(deps.db, (c) => applyLienVoid(c, l.id, new Set(), T0));
+    expect(changed).toBe(true);
+    expect(await expiredLogsFor(l.id)).toEqual([{ actorKind: 'system', tradeCode: code, detail: { lienId: l.id, requestId: req } }]);
+    // Re-running applyLienVoid and expirePendingRateRequests is a no-op with no duplicate log entry.
+    const again = await withTx(deps.db, async (c) => {
+      const c2 = await applyLienVoid(c, l.id, new Set(), T0);
+      const e2 = await expirePendingRateRequests(c, l.id, T0);
+      return { c2, e2 };
+    });
+    expect(again).toEqual({ c2: false, e2: [] });
+    expect(await expiredLogsFor(l.id)).toHaveLength(1);
+    expect((await verifyLogChain(deps.db)).ok).toBe(true);
+  });
+
+  it('logs lien.rate-expired when a lien is repaid through recovery settlement', async () => {
+    const l = await lien(XMR, true);
+    const code = await fromCodeOf(l.id);
+    const req = ((await mod.post(`/staff/v1/liens/${l.id}/rate`, { rateBps: 5000, reason: 'Half share' })).json() as { id: string }).id;
+    const other = await seedAccount(deps, { loginName: `s${Math.random().toString(36).slice(2, 10)}` });
+    const payTrade = (await seedTrade(deps, { sellerId: other, buyerId: l.debtor, poster: 'seller' })).trade;
+    await deps.db.query(
+      `insert into lien_recovery_holds (lien_id, trade_code, debtor_side, amount_atomic, rate_bps, address, address_statement, address_sig, status, created_at)
+       values ($1, $2, 'buyer', $3, 10000, '44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A', '{}'::jsonb, repeat('0', 128), 'open', $4)`,
+      [l.id, payTrade.code, XMR.toString(), T0],
+    );
+    await withTx(deps.db, async (c) => {
+      const logs = await settleRecovery(c, payTrade.code, 'completed', true, T0, XMR);
+      for (const entry of logs) {
+        await appendLog(c, { at: T0, actor: { kind: 'system' }, tradeCode: entry.tradeCode ?? payTrade.code, action: entry.action, detail: entry.detail });
+      }
+    });
+    expect(await expiredLogsFor(l.id)).toEqual([{ actorKind: 'system', tradeCode: code, detail: { lienId: l.id, requestId: req } }]);
+    expect((await deps.db.query<{ status: string }>('select status from lien_rate_requests where id = $1', [req])).rows[0]!.status).toBe('expired');
+    expect((await verifyLogChain(deps.db)).ok).toBe(true);
+  });
+
+  it('writes no lien.rate-expired entry when a lien ends with no pending rate request', async () => {
+    const owner = await existingOwner();
+    const l1 = await lien(2n * XMR, true);
+    const tap1 = await seedTap(deps, owner.id, { kind: 'lien-uncollectible', lienId: l1.id });
+    expect((await owner.b.post(`/staff/v1/liens/${l1.id}/uncollectible`, { tapId: tap1 })).statusCode).toBe(200);
+    expect(await expiredLogsFor(l1.id)).toEqual([]);
+
+    const l2 = await lien(2n * XMR, true);
+    const tap2 = await seedTap(deps, seniorId, { kind: 'lien-paid-off-platform', lienId: l2.id });
+    expect((await senior.post(`/staff/v1/liens/${l2.id}/paid-off-platform`, { tapId: tap2 })).statusCode).toBe(200);
+    expect(await expiredLogsFor(l2.id)).toEqual([]);
+
+    const l3 = await lien(2n * XMR, true);
+    expect(await withTx(deps.db, (c) => applyLienVoid(c, l3.id, new Set(), T0))).toBe(true);
+    expect(await expiredLogsFor(l3.id)).toEqual([]);
   });
 });

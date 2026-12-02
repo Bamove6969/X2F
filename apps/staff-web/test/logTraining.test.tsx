@@ -195,6 +195,7 @@ describe('describeLog', () => {
     expect(d('ruling.payout-waiting', { reason: 'winner-committed' })).toBe("The ruling's payout waits: the winner's app reports it is committed to an earlier payout");
     expect(d('ruling.payout-waiting', { reason: 'winner-offline' })).toBe("The ruling's payout waits: the winner's app has not taken part");
     expect(d('ruling.payout-waiting', { reason: 'none' })).toBe("The winner's app is taking part in the ruling's payout");
+    expect(d('lien.rate-expired', { lienId: 'l', requestId: 'r' })).toBe('A pending request for a lower lien rate expired when the lien ended');
     // A withheld entry says so.
     expect(describeLog({ action: 'chat.read', detail: {}, actor: { kind: 'system', role: null, id: null, name: null }, withheld: true })).toMatch(/not shown\)$/);
   });
