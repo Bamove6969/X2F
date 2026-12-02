@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 // SellerConfirm and Released (Task 24): behaviour with a stubbed API and a stubbed escrow. Board
 // parity, phone sizes and the real build are in e2e/release.spec.ts.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,14 +21,23 @@ import { resetWarned, setWarned } from '../src/screens/trade/warned.js';
 import { resetConfirmSkips, setConfirmUser } from '../src/screens/trade/confirmSkip.js';
 
 const ZELLE = { name: 'Zelle', giftCard: false, whatItIs: 'Zelle: a US bank-to-bank instant transfer built into most US banking apps.' };
+/** The ZELLE profile exactly as GET /v1/trades/:code carries it (apps/api methods/profiles.ts `tradeViewProfile`). */
 const PROFILE = {
   id: 'ZELLE',
   whatItIs: ZELLE.whatItIs,
   landsIn: "your bank account, checked in your bank's app",
   checkPrompt: "Open your bank's app and check that the payment arrived in your account.",
-  arrival: 'instant',
-  confirmWindowMin: 120,
-  fields: [],
+  checkPlace: 'your bank account',
+  checkPlaceMine: 'my bank account',
+  giftCard: false,
+  fields: [
+    { key: 'recipient', label: 'Email or US phone number', kind: 'email-or-phone' },
+    { key: 'name', label: 'Name on the account', kind: 'text' },
+  ],
+};
+/** data/payment-method-profiles.json, the file the API serves the profiles from. */
+const PROFILES_FILE = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../data/payment-method-profiles.json'), 'utf8')) as {
+  profiles: Record<string, unknown>[];
 };
 const NOW = '2026-10-25T12:00:00.000Z';
 const TX = 'ab'.repeat(32);
@@ -604,6 +616,38 @@ describe('SellerConfirm', () => {
     const s = sellerConfirm(trade({ confirmBy: '2026-10-25T11:59:00.000Z' }));
     const links = [...s.host.querySelectorAll('a')].filter((a) => /Payment not received|Open dispute/.test(a.textContent ?? ''));
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/trade/K7M2-9QXA-4FTR-8WPN/dispute', '/trade/K7M2-9QXA-4FTR-8WPN/dispute']);
+  });
+
+  it('Minor 5 (review 2026-10-27): the title and the checkbox read right for all 8 launch profiles, PAY_BY_MAIL and CUSTOM in the first person', () => {
+    // [method name, the title's place, the checkbox's place]: the sentences a seller reads.
+    const want: [string, string, string, string][] = [
+      ['ZELLE', 'Zelle', 'your bank account', 'my bank account'],
+      ['CASH_APP', 'Cash App', 'your app balance', 'my app balance'],
+      ['REVOLUT', 'Revolut', 'your app balance', 'my app balance'],
+      ['TRANSFERWISE', 'Wise', 'your account balance', 'my account balance'],
+      ['ACH_TRANSFER', 'ACH bank transfer (US)', 'your bank account', 'my bank account'],
+      ['SEPA', 'SEPA bank transfer', 'your bank account', 'my bank account'],
+      ['PAY_BY_MAIL', 'Cash by mail', 'the envelope delivered to your mailing address', 'the envelope delivered to my mailing address'],
+      ['CUSTOM', 'Custom method', 'the account or place you agreed on', 'the account or place we agreed on'],
+    ];
+    for (const [id, name, place, mine] of want) {
+      const profile = PROFILES_FILE.profiles.find((p) => p.id === id);
+      expect(profile, id).toBeDefined();
+      const s = sellerConfirm(trade({ methodId: id, profile }), escrowStub(), vi.fn(), { ...ZELLE, name });
+      expect(s.host.querySelector('h1')!.textContent, id).toBe(`Check ${place} for $412.50 sent via ${name}`);
+      const box = s.box().closest('label')!.textContent!.replace(/\s+/g, ' ').trim();
+      expect(box, id).toBe(`I checked ${mine} myself and the $412.50 from ${name} is there.`);
+      expect(box, id).not.toMatch(/\byour?\b/i);
+      expect(s.text(), id).toContain(profile!.checkPrompt as string);
+      s.unmount();
+    }
+  });
+
+  it('a profile without the check places (an older API) still reads from landsIn', () => {
+    const { checkPlace: _p, checkPlaceMine: _m, ...old } = PROFILE;
+    const s = sellerConfirm(trade({ profile: old }));
+    expect(s.host.querySelector('h1')!.textContent).toBe('Check your bank account for $412.50 sent via Zelle');
+    expect(s.text()).toContain('I checked my bank account myself and the $412.50 from Zelle is there.');
   });
 
   it('falls back to plain wording when the method has no profile yet', () => {

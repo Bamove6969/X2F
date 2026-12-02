@@ -219,7 +219,7 @@ export async function getTrade(code: string, signal?: AbortSignal): Promise<Trad
  * The trade's payment method for the header and warnings. The name is the bundled catalog's for the
  * view's method id (review M2: the trade room hands its screens the moderator-attested id), never
  * the profile's; the id itself when the catalog has none. The explainer and the gift-card flag come
- * from Task 3's profile (`profile`, null until Task 3 wires `getProfile`; the room drops it when the
+ * from Task 3's profile (`profile`, the API's `tradeViewProfile`; the room drops it when the
  * view's method is not the attested one).
  */
 export function methodOf(view: Pick<TradeView, 'methodId' | 'profile'>): { name: string; whatItIs: string; giftCard: boolean } {

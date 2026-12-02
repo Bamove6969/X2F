@@ -23,6 +23,13 @@ export interface MethodProfile {
   /** Where the money lands and where to check; fills every "check your…" prompt, so it never names the method. */
   landsIn: string;
   checkPrompt: string;
+  /**
+   * Review 2026-10-27 Minor 5: where the seller checks, as the seller is told it ("Check your bank
+   * account for $412.50 sent via Zelle"), and in the seller's own voice for the checkbox ("I checked
+   * my bank account myself and ..."). Never names the method. COPY-UNSIGNED (lead default, 2 Dec 2026).
+   */
+  checkPlace: string;
+  checkPlaceMine: string;
   arrival: 'instant' | 'same-day' | 'days';
   /**
    * The seller's confirmation window, which is also either side's wait from "I've paid" before a
@@ -127,9 +134,16 @@ export function loadProfiles(raw: unknown, methods: readonly CatalogMethod[]): M
     if (!method) throw bad(file, `${p.id} is not in the catalog`);
     if (seen.has(p.id)) throw bad(file, `duplicate profile ${p.id}`);
     seen.add(p.id);
-    const { whatItIs, landsIn, checkPrompt, arrival, confirmWindowMin, payWindowMin, fields } = p;
-    if (!nonEmpty(whatItIs) || !nonEmpty(landsIn) || !nonEmpty(checkPrompt)) throw bad(file, `${p.id}: missing text`);
-    if (landsIn.toLowerCase().includes(method.name.toLowerCase())) throw bad(file, `${p.id}: landsIn must not name the method`);
+    const { whatItIs, landsIn, checkPrompt, checkPlace, checkPlaceMine, arrival, confirmWindowMin, payWindowMin, fields } = p;
+    if (!nonEmpty(whatItIs) || !nonEmpty(landsIn) || !nonEmpty(checkPrompt) || !nonEmpty(checkPlace) || !nonEmpty(checkPlaceMine)) {
+      throw bad(file, `${p.id}: missing text`);
+    }
+    for (const [k, v] of [['landsIn', landsIn], ['checkPlace', checkPlace], ['checkPlaceMine', checkPlaceMine]] as const) {
+      if (v.toLowerCase().includes(method.name.toLowerCase())) throw bad(file, `${p.id}: ${k} must not name the method`);
+    }
+    // Minor 5: the seller's place in the seller's voice, and their own checkbox in the first person.
+    if (/\b(?:my|me|we|our|i)\b/i.test(checkPlace)) throw bad(file, `${p.id}: checkPlace is said to the seller ("your ...")`);
+    if (/\b(?:your|you|yours)\b/i.test(checkPlaceMine)) throw bad(file, `${p.id}: checkPlaceMine is the seller's own words ("my ...")`);
     const arr = ARRIVALS.find((a) => a === arrival);
     if (!arr) throw bad(file, `${p.id}: arrival`);
     const minWindow = method.giftCard ? MIN_GIFT_CARD_CONFIRM_WINDOW_MIN : MIN_CONFIRM_WINDOW_MIN;
@@ -154,7 +168,7 @@ export function loadProfiles(raw: unknown, methods: readonly CatalogMethod[]): M
       if (!isRecord(f) || !nonEmpty(f.key) || !nonEmpty(f.label) || !KINDS.includes(f.kind as FieldKind)) throw bad(file, `${p.id}: a field`);
       return { key: f.key, label: f.label, kind: f.kind as FieldKind };
     });
-    return { id: p.id, whatItIs, landsIn, checkPrompt, arrival: arr, confirmWindowMin, payWindowMin, fields: outFields };
+    return { id: p.id, whatItIs, landsIn, checkPrompt, checkPlace, checkPlaceMine, arrival: arr, confirmWindowMin, payWindowMin, fields: outFields };
   });
 }
 
@@ -191,6 +205,35 @@ export function tradeProfile(methodId: string): MethodProfile {
   const p = getProfile(methodId) ?? (isGiftCard(methodId) ? getProfile(GIFT_CARD_PROFILE_ID) : null) ?? getProfile(FALLBACK_PROFILE_ID);
   if (p === null) throw new Error('no fallback method profile');
   return p;
+}
+
+/**
+ * The part of a method's profile that `GET /v1/trades/:code` carries (Task 3 in the trade view). Both
+ * traders see the same object, so it holds only method-level copy: what the method is, where the
+ * money lands and how to check it, the gift-card flag (the trade's own method's, from the catalog),
+ * and the payee boxes' labels. Never an account's details (those are the trade's
+ * `paymentInstructions`, shown once secured), and not the profile's times: the trade's own were
+ * fixed at take (`confirmWindowMin`, `payBy`), and a profile edited since would disagree with them.
+ */
+export interface TradeViewProfile {
+  id: string;
+  whatItIs: string;
+  landsIn: string;
+  checkPrompt: string;
+  checkPlace: string;
+  checkPlaceMine: string;
+  giftCard: boolean;
+  fields: { key: string; label: string; kind: FieldKind }[];
+}
+
+/** The trade view's profile for a trade on `methodId`: `tradeProfile`'s (the one the trade was taken with), cut to `TradeViewProfile`. */
+export function tradeViewProfile(methodId: string): TradeViewProfile {
+  const p = tradeProfile(methodId);
+  return {
+    id: p.id, whatItIs: p.whatItIs, landsIn: p.landsIn, checkPrompt: p.checkPrompt, checkPlace: p.checkPlace, checkPlaceMine: p.checkPlaceMine,
+    giftCard: isGiftCard(methodId),
+    fields: p.fields.map((f) => ({ key: f.key, label: f.label, kind: f.kind })),
+  };
 }
 
 /** In the catalog and not waiting for legal review (P3-I20): only these may be listed or offered. */

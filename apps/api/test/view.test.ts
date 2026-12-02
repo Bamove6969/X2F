@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { applyEvent } from '../src/trades/store.js';
 import { toTradeView, type TraderSummary } from '../src/trades/view.js';
+import { tradeViewProfile } from '../src/methods/profiles.js';
 import { AMOUNT, driveTo, fakeAddress, happyPath, seedTrade } from './helpers/trades.js';
 import { tradeApp } from './helpers/tradeApp.js';
 
@@ -110,11 +111,55 @@ describe('GET /v1/trades/:code', () => {
     expect(v).toMatchObject({
       code: trade.code, role: 'buyer', poster: 'seller', state: 'setup', serverNow: now.toISOString(),
       setupBy: trade.setupBy!.toISOString(), takenAt: trade.takenAt.toISOString(), fiatCents: '41250',
-      amountAtomic: AMOUNT.toString(), confirmations: 0, releasableEtaMin: null, profile: null,
+      // 'zelle' (lower case) has no profile of its own: the Custom method's, the one it was taken with.
+      amountAtomic: AMOUNT.toString(), confirmations: 0, releasableEtaMin: null, profile: tradeViewProfile('zelle'),
       counterparty: { displayName: seller.displayName, completedTrades: 0, online: true },
     });
     expect(res.body).not.toContain(sides.buyerPayout!);
     expect(res.body).not.toContain(sides.sellerRefund!);
+  });
+
+  it('NEEDS_TASK_3_IN_VIEW: carries the method profile, the same for both traders, with method-level copy only', async () => {
+    const seller = await trader();
+    const buyer = await trader();
+    const instructions = 'zelle: pay-me-here@example.test';
+    const { trade } = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'seller', methodId: 'ZELLE', methodInstructions: instructions });
+    await driveTo(deps, trade, 'paid');
+    const seen = [];
+    for (const who of [seller, buyer]) {
+      const res = await who.browser.get(`/v1/trades/${trade.code}`);
+      const v = res.json() as View;
+      seen.push(v.profile);
+      expect(v.paymentInstructions).toBe(instructions);
+      expect(JSON.stringify(v.profile)).not.toContain(instructions);
+    }
+    expect(seen[0]).toEqual(seen[1]);
+    // Exactly these keys: no times from the profile (the trade's own were fixed at take, and differ
+    // here: seedTrade's 120 against Zelle's 90), nothing about an account.
+    expect(seen[0]).toEqual({
+      id: 'ZELLE',
+      whatItIs: 'Zelle: a US bank-to-bank instant transfer built into most US banking apps.',
+      landsIn: "your bank account, checked in your bank's app",
+      checkPrompt: "Open your bank's app and check that the payment arrived in your account.",
+      checkPlace: 'your bank account',
+      checkPlaceMine: 'my bank account',
+      giftCard: false,
+      fields: [
+        { key: 'recipient', label: 'Email or US phone number', kind: 'email-or-phone' },
+        { key: 'name', label: 'Name on the account', kind: 'text' },
+      ],
+    });
+  });
+
+  it('gives a gift card trade the gift-card profile with the gift-card flag, and a method with none the Custom one', async () => {
+    const seller = await trader();
+    const buyer = await trader();
+    const gift = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'buyer', methodId: 'STEAM_GIFT_CARD' });
+    const plain = await seedTrade(deps, { sellerId: seller.id, buyerId: buyer.id, poster: 'buyer', methodId: 'CHIME' });
+    const g = ((await seller.browser.get(`/v1/trades/${gift.trade.code}`)).json() as View).profile as Record<string, unknown>;
+    expect(g).toMatchObject({ id: 'OTHER_GIFT_CARD', giftCard: true, checkPlace: "the card's balance" });
+    const c = ((await buyer.browser.get(`/v1/trades/${plain.trade.code}`)).json() as View).profile as Record<string, unknown>;
+    expect(c).toMatchObject({ id: 'CUSTOM', giftCard: false, checkPlace: 'the account or place you agreed on', checkPlaceMine: 'the account or place we agreed on' });
   });
 
   it('carries the locked rate and the offer maximum fixed at take, as the escrow runtime reads them (Task 12)', async () => {
