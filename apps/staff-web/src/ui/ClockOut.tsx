@@ -35,8 +35,8 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-6)}`;
  * Board StaffMyPay, sheet tweak (docs/design-12nov/backlog.md section 4): its words are used here
  * ("rulings overturned", the two-sentence thank-you, the owed and no-price lines, the foot line);
  * the layout is still the kit's Sheet (DESIGNER-REVIEW: the board's total box, radio cards and
- * motion). Adding an address is the security-key tap the API requires (lead call on the board's
- * question 1: no passkey path is invented). Every sentence here is draft copy. COPY-UNSIGNED
+ * motion). Adding an address is the key tap the API requires: a security key or, since owner
+ * Jess's 2 Dec 2026 staff pairs (lead call), a passkey. Every sentence here is draft copy. COPY-UNSIGNED
  */
 export function ClockOut({ onDone, onCancel }: { onDone: (r: ClockOutResult) => void; onCancel: () => void }) {
   const textId = useId();
@@ -114,7 +114,7 @@ export function ClockOut({ onDone, onCancel }: { onDone: (r: ClockOutResult) => 
       <KeyTapDialog
         intent={{ kind: 'payout-address', address }}
         title="Add a payout address"
-        body={`Tap your security key to approve ${short(address)} for your pay.`}
+        body={`Tap your security key or passkey to approve ${short(address)} for your pay.`}
         onDone={(tapId) => void added(address, tapId)}
         onCancel={() => setAdding(null)}
       />

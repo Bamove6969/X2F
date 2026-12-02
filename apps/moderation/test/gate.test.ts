@@ -41,7 +41,7 @@ async function freshGate(dir: string, key: Uint8Array) {
 }
 
 describe('the chain of trust (syncRegistry)', () => {
-  it('accepts a staff key only through an owner create-invite tap and an attested registration for that token', async () => {
+  it('accepts a staff key only through an owner create-invite tap and an attested (or passkey) registration for that token', async () => {
     const w = await world();
     const mod = w.hire('mod');
     const noTap = w.hire('mod', { noTap: true });
@@ -54,9 +54,14 @@ describe('the chain of trust (syncRegistry)', () => {
     w.api.creds.set(planted.credentialId, { accountId: mod.id, publicKey: new Uint8Array(planted.cosePublicKey), aaguid: AAGUID });
     await syncRegistry(w.api, w.gate, ctx());
 
-    expect(Object.keys(w.gate.staff)).toEqual([mod.id]);
+    // Owner Jess, 2 Dec 2026 (lead call): a registration with no attestation (`none`) through the
+    // owner-tapped invite is a passkey, pinned too: a moderator may hold passkeys only, and rule.
+    expect(Object.keys(w.gate.staff).sort()).toEqual([mod.id, unattested.id].sort());
     expect(w.gate.staff[mod.id]!.role).toBe('mod');
-    for (const p of [noTap, selfAttested, unattested, offList, wrongToken]) {
+    expect(w.gate.staff[unattested.id]!.creds.map((c) => c.aaguid)).toEqual([null]);
+    const byPasskey = ruling(unattested);
+    expect((await authorize(w, byPasskey, [tapBy(unattested, byPasskey.intent('propose'))])).ok).toBe(true);
+    for (const p of [noTap, selfAttested, offList, wrongToken]) {
       const c = ruling(p);
       expect(await authorize(w, c, [tapBy(p, c.intent('propose'))])).toEqual({ ok: false, reason: 'unknown-key' });
     }

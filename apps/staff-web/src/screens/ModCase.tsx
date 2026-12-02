@@ -1018,7 +1018,8 @@ function ProposeForm({ c, buyer, seller, setTap, reload, replaces }: { c: Disput
     setTap({
       intent: rulingIntent('propose', { rulingId, code: c.code, round, round1Id, outcome, amountAtomic: c.escrow.amountAtomic, reason: text, evidence: ev }),
       title: label,
-      body: `Tap your security key to sign this ruling: ${OUTCOME_LABELS[outcome]}.`,
+      // COPY-UNSIGNED (owner Jess, 2 Dec 2026: a passkey taps too)
+      body: `Tap your security key or passkey to sign this ruling: ${OUTCOME_LABELS[outcome]}.`,
       labels: rulingLabels(c, outcome),
       onDone: async (tapId) => {
         try {
@@ -1113,7 +1114,8 @@ function SecondApprovalPanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t
     setTap({
       intent: rulingIntent('approve', { rulingId: p.rulingId, code: c.code, round: 1, round1Id: null, outcome: p.outcome, amountAtomic: c.escrow.amountAtomic, reason: p.reason, evidence: p.evidence }),
       title: 'Add the second approval',
-      body: `Tap your security key to approve this published ruling: ${OUTCOME_LABELS[p.outcome]}. The moderation service then carries it out.`,
+      // COPY-UNSIGNED (owner Jess, 2 Dec 2026: a passkey taps too)
+      body: `Tap your security key or passkey to approve this published ruling: ${OUTCOME_LABELS[p.outcome]}. The moderation service then carries it out.`,
       labels: rulingLabels(c, p.outcome),
       onDone: async (tapId) => {
         try {
@@ -1208,7 +1210,8 @@ function ApprovePanel({ c, setTap, reload }: { c: DisputeCase; setTap: (t: Tap) 
     setTap({
       intent: rulingIntent('approve', { rulingId: p.rulingId, code: c.code, round: c.round, round1Id: c.ruling.round1?.id ?? null, outcome, amountAtomic: c.escrow.amountAtomic, reason: p.reason, evidence: p.evidence }),
       title: 'Approve ruling',
-      body: `Tap your security key to approve and publish this ruling: ${OUTCOME_LABELS[outcome]}.`,
+      // COPY-UNSIGNED (owner Jess, 2 Dec 2026: a passkey taps too)
+      body: `Tap your security key or passkey to approve and publish this ruling: ${OUTCOME_LABELS[outcome]}.`,
       labels: rulingLabels(c, outcome),
       onDone: async (tapId) => {
         try {

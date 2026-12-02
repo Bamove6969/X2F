@@ -131,7 +131,11 @@ export function Login() {
             </div>
           ) : null}
           <Button variant="primary" disabled={busy} onClick={() => void tapKey()}>
-            Tap security key
+            {second !== null && second.needs.includes('passkey')
+              ? second.needs.includes('security-key')
+                ? 'Tap your security key or use your passkey'
+                : 'Use your passkey'
+              : 'Tap security key'}
           </Button>
         </div>
       ) : way === 'passkey' ? (

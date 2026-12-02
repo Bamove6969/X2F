@@ -13,7 +13,8 @@ import { revokeDevicesOf, syncDevices } from './devices.js';
  * - **a new staff member** only with an owner `create-invite` tap (verified against the pinned
  *   owner keys) whose token hash is the invite's, and a key registration made through that invite
  *   whose challenge is `inviteRegistrationChallenge(tokenHash)` and that verifies with a packed
- *   attestation certificate chain from an allowlisted AAGUID; the role is the tap's;
+ *   attestation certificate chain from an allowlisted AAGUID, or as a passkey (attestation `none`,
+ *   owner Jess 2 Dec 2026); the role is the tap's;
  * - **role changes and switch-on** only with owner taps (`set-role`, `switch-on`) the gate has not
  *   used before, applied in the order the gate first sees them (an earlier tap never undoes a later one);
  * - **revocation** (switch-off, removal) as the API shows it, without a signature: it only takes
@@ -64,7 +65,13 @@ const ALGORITHMS = [-8, -7, -257];
 
 const refused = (ctx: GateContext, what: string): void => ctx.log({ reason: `gate.refused.${what}` });
 
-/** A key registration made through an invite, verified here with its attestation, or null. */
+/**
+ * A key registration made through an invite, verified here, or null: a security key with its packed
+ * attestation (a certificate chain from an allowlisted AAGUID), or a passkey (attestation `none`;
+ * owner Jess, 2 Dec 2026, lead call: a staff member may hold passkeys only, and taps, rulings
+ * included, take a passkey). Either way it is bound to the owner-tapped invite by its challenge and
+ * needs user verification. NEEDS_SECURITY_REVIEW: the passkey case drops the hardware bar here.
+ */
 async function verifiedRegistration(response: unknown, tokenHash: string, ctx: GateContext): Promise<PinnedCred | null> {
   try {
     const v = await verifyRegistrationResponse({
@@ -78,7 +85,9 @@ async function verifiedRegistration(response: unknown, tokenHash: string, ctx: G
       supportedAlgorithmIDs: ALGORITHMS,
     });
     const info = v.registrationInfo;
-    if (!v.verified || !info || info.fmt !== 'packed') return null;
+    if (!v.verified || !info) return null;
+    if (info.fmt === 'none') return { credentialId: info.credential.id, publicKey: Buffer.from(info.credential.publicKey).toString('base64url'), aaguid: null };
+    if (info.fmt !== 'packed') return null;
     // Self attestation proves nothing about the device: a certificate chain is required.
     const x5c = decodeAttestationObject(info.attestationObject).get('attStmt').get('x5c');
     if (!Array.isArray(x5c) || x5c.length === 0) return null;

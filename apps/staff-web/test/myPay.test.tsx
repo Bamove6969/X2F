@@ -152,11 +152,10 @@ describe('My pay', () => {
       ['8 Nov, 12:00 UTC', 'Logged out, not paid'],
     ]);
 
-    // Newest first, the last payout's address marked; the words name the security key (no passkey path).
+    // Newest first, the last payout's address marked; the words name both keys a tap takes (owner Jess, 2 Dec 2026).
     const addresses = [...part('addresses')!.querySelectorAll('[data-part="address"]')].map((li) => li.textContent);
     expect(addresses).toEqual(['84Fq…7hQaAdded 28 Oct 2026 · Used last timeRemove', '49Lb…c2UeAdded 2 Oct 2026Remove']);
-    expect(part('addresses')?.textContent).toContain('Adding one needs your security key.');
-    expect(page().textContent).not.toMatch(/passkey/i);
+    expect(part('addresses')?.textContent).toContain('Adding one needs your security key or passkey.');
     // Clock out in the "Not paid yet" card head is the page's one primary.
     expect([...document.querySelectorAll('[data-primary]')].map((b) => b.textContent)).toEqual(['Clock out']);
   });
@@ -244,12 +243,12 @@ describe('My pay', () => {
     expect(button('Approve and add', sheet)?.disabled).toBe(true);
     typeInto(sheet.querySelector('input'), ` ${A3} `);
     await settle();
-    expect(part('approve-line')?.textContent).toBe('Approve 83bHcc…ccmVq1 with your security key.');
+    expect(part('approve-line')?.textContent).toBe('Approve 83bHcc…ccmVq1 with your security key or passkey.');
     await click(button('Approve and add', sheet));
     // X3: the dialog shows the whole address the key signs.
     const shown = [...document.querySelectorAll('[data-part="key-tap-intent"] dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
     expect(shown).toEqual([['kind', 'payout-address'], ['address', A3]]);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')?.body).toEqual({ kind: 'payout-address', address: A3 });
     expect(api.calls.find((c) => c.path === '/staff/v1/pay/addresses')?.body).toEqual({ address: A3, tapId: 't1' });
     expect(part('add-address-sheet')).toBeNull();
@@ -270,7 +269,7 @@ describe('My pay', () => {
     typeInto(part('add-address-sheet')!.querySelector('input'), A1);
     await settle();
     await click(button('Approve and add'));
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(part('add-address-fault')?.textContent).toBe('That address is already one of yours.');
   });
 

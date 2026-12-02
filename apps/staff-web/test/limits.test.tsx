@@ -126,7 +126,7 @@ describe('Recommended limits page (Task 26)', () => {
     expect(item.textContent).toContain(REASON);
     expect(item.textContent).toContain('dmitri_k');
     await click(button('Approve', item));
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     await settle();
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')!.body).toEqual({ kind: 'account-limit', recId: REC, accountId: ACCT, approve: true, capUsd: 300, stage: null });
     expect(api.calls.find((c) => c.path.endsWith('/decide'))!).toMatchObject({ path: `/staff/v1/accounts/${ACCT}/limit-recommendations/${REC}/decide`, body: { approve: true, tapId: 'tap-9' } });
@@ -149,7 +149,7 @@ describe('Recommended limits page (Task 26)', () => {
     expect(button('Decline', own!)).toBeUndefined();
     expect(own!.textContent).toContain('You recommended this');
     await click(button('Decline', first!));
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     await settle();
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')!.body).toEqual({ kind: 'account-limit', recId: REC, accountId: ACCT, approve: false, capUsd: null, stage: 'building' });
   });

@@ -75,7 +75,7 @@ describe('Compromised account reports (D-059)', () => {
     expect((part('report-close') as HTMLButtonElement).disabled).toBe(true);
     await click(part('report-unlock'));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('can log in again');
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     await settle();
     expect(api.calls.filter((c) => c.path === '/staff/v1/taps/start').map((c) => c.body)).toEqual([{ kind: 'unlock-account', accountId: ACCT, ticketId: ID }]);
     expect(api.calls.find((c) => c.path.endsWith('/unlock'))).toMatchObject({ method: 'POST', path: `/staff/v1/compromised/${ID}/unlock`, body: { tapId: 'tap-1' } });

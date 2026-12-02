@@ -15,7 +15,7 @@ import type { RetentionJob } from '../retention.js';
 import { SIGNED_BODY_LIMIT, eraseTermsSignature } from '../termsSignature.js';
 import type { StaffDeps } from './app.js';
 import { requireStaff } from './guard.js';
-import { THREE_METHOD_ROLES, holdsModeratorMethods } from './login.js';
+import { usableCredentials } from './login.js';
 import { consumeKeyTap } from './keyTap.js';
 import { attestedKeyCount, body, hoursOf, idParam, lockTarget, log, roleOf, tapIdOf, unassignOpenCases, type InvitableRole } from './members.js';
 import { endAllSessions } from '../auth/sessions.js';
@@ -49,14 +49,14 @@ import { pushOwnerAlert } from '../push/ownerAlert.js';
 //   `assertTermsAccepted`'s 400s, first). The account is created disabled: it cannot log in until
 //   `finish`;
 // - `POST …/:token/key/start { kind? }` → `{ options }`, challenge `inviteRegistrationChallenge(tokenHash)`
-//   (default kind `security-key`, which must be attested; or `passkey`, PGP's partner for staff);
+//   (default kind `security-key`, which must be attested; or `passkey`);
 // - `POST …/:token/key/finish { kind?, response, label? }` → 201 `{ kind, keyCheckCode }`;
 // - `POST …/:token/pgp/start { publicKey }` and `…/pgp/finish { challengeId, code }` → 201, from the
 //   same browser (device cookie);
 // - `POST …/:token/finish` → 201 `{ keyCheckCode }` (the first attested security key's, or null):
-//   409 `two-factors-required` unless the account holds a staff login pair (PGP and a key or passkey,
-//   or two PGP keys; spec 6.6), 409 `moderator-methods-required` for a senior or mod without a PGP
-//   key and a passkey (D-070: the security key is optional); then the invite is used, the account enabled, the staff row
+//   409 `two-factors-required` unless the account holds two usable credentials of any kinds (PGP keys,
+//   attested security keys, passkeys; owner Jess, 2 Dec 2026, replacing D-070's PGP key + passkey for
+//   moderators, every role alike); then the invite is used, the account enabled, the staff row
 //   inserted and `staff.joined` logged, in one transaction.
 
 /** An invite link works for 24 hours (spec 6.6). */
@@ -367,10 +367,11 @@ export function staffInviteRoutes(app: FastifyInstance): void {
     await withTx(deps.db, async (c) => {
       const locked = await lockInvite(c, req, accountId);
       await cred.store(c);
-      // Plan 4 Task 13: the moderation gate verifies this registration again itself (with its
-      // attestation, against the owner's `create-invite` tap for this token hash), so the fields
-      // verification read are kept with the key (migration 211).
-      if (attestedKey) {
+      // Plan 4 Task 13: the moderation gate verifies this registration again itself (against the
+      // owner's `create-invite` tap for this token hash; an attested key with its attestation), so
+      // the fields verification read are kept with the key (migration 211). A passkey's too since
+      // owner Jess, 2 Dec 2026 (lead call): staff taps, rulings included, take a passkey.
+      if (attestedKey || cred.kind === 'passkey') {
         await c.query(
           `insert into staff_key_registrations (credential_id, invite_id, response, created_at) values ($1, $2, $3, $4)`,
           [Buffer.from(cred.credentialId, 'base64url'), locked.id, JSON.stringify(registrationFields(b.response)), deps.clock()],
@@ -418,16 +419,10 @@ export function staffInviteRoutes(app: FastifyInstance): void {
     const code = await withTx(deps.db, async (c) => {
       const i = await lockInvite(c, req, accountId);
       const keys = await attestedKeyCount(c, accountId);
-      const { rows } = await c.query<{ webauthn: number; pgp: number }>(
-        `select (select count(*)::int from webauthn_credentials w
-                  where w.account_id = $1 and ((w.kind = 'security-key' and w.attested) or w.kind = 'passkey')) as webauthn,
-                (select count(*)::int from pgp_keys p where p.account_id = $1) as pgp`,
-        [accountId],
-      );
-      const { webauthn, pgp } = rows[0]!;
-      if (!((pgp >= 1 && webauthn >= 1) || pgp >= 2)) throw new ApiError(409, 'two-factors-required');
-      // D-070 (owner p11-19, changing G3): a moderator holds a PGP key and a passkey; a security key is optional.
-      if (THREE_METHOD_ROLES.includes(i.role) && !(await holdsModeratorMethods(c, accountId))) throw new ApiError(409, 'moderator-methods-required');
+      // Owner Jess, 2 Dec 2026 (lead call, replacing D-070 for moderators): every role finishes with
+      // at least two usable credentials of any kinds (PGP keys, attested security keys, passkeys),
+      // two of one kind included: any two of them are a login pair.
+      if ((await usableCredentials(deps, c, accountId, now)).total < 2) throw new ApiError(409, 'two-factors-required');
       await c.query('update staff_invites set used_at = $2 where id = $1', [i.id, now]);
       if (i.kind === 'reset') {
         // D-032: the same staff member, set up again. A member switched off meanwhile stays off;

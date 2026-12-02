@@ -49,21 +49,22 @@ export function hoursText(h: LoginHours): string {
 
 type Step = 'loading' | 'gone' | 'terms' | 'name' | 'keys' | 'done';
 interface Added {
-  /** Attested security keys (the ones a ruling and a moderator's login can use). */
+  /** Attested security keys (a passkey logs in and taps too, owner Jess 2 Dec 2026). */
   keys: number;
   passkeys: number;
   pgp: number;
 }
 
+/** How every invitee logs in (owner Jess, 2 Dec 2026). COPY-UNSIGNED */
+export const STAFF_KEYS_LINE = 'Staff log in with any two keys: security keys, passkeys or PGP keys, two of one kind included. Add at least two.';
+
 /**
- * What the API's `finish` needs: D-070 (owner p11-19, changing G3's all three), a moderator or
- * senior moderator holds a passkey and a PGP key, a security key optional; anyone else two factors
- * (Task 7: PGP + a key, or two PGP keys). What they hold to finish is not the login rule: once in,
- * any two of their keys log them in, two of one kind included (owner Jess, 2 Dec 2026).
+ * What the API's `finish` needs (owner Jess, 2 Dec 2026, lead call replacing D-070): every role
+ * holds at least two keys of any kinds (security keys, passkeys, PGP keys), two of one kind
+ * included; any two of them log in. `role` stays for the callers: it no longer changes the rule.
  */
-export function canFinish(role: InviteView['role'], a: Added): boolean {
-  if (role === 'mod' || role === 'senior') return a.passkeys >= 1 && a.pgp >= 1;
-  return (a.pgp >= 1 && a.keys + a.passkeys >= 1) || a.pgp >= 2;
+export function canFinish(_role: InviteView['role'], a: Added): boolean {
+  return a.keys + a.passkeys + a.pgp >= 2;
 }
 
 /**
@@ -73,11 +74,9 @@ export function canFinish(role: InviteView['role'], a: Added): boolean {
  * finish. The accepted Terms version and the signature go with the names (`acceptedTerms`,
  * `termsSignature`); a 400 `terms-not-accepted` there (the Terms changed meanwhile) shows the Terms
  * again, empty, with the names kept. A return visit (the account is made, so the Terms are signed)
- * carries on at the keys. Moderators
- * and senior moderators hold a passkey and a PGP key (D-070, owner p11-19); a hardware security key
- * is optional (design redraws this card, register D-070). Everyone else logs in with two factors (R1): a PGP key
- * and a key, or two PGP keys. The passkey row is shown for every role. The result shows the first security key's check code
- * to read to the owner (A8).
+ * carries on at the keys. Every role adds at least two keys of any kinds (owner Jess, 2 Dec 2026,
+ * replacing D-070's passkey + PGP key for moderators; `canFinish`). The result shows the first
+ * security key's check code to read to the owner (A8), when there is one.
  */
 export function Invite() {
   const token = useParams().token ?? '';
@@ -210,7 +209,6 @@ export function Invite() {
   const reset = invite?.reset === true;
   /** The link's end, from the API's `expiresAt`; the line is left out when it is missing or not a date. */
   const resetEnds = reset && typeof invite?.expiresAt === 'string' ? dayMinuteUtc(invite.expiresAt) : null;
-  const moderator = role === 'mod' || role === 'senior';
 
   return (
     <main className="x2f-staff-solo" data-screen={reset ? 'invite-reset' : 'invite'}>
@@ -314,10 +312,8 @@ export function Invite() {
             {reset ? RESET_COPY.keysTitle : '3. Your login keys'}
           </h2>
           <p className="x2f-staff-step__text">
-            {moderator
-              ? // COPY-UNSIGNED (D-070; design redraws the staff invite card)
-                'Moderators log in with a passkey and a PGP key. A hardware security key, such as a YubiKey, is optional.'
-              : 'Staff log in with two keys: a security key or passkey and a PGP key, or two PGP keys.'}
+            {/* COPY-UNSIGNED (owner Jess, 2 Dec 2026: any two keys, every role; design redraws the staff invite card) */}
+            {STAFF_KEYS_LINE}
           </p>
           <KeyRow name="Security key" done={added.keys} onAdd={() => void addKey('security-key')} busy={busy} />
           <KeyRow name="Passkey" done={added.passkeys} onAdd={() => void addKey('passkey')} busy={busy} />

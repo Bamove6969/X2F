@@ -7,6 +7,7 @@ import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
 import { loadStaff, requireStaff, withinHours } from './guard.js';
 import { isTrusted } from '../auth/device.js';
+import { usablePgpIds } from '../auth/methods.js';
 import type { Deps } from '../app.js';
 
 export const PUBLIC_LOGIN = { perm: 'public-login' } as const;
@@ -26,25 +27,37 @@ export function staffLoginCheck(deps: { db: Queryable; clock: () => Date }): (ac
 }
 
 /**
- * The methods a moderator must hold (D-070, owner p11-19, 9 Nov, changing G3's "all three"): a PGP
- * key and a passkey; the security key is optional ("it's okay if he doesn't have a security key"),
- * and a synced passkey counts (no hardware-only rule). Staff passwords are not built: whether
- * p11-19's "username, password" is literal is Q-B3, still open with the owner.
+ * Owner Jess, 2 Dec 2026 (lead call on the staff pairs, replacing D-070's "a PGP key and a passkey"):
+ * what any staff member must hold, whatever the role: at least two usable credentials from PGP keys
+ * (usable now: `usablePgpIds`), attested security keys and passkeys, no kind required. Any two of
+ * them are a login pair (`pairAllowed`), so this is exactly "can log in".
  */
-export async function holdsModeratorMethods(db: Queryable, accountId: string): Promise<boolean> {
-  const { rows } = await db.query<{ passkeys: number; pgp: number }>(
-    `select (select count(*)::int from webauthn_credentials where account_id = $1 and kind = 'passkey') as passkeys,
-            (select count(*)::int from pgp_keys where account_id = $1) as pgp`,
+export async function holdsLoginPair(deps: Pick<Deps, 'db' | 'config'>, q: Queryable, accountId: string, now: Date): Promise<boolean> {
+  return (await usableCredentials(deps, q, accountId, now)).total >= 2;
+}
+
+/** The account's usable login credentials by kind (PGP keys usable now, attested security keys, passkeys). */
+export async function usableCredentials(
+  deps: Pick<Deps, 'config'>,
+  q: Queryable,
+  accountId: string,
+  now: Date,
+): Promise<{ pgp: number; keys: number; passkeys: number; total: number }> {
+  const { rows } = await q.query<{ keys: number; passkeys: number }>(
+    `select (select count(*)::int from webauthn_credentials where account_id = $1 and kind = 'security-key' and attested) as keys,
+            (select count(*)::int from webauthn_credentials where account_id = $1 and kind = 'passkey') as passkeys`,
     [accountId],
   );
-  const r = rows[0]!;
-  return r.passkeys > 0 && r.pgp > 0;
+  const pgp = (await usablePgpIds(q, deps.config, accountId, now)).size;
+  const { keys, passkeys } = rows[0]!;
+  return { pgp, keys, passkeys, total: pgp + keys + passkeys };
 }
 
 /**
- * All three of owner G3 (an attested security key, a PGP key and a passkey). Since D-070 only the
- * known-device rule below reads it: a moderator without a security key always logs in with two
- * methods (lead to confirm the one-method rule when the key is absent, register D-070).
+ * All three of owner G3 (an attested security key, a PGP key and a passkey). Only the known-device
+ * rule below reads it (a privilege, not a requirement: since owner Jess, 2 Dec 2026 no staff member
+ * must hold any particular kind, `holdsLoginPair`); a moderator without all three always logs in
+ * with two credentials.
  */
 export async function holdsAllThree(db: Queryable, accountId: string): Promise<boolean> {
   const { rows } = await db.query<{ keys: number; passkeys: number; pgp: number }>(

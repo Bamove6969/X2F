@@ -68,7 +68,8 @@ export function DeviceCard({ onReady, load = () => browserChatKeys().device(), n
   return (
     <div className="x2f-stack" data-part="device-uncertified">
       {/* COPY-UNSIGNED */}
-      <p>To read a disputed chat on this device, confirm it with your security key first.</p>
+      {/* COPY-UNSIGNED (owner Jess, 2 Dec 2026: a passkey taps too) */}
+      <p>To read a disputed chat on this device, confirm it with your security key or passkey first.</p>
       {/* Lead call 18 Nov: secondary, so the case page keeps exactly one primary action (board ModCase parity). */}
       <Button variant="secondary" onClick={() => setTapping(true)}>Confirm this device</Button>
       {tapping ? (

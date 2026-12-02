@@ -97,7 +97,7 @@ describe('the clock-out sheet', () => {
     // challenge is checked here against the intent and nonce (X1, honestTapStart answers properly).
     const shown = [...document.querySelectorAll('[data-part="key-tap-intent"] dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
     expect(shown).toEqual([['kind', 'payout-address'], ['address', A3]]);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')?.body).toEqual({ kind: 'payout-address', address: A3 });
     expect(api.calls.find((c) => c.path === '/staff/v1/pay/addresses')?.body).toEqual({ address: A3, tapId: 't1' });
     const radios = [...document.querySelectorAll<HTMLInputElement>('input[name="payout-address"]')];

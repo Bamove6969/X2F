@@ -154,7 +154,7 @@ describe('invites', () => {
     expect(start.json().options.challenge).toBe(Buffer.from(inviteRegistrationChallenge(inv.tokenHash)).toString('base64url'));
   });
 
-  it('keeps the attested key registration for the moderation gate, and no passkey registration (Task 13)', async () => {
+  it('keeps the attested key and passkey registrations for the moderation gate (Task 13; owner Jess, 2 Dec 2026: passkeys tap too)', async () => {
     const inv = await createInvite('mod');
     const s = await signUp(inv.token, { passkey: true });
     expect(s.finish.statusCode, s.finish.body).toBe(201);
@@ -164,9 +164,9 @@ describe('invites', () => {
         where w.account_id = $1`,
       [id],
     );
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.kind).toBe('security-key');
-    expect(rows[0]!.invite_id).toBe(inv.inviteId);
+    expect(rows.map((r) => r.kind).sort()).toEqual(['passkey', 'security-key']);
+    expect(rows.every((r) => r.invite_id === inv.inviteId)).toBe(true);
+    rows.sort((a, b) => (a.kind === 'security-key' ? -1 : b.kind === 'security-key' ? 1 : 0));
     expect(rows[0]!.response.id).toBe(s.key.credentialId);
     // Only what verification read: the attestation and the client data, nothing else the client sent.
     expect(Object.keys(rows[0]!.response.response).sort()).toEqual(['attestationObject', 'clientDataJSON']);
@@ -253,28 +253,42 @@ describe('invites', () => {
     expect(before.rows[0]!.n).toBe(0);
   });
 
-  it('D-070 (owner p11-19): a moderator invitee needs a PGP key and a passkey; the security key is optional; a helper with two PGP keys joins', async () => {
+  it('owner Jess, 2 Dec 2026 (lead call replacing D-070): every role finishes with any two credentials, two of one kind included', async () => {
+    // Two PGP keys, no security key or passkey: a moderator joins.
     const mod = await createInvite('mod');
     const m = await signUp(mod.token, { noKey: true, twoPgp: true });
-    expect([m.finish.statusCode, errorOf(m.finish)]).toEqual([409, 'moderator-methods-required']);
-    // A passkey, and no security key at all, finishes (synced passkeys allowed: no hardware-only rule).
-    expect((await addInviteKey(m.b, mod.token, t.newKey({ passkey: true }), 'passkey')).statusCode).toBe(201);
-    const done = await m.b.post(acceptUrl(mod.token, '/finish'), {});
-    expect([done.statusCode, done.json()]).toEqual([201, { keyCheckCode: null }]);
+    expect([m.finish.statusCode, m.finish.json()]).toEqual([201, { keyCheckCode: null }]);
     const id = await accountOf(m.loginName);
     expect((await t.deps.db.query('select role, has_security_key from staff_members where account_id = $1', [id])).rows).toEqual([{ role: 'mod', has_security_key: false }]);
 
-    // A security key and a PGP key without a passkey is still not enough (the passkey is not optional).
+    // A security key and a PGP key, no passkey: a senior joins.
     const senior = await createInvite('senior');
-    const s = await signUp(senior.token);
-    expect([s.finish.statusCode, errorOf(s.finish)]).toEqual([409, 'moderator-methods-required']);
-    expect((await addInviteKey(s.b, senior.token, t.newKey({ passkey: true }), 'passkey')).statusCode).toBe(201);
-    expect((await s.b.post(acceptUrl(senior.token, '/finish'), {})).statusCode).toBe(201);
+    const s1 = await signUp(senior.token);
+    expect(s1.finish.statusCode, s1.finish.body).toBe(201);
 
+    // Two passkeys and nothing else: a moderator joins, and the gate gets both registrations.
+    const pk = await createInvite('mod');
+    const b = invitee();
+    expect((await pickNames(b, pk.token)).res.statusCode).toBe(201);
+    expect((await addInviteKey(b, pk.token, t.newKey({ passkey: true }), 'passkey')).statusCode).toBe(201);
+    const one = await b.post(acceptUrl(pk.token, '/finish'), {});
+    expect([one.statusCode, errorOf(one)]).toEqual([409, 'two-factors-required']);
+    expect((await addInviteKey(b, pk.token, t.newKey({ passkey: true }), 'passkey')).statusCode).toBe(201);
+    const two = await b.post(acceptUrl(pk.token, '/finish'), {});
+    expect([two.statusCode, two.json()]).toEqual([201, { keyCheckCode: null }]);
+    const { rows: regs } = await t.deps.db.query(
+      `select 1 from staff_key_registrations r join staff_invites i on i.id = r.invite_id where i.id = $1`,
+      [pk.inviteId],
+    );
+    expect(regs).toHaveLength(2);
+
+    // One PGP key alone: not enough, whatever the role.
     const helper = await createInvite('helper');
-    const h = await signUp(helper.token, { noKey: true, twoPgp: true });
-    expect(h.finish.statusCode, h.finish.body).toBe(201);
-    expect(h.finish.json()).toEqual({ keyCheckCode: null });
+    const h = invitee();
+    expect((await pickNames(h, helper.token)).res.statusCode).toBe(201);
+    expect((await addInvitePgp(h, helper.token, await genKey())).statusCode).toBe(201);
+    const lone = await h.post(acceptUrl(helper.token, '/finish'), {});
+    expect([lone.statusCode, errorOf(lone)]).toEqual([409, 'two-factors-required']);
   });
 
   it('owner G3 (review P-m1): a passkey that reports a security-key model is refused (passkey-is-security-key)', async () => {
@@ -446,7 +460,7 @@ describe('members', () => {
     expect(rows).toContainEqual({
       accountId: mod.id, inviteId: null, tradeTag: `D${mod.loginName}`, role: 'mod', status: 'active', hours: OFFICE,
       joinedAt: MON_NOON.toISOString(), lastActiveAt: MON_NOON.toISOString(), openCases: 0, expiresAt: null,
-      // Owner G3 (review P-m2): this moderator holds only a security key so far.
+      // This moderator holds only a security key so far (short of two): the kinds they hold none of.
       missingMethods: ['pgp', 'passkey'],
       // J-21 (owner Q60): the per-person checkboxes as stored.
       grants: [],
@@ -456,8 +470,8 @@ describe('members', () => {
       joinedAt: null, lastActiveAt: null, openCases: 0, expiresAt: inv.expiresAt, missingMethods: [], grants: [],
     });
     expect(rows.find((r) => r.accountId === owner.id)).toMatchObject({ role: 'owner', status: 'active', hours: 'any', missingMethods: [] });
-    await addPgpKey(t.deps, mod.id);
-    await registerKey(t.app, mod.id, t.newKey({ passkey: true }), { passkey: true });
+    // Owner Jess, 2 Dec 2026: a second credential of any kind (another security key) is enough.
+    await registerKey(t.app, mod.id, t.newKey());
     const after = (await owner.browser.get('/staff/v1/members')).json().members as Array<Record<string, unknown>>;
     expect(after.find((r) => r.accountId === mod.id)).toMatchObject({ missingMethods: [] });
   });
@@ -496,14 +510,14 @@ describe('members', () => {
   it('switch-on needs a tap bound to the person and their role', async () => {
     const mod = await staffWithKeys(t, { role: 'mod' });
     await owner.browser.post(`/staff/v1/members/${mod.id}/switch-off`, {});
-    // Owner G3 (review P-m2): a moderator who lacks a method (one who joined before G3) is not
-    // switched on, and the tap stays unused.
+    // Owner G3 (review P-m2), as owner Jess changed it on 2 Dec 2026: someone short of two
+    // credentials (one security key here) is not switched on, and the tap stays unused.
     const early = await tap(owner, { kind: 'switch-on', accountId: mod.id, role: 'mod' });
     const refused = await owner.browser.post(`/staff/v1/members/${mod.id}/switch-on`, { tapId: early });
-    expect([refused.statusCode, errorOf(refused)]).toEqual([409, 'moderator-methods-required']);
+    expect([refused.statusCode, errorOf(refused)]).toEqual([409, 'two-factors-required']);
     expect((await t.deps.db.query('select used_at from key_taps where id = $1', [early])).rows).toEqual([{ used_at: null }]);
-    await addPgpKey(t.deps, mod.id);
-    await registerKey(t.app, mod.id, t.newKey({ passkey: true }), { passkey: true });
+    // A second security key is enough (no kind required).
+    await registerKey(t.app, mod.id, t.newKey());
     expect(errorOf(await owner.browser.post(`/staff/v1/members/${mod.id}/switch-on`, {}))).toBe('tap-invalid');
     const wrongRole = await tap(owner, { kind: 'switch-on', accountId: mod.id, role: 'senior' });
     expect(errorOf(await owner.browser.post(`/staff/v1/members/${mod.id}/switch-on`, { tapId: wrongRole }))).toBe('tap-invalid');
@@ -525,24 +539,23 @@ describe('members', () => {
     expect(errorOf(await mod.browser.get('/staff/v1/me'))).toBe('outside-login-hours');
   });
 
-  it('sets a role with a tap; a moderator or senior role needs a PGP key and a passkey, a security key optional (owner G3, D-070)', async () => {
+  it('sets a role with a tap; any role needs two credentials of any kinds (owner Jess, 2 Dec 2026, replacing D-070)', async () => {
     const helperOnlyPgp = await seedStaff(t.deps, { role: 'helper' });
     await t.deps.db.query('update staff_members set has_security_key = false where account_id = $1', [helperOnlyPgp.id]);
     const up = await tap(owner, { kind: 'set-role', accountId: helperOnlyPgp.id, role: 'mod' });
-    expect(errorOf(await owner.browser.send('PUT', `/staff/v1/members/${helperOnlyPgp.id}/role`, { role: 'mod', tapId: up }))).toBe('moderator-methods-required');
-    // D-070: with a passkey added, the keyless helper becomes a moderator (no security key).
-    await addPgpKey(t.deps, helperOnlyPgp.id);
+    expect(errorOf(await owner.browser.send('PUT', `/staff/v1/members/${helperOnlyPgp.id}/role`, { role: 'mod', tapId: up }))).toBe('two-factors-required');
+    // Two passkeys and nothing else: the keyless helper becomes a moderator (no security key, no PGP key).
+    await registerKey(t.app, helperOnlyPgp.id, t.newKey({ passkey: true }), { passkey: true });
     await registerKey(t.app, helperOnlyPgp.id, t.newKey({ passkey: true }), { passkey: true });
     const res1 = await owner.browser.send('PUT', `/staff/v1/members/${helperOnlyPgp.id}/role`, { role: 'mod', tapId: up });
     expect(res1.statusCode, res1.body).toBe(200);
     expect((await t.deps.db.query('select has_security_key from staff_members where account_id = $1', [helperOnlyPgp.id])).rows).toEqual([{ has_security_key: false }]);
 
     const mod = await staffWithKeys(t, { role: 'mod' });
-    // Owner G3: a senior holds all three methods; this moderator has only a security key so far.
+    // This moderator has only a security key so far: short of two credentials.
     const early = await tap(owner, { kind: 'set-role', accountId: mod.id, role: 'senior' });
-    expect(errorOf(await owner.browser.send('PUT', `/staff/v1/members/${mod.id}/role`, { role: 'senior', tapId: early }))).toBe('moderator-methods-required');
+    expect(errorOf(await owner.browser.send('PUT', `/staff/v1/members/${mod.id}/role`, { role: 'senior', tapId: early }))).toBe('two-factors-required');
     await addPgpKey(t.deps, mod.id);
-    await registerKey(t.app, mod.id, t.newKey({ passkey: true }), { passkey: true });
     expect(errorOf(await owner.browser.send('PUT', `/staff/v1/members/${mod.id}/role`, { role: 'senior' }))).toBe('tap-invalid');
     const wrong = await tap(owner, { kind: 'set-role', accountId: mod.id, role: 'helper' });
     expect(errorOf(await owner.browser.send('PUT', `/staff/v1/members/${mod.id}/role`, { role: 'senior', tapId: wrong }))).toBe('tap-invalid');

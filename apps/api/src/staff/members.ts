@@ -11,7 +11,7 @@ import { appendLog } from '../log/append.js';
 import type { LogAction } from '../log/actions.js';
 import { requireStaff } from './guard.js';
 import { consumeKeyTap } from './keyTap.js';
-import { THREE_METHOD_ROLES, holdsModeratorMethods } from './login.js';
+import { holdsLoginPair } from './login.js';
 
 // Plan 4 Task 7: the owner's staff management (perm `staff.manage`).
 //
@@ -21,14 +21,14 @@ import { THREE_METHOD_ROLES, holdsModeratorMethods } from './login.js';
 //   removes power): `accounts.disabled_at` and `switched_off_at` set and logged in one transaction,
 //   then every session ended (`endAllSessions` with the app's bus). Already off: 409 `wrong-state`.
 // - `POST /staff/v1/members/:id/switch-on { tapId }` (tap `switch-on`, bound to the person and
-//   their current role) → `{ status: 'active' }`. A moderator or senior must hold a PGP key and a
-//   passkey (D-070, changing G3; 409 `moderator-methods-required`, the tap left unused).
-//   `GET /staff/v1/members` lists, per moderator and senior, the methods they still lack (`missingMethods`),
+//   their current role) → `{ status: 'active' }`. The person must hold two usable credentials of
+//   any kinds (owner Jess, 2 Dec 2026, replacing D-070; 409 `two-factors-required`, the tap left unused).
+//   `GET /staff/v1/members` lists, per staff member short of two credentials, the kinds they hold none of (`missingMethods`),
 //   and per member the stored per-person checkboxes (`grants`, J-21).
 // - `PUT /staff/v1/members/:id/hours { hours }` → `{ hours }` (`validateHours`; 400 `bad-request`).
 // - `PUT /staff/v1/members/:id/role { role, tapId }` (tap `set-role`) → `{ role }`. A senior or mod
-//   role needs a PGP key and a passkey (D-070, owner p11-19; 409 `moderator-methods-required`). The
-//   security key is optional, though rulings and approvals are still tapped with one (owner question).
+//   role needs two usable credentials of any kinds (owner Jess, 2 Dec 2026; 409 `two-factors-required`).
+//   Rulings and approvals are tapped with a security key or a passkey.
 // - `DELETE /staff/v1/members/:id` → 204: removed (spec 6.6, "add, remove and switch off"): switched
 //   off for good, gone from the list, never switched on again; the row and the log stay.
 //
@@ -76,7 +76,7 @@ export async function log(c: pg.PoolClient, req: FastifyRequest, action: LogActi
   await appendLog(c, { at: req.server.deps.clock(), actor: actorOf(req), tradeCode: null, action, detail });
 }
 
-/** How many attested security keys the account holds (a ruling or an approval needs one). */
+/** How many attested security keys the account holds (`staff_members.has_security_key`, the owner's two keys). */
 export async function attestedKeyCount(q: Queryable, accountId: string): Promise<number> {
   const { rows } = await q.query<{ n: number }>(
     "select count(*)::int as n from webauthn_credentials where account_id = $1 and kind = 'security-key' and attested",
@@ -139,10 +139,10 @@ export interface MemberRow {
   openCases: number;
   expiresAt: string | null;
   /**
-   * Owner G3 (review P-m2): the methods a moderator or senior moderator lacks of the three (an
-   * attested security key, a PGP key, a passkey), so the owner can follow up with those who joined
-   * before G3; empty for everyone else and for invites. Since D-070 a missing security key is listed
-   * but no longer refuses anything (the moderator cannot tap rulings without one).
+   * Owner G3 (review P-m2), as owner Jess changed it on 2 Dec 2026: for a staff member (not the
+   * owner) holding fewer than two credentials (an attested security key, a PGP key, a passkey, any
+   * two), the kinds they hold none of, so the owner can follow up; empty for everyone else and for
+   * invites.
    */
   missingMethods: Array<'security-key' | 'pgp' | 'passkey'>;
   /**
@@ -194,7 +194,7 @@ export async function listMembers(db: Queryable, now: Date): Promise<MemberRow[]
       accountId: r.account_id, inviteId: null, tradeTag: r.trade_tag, role: r.role,
       status: r.switched_off_at === null ? 'active' : 'switched-off', hours: r.hours,
       joinedAt: r.joined_at.toISOString(), lastActiveAt: r.last_active?.toISOString() ?? null, openCases: r.open_cases, expiresAt: null,
-      missingMethods: THREE_METHOD_ROLES.includes(r.role)
+      missingMethods: r.role !== 'owner' && r.keys + r.pgp + r.passkeys < 2
         ? [...(r.keys > 0 ? [] : ['security-key' as const]), ...(r.pgp > 0 ? [] : ['pgp' as const]), ...(r.passkeys > 0 ? [] : ['passkey' as const])]
         : [],
       grants: r.role === 'owner' ? [] : perPersonGrants(r.role, r.grants),
@@ -240,9 +240,9 @@ export function staffMemberRoutes(app: FastifyInstance): void {
     await withTx(db, async (c) => {
       const target = await lockTarget(c, id);
       if (!target.switchedOff) throw new ApiError(409, 'wrong-state');
-      // Owner G3 (review P-m2), as D-070 changed it: a moderator or senior is switched on only holding
-      // a PGP key and a passkey.
-      if (THREE_METHOD_ROLES.includes(target.role) && !(await holdsModeratorMethods(c, id))) throw new ApiError(409, 'moderator-methods-required');
+      // Owner G3 (review P-m2), as owner Jess changed it on 2 Dec 2026: switched on only holding two
+      // usable credentials of any kinds (they can log in).
+      if (!(await holdsLoginPair(req.server.deps, c, id, now))) throw new ApiError(409, 'two-factors-required');
       await consumeKeyTap(c, tapId, req.staff.accountId, { kind: 'switch-on', accountId: id, role: target.role as InvitableRole }, now, { sessionId: req.auth.sessionId });
       await c.query('update accounts set disabled_at = null where id = $1', [id]);
       await c.query('update staff_members set switched_off_at = null where account_id = $1', [id]);
@@ -271,9 +271,8 @@ export function staffMemberRoutes(app: FastifyInstance): void {
     await withTx(req.server.deps.db, async (c) => {
       const target = await lockTarget(c, id);
       const keys = await attestedKeyCount(c, id);
-      // D-070 (owner p11-19, changing G3): a moderator or senior holds a PGP key and a passkey; the
-      // security key is optional.
-      if (THREE_METHOD_ROLES.includes(role) && !(await holdsModeratorMethods(c, id))) throw new ApiError(409, 'moderator-methods-required');
+      // Owner Jess, 2 Dec 2026 (lead call, replacing D-070): any role needs two usable credentials of any kinds.
+      if (!(await holdsLoginPair(req.server.deps, c, id, now))) throw new ApiError(409, 'two-factors-required');
       await consumeKeyTap(c, tapId, req.staff.accountId, { kind: 'set-role', accountId: id, role }, now, { sessionId: req.auth.sessionId });
       // Review F5: what the new role holds is not kept as a per-person box; nor what the old role held
       // (re-verify R1: a box stored before F5 and hidden while the role held it would otherwise come
