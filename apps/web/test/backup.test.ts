@@ -632,6 +632,74 @@ describe('backing up every stored trade (no save needed)', () => {
     base.close();
   });
 
+  it('a failed upload (5xx or 413) leaves no ledger record, so the next start uploads the trade again', async () => {
+    for (const status of [503, 413]) {
+      let failing = true;
+      const puts: string[] = [];
+      const api: BackupApi = {
+        backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: key.publicKey }],
+        putBackup: async (code) => {
+          if (failing) throw Object.assign(new Error(`api ${status}`), { status });
+          puts.push(code);
+        },
+      };
+      const pinIdb = new IDBFactory();
+      const pin = backupPin({ indexedDB: pinIdb });
+      await pin.set(key.fingerprint);
+      const ledger = backupLedger({ indexedDB: pinIdb });
+      const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+      await base.createPassword(CODE);
+      const first = backupUploader({ api, pin, timer: () => undefined, ledger });
+      await withBackup(base, first).save(record({ signalSeq: 5 }));
+      await first.idle();
+      expect(puts, String(status)).toEqual([]);
+      expect(await ledger.last(CODE), String(status)).toBeNull();
+      // Reload, the API answers again: the start uploads the unchanged trade, then records it.
+      failing = false;
+      const second = backupUploader({ api, pin, timer: () => undefined, ledger });
+      await backUpEvery(withBackup(base, second), second);
+      await second.idle();
+      expect(puts, String(status)).toEqual([CODE]);
+      expect(await ledger.last(CODE)).toMatch(/^[0-9a-f]{64}$/);
+      base.close();
+    }
+  });
+
+  it('a key re-issued under the same primary fingerprint gets a fresh upload at start', async () => {
+    let served = key.publicKey;
+    const puts: string[] = [];
+    const api: BackupApi = {
+      backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: served }],
+      putBackup: async (_c, b) => void puts.push(b.armored),
+    };
+    // The same primary key with a new encryption subkey: same fingerprint, different key served.
+    const priv = await openpgp.readPrivateKey({ armoredKey: key.privateKey });
+    const reissued = (await priv.addSubkey({ type: 'curve25519' })).toPublic().armor();
+    expect((await openpgp.readKey({ armoredKey: reissued })).getFingerprint()).toBe(key.fingerprint);
+    const pinIdb = new IDBFactory();
+    const pin = backupPin({ indexedDB: pinIdb });
+    await pin.set(key.fingerprint);
+    const ledger = backupLedger({ indexedDB: pinIdb });
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    await base.createPassword(CODE);
+    const first = backupUploader({ api, pin, timer: () => undefined, ledger });
+    await withBackup(base, first).save(record());
+    await first.idle();
+    expect(puts).toHaveLength(1);
+    // Same key served: skipped.
+    const second = backupUploader({ api, pin, timer: () => undefined, ledger });
+    await backUpEvery(withBackup(base, second), second);
+    await second.idle();
+    expect(puts).toHaveLength(1);
+    // Re-issued key served: uploaded again.
+    served = reissued;
+    const third = backupUploader({ api, pin, timer: () => undefined, ledger });
+    await backUpEvery(withBackup(base, third), third);
+    await third.idle();
+    expect(puts).toHaveLength(2);
+    base.close();
+  });
+
   it('the worker starting backs up every stored trade once, with a pin already set', async () => {
     const puts: string[] = [];
     const api: BackupApi = {

@@ -272,10 +272,12 @@ export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: 
     if (fp === null) return;
     const content = await read();
     if (content === null) return;
-    const d = await digest(fp, content);
-    if (unlessUnchanged && (await ledger.last(code).catch(() => null)) === d) return;
     const key = (await backupKeys()).find((k) => normalFingerprint(k.fingerprint) === fp);
     if (!key) return;
+    // The served key itself is in the digest: a key re-issued under the same primary fingerprint
+    // (a new encryption subkey) gets a fresh upload.
+    const d = await digest(fp, key.publicKey, content);
+    if (unlessUnchanged && (await ledger.last(code).catch(() => null)) === d) return;
     const armored = await makeBackup(content, key.publicKey, fp);
     const version = Math.max(now(), (lastVersion.get(code) ?? 0) + 1);
     lastVersion.set(code, version);
@@ -330,9 +332,9 @@ export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: 
   return up;
 }
 
-/** The ledger's digest of a backup: SHA-256 over the pinned fingerprint and what the backup holds. */
-async function digest(fp: string, content: BackupContent): Promise<string> {
-  const body = encodeValue({ fp, record: withoutWalletCache(content.record), password: content.password });
+/** The ledger's digest of a backup: SHA-256 over the pinned fingerprint, the served key and what the backup holds. */
+async function digest(fp: string, publicKey: string, content: BackupContent): Promise<string> {
+  const body = encodeValue({ fp, publicKey: publicKey.replace(/\r\n/g, '\n').trim(), record: withoutWalletCache(content.record), password: content.password });
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
   return Array.from(h, (x) => x.toString(16).padStart(2, '0')).join('');
 }
