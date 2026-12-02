@@ -127,8 +127,14 @@ export function serveEscrow(
       if (!ok || restore === undefined) return port.postMessage({ t: 'restored-trades', id, codes: null });
       const reader = { boxPublic: m.boxPublic as string, boxSecret: m.boxSecret as Uint8Array };
       const restoreTradesInto = restore;
-      void oneRestoreAtATime(() => restoreTradesInto(reader, { member: m.member === true })).then(
-        (codes) => port.postMessage({ t: 'restored-trades', id, codes }),
+      const member = m.member === true;
+      void oneRestoreAtATime(() => restoreTradesInto(reader, { member })).then(
+        (codes) => {
+          port.postMessage({ t: 'restored-trades', id, codes });
+          // The trades key sync brought in get their PGP backup now, not at their next save (unchanged
+          // ones are skipped). A member's device does not: backups are the owner's (403 owner-only).
+          if (!member && codes.length > 0) void backupAll?.().catch(() => undefined);
+        },
         () => port.postMessage({ t: 'restored-trades', id, codes: null }),
       );
       return;

@@ -378,6 +378,7 @@ describe('the uploader', () => {
     const cases: { fail: unknown; retried: boolean; publicKey?: string }[] = [
       { fail: Object.assign(new Error('api 400'), { status: 400 }), retried: false },
       { fail: Object.assign(new Error('api 404'), { status: 404 }), retried: false },
+      { fail: Object.assign(new Error('api 403'), { status: 403 }), retried: false },
       { fail: Object.assign(new Error('api 413'), { status: 413 }), retried: false },
       { fail: null, retried: false, publicKey: key.privateKey },
       { fail: Object.assign(new Error('api 409'), { status: 409 }), retried: true },
@@ -603,6 +604,70 @@ describe('with escrow-key sync', () => {
     expect(await restored).toEqual({ ok: false, error: 'exists' });
     expect(order).toEqual(['sync-start', 'sync-end', 'backup']);
     expect((await base.load(CODE))?.signalSeq).toBe(500);
+    base.close();
+  });
+});
+
+describe('after a key-sync restore', () => {
+  it('the trades key sync brought in are backed up at once (unchanged ones skipped); not on a member\'s device or when none came', async () => {
+    const toWorker: ((e: { data: unknown }) => void)[] = [];
+    const toPage: ((e: MessageEvent<FromWorker>) => void)[] = [];
+    const port: Port = {
+      postMessage: (m) => queueMicrotask(() => toPage.forEach((cb) => cb({ data: structuredClone(m) } as MessageEvent<FromWorker>))),
+      addEventListener: (_t, cb) => toWorker.push(cb),
+    };
+    const worker = {
+      postMessage: (m: unknown) => queueMicrotask(() => toWorker.forEach((cb) => cb({ data: structuredClone(m) }))),
+      addEventListener: (_t: string, cb: (e: MessageEvent<FromWorker>) => void) => toPage.push(cb),
+    } as unknown as Worker;
+    const puts: string[] = [];
+    const up = backupUploader({
+      api: { backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: key.publicKey }], putBackup: async (code) => void puts.push(code) },
+      pin: { get: async () => key.fingerprint },
+      timer: () => undefined,
+    });
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    let found: string[] = [];
+    serveEscrow(
+      port,
+      async () => ({ start: async () => {}, resumeAll: async () => {}, act: async () => {}, retry: async () => {}, stop: async () => {}, stopAll: async () => {} }),
+      async () => {
+        // Key sync writes to the plain store: no backup goes up on these saves.
+        for (const code of found) {
+          await base.importPassword(code, PASSWORD);
+          await base.save({ ...record(), code });
+        }
+        return found;
+      },
+      undefined,
+      undefined,
+      { backupAll: () => backUpEvery(withBackup(base, up), up) },
+    );
+    const client = workerClient(worker);
+    const reader = await generateBoxKeyPair();
+    // Nothing came: nothing backed up.
+    expect(await client.restoreTrades!(reader)).toEqual([]);
+    await up.idle();
+    expect(puts).toEqual([]);
+    // A member's restore: never backed up from their device.
+    found = ['H4KD-7QWP-2MXN-9RTC'];
+    expect(await client.restoreTrades!(reader, { member: true })).toEqual(found);
+    await new Promise((r) => setTimeout(r, 20));
+    await up.idle();
+    expect(puts).toEqual([]);
+    // The owner's restore: the trade goes up at once, with no save.
+    found = [CODE];
+    expect(await client.restoreTrades!(reader)).toEqual([CODE]);
+    await until(() => puts.length > 0);
+    await up.idle();
+    expect(puts.sort()).toEqual([CODE, 'H4KD-7QWP-2MXN-9RTC'].sort());
+    // Another restore with nothing new: the unchanged trades are skipped.
+    found = [];
+    found.push(CODE);
+    await client.restoreTrades!(reader).catch(() => null);
+    await new Promise((r) => setTimeout(r, 20));
+    await up.idle();
+    expect(puts).toHaveLength(2);
     base.close();
   });
 });

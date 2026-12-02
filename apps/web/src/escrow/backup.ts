@@ -209,14 +209,15 @@ export function memoryLedger(): BackupLedger {
 }
 
 /**
- * A failure that the same content would hit again (a request the API refuses as such, a key that
- * will not encrypt, a backup too large or not whole): not retried until the next save. A 409
+ * A failure that the same content would hit again (a request the API refuses as such, a member's
+ * session refused as owner-only (403), a key that will not encrypt, a backup too large or not
+ * whole): not retried until the next save. A 409
  * (another version raced), a 5xx, a network fault or a timeout is retried.
  */
 export function isDeterministicFailure(e: unknown): boolean {
   if (e instanceof BackupError) return e.code === 'bad-key' || e.code === 'too-large' || e.code === 'bad-backup';
   const status = (e as { status?: unknown } | null)?.status;
-  return status === 400 || status === 404 || status === 413;
+  return status === 400 || status === 403 || status === 404 || status === 413;
 }
 
 export interface BackupUploader {
