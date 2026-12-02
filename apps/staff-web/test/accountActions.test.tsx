@@ -401,7 +401,15 @@ describe('StaffList: Reset this member\'s security (owner, D-032)', () => {
     expect(go.disabled).toBe(false);
     await click(go);
     expect(api.calls.some((c) => c.path.endsWith('/reset-security'))).toBe(false);
-    await click(button('Tap security key'));
+    // Board StaffList (docs/design-12nov/backlog.md section 3): the danger confirm's words and its one-tap button.
+    const dialog = document.querySelector('[data-part="key-tap"]')!.closest('[role="dialog"]') ?? document.body;
+    expect(dialog.textContent).toContain("Reset dmitri_k's security?");
+    expect(document.querySelector('[data-part="key-tap"] p')?.textContent).toBe(
+      "Do this only after you've checked it's really them, for example on a call. Their passkeys, security keys, PGP keys and known devices stop working at once, and they're logged out everywhere. Their open cases go back to the queue. Their names, role, login hours and signed Terms stay.",
+    );
+    expect(button('Tap security key')).toBeUndefined();
+    expect(button('Cancel', document.querySelector('[data-part="key-tap"]')!)).toBeDefined();
+    await click(button('Tap key and reset'));
     const [intent] = tapIntents(api.calls);
     const call = api.calls.find((c) => c.path.endsWith('/reset-security'))!;
     const body = call.body as { inviteId: string; token: string; expiresAt: string; tapId: string };
