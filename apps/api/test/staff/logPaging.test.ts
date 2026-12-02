@@ -411,6 +411,12 @@ describe('readers go through the stored id only; the scan is the curator\'s (re-
       );
     });
 
+    afterAll(async () => {
+      if (!gap) return;
+      await deps.db.query('delete from training_cases where code = $1', [gap.code]);
+      await deps.db.query('delete from disputes where code = $1', [gap.code]);
+    });
+
     it('GET /staff/v1/training reads at most TRAINING_SCAN_CAP rows: a short page, `next` readable, and paging still reaches the cases behind', async () => {
       expect(TRAINING_SCAN_CAP).toBe(5 * TRAINING_PAGE);
       // A trade closed after every other case, newest first: R0, 240 stale, R1, 240 stale, R2
