@@ -16,11 +16,12 @@ import { PAY_SECURED } from '../src/fixtures/payBoard.js';
 import { startFixtures } from './fixtures-serve.js';
 import { expectParity } from './parity.js';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
+import { webPortFor } from './ports.js';
 import { BOARD, SERVER_NOW, buyerCancelledView, sellerNudgedView, sellerRefundedView, sellerView } from './refundViews.js';
 import { INSIDE, screenStatus } from './session.js';
 
 type RefundView = TradeView;
-const PORT = 4319;
+const PORT = webPortFor('refund');
 const BASE = `http://127.0.0.1:${PORT}`;
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const REF = `${ROOT}design/x2f-app/refs/SellerRefund.png`;

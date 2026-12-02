@@ -16,8 +16,9 @@ import type { FastifyInstance } from 'fastify';
 import type { ProofLabResult } from '../src/fixtures/index.js';
 import type { GroundTruth } from './fixtures/proofs/make.js';
 import { startFixtures } from './fixtures-serve.js';
+import { webPortFor } from './ports.js';
 
-const PORT = 4337;
+const PORT = webPortFor('proof-ocr');
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const PROOFS = fileURLToPath(new URL('./fixtures/proofs/', import.meta.url));
 /** Every card, IBAN, email and phone is covered; names after a label in at least 90 % (DETECT_MIN_RECALL_NAMES). */

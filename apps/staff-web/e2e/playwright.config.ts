@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { MOD_TEST_SIGNING_PUBLIC } from './modKey.js';
+import { staffBasePort } from './ports.js';
 
 /**
  * Plan 4 Task 16: the staff app's Playwright specs. The production build is served by the staff
@@ -11,8 +12,7 @@ import { MOD_TEST_SIGNING_PUBLIC } from './modKey.js';
  */
 // X2F_E2E_PORT moves this run off the default port (parallel runs on one machine). It is set back
 // into the env so specs that read X2F_E2E_PORT in the test workers see the same port.
-const portEnv = Number(process.env.X2F_E2E_PORT);
-export const PORT = Number.isInteger(portEnv) && portEnv > 0 ? portEnv : 4318;
+export const PORT = staffBasePort();
 process.env.X2F_E2E_PORT = String(PORT);
 const repo = fileURLToPath(new URL('../../..', import.meta.url));
 // As apps/web/e2e: a machine whose Chromium differs from Playwright's pinned build points at it.

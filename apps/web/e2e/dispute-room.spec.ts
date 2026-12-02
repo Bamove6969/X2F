@@ -8,10 +8,11 @@ import type { FastifyInstance } from 'fastify';
 import type { TradeView } from '../src/api/trade.js';
 import { startFixtures } from './fixtures-serve.js';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
+import { webPortFor } from './ports.js';
 import { BOARD, SERVER_NOW, sellerView } from './refundViews.js';
 import { signedIn } from './session.js';
 
-const PORT = 4321;
+const PORT = webPortFor('dispute-room');
 const BASE = `http://127.0.0.1:${PORT}`;
 const CODE = encodeURIComponent(BOARD.code);
 const MIN = 60_000;

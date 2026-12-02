@@ -4,6 +4,7 @@
 // browser stand-in for Plan 2's soft authenticator. The API is stubbed per test with page.route.
 import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { PHONE_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
+import { webPortFor } from './ports.js';
 
 const PGP_MESSAGE = '-----BEGIN PGP MESSAGE-----\n\nwcBMA0test\n-----END PGP MESSAGE-----\n';
 const FAKE_KEY = '-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmDMEtest\n-----END PGP PUBLIC KEY BLOCK-----\n';
@@ -42,7 +43,7 @@ async function pgpLogin(page: Page): Promise<void> {
 
 // WebAuthn refuses an IP address as the relying party, so the WebAuthn tests open the app on
 // `localhost` (the same server; a secure context in Chromium).
-const LOCAL = `http://localhost:${process.env.X2F_E2E_PORT ?? 4317}`;
+const LOCAL = `http://localhost:${webPortFor('main')}`;
 
 const AUTH_OPTIONS = {
   challenge: 'dGVzdGNoYWxsZW5nZQ',

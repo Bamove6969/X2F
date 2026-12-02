@@ -15,8 +15,9 @@ import { assertClean } from '@x2f/proof';
 import type { FastifyInstance } from 'fastify';
 import type { ProofPipelineResult } from '../src/fixtures/index.js';
 import { startFixtures } from './fixtures-serve.js';
+import { webPortFor } from './ports.js';
 
-const PORT = 4345;
+const PORT = webPortFor('proof-pipeline');
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 
 let server: FastifyInstance;
