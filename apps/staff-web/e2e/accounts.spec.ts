@@ -89,7 +89,7 @@ async function stub(page: Page, me: typeof SENIOR, credId: string | null, world:
       if (q === CODE) return json({ accounts: [account(world, { matchedBy: 'code', side: 'buyer' }), account(world, { accountId: SELLER, displayName: 'quietfox', matchedBy: 'code', side: 'seller' })] })(route);
       return json({ accounts: q === 'harbor_lin' ? [account(world)] : [] })(route);
     }
-    if (key === `GET /staff/v1/accounts/${ACCT}/bans` || key === `GET /staff/v1/accounts/${SELLER}/bans`) return json({ priorOffences: world.bans.length, bans: world.bans, rules: BAN_RULES })(route);
+    if (key === `GET /staff/v1/accounts/${ACCT}/bans` || key === `GET /staff/v1/accounts/${SELLER}/bans`) return json({ traderSince: '2026-03-02T10:00:00.000Z', priorOffences: world.bans.length, bans: world.bans, rules: BAN_RULES })(route);
     if (key === 'POST /staff/v1/taps/start' && credId !== null) {
       const intent = body as unknown as KeyTapIntent;
       s.taps.push(intent);
@@ -104,7 +104,7 @@ async function stub(page: Page, me: typeof SENIOR, credId: string | null, world:
     if (/^POST \/staff\/v1\/taps\/[^/]+\/finish$/.test(key)) return json({ tapId: path.split('/')[4] })(route);
     if (key === `POST /staff/v1/accounts/${ACCT}/bans`) {
       if (body.tapId !== `tap-${s.taps.length}`) return json({ error: 'tap-invalid' }, 403)(route);
-      const ban = { id: body.banId, kind: body.kind, ruleId: body.ruleId, reasonCode: 'abuse', until: body.until, permanent: body.until === null, note: body.note ?? null, createdAt: new Date().toISOString(), endedAt: null, liftedAt: null, active: true };
+      const ban = { id: body.banId, kind: body.kind, ruleId: body.ruleId, reasonCode: 'abuse', until: body.until, permanent: body.until === null, note: body.note ?? null, createdAt: new Date().toISOString(), endedAt: null, liftedAt: null, placedBy: 'sarah.v', liftedBy: null, active: true };
       world.bans.unshift(ban);
       return json(ban, 201)(route);
     }
