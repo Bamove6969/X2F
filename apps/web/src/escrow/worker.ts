@@ -18,7 +18,7 @@ import { openEscrowStore, type EscrowStore } from './store.js';
 import { storeHolds } from './memberKey.js';
 import { forgetMemberTrades, openMemberCopies } from './memberCopies.js';
 import { RUNTIME_FAILED } from './failed.js';
-import { backupPin } from './backupPin.js';
+import { backupLedger, backupPin } from './backupPin.js';
 import { backUpEvery, backupUploader, httpBackupApi, identityMatches, readBackup, withBackup, type BackupContent, type BackupUploader } from './backup.js';
 import type { RecoveryAddressStatement } from '@x2f/trade';
 import { createAckKeeper } from '../chat/ack.js';
@@ -273,7 +273,7 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
   // Security review B1: every stored trade is also backed up once when the worker starts (a backup
   // that failed before a reload, a trade saved before any pin), and again when a key is pinned.
   let escrowStore: Promise<EscrowStore> | null = null;
-  const uploader: BackupUploader = backupUploader({ api: httpBackupApi(), pin: backupPin() });
+  const uploader: BackupUploader = backupUploader({ api: httpBackupApi(), pin: backupPin(), ledger: backupLedger() });
   const sharedEscrowStore = (onChange?: (code: string) => void): Promise<EscrowStore> => {
     escrowStore ??= (async () => {
       const backedUp = withBackup(await openEscrowStore(onChange ? { onChange } : {}), uploader);

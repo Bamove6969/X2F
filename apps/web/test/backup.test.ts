@@ -22,7 +22,7 @@ import {
   type BackupApi,
   type BackupContent,
 } from '../src/escrow/backup.js';
-import { backupPin, fingerprintEnd } from '../src/escrow/backupPin.js';
+import { backupLedger, backupPin, fingerprintEnd } from '../src/escrow/backupPin.js';
 import { openEscrowStore, type EscrowRecord } from '../src/escrow/store.js';
 import { workerClient } from '../src/escrow/useEscrow.js';
 import { serveEscrow, type FromWorker, type Port } from '../src/escrow/worker.js';
@@ -372,6 +372,42 @@ describe('the uploader', () => {
     expect(timers).toHaveLength(n);
   });
 
+  it('a failure the same content would hit again (400, 404, 413, bad-key) is not retried until the next save; 409 and network faults are', async () => {
+    const cases: { fail: unknown; retried: boolean; publicKey?: string }[] = [
+      { fail: Object.assign(new Error('api 400'), { status: 400 }), retried: false },
+      { fail: Object.assign(new Error('api 404'), { status: 404 }), retried: false },
+      { fail: Object.assign(new Error('api 413'), { status: 413 }), retried: false },
+      { fail: null, retried: false, publicKey: key.privateKey },
+      { fail: Object.assign(new Error('api 409'), { status: 409 }), retried: true },
+      { fail: Object.assign(new Error('api 503'), { status: 503 }), retried: true },
+      { fail: new TypeError('Failed to fetch'), retried: true },
+      { fail: new DOMException('timed out', 'TimeoutError'), retried: true },
+    ];
+    for (const c of cases) {
+      let failing = true;
+      const puts: number[] = [];
+      const api: BackupApi = {
+        backupKeys: async () => [{ fingerprint: key.fingerprint, publicKey: failing && c.publicKey ? c.publicKey : key.publicKey }],
+        putBackup: async (_c, b) => {
+          if (failing && c.fail !== null) throw c.fail;
+          puts.push(b.version);
+        },
+      };
+      const timers: (() => void)[] = [];
+      let clock = 10;
+      const up = backupUploader({ api, pin: { get: async () => key.fingerprint }, now: () => clock, timer: (fn) => timers.push(fn) });
+      up.schedule(CODE, content);
+      await up.idle();
+      expect(timers.length, String(c.fail ?? 'bad-key')).toBe(c.retried ? 1 : 0);
+      // The next save tries again either way (the key list is fetched again after its TTL).
+      failing = false;
+      clock += 11 * 60_000;
+      up.schedule(CODE, content);
+      await up.idle();
+      expect(puts).toHaveLength(1);
+    }
+  });
+
   it('no pin or no offered key is not a failure: nothing is retried', async () => {
     const f = fakeApi([{ fingerprint: other.fingerprint, publicKey: other.publicKey }]);
     const timers: number[] = [];
@@ -538,6 +574,61 @@ describe('backing up every stored trade (no save needed)', () => {
     const back = readBackup(await decrypt(puts[0]!.armored, key.privateKey));
     expect(back.record.signalSeq).toBe(77);
     expect(back.password).toBe(await base.password(CODE));
+    base.close();
+  });
+
+  it('the worker starting skips trades unchanged since their last upload, and closed trades; a save always backs up', async () => {
+    const puts: string[] = [];
+    const api: BackupApi = {
+      backupKeys: async () => [
+        { fingerprint: key.fingerprint, publicKey: key.publicKey },
+        { fingerprint: other.fingerprint, publicKey: other.publicKey },
+      ],
+      putBackup: async (code) => void puts.push(code),
+    };
+    const pinIdb = new IDBFactory();
+    const pin = backupPin({ indexedDB: pinIdb });
+    await pin.set(key.fingerprint);
+    // Each "worker" is a new uploader over the same pin database (a reload keeps the ledger).
+    const worker = () => backupUploader({ api, pin, timer: () => undefined, ledger: backupLedger({ indexedDB: pinIdb }) });
+    const base = await openEscrowStore({ indexedDB: new IDBFactory() });
+    await base.createPassword(CODE);
+    const first = worker();
+    await withBackup(base, first).save(record({ signalSeq: 1 }));
+    await first.idle();
+    expect(puts).toHaveLength(1);
+    // Reload: nothing changed since that upload, so nothing goes up.
+    const second = worker();
+    await backUpEvery(withBackup(base, second), second);
+    await second.idle();
+    expect(puts).toHaveLength(1);
+    // A wallet-cache-only change is not in the backup: still skipped.
+    const rec = (await base.load(CODE))!;
+    await base.save({ ...rec, partyState: { ...rec.partyState!, session: { ...rec.partyState!.session, cache: 'other-cache' } } });
+    await backUpEvery(withBackup(base, second), second);
+    await second.idle();
+    expect(puts).toHaveLength(1);
+    // A change stored without a backup going up (the last one failed, then a reload): backed up.
+    await base.save(record({ signalSeq: 2 }));
+    const third = worker();
+    await backUpEvery(withBackup(base, third), third);
+    await third.idle();
+    expect(puts).toHaveLength(2);
+    // Another key pinned: the same content goes up again, to it.
+    await pin.set(other.fingerprint);
+    await backUpEvery(withBackup(base, third), third);
+    await third.idle();
+    expect(puts).toHaveLength(3);
+    // A save backs up even when nothing changed.
+    await withBackup(base, third).save(record({ signalSeq: 2 }));
+    await third.idle();
+    expect(puts).toHaveLength(4);
+    // A trade this device has seen closed is not backed up at start.
+    await base.save(record({ signalSeq: 3, closedSeenAt: 1_000 }));
+    const fourth = worker();
+    await backUpEvery(withBackup(base, fourth), fourth);
+    await fourth.idle();
+    expect(puts).toHaveLength(4);
     base.close();
   });
 

@@ -193,9 +193,39 @@ export interface BackupPinReader {
   get(): Promise<string | null>;
 }
 
+/**
+ * What this device last backed up for each trade, as a digest of the pinned fingerprint and the
+ * backed-up content (backupPin.ts keeps it across reloads). Only a digest: no key material.
+ */
+export interface BackupLedger {
+  last(code: string): Promise<string | null>;
+  mark(code: string, digest: string): Promise<void>;
+}
+
+/** A ledger that lasts as long as the uploader (the default; the worker passes backupLedger()). */
+export function memoryLedger(): BackupLedger {
+  const m = new Map<string, string>();
+  return { last: async (code) => m.get(code) ?? null, mark: async (code, d) => void m.set(code, d) };
+}
+
+/**
+ * A failure that the same content would hit again (a request the API refuses as such, a key that
+ * will not encrypt, a backup too large or not whole): not retried until the next save. A 409
+ * (another version raced), a 5xx, a network fault or a timeout is retried.
+ */
+export function isDeterministicFailure(e: unknown): boolean {
+  if (e instanceof BackupError) return e.code === 'bad-key' || e.code === 'too-large' || e.code === 'bad-backup';
+  const status = (e as { status?: unknown } | null)?.status;
+  return status === 400 || status === 404 || status === 413;
+}
+
 export interface BackupUploader {
-  /** Backs up `code` again soon, from what `read` gives then (null: nothing to back up). */
-  schedule(code: string, read: () => Promise<BackupContent | null>): void;
+  /**
+   * Backs up `code` again soon, from what `read` gives then (null: nothing to back up).
+   * `unlessUnchanged`: skip it when the content and pinned key are what last went up (a save of
+   * the trade in the meantime clears this).
+   */
+  schedule(code: string, read: () => Promise<BackupContent | null>, opts?: { unlessUnchanged?: boolean }): void;
   /** Resolves once nothing is running (tests; a retry waiting on its timer does not count). */
   idle(): Promise<void>;
 }
@@ -219,10 +249,11 @@ export type RetryTimer = (fn: () => void, ms: number) => unknown;
  * BACKUP_RETRY_MAX_MS, until one goes through; a save in between runs at once and starts the wait
  * over. Nothing about a failure is logged.
  */
-export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: () => number; timer?: RetryTimer }): BackupUploader {
+export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: () => number; timer?: RetryTimer; ledger?: BackupLedger }): BackupUploader {
   const now = o.now ?? Date.now;
+  const ledger = o.ledger ?? memoryLedger();
   const timer: RetryTimer = o.timer ?? ((fn, ms) => setTimeout(fn, ms));
-  const runs = new Map<string, { dirty: boolean; read: () => Promise<BackupContent | null>; done: Promise<void> }>();
+  const runs = new Map<string, { dirty: boolean; unlessUnchanged: boolean; read: () => Promise<BackupContent | null>; done: Promise<void> }>();
   const lastVersion = new Map<string, number>();
   /** Per trade: the wait before its next retry, and the generation of the retry timer in force. */
   const retry = new Map<string, { delay: number; gen: number }>();
@@ -235,41 +266,50 @@ export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: 
     }
     return keys.list;
   };
-  const once = async (code: string, read: () => Promise<BackupContent | null>): Promise<void> => {
+  const once = async (code: string, read: () => Promise<BackupContent | null>, unlessUnchanged: boolean): Promise<void> => {
     const pinned = await o.pin.get();
     const fp = pinned === null ? null : normalFingerprint(pinned);
     if (fp === null) return;
     const content = await read();
     if (content === null) return;
+    const d = await digest(fp, content);
+    if (unlessUnchanged && (await ledger.last(code).catch(() => null)) === d) return;
     const key = (await backupKeys()).find((k) => normalFingerprint(k.fingerprint) === fp);
     if (!key) return;
     const armored = await makeBackup(content, key.publicKey, fp);
     const version = Math.max(now(), (lastVersion.get(code) ?? 0) + 1);
     lastVersion.set(code, version);
     await o.api.putBackup(code, { armored, version });
+    await ledger.mark(code, d).catch(() => undefined);
   };
   const up: BackupUploader = {
-    schedule(code, read) {
+    schedule(code, read, opts = {}) {
+      const unlessUnchanged = opts.unlessUnchanged === true;
       const run = runs.get(code);
       if (run) {
+        // A save asks for a backup whatever the ledger says; a pending one stays a save's.
+        run.unlessUnchanged = (run.dirty ? run.unlessUnchanged : true) && unlessUnchanged;
         run.dirty = true;
         run.read = read;
         return;
       }
-      const r = { dirty: true, read, done: Promise.resolve() };
+      const r = { dirty: true, unlessUnchanged, read, done: Promise.resolve() };
       runs.set(code, r);
       r.done = (async () => {
-        let failed = false;
+        let failed: 'no' | 'retry' | 'final' = 'no';
         while (r.dirty) {
           r.dirty = false;
-          failed = await once(code, r.read).then(
-            () => false,
-            () => true,
+          const skip = r.unlessUnchanged;
+          r.unlessUnchanged = false;
+          failed = await once(code, r.read, skip).then(
+            () => 'no' as const,
+            (e: unknown) => (isDeterministicFailure(e) ? ('final' as const) : ('retry' as const)),
           );
         }
         runs.delete(code);
         const prev = retry.get(code);
-        if (!failed) {
+        // Done, or a failure the same content would hit again: nothing retried until the next save.
+        if (failed !== 'retry') {
           retry.delete(code);
           return;
         }
@@ -290,12 +330,23 @@ export function backupUploader(o: { api: BackupApi; pin: BackupPinReader; now?: 
   return up;
 }
 
-/** What the uploader reads for `code` from `store`: the stored record and password, as a resume would. */
-function storedContent(store: EscrowStore, code: string): () => Promise<BackupContent | null> {
+/** The ledger's digest of a backup: SHA-256 over the pinned fingerprint and what the backup holds. */
+async function digest(fp: string, content: BackupContent): Promise<string> {
+  const body = encodeValue({ fp, record: withoutWalletCache(content.record), password: content.password });
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
+  return Array.from(h, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * What the uploader reads for `code` from `store`: the stored record and password, as a resume
+ * would. `skipClosed`: nothing for a trade this device has seen closed.
+ */
+function storedContent(store: EscrowStore, code: string, skipClosed = false): () => Promise<BackupContent | null> {
   return async () => {
     const record = await store.load(code);
+    if (record === null || (skipClosed && typeof record.closedSeenAt === 'number')) return null;
     const password = await store.password(code);
-    return record === null || password === null ? null : { record, password };
+    return password === null ? null : { record, password };
   };
 }
 
@@ -317,10 +368,11 @@ export function withBackup(store: EscrowStore, uploader: BackupUploader): Escrow
 /**
  * Security review B1: backs up every trade the store holds now, with no save needed: when a key is
  * pinned (the settings card asks the worker), and once when the worker starts (a trade whose last
- * backup failed before a reload, or that was saved before any pin).
+ * backup failed before a reload, or that was saved before any pin). Skips a trade whose content
+ * and pinned key are what last went up (the ledger), and a trade this device has seen closed.
  */
 export async function backUpEvery(store: EscrowStore, uploader: BackupUploader): Promise<void> {
-  for (const code of await store.codes()) uploader.schedule(code, storedContent(store, code));
+  for (const code of await store.codes()) uploader.schedule(code, storedContent(store, code, true), { unlessUnchanged: true });
 }
 
 /** The API side of the uploader (worker fetch, same origin, bounded like the escrow API). */

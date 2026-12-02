@@ -76,12 +76,55 @@ export function backupPin(o: { indexedDB?: IDBFactory } = {}): BackupPin {
   };
 }
 
-/** The end of a fingerprint the user is shown: its last 16 hex digits, upper case, in fours. */
+/**
+ * What the escrow worker last backed up for each trade (backup.ts BackupLedger), in the same
+ * database as the pin, under `uploaded:<code>`: a SHA-256 hex digest only, never key material.
+ * It lets the worker's start skip trades unchanged since their last upload.
+ */
+export function backupLedger(o: { indexedDB?: IDBFactory } = {}): { last(code: string): Promise<string | null>; mark(code: string, digest: string): Promise<void> } {
+  const idb = (): IDBFactory => {
+    const f = o.indexedDB ?? globalThis.indexedDB;
+    if (!f) throw new Error('backup pin unavailable');
+    return f;
+  };
+  const at = (code: string) => `uploaded:${code}`;
+  return {
+    async last(code) {
+      const db = await open(idb());
+      try {
+        const v = await new Promise<unknown>((resolve, reject) => {
+          const r = db.transaction(STORE).objectStore(STORE).get(at(code));
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = () => reject(new Error('backup pin unavailable'));
+        });
+        return typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) ? v : null;
+      } finally {
+        db.close();
+      }
+    },
+    async mark(code, digest) {
+      const db = await open(idb());
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE, 'readwrite');
+          tx.objectStore(STORE).put(digest, at(code));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(new Error('backup pin unavailable'));
+          tx.onabort = () => reject(new Error('backup pin unavailable'));
+        });
+      } finally {
+        db.close();
+      }
+    },
+  };
+}
+
 /** The whole fingerprint, upper case, in fours (what the user compares against their own key). */
 export function fingerprintFull(fingerprint: string): string {
   return (fingerprint.replace(/\s/g, '').toUpperCase().match(/.{1,4}/g) ?? []).join(' ');
 }
 
+/** The end of a fingerprint the user is shown: its last 16 hex digits, upper case, in fours. */
 export function fingerprintEnd(fingerprint: string): string {
   return (fingerprint.slice(-16).toUpperCase().match(/.{1,4}/g) ?? []).join(' ');
 }
