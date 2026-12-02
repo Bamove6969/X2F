@@ -248,7 +248,7 @@ describe('chat engine: sendNotice and the notice line', () => {
   });
 });
 
-describe('proofCodeNotice (NEEDS_PLAN_5_TASK_15: the BlurEditor sends it with the proof)', () => {
+describe('proofCodeNotice (Plan 5 Task 15, wired: AddProof sendCodeNotice sends it with the proof)', () => {
   it('is the proof-code-hidden notice exactly when the poster’s own blur covered the trade code', () => {
     expect(proofCodeNotice({ amount: false, memo: true })).toBe('proof-code-hidden');
     expect(proofCodeNotice({ amount: true, memo: true })).toBe('proof-code-hidden');

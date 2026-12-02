@@ -15,7 +15,7 @@ import {
   type Member,
 } from '../api.js';
 import { faultText, refusalOf, type StaffRefusal } from '../refusals.js';
-import { Button, CantDoThat, Notice, Sheet } from '../ui/kit.js';
+import { Button, CantDoThat, ExternalLink, Notice, Sheet } from '../ui/kit.js';
 import { KeyTapDialog } from '../ui/KeyTapDialog.js';
 import { ROLE_LABELS } from '../ui/RoleChip.js';
 import { PageTitle, useMe } from '../ui/StaffShell.js';
@@ -211,7 +211,21 @@ function missingText(m: Member['missingMethods']): string | null {
   return `No ${list} yet`;
 }
 
-type Tap = { intent: KeyTapIntent; title: string; body: string; labels?: Record<string, string>; run: (tapId: string) => Promise<void> };
+type Tap = { intent: KeyTapIntent; title: string; body: string; tapLabel?: string; labels?: Record<string, string>; run: (tapId: string) => Promise<void> };
+
+/**
+ * D-070 (board StaffList, docs/design-12nov/backlog.md section 3): how the invited person logs in,
+ * under "Create invite link". The old "a new device asks for two of their three" is dropped. COPY-UNSIGNED
+ */
+export function inviteKeysLine(role: InviteRole): string {
+  return role === 'helper'
+    ? 'They set up two keys: a security key or passkey and a PGP key, or two PGP keys.'
+    : 'They set up a PGP key and a passkey. A security key, such as a YubiKey, is optional.';
+}
+
+/** Board StaffList's reset confirm body (D-032), shown with the reset-staff-security tap. COPY-UNSIGNED */
+export const RESET_CONFIRM_BODY =
+  "Do this only after you've checked it's really them, for example on a call. Their passkeys, security keys, PGP keys and known devices stop working at once, and they're logged out everywhere. Their open cases go back to the queue. Their names, role, login hours and signed Terms stay.";
 
 export function StaffList() {
   const [list, setList] = useState<Member[] | null>(null);
@@ -313,9 +327,10 @@ export function StaffList() {
     const p = { inviteId: crypto.randomUUID(), token: base64url(bytes), expiresAt: new Date(serverNow().getTime() + INVITE_TTL_MS).toISOString() };
     setTap({
       intent: { kind: 'reset-staff-security', accountId: m.accountId!, inviteId: p.inviteId, tokenHash: inviteTokenHash(p.token), expiresAt: p.expiresAt },
-      title: `Reset ${nameOf(m)}'s security`,
-      // not-a-refusal: warns that the reset is final, before the tap.
-      body: `Tap your security key to reset ${nameOf(m)}'s security now. This cannot be undone.`,
+      // Board StaffList (docs/design-12nov/backlog.md section 3): the danger confirm's title, body and button. COPY-UNSIGNED
+      title: `Reset ${nameOf(m)}'s security?`,
+      body: RESET_CONFIRM_BODY,
+      tapLabel: 'Tap key and reset',
       labels: { accountId: nameOf(m), tokenHash: 'the new set-up link you are about to send', inviteId: 'the new set-up link' },
       run: async (tapId) => {
         if (
@@ -439,8 +454,9 @@ export function StaffList() {
               <Button variant="primary" disabled={busy || newHours === null} onClick={makeLink}>
                 Create invite link
               </Button>
-              {/* not-a-refusal: board StaffList's note on how staff log in. */}
-              <span className="x2f-staff-hint">They set up their own staff login with a security key or PGP. Staff can't use passwords.</span>
+              <span className="x2f-staff-hint" data-part="invite-keys-line">
+                {inviteKeysLine(role)}
+              </span>
             </div>
           ) : (
             <div className="x2f-stack" data-part="invite-link">
@@ -463,14 +479,18 @@ export function StaffList() {
       ) : null}
 
       {resetLink !== null ? (
-        <section className="x2f-stack" aria-label="Security reset" data-part="reset-link">
-          <span className="x2f-staff-hint">{`${resetLink.name}'s security is reset. Send them this set-up link privately: it works once and expires in 24 hours. It is shown only now.`}</span>
+        // Board StaffList (docs/design-12nov/backlog.md section 3): the reset link panel. COPY-UNSIGNED
+        <section className="x2f-stack x2f-staff-reset-panel" aria-labelledby="staff-reset-link-h" data-part="reset-link">
+          <h2 id="staff-reset-link-h" className="x2f-h2">{`Reset link for ${resetLink.name}`}</h2>
+          <p className="x2f-staff-hint">Their old keys are gone. Send them this link privately. It works once and ends in 24 h. They add new keys, then log in as before.</p>
           <div className="x2f-staff-hours-row">
             <input aria-label="Security reset link" type="text" readOnly className="x2f-input x2f-staff-link" value={resetLink.link} data-mask="" />
             <Button variant="secondary" onClick={() => void copyReset()}>
               Copy link
             </Button>
           </div>
+          {/* A new tab, so the link (shown only now) stays on this page. */}
+          <ExternalLink href={resetLink.link}>See the reset page</ExternalLink>
           {resetCopied ? (
             <span className="x2f-staff-hint" role="status">
               Copied.
@@ -527,6 +547,7 @@ export function StaffList() {
           intent={tap.intent}
           title={tap.title}
           body={tap.body}
+          {...(tap.tapLabel !== undefined ? { tapLabel: tap.tapLabel } : {})}
           labels={tap.labels ?? {}}
           onDone={(tapId) => {
             const t = tap;

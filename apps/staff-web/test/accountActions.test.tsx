@@ -401,7 +401,15 @@ describe('StaffList: Reset this member\'s security (owner, D-032)', () => {
     expect(go.disabled).toBe(false);
     await click(go);
     expect(api.calls.some((c) => c.path.endsWith('/reset-security'))).toBe(false);
-    await click(button('Tap security key'));
+    // Board StaffList (docs/design-12nov/backlog.md section 3): the danger confirm's words and its one-tap button.
+    const dialog = document.querySelector('[data-part="key-tap"]')!.closest('[role="dialog"]') ?? document.body;
+    expect(dialog.textContent).toContain("Reset dmitri_k's security?");
+    expect(document.querySelector('[data-part="key-tap"] p')?.textContent).toBe(
+      "Do this only after you've checked it's really them, for example on a call. Their passkeys, security keys, PGP keys and known devices stop working at once, and they're logged out everywhere. Their open cases go back to the queue. Their names, role, login hours and signed Terms stay.",
+    );
+    expect(button('Tap security key')).toBeUndefined();
+    expect(button('Cancel', document.querySelector('[data-part="key-tap"]')!)).toBeDefined();
+    await click(button('Tap key and reset'));
     const [intent] = tapIntents(api.calls);
     const call = api.calls.find((c) => c.path.endsWith('/reset-security'))!;
     const body = call.body as { inviteId: string; token: string; expiresAt: string; tapId: string };
@@ -410,6 +418,15 @@ describe('StaffList: Reset this member\'s security (owner, D-032)', () => {
     expect(body.tapId).toBe('tap-1');
     expect(Date.parse(body.expiresAt) - Date.now()).toBeLessThanOrEqual(24 * H);
     expect((document.querySelector('input[aria-label="Security reset link"]') as HTMLInputElement).value).toBe('https://staff.x2f.test/invite/TOKEN');
+    // Board StaffList: the reset link panel's title, line and "See the reset page" (a new tab, so the link stays shown).
+    const panel = document.querySelector('[data-part="reset-link"]')!;
+    expect(panel.classList.contains('x2f-staff-reset-panel')).toBe(true);
+    expect(panel.querySelector('h2')?.textContent).toBe('Reset link for dmitri_k');
+    expect(panel.querySelector('p')?.textContent).toBe('Their old keys are gone. Send them this link privately. It works once and ends in 24 h. They add new keys, then log in as before.');
+    const see = [...panel.querySelectorAll('a')].find((a) => a.textContent === 'See the reset page')!;
+    expect(see.getAttribute('href')).toBe('https://staff.x2f.test/invite/TOKEN');
+    expect(see.getAttribute('target')).toBe('_blank');
+    expect(button('Copy link', panel)).toBeDefined();
   });
 
   it('a non-owner never sees the button (the page is the owner\'s; the API refuses anyone else)', async () => {

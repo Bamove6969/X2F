@@ -180,6 +180,25 @@
   color: var(--x2f-moderator);
 }
 
+/* Board StaffInvite (backlog 12 Nov section 3): the screen name beside the logo, e.g. "Reset your login". */
+.x2f-staff-eyebrow__screen {
+  margin-left: var(--x2f-space-2);
+  font-weight: 400;
+  color: var(--x2f-ink-muted);
+}
+
+.x2f-staff-mono {
+  font-family: var(--x2f-font-mono);
+}
+
+/* Board StaffList (D-032): the reset link panel, on the moderator tint. */
+.x2f-staff-reset-panel {
+  padding: var(--x2f-space-4);
+  border: 1px solid color-mix(in srgb, var(--x2f-mod) 40%, transparent);
+  border-radius: var(--x2f-radius-md);
+  background: color-mix(in srgb, var(--x2f-mod) 6%, transparent);
+}
+
 /* DESIGN: owner 17 Nov black+orange rule: the eyebrow's shield is the brand orange, so the staff
    door screens (owner setup, invite) carry orange too. An icon, not text: the label keeps its colour. */
 .x2f-staff-eyebrow svg {

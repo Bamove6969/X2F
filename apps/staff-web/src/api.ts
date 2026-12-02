@@ -182,6 +182,11 @@ export interface InviteView {
   expiresAt: string;
   /** A return visit: the account is made; what was added so far (null before the names). */
   resume: { keys: number; passkeys: number; pgp: number; keyCheckCode: string | null } | null;
+  /**
+   * D-032: a security-reset link for an existing staff member (apps/api/src/staff/invites.ts sends
+   * `reset: true` only then; absent on an invite). The page shows "Set up your login again", never the invite.
+   */
+  reset?: true;
 }
 
 const invitePath = (token: string, rest = '') => `/staff/v1/invites/accept/${encodeURIComponent(token)}${rest}`;
