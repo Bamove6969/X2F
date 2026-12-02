@@ -69,6 +69,9 @@ export const CANT_DO_CODES = [
   'release-needs-trade-keys',
   // Owner 26 Nov 2026 18:41 UTC: Fund the escrow ticked without Hold trade keys.
   'fund-needs-trade-keys',
+  // Owner Jess, 2 Dec 2026: a member's trade access (Hold trade keys or a member trade step) was
+  // taken away, or never given: refused on every trade at once, including ones already opened.
+  'trade-access-ended',
   // J-20 (owner p7-4, p7-11; review S-m4): a member outside their trade-size band, and a session
   // end past their working hours.
   'outside-trade-band',
@@ -370,6 +373,8 @@ export const CANT_DO_TITLE = {
   teamOwnerOnly: 'Only the owner can do this',
   // COPY-UNSIGNED: 'forbidden' is a role issue, not an owner-only one (lead's review, 7 Nov).
   teamRole: "Your role doesn't include this",
+  // Owner Jess, 2 Dec 2026 (trade access ends at once). COPY-UNSIGNED
+  teamTradeAccess: 'Your trade access has ended',
   // COPY-UNSIGNED: the design review's title for shot 19 (too-many-members, now a server fallback).
   teamFull: 'Your team is full',
   // Job 1c (owner S-094, p7-8): notes on traders. COPY-UNSIGNED
@@ -711,9 +716,21 @@ export const TOO_MANY_MEMBERS_CODE = 'too-many-members' satisfies CantDoCode;
  * COPY-UNSIGNED
  */
 /** The team refusal's title: who may do it, or why this device can't (design build review 7 Nov). */
+/** Owner Jess, 2 Dec 2026: the code for a member whose trade access was taken away. */
+export const TRADE_ACCESS_ENDED_CODE = 'trade-access-ended' satisfies CantDoCode;
+
+/**
+ * What a member is told when the API refuses a trade step or the trade keys with
+ * `trade-access-ended`; their device has just deleted the account's trade keys it held.
+ * COPY-UNSIGNED (owner 2 Dec 2026) // DESIGN: wording
+ */
+export const TRADE_ACCESS_ENDED_TEXT =
+  'The account owner took away your access to trades. It ended on every trade at once, including ones you already opened, and the trade keys on this device are deleted.';
+
 export function teamCantDoTitle(code: CantDoCode | string): string {
   if (code === 'owner-only') return CANT_DO_TITLE.teamOwnerOnly;
   if (code === 'forbidden') return CANT_DO_TITLE.teamRole;
+  if (code === TRADE_ACCESS_ENDED_CODE) return CANT_DO_TITLE.teamTradeAccess;
   if (code === TOO_MANY_MEMBERS_CODE) return CANT_DO_TITLE.teamFull;
   return CANT_DO_TITLE.team;
 }
@@ -738,6 +755,8 @@ export function teamCantDoText(code: CantDoCode, o: { max?: number } = {}): stri
     // Owner 26 Nov 2026 18:41 UTC. COPY-UNSIGNED // DESIGN: wording
     case 'fund-needs-trade-keys':
       return 'Fund the escrow only works together with Hold trade keys. Tick both for this member, or neither.';
+    case 'trade-access-ended':
+      return TRADE_ACCESS_ENDED_TEXT;
     // J-20 (owner p7-4). COPY-UNSIGNED // DESIGN: wording
     case 'outside-trade-band':
       return 'This is outside the trade sizes the account owner set for you. Ask the account owner to do this step.';

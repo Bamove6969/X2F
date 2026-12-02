@@ -1582,3 +1582,13 @@
 [data-screen='setup-backup'] .x2f-start__intro .x2f-start__h1 {
   text-align: center;
 }
+/* Owner, 2 Dec 2026: the pink title at the top of the warning box is centred too. */
+[data-screen='setup-backup'] [data-part='backup-warning'] .x2f-start__panel-title {
+  justify-content: center;
+  text-align: center;
+  /* Owner, 2 Dec 2026: bigger and bolder. */
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 700;
+  margin-bottom: 12px;
+}

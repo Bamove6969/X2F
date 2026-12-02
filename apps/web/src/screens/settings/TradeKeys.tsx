@@ -7,6 +7,9 @@
  *
  * A member holding "Hold trade keys" sets up their own reader key here too (without one, the
  * holder's device has nothing to seal to them); a member without it gets a 403 and sees nothing.
+ * Owner Jess, 2 Dec 2026: that 403 (`trade-access-ended`) also means the trade keys this device
+ * restored for the member go at once (memberKey.ts `dropMemberTrades`); when there were some, the
+ * section says so in plain words instead of vanishing silently.
  * "Restore on this device" here is the holder's; a member loads a trade's keys from its trade room,
  * for a step their boxes allow (screens/trade/MemberKeys.tsx, with this file's Unlocker).
  * No confirm-it's-you step: the API asks none for the reader key (it opens nothing by itself).
@@ -17,6 +20,8 @@ import { Button } from '../../ui/Button.js';
 import { MessageBox } from '../../ui/MessageBox.js';
 import { pgpEnvelopeText, type UnlockEnvelope } from '../../escrow/keySync.js';
 import { escrowClient } from '../../escrow/useEscrow.js';
+import { dropMemberTrades } from '../../escrow/memberKey.js';
+import { TRADE_ACCESS_ENDED_TEXT } from '../../ui/cantDoCodes.js';
 import {
   addUnlock,
   choiceLabel,
@@ -40,6 +45,8 @@ export type TradeKeysProps = {
   member: boolean;
   deps?: TradeKeysDeps & { readerState: () => Promise<StoredReader | 'none' | 'hidden'> };
   restore?: (reader: BoxKeyPair) => Promise<string[] | null>;
+  /** A member whose trade access ended: deletes the trades this device restored for them; the codes. */
+  forget?: () => Promise<string[]>;
 };
 
 type Loaded = { reader: StoredReader | null; options: UnlockOptions };
@@ -50,9 +57,12 @@ const defaultRestore = async (reader: BoxKeyPair): Promise<string[] | null> => {
   return c.restoreTrades ? c.restoreTrades(reader) : null;
 };
 
-export function TradeKeys({ member, deps: given, restore = defaultRestore }: TradeKeysProps) {
+const defaultForget = (): Promise<string[]> => dropMemberTrades(escrowClient());
+
+export function TradeKeys({ member, deps: given, restore = defaultRestore, forget: givenForget = defaultForget }: TradeKeysProps) {
   const [deps] = useState(() => given ?? defaultTradeKeysDeps());
-  const [state, setState] = useState<'loading' | 'failed' | 'hidden' | Loaded>('loading');
+  const [forget] = useState(() => givenForget);
+  const [state, setState] = useState<'loading' | 'failed' | 'hidden' | 'ended' | Loaded>('loading');
   const [mode, setMode] = useState<Mode>('idle');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,12 +73,16 @@ export function TradeKeys({ member, deps: given, restore = defaultRestore }: Tra
   const load = useCallback(async () => {
     try {
       const r = await deps.readerState();
-      if (r === 'hidden') return setState('hidden');
+      if (r === 'hidden') {
+        // A member without "Hold trade keys" (taken away, or never given): drop what this device holds.
+        const dropped = member ? await forget().catch(() => []) : [];
+        return setState(dropped.length > 0 ? 'ended' : 'hidden');
+      }
       setState({ reader: r === 'none' ? null : r, options: await deps.unlockMethods() });
     } catch {
       setState('failed');
     }
-  }, [deps]);
+  }, [deps, member, forget]);
 
   useEffect(() => {
     void load();
@@ -94,6 +108,18 @@ export function TradeKeys({ member, deps: given, restore = defaultRestore }: Tra
   };
 
   if (state === 'hidden') return null;
+  if (state === 'ended') {
+    return (
+      <section className="x2f-card x2f-stack" data-part="trade-keys-ended" aria-labelledby="trade-keys-ended-h">
+        <h2 className="x2f-card__title" id="trade-keys-ended-h">
+          {K.title}
+        </h2>
+        <p className="x2f-note" role="status">
+          {TRADE_ACCESS_ENDED_TEXT}
+        </p>
+      </section>
+    );
+  }
 
   const body = () => {
     if (state === 'loading') return <p className="x2f-note">{K.loading}</p>;

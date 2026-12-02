@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { generateBoxKeyPair, type BoxKeyPair } from '@x2f/protocol';
 import { KeySyncError, pgpEnvelopeText, type UnlockEnvelope } from '../src/escrow/keySync.js';
 import { serveEscrow, type FromWorker, type Port } from '../src/escrow/worker.js';
+import type { EscrowRuntime } from '../src/escrow/runtime.js';
 import { TradeKeys } from '../src/screens/settings/TradeKeys.js';
 import {
   addUnlock,
@@ -24,7 +25,8 @@ import {
   type TradeKeysDeps,
   type UnlockOptions,
 } from '../src/screens/settings/tradeKeys.js';
-import { TRADE_KEYS_COPY as K } from '../src/screens/settings/tradeKeysCopy.js';
+import { TEAM_KEYS_COPY, TRADE_KEYS_COPY as K } from '../src/screens/settings/tradeKeysCopy.js';
+import { TRADE_ACCESS_ENDED_TEXT } from '../src/ui/cantDoCodes.js';
 import { fire, render } from './render.js';
 
 const settle = () =>
@@ -195,9 +197,35 @@ describe('trade key backup: the section', () => {
     await settle();
     expect(byPart(host, 'trade-keys-on')).not.toBeNull();
     expect(byPart(host, 'trade-keys-restore')).toBeNull();
-    const hidden = render(<TradeKeys member={true} deps={{ ...s.deps, readerState: async () => 'hidden' }} restore={async () => []} />);
+    const hidden = render(<TradeKeys member={true} deps={{ ...s.deps, readerState: async () => 'hidden' }} restore={async () => []} forget={async () => []} />);
     await settle();
     expect(byPart(hidden.host, 'trade-keys')).toBeNull();
+    expect(byPart(hidden.host, 'trade-keys-ended')).toBeNull();
+  });
+
+  it('owner 2 Dec 2026: a member refused (trade access taken away) has the trades on this device deleted at once, and is told in plain words', async () => {
+    const o = await options();
+    const s = fakeServer(o);
+    const forget = vi.fn(async () => ['AAAA-BBBB-CCCC-DDDD']);
+    const { host } = render(<TradeKeys member={true} deps={{ ...s.deps, readerState: async () => 'hidden' }} restore={async () => []} forget={forget} />);
+    await settle();
+    expect(forget).toHaveBeenCalledTimes(1);
+    expect(byPart(host, 'trade-keys')).toBeNull();
+    expect(byPart(host, 'trade-keys-ended')?.textContent).toContain(TRADE_ACCESS_ENDED_TEXT);
+    // The account owner's own section never deletes anything.
+    const ownForget = vi.fn(async () => ['AAAA-BBBB-CCCC-DDDD']);
+    render(<TradeKeys member={false} deps={{ ...s.deps, readerState: async () => 'hidden' }} restore={async () => []} forget={ownForget} />);
+    await settle();
+    expect(ownForget).not.toHaveBeenCalled();
+  });
+
+  it('owner 2 Dec 2026: the Team copy says access to every trade ends at once, the opened ones included', () => {
+    expect(TEAM_KEYS_COPY.revokeNote).toMatch(/every trade ends at once/);
+    expect(TEAM_KEYS_COPY.revokeNote).toMatch(/already opened/);
+    expect(TEAM_KEYS_COPY.revokeNote).toMatch(/new keys/);
+    for (const text of [...Object.values(TEAM_KEYS_COPY), ...Object.values(K).filter((v) => typeof v === 'string')]) {
+      expect(text).not.toMatch(/take back/i);
+    }
   });
 });
 
@@ -224,5 +252,39 @@ describe('escrow worker: restore-trades', () => {
       { t: 'restored-trades', id: 3, codes: null },
     ]);
     expect(restore).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('escrow worker: forget-member-trades (owner 2 Dec 2026)', () => {
+  function port() {
+    const out: FromWorker[] = [];
+    let cb: ((e: { data: unknown }) => void) | null = null;
+    const p: Port = { postMessage: (m) => out.push(m), addEventListener: (_t, f) => (cb = f) };
+    return { p, out, send: (data: unknown) => cb!({ data }) };
+  }
+
+  it("stops each trade's escrow, then answers the codes deleted; a member restore is marked as one", async () => {
+    const stop = vi.fn(async () => {});
+    const runtime = { stop } as unknown as EscrowRuntime;
+    const forget = vi.fn(async (s: (code: string) => Promise<void>) => {
+      await s('AAAA-BBBB-CCCC-DDDD');
+      return ['AAAA-BBBB-CCCC-DDDD'];
+    });
+    const restore = vi.fn(async () => ['AAAA-BBBB-CCCC-DDDD']);
+    const { p, out, send } = port();
+    serveEscrow(p, async () => runtime, restore, undefined, forget);
+    send({ t: 'forget-member-trades', id: 7 });
+    const pair = await generateBoxKeyPair();
+    send({ t: 'restore-trades', id: 8, boxPublic: pair.boxPublic, boxSecret: new Uint8Array(pair.boxSecret), member: true });
+    await settle();
+    expect(out).toContainEqual({ t: 'forgot-member-trades', id: 7, codes: ['AAAA-BBBB-CCCC-DDDD'] });
+    expect(stop).toHaveBeenCalledWith('AAAA-BBBB-CCCC-DDDD');
+    expect(restore).toHaveBeenCalledWith(expect.anything(), { member: true });
+    // Without a forget handler: nothing deleted.
+    const two = port();
+    serveEscrow(two.p, () => Promise.reject(new Error('no runtime')));
+    two.send({ t: 'forget-member-trades', id: 1 });
+    await settle();
+    expect(two.out).toEqual([{ t: 'forgot-member-trades', id: 1, codes: [] }]);
   });
 });

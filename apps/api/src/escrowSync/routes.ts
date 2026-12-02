@@ -20,6 +20,16 @@
  * - Only the holder's own session writes or deletes a trade's copy, and only for the account's
  *   own trades; a wrap may only go to the holder's reader or to a live member holding the box.
  * - Each reader reads only its own wrap. A member's read needs the box (requireSession `member`).
+ * - Owner Jess, 2 Dec 2026: taking a member's trade access away ends it on EVERY trade at once,
+ *   including ones they already opened. Unticking the box, removing the member or disabling their
+ *   login deletes every wrap sealed to them in that transaction (migration 950's triggers) and
+ *   flags each copy that had one `reseal`; the member's next request is 403 `trade-access-ended`
+ *   (requireSession reads the boxes live, nothing cached). The holder's device, on its next app
+ *   load, seals each flagged trade again under a NEW content key to the readers left (`GET
+ *   /v1/escrow-keys/reseal`, then the usual PUT, which clears the flag), so a content key the member
+ *   copied opens no later version of the record. A member device that already decrypted a record
+ *   could still hold that stale copy outside X2F; X2F refuses every use of it through X2F (each
+ *   member step checks the box live) and the rotation stops it opening anything newer.
  * - The box grants no signing: `member-cannot-sign` (team/perms.ts) is unchanged. Whether an
  *   assigned member may release with the key is the owner's open question 'trades-release'
  *   (conservative default: no; row 22 stays owner-only, hard).
@@ -41,6 +51,8 @@
  *   `{ version }`). `wraps` must include the holder's own reader (400 `holder-wrap-missing`); any
  *   other reader must be an assigned member's (400 `reader-not-assigned`). Replaces every wrap.
  * - `DELETE /v1/escrow-keys/trades/:code` → 204 (also when there was none). The holder only.
+ * - `GET /v1/escrow-keys/reseal` → `{ codes }`: the holder only. The trades whose copy still has the
+ *   content key a revoked member could open (migration 950); a PUT of each clears it.
  * - `GET /v1/escrow-keys/unlock-methods` → `{ keys: [{ kind, label, credentialId }], pgp: [{
  *   fingerprint, label, publicKey }] }`: the caller's own passkeys and security keys (the credential
  *   id, base64url, to ask the authenticator for its PRF output) and own PGP public keys (armored, to
@@ -66,6 +78,7 @@ export const ESCROW_SYNC_ROUTES = [
   'PUT /v1/escrow-keys/trades/:code',
   'DELETE /v1/escrow-keys/trades/:code',
   'GET /v1/escrow-keys/unlock-methods',
+  'GET /v1/escrow-keys/reseal',
 ] as const;
 
 /** The only unlock methods: a passkey or security key's PRF output, or the person's PGP key. Never TOTP. */
@@ -157,7 +170,8 @@ async function allowedReaders(db: Queryable, accountId: string): Promise<{ id: s
 }
 
 export function escrowSyncRoutes(app: FastifyInstance): void {
-  // Readers: the holder, and members holding "Hold trade keys" (the holder's assignment).
+  // Readers: the holder, and members holding "Hold trade keys" (the holder's assignment). Checked
+  // live on every request; a member without it is 403 `trade-access-ended` (owner 2 Dec 2026).
   const reader = requireSession({ kinds: ['trader'], member: ESCROW_KEYS_ABILITY });
   // Writers: the holder's own session only (a member's gets 403 owner-only).
   const holder = requireSession({ kinds: ['trader'] });
@@ -280,7 +294,7 @@ export function escrowSyncRoutes(app: FastifyInstance): void {
       if (version <= had) throw new ApiError(409, 'stale-version', { version: had });
       await c.query(
         `insert into escrow_blobs (account_id, trade_code, ciphertext, version, updated_at) values ($1, $2, $3, $4, $5)
-         on conflict (account_id, trade_code) do update set ciphertext = excluded.ciphertext, version = excluded.version, updated_at = excluded.updated_at`,
+         on conflict (account_id, trade_code) do update set ciphertext = excluded.ciphertext, version = excluded.version, updated_at = excluded.updated_at, reseal = false`,
         [req.auth.accountId, code, ciphertext, version, now],
       );
       await c.query('delete from escrow_blob_wraps where account_id = $1 and trade_code = $2', [req.auth.accountId, code]);
@@ -310,6 +324,16 @@ export function escrowSyncRoutes(app: FastifyInstance): void {
         publicKey: openKey(deps.config, k.armored_enc, k.fingerprint),
       })),
     };
+  });
+
+  // Owner Jess, 2 Dec 2026: the copies a revoked member could still open (migration 950's flag),
+  // which the holder's device seals again under a new content key on its next app load.
+  app.get('/v1/escrow-keys/reseal', { preHandler: holder }, async (req) => {
+    const { rows } = await req.server.deps.db.query<{ trade_code: string }>(
+      'select trade_code from escrow_blobs where account_id = $1 and reseal order by updated_at, trade_code',
+      [req.auth.accountId],
+    );
+    return { codes: rows.map((r) => r.trade_code) };
   });
 
   app.delete('/v1/escrow-keys/trades/:code', { preHandler: holder }, async (req, reply) => {

@@ -279,14 +279,14 @@ describe('PUT /v1/trades/:code/proofs/:id: the payment proof', () => {
     expect(errorOf(await put(buyer, code, id, 'proof'))).toBe('proof-exists');
   });
 
-  it('a team member without Upload payment proof is refused (forbidden), and no member reads a proof (owner-only: members have no chat keys yet)', async () => {
+  it('a team member without Upload payment proof is refused (trade-access-ended), and no member reads a proof (owner-only: members have no chat keys yet)', async () => {
     const { buyer, code } = await tradeIn('secured');
     const id = newProofId();
     expect((await put(buyer, code, id, 'proof')).statusCode).toBe(204);
     const m = await memberOf(buyer.id, ['proof-upload', 'proof-see-partner', 'trades-mark-paid', 'trades-see-active']);
     const up = await put(m, code, newProofId(), 'proof');
     expect(up.statusCode).toBe(403);
-    expect(errorOf(up)).toBe('forbidden');
+    expect(errorOf(up)).toBe('trade-access-ended');
     const read = await get(m, code, id);
     expect(read.statusCode).toBe(403);
     expect(errorOf(read)).toBe('owner-only');
@@ -313,7 +313,7 @@ describe('PUT /v1/trades/:code/proofs/:id: the payment proof', () => {
     const t = (await loadTrade(deps.db, code))!;
     const paid = await m.browser.post(`/v1/trades/${code}/events`, { type: 'mark-paid', fiatCents: t.fiatCents.toString() });
     expect(paid.statusCode).toBe(403);
-    expect(errorOf(paid)).toBe('forbidden');
+    expect(errorOf(paid)).toBe('trade-access-ended');
     // Without the box that reads the trade: forbidden, nothing stored.
     const blind = await memberOf(buyer.id, ['trades-upload-proof']);
     const none = newProofId();
@@ -327,7 +327,7 @@ describe('PUT /v1/trades/:code/proofs/:id: the payment proof', () => {
   it('owner 26 Nov 2026: a member with Mark "I\'ve paid" alone marks paid end to end, logged, and cannot upload a proof', async () => {
     const { buyer, code } = await tradeIn('secured');
     const m = await memberOf(buyer.id, ['trades-see-active', 'trades-mark-paid']);
-    expect(errorOf(await put(m, code, newProofId(), 'proof'))).toBe('forbidden');
+    expect(errorOf(await put(m, code, newProofId(), 'proof'))).toBe('trade-access-ended');
     const t = (await loadTrade(deps.db, code))!;
     const paid = await m.browser.post(`/v1/trades/${code}/events`, { type: 'mark-paid', fiatCents: t.fiatCents.toString() });
     expect(paid.statusCode, paid.body).toBe(200);

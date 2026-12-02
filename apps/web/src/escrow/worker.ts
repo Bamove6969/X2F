@@ -15,6 +15,7 @@ import { createEscrowRuntime, type ConfirmedTrade, type EscrowAction, type Escro
 import { httpKeySyncApi, restoreTrades, withKeySync } from './keySync.js';
 import { openEscrowStore } from './store.js';
 import { storeHolds } from './memberKey.js';
+import { forgetMemberTrades, openMemberCopies } from './memberCopies.js';
 import type { RecoveryAddressStatement } from '@x2f/trade';
 import { createAckKeeper } from '../chat/ack.js';
 import { createChatEngine, type ChatEngine } from '../chat/engine.js';
@@ -34,9 +35,12 @@ export type ToWorker =
   | { t: 'sign-recovery-address'; id: number; code: string; address: string; issuedAt: string }
   // Escrow-key sync (keySync.ts restoreTrades): the holder's reader key, unlocked on the page (WebAuthn
   // PRF or the PGP paste happen there); the trade copies are opened and stored here, in this worker's store.
-  | { t: 'restore-trades'; id: number; boxPublic: string; boxSecret: Uint8Array }
+  // `member`: a team member's restore (memberKey.ts), whose codes are kept to delete them on a revoke.
+  | { t: 'restore-trades'; id: number; boxPublic: string; boxSecret: Uint8Array; member?: boolean }
   // Team members' trade boxes (memberKey.ts): whether this device's store holds a trade's record.
-  | { t: 'holds-trade'; id: number; code: string };
+  | { t: 'holds-trade'; id: number; code: string }
+  // Owner Jess, 2 Dec 2026: the member's trade access ended; every trade they restored here goes.
+  | { t: 'forget-member-trades'; id: number };
 
 export type FromWorker =
   | { t: 'status'; code: string; status: EscrowStatus }
@@ -45,7 +49,9 @@ export type FromWorker =
   /** The codes restored, or null when the restore failed. Only codes cross back, never a secret. */
   | { t: 'restored-trades'; id: number; codes: string[] | null }
   /** Whether the store holds the trade (false on any failure). Only a yes or no crosses back. */
-  | { t: 'holds-trade'; id: number; held: boolean };
+  | { t: 'holds-trade'; id: number; held: boolean }
+  /** The codes deleted (empty on a failure). */
+  | { t: 'forgot-member-trades'; id: number; codes: string[] };
 
 export interface Port {
   postMessage(m: FromWorker): void;
@@ -89,8 +95,9 @@ export const RUNTIME_FAILED: EscrowStatus = {
 export function serveEscrow(
   port: Port,
   makeRuntime: (onStatus: (code: string, s: EscrowStatus) => void) => Promise<EscrowRuntime>,
-  restore?: (reader: BoxKeyPair) => Promise<string[]>,
+  restore?: (reader: BoxKeyPair, o: { member: boolean }) => Promise<string[]>,
   holds?: (code: string) => Promise<boolean>,
+  forget?: (stop: (code: string) => Promise<void>) => Promise<string[]>,
 ): void {
   const runtime = (async () => makeRuntime((code, status) => port.postMessage({ t: 'status', code, status })))();
   runtime.catch(() => undefined);
@@ -103,7 +110,7 @@ export function serveEscrow(
       const id = m.id;
       const ok = typeof m.boxPublic === 'string' && /^[0-9a-f]{64}$/.test(m.boxPublic) && m.boxSecret instanceof Uint8Array && m.boxSecret.length === 32;
       if (!ok || restore === undefined) return port.postMessage({ t: 'restored-trades', id, codes: null });
-      void restore({ boxPublic: m.boxPublic as string, boxSecret: m.boxSecret as Uint8Array }).then(
+      void restore({ boxPublic: m.boxPublic as string, boxSecret: m.boxSecret as Uint8Array }, { member: m.member === true }).then(
         (codes) => port.postMessage({ t: 'restored-trades', id, codes }),
         () => port.postMessage({ t: 'restored-trades', id, codes: null }),
       );
@@ -117,6 +124,21 @@ export function serveEscrow(
       void holds(m.code).then(
         (held) => port.postMessage({ t: 'holds-trade', id, held: held === true }),
         () => port.postMessage({ t: 'holds-trade', id, held: false }),
+      );
+      return;
+    }
+    if (m.t === 'forget-member-trades') {
+      // Each trade's escrow stops first (when a runtime runs), then its record goes.
+      if (typeof m.id !== 'number') return;
+      const id = m.id;
+      if (forget === undefined) return port.postMessage({ t: 'forgot-member-trades', id, codes: [] });
+      const stop = async (code: string): Promise<void> => {
+        const rt = await runtime.catch(() => null);
+        if (rt !== null) await rt.stop(code);
+      };
+      void forget(stop).then(
+        (codes) => port.postMessage({ t: 'forgot-member-trades', id, codes }),
+        () => port.postMessage({ t: 'forgot-member-trades', id, codes: [] }),
       );
       return;
     }
@@ -231,10 +253,14 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       VITE_RELAY_URL: import.meta.env.VITE_RELAY_URL as string | undefined,
       VITE_NODE_PROXY_URL: import.meta.env.VITE_NODE_PROXY_URL as string | undefined,
     });
+    // Escrow-key sync (migration 860): each write also refreshes the end-to-end encrypted server copy.
+    const store = withKeySync(await openEscrowStore(), httpKeySyncApi());
+    // Owner Jess, 2 Dec 2026: on the holder's app load, the trades a revoked member could still open
+    // are sealed again under new keys (keySync.ts `reseal`; a member's session is refused and skips it).
+    void store.reseal().catch(() => undefined);
     return createEscrowRuntime({
       api: httpEscrowApi(),
-      // Escrow-key sync (migration 860): each write also refreshes the end-to-end encrypted server copy.
-      store: withKeySync(await openEscrowStore(), httpKeySyncApi()),
+      store,
       config,
       engine: new MoneroMultisigEngine({ network }),
       newIdentity: generateIdentity,
@@ -244,11 +270,21 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       prepareChat: tradeChatPreparer({ openTradeChat: httpOpenTradeChat(), engine: sharedChatEngine }),
       onStatus,
     });
-  }, async (reader) => {
+  }, async (reader, { member }) => {
     // Its own connection to the same store; the plain store, so a restored trade is not uploaded again.
     const store = await openEscrowStore();
     try {
-      return await restoreTrades(store, httpKeySyncApi(), reader);
+      const codes = await restoreTrades(store, httpKeySyncApi(), reader);
+      // A member's restored trades are listed, to delete them the moment their trade access ends.
+      if (member && codes.length > 0) {
+        const copies = await openMemberCopies();
+        try {
+          await copies.add(codes);
+        } finally {
+          copies.close();
+        }
+      }
+      return codes;
     } finally {
       store.close();
     }
@@ -257,6 +293,15 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
     try {
       return await storeHolds(store, code);
     } finally {
+      store.close();
+    }
+  }, async (stop) => {
+    const store = await openEscrowStore();
+    const copies = await openMemberCopies();
+    try {
+      return await forgetMemberTrades(store, copies, stop);
+    } finally {
+      copies.close();
       store.close();
     }
   });

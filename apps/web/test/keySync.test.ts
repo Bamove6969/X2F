@@ -6,6 +6,7 @@ import {
   restoreTrades, sealTrade, toB64, withKeySync, type KeySyncApi, type Reader, type TradeCopy, type UnlockEnvelope,
 } from '../src/escrow/keySync.js';
 import { openEscrowStore, type EscrowRecord } from '../src/escrow/store.js';
+import { forgetMemberTrades, openMemberCopies } from '../src/escrow/memberCopies.js';
 
 // Escrow-key sync (migration 860): the browser's end-to-end wrap and unwrap. The server (here a
 // fake API) only ever sees ciphertext; each reader opens only with its own reader secret.
@@ -121,14 +122,17 @@ describe('reader unlocks', () => {
 });
 
 /** An in-memory API that keeps exactly what the browser sends (the server's view). */
-function fakeApi(readers: Reader[], me: string) {
+function fakeApi(readers: Reader[], me: string, reseal: string[] = []) {
   const copies = new Map<string, { version: number } & TradeCopy>();
   const api: KeySyncApi = {
     readers: async () => readers,
+    resealCodes: async () => reseal.filter((c) => copies.has(c)),
     async putTrade(code, body) {
       const had = copies.get(code)?.version ?? 0;
       if (body.version <= had) return { stale: had };
       copies.set(code, body);
+      // The PUT clears the reseal flag (migration 950).
+      if (reseal.includes(code)) reseal.splice(reseal.indexOf(code), 1);
       return { ok: true };
     },
     async deleteTrade(code) {
@@ -143,7 +147,7 @@ function fakeApi(readers: Reader[], me: string) {
     getReader: async () => null,
     putReader: async () => ({ id: me }),
   };
-  return { api, copies };
+  return { api, copies, reseal };
 }
 
 describe('sync on write and restore on a new device', () => {
@@ -185,5 +189,80 @@ describe('sync on write and restore on a new device', () => {
     await b.save(record(CODE));
     await b.idle();
     expect(some.copies.get(CODE)!.version).toBe(10_001);
+  });
+});
+
+// Owner Jess, 2 Dec 2026: revoking a member rotates the trade's key. The API dropped the member's
+// wrap and flagged the copy; the holder's device seals it again under a new content key to the
+// readers left, with the same compare-and-swap write.
+describe('reseal after a revoke (keySync.ts reseal)', () => {
+  it("seals each flagged trade this device holds again under a new key, to the readers left; the member's old key opens nothing newer", async () => {
+    const holder = await newReaderKey();
+    const member = await newReaderKey();
+    const OTHER = 'EEEE-FFFF-GGGG-HHHH';
+    const readers: Reader[] = [{ id: 'h', publicKey: holder.boxPublic }, { id: 'm', publicKey: member.boxPublic }];
+    const server = fakeApi(readers, 'h');
+    let t = 1000;
+    const local = withKeySync(await openEscrowStore({ indexedDB: new IDBFactory() }), server.api, { now: () => t++ });
+    await local.save(record(CODE));
+    await local.idle();
+    const before = server.copies.get(CODE)!;
+    expect(before.wraps.map((w) => w.readerId)).toEqual(['h', 'm']);
+    // What the member could open (and copy) before the revoke.
+    const oldWrap = before.wraps.find((w) => w.readerId === 'm')!.wrapped;
+    expect((await openTrade(CODE, before.version, before.ciphertext, oldWrap, member)).record.code).toBe(CODE);
+
+    // The revoke: the member leaves the readers; this copy (and one this device does not hold) is flagged.
+    readers.splice(1, 1);
+    server.copies.set(OTHER, { version: 1, ciphertext: 'x', wraps: [] });
+    server.reseal.push(CODE, OTHER);
+    expect(await local.reseal()).toEqual([CODE]);
+    const after = server.copies.get(CODE)!;
+    expect(after.version).toBeGreaterThan(before.version);
+    expect(after.wraps.map((w) => w.readerId)).toEqual(['h']);
+    expect(after.ciphertext).not.toBe(before.ciphertext);
+    // The holder still opens it; the member's old wrap (its old content key) opens no new version.
+    expect((await openTrade(CODE, after.version, after.ciphertext, after.wraps[0]!.wrapped, holder)).record.code).toBe(CODE);
+    await expect(openTrade(CODE, after.version, after.ciphertext, oldWrap, member)).rejects.toThrow(KeySyncError);
+    // The write cleared the flag; the trade this device does not hold waits for another holder device.
+    expect(server.reseal).toEqual([OTHER]);
+    expect(await local.reseal()).toEqual([]);
+  });
+
+  it('a stale write is retried above the stored version; an API without the route (a member) reseals nothing', async () => {
+    const holder = await newReaderKey();
+    const server = fakeApi([{ id: 'h', publicKey: holder.boxPublic }], 'h');
+    const local = withKeySync(await openEscrowStore({ indexedDB: new IDBFactory() }), server.api, { now: () => 5 });
+    await local.save(record(CODE));
+    await local.idle();
+    server.copies.set(CODE, { ...server.copies.get(CODE)!, version: 9_000 });
+    server.reseal.push(CODE);
+    expect(await local.reseal()).toEqual([CODE]);
+    expect(server.copies.get(CODE)!.version).toBe(9_001);
+    const { resealCodes: _gone, ...noRoute } = server.api;
+    expect(await withKeySync(await openEscrowStore({ indexedDB: new IDBFactory() }), noRoute).reseal()).toEqual([]);
+  });
+});
+
+// Owner Jess, 2 Dec 2026: a member's device deletes the trades it restored the moment their access ends.
+describe("a member device's restored trades (memberCopies.ts)", () => {
+  it('only the codes the member restored are stopped and deleted, never a record this device made itself', async () => {
+    const idb = new IDBFactory();
+    const store = await openEscrowStore({ indexedDB: idb });
+    const OWN = 'EEEE-FFFF-GGGG-HHHH';
+    await store.save(record(CODE));
+    await store.save(record(OWN));
+    const copies = await openMemberCopies({ indexedDB: idb });
+    await copies.add([CODE]);
+    expect(await copies.list()).toEqual([CODE]);
+    const stopped: string[] = [];
+    expect(await forgetMemberTrades(store, copies, async (c) => void stopped.push(c))).toEqual([CODE]);
+    expect(stopped).toEqual([CODE]);
+    expect(await store.load(CODE)).toBeNull();
+    expect((await store.load(OWN))?.code).toBe(OWN);
+    expect(await copies.list()).toEqual([]);
+    // Nothing listed: nothing deleted.
+    expect(await forgetMemberTrades(store, copies, async () => undefined)).toEqual([]);
+    copies.close();
   });
 });

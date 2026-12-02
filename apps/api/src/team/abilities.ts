@@ -256,6 +256,23 @@ export function hasAbility(stored: readonly string[], need: AbilityNeed): boolea
 }
 
 /**
+ * The boxes that are a member's access to the account's trades on their own device (owner Jess,
+ * 2 Dec 2026): Hold trade keys and the four member trade steps (team/memberTrade.ts). Taking one
+ * away (or removing the member) ends that access on EVERY trade at once, including ones the member
+ * already opened: each request reads the member's boxes live (auth/sessions.ts requireSession, and
+ * `assertLiveMember` again in the step's transaction; nothing is cached), and the refusal is 403
+ * `trade-access-ended` instead of the generic `forbidden`, so the member's device drops the trades.
+ */
+export const TRADE_ACCESS_BOXES: ReadonlySet<string> = new Set(['trades-escrow-keys', 'trades-fund', 'trades-release', 'trades-upload-proof', 'trades-mark-paid']);
+
+/** The 403 code for a member who lacks `need`: `trade-access-ended` when every box it names is a trade-access box, else `forbidden`. */
+export function memberRefusal(need: AbilityNeed): 'trade-access-ended' | 'forbidden' {
+  if (need === 'any') return 'forbidden';
+  const ids = typeof need === 'string' ? [need] : need;
+  return ids.length > 0 && ids.every((id) => TRADE_ACCESS_BOXES.has(id)) ? 'trade-access-ended' : 'forbidden';
+}
+
+/**
  * Boxes that only work together with others (owner question trades-release, 26 Nov 2026; owner
  * 26 Nov 18:41 UTC for funding): Release coins and Fund the escrow sign with the synced trade keys,
  * so each needs Hold trade keys. A set holding one without all it needs is refused (`parseAbilities`:

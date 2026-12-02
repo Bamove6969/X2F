@@ -424,13 +424,13 @@ describe('owner-only', () => {
     expect((await m.browser.get('/v1/account/me')).statusCode).toBe(200);
   });
 
-  it('a member without Release coins never releases (forbidden), and no member registers a trade identity (member-cannot-sign)', async () => {
+  it('a member without Release coins never releases (trade-access-ended), and no member registers a trade identity (member-cannot-sign)', async () => {
     const owner = await team();
     const buyer = await team();
     const m = await member(owner.id, ['trades']);
     const t = await seedTrade(deps, { sellerId: owner.id, buyerId: buyer.id, poster: 'seller' });
     await driveTo(deps, t.trade, 'paid');
-    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'release-started' }))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'release-started' }))).toEqual({ status: 403, error: 'trade-access-ended' });
     expect(err(await m.browser.post(`/v1/trades/${t.code}/identity`, {}))).toEqual({ status: 403, error: 'member-cannot-sign' });
   });
 
@@ -461,7 +461,7 @@ describe('owner-only', () => {
     expect(list[0]!.detail).toMatchObject({ amountAtomic: paid.amountAtomic.toString(), confirmedWith: 'passkey' });
     expect((await owner.browser.get('/v1/team/audit?trade=nope!')).statusCode).toBe(400);
     // Funding is its own box (owner 26 Nov 2026): Release coins does not open it.
-    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'fund-started' }))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'fund-started' }))).toEqual({ status: 403, error: 'trade-access-ended' });
   });
 
   it('owner 26 Nov 2026 18:41 UTC: a member with Fund the escrow and Hold trade keys funds the lead\'s sell trade only with a fund-trade key confirm for that trade, logged under their name', async () => {
@@ -490,17 +490,17 @@ describe('owner-only', () => {
     expect(list[0]).toMatchObject({ action: 'fund-started', memberName: m.name, actorKind: 'member' });
     expect(list[0]!.detail).toMatchObject({ confirmedWith: 'pgp' });
     // Fund the escrow opens no release, and the trade's take, accept and identity stay the owner's device's.
-    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'release-started' }))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'release-started' }))).toEqual({ status: 403, error: 'trade-access-ended' });
     for (const path of ['identity', 'wallet']) expect((await m.browser.post(`/v1/trades/${t.code}/${path}`, {})).statusCode, path).toBe(403);
   });
 
-  it('owner 26 Nov 2026: without Fund the escrow a member never funds (forbidden, even with Hold trade keys); Fund the escrow without Hold trade keys is refused by the API and the database', async () => {
+  it('owner 26 Nov 2026: without Fund the escrow a member never funds (trade-access-ended, even with Hold trade keys); Fund the escrow without Hold trade keys is refused by the API and the database', async () => {
     const owner = await team();
     const buyer = await team();
     const keysOnly = await member(owner.id, { abilities: ['trades-see-active', 'trades-escrow-keys'] });
     const t = await seedTrade(deps, { sellerId: owner.id, buyerId: buyer.id, poster: 'seller' });
     await driveTo(deps, t.trade, 'funding');
-    expect(err(await keysOnly.browser.post(`/v1/trades/${t.code}/events`, { type: 'fund-started' }))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await keysOnly.browser.post(`/v1/trades/${t.code}/events`, { type: 'fund-started' }))).toEqual({ status: 403, error: 'trade-access-ended' });
     const m = await member(owner.id, ['trades']);
     const bad = sortAbilities([...rolesToAbilities(['trades']), 'trades-fund']);
     const confirmToken = await confirmed(owner, { kind: 'team-abilities', memberId: m.id, abilities: bad.join(',') } as never);
@@ -1143,9 +1143,9 @@ describe('the owner\'s hard rules no box can grant (J-10)', () => {
     const t = await seedTrade(deps, { sellerId: owner.id, buyerId: buyer.id, poster: 'seller' });
     await driveTo(deps, t.trade, 'paid');
     // Owner question trades-release: releasing needs the Release coins box, which no role or preset ticks.
-    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'release-started' }))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'release-started' }))).toEqual({ status: 403, error: 'trade-access-ended' });
     // Owner 26 Nov 2026: funding needs the Fund the escrow box, which no role or preset ticks either.
-    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'fund-started' }))).toEqual({ status: 403, error: 'forbidden' });
+    expect(err(await m.browser.post(`/v1/trades/${t.code}/events`, { type: 'fund-started' }))).toEqual({ status: 403, error: 'trade-access-ended' });
     expect((await loadTrade(deps.db, t.code))!.state).toBe('paid');
     expect(await auditRows(owner.id)).toEqual([]);
   });

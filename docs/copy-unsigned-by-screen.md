@@ -7974,7 +7974,7 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4038** across **202** source
 |---|---|
 | `apps/web/src/screens/settings/recoveryCopy.ts:25` | `Anyone who gets this code can take your account` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:27` | `Whoever has this code can log in as you. They do not need your passkey, security key, PGP key or authenticator app.` |
-| `apps/web/src/screens/settings/recoveryCopy.ts:28` | `For one hour after they use it, they can remove every one of your login methods and replace them with their own, shutting you out of your own account. Without help from our moderators, you may not be able to get back in.` |
+| `apps/web/src/screens/settings/recoveryCopy.ts:28` | `They can remove every one of your login methods and replace them with their own, shutting you out of your own account. Without help from our moderators, you may not be able to get back in.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:29` | `Once in, they can see your open trades, chat as you and change the wallets your coins are paid to.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:30` | `X2F staff will never ask for this code. Never type it into a chat or an email, and never keep it in a screenshot, a photo or a cloud note.` |
 | `apps/web/src/screens/settings/recoveryCopy.ts:33` | `You have one recovery code at a time. If anyone else may have seen it, make a new one in Security settings straight away. That cancels this one.` |

@@ -44,7 +44,8 @@ export async function loadMemberTrade(client: Pick<EscrowClient, 'restoreTrades'
   if (client.restoreTrades === undefined) return 'failed';
   let codes: string[] | null;
   try {
-    codes = await client.restoreTrades(reader);
+    // `member`: the worker lists these codes, to delete them when the member's trade access ends.
+    codes = await client.restoreTrades(reader, { member: true });
   } catch {
     codes = null;
   } finally {
@@ -54,4 +55,16 @@ export async function loadMemberTrade(client: Pick<EscrowClient, 'restoreTrades'
   const own = normalizeTradeCode(code);
   if (own !== null && codes.includes(own)) return 'loaded';
   return (await deviceHolds(client, code)) ? 'loaded' : 'not-in-copy';
+}
+
+/**
+ * Owner Jess, 2 Dec 2026: the member's trade access ended (the API's 403 `trade-access-ended`, or
+ * their boxes no longer hold "Hold trade keys"): every trade record this device restored for them
+ * is stopped and deleted at once (memberCopies.ts). Returns the codes deleted; [] when there were
+ * none or the client cannot say. A copy already taken off this device is beyond reach; X2F refuses
+ * every use of it through X2F and the lead's device rotates the keys (keySync.ts `reseal`).
+ */
+export async function dropMemberTrades(client: Pick<EscrowClient, 'forgetMemberTrades'>): Promise<string[]> {
+  if (client.forgetMemberTrades === undefined) return [];
+  return client.forgetMemberTrades().catch(() => []);
 }

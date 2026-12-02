@@ -202,6 +202,10 @@ export type ApiErrorCode =
   | 'release-needs-trade-keys'
   // Owner 26 Nov 2026 18:41 UTC: Fund the escrow needs Hold trade keys too.
   | 'fund-needs-trade-keys'
+  // Owner Jess, 2 Dec 2026: a member's trade access was taken away (or never given): an escrow-key
+  // read or a member trade step (fund, release, proof upload, I've paid) without its box, refused
+  // on every trade at once, including ones the member already opened (team/abilities.ts TRADE_ACCESS_BOXES).
+  | 'trade-access-ended'
   // J-20 (owner p7-4, p7-11; review S-m4): a member's action on a trade or offer outside their
   // trade-size band, and a session end asked for past the member's working hours.
   | 'outside-trade-band'
