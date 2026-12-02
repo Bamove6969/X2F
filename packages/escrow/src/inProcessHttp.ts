@@ -6,9 +6,9 @@ import { DAEMON_TIMEOUT_MS } from './engine.js';
  * worker): its glue (`js_send_json_request` / `js_send_binary_request` in monero-ts/dist/monero.js)
  * calls `HttpClient.createCancelToken()` and `HttpClient.request({...})` on the global object.
  *
- * Only a resumed REGTEST wallet runs in-process (monero-ts 0.11.16 drops the regtest flag when its
- * worker reopens wallet data; see MoneroMultisigEngine.resume). In the web app's bundle monero-ts
- * never sets that global (`typeof require` is undefined there) and its own client cannot send
+ * Only a resumed REGTEST wallet runs in-process (monero-ts's worker dropped the regtest flag when it
+ * reopened wallet data, observed on 0.11.16; see MoneroMultisigEngine.resume). In the web app's
+ * bundle monero-ts never sets that global (`typeof require` is undefined there) and its own client cannot send
  * anyway (its Node `http`/`https` imports are an empty module), so a regtest page reloaded
  * mid-trade could never sync its escrow wallet (demo, 10 Nov). This client is a plain `fetch`, the
  * same in Node and in the browser. No digest auth and no SOCKS proxy (the node proxy needs

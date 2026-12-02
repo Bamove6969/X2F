@@ -176,7 +176,7 @@ describe('with real monero-ts wallets (offline)', () => {
       const sb = new MoneroMultisigSession(b!, 'http://node.test', 'pw');
       const [pa, pb] = await Promise.all([sa.prepare(), sb.prepare()]);
       expect((await refusal(sa.make([pb, pa]))).code).toBe('bad-multisig');
-      // monero-ts 0.11.16 has no isMultisig in its WebAssembly; the multisig info says the same.
+      // No isMultisig in monero-ts's WebAssembly (observed on 0.11.16); the multisig info says the same.
       expect((await a!.getMultisigInfo()).getIsMultisig()).toBe(false);
     } finally {
       await a!.close();

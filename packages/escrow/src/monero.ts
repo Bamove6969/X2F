@@ -678,8 +678,9 @@ export class MoneroMultisigEngine implements EscrowEngine {
     } catch {
       throw new EscrowError('bad-saved-session', 'not base64');
     }
-    // monero-ts 0.11.16 drops the regtest flag when a worker reopens wallet data, so a
-    // resumed regtest wallet runs in-process. Other networks keep the worker. In-process, its
+    // A worker that reopened wallet data dropped the regtest flag (observed on monero-ts 0.11.16;
+    // not re-verified on 0.11.22, whose worker source now forwards it), so a resumed regtest
+    // wallet runs in-process. Other networks keep the worker. In-process, its
     // daemon requests go through a plain fetch (inProcessHttp.ts): in the web app's bundle
     // monero-ts's own in-process client cannot send, so a reloaded page never synced (10 Nov).
     if (this.opts.network === 'regtest') {
