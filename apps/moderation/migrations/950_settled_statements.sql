@@ -1,5 +1,5 @@
 -- Settled-without-device proof, phase 1 (lead call: option C, hybrid; apps/moderation settled.ts).
--- Moderation number 950, as the API's 950_settled_statements.
+-- Moderation number 950 (the API's is 960_settled_statements; its 950 is 950_delete_account).
 --
 -- mod_settled_statements: the settled statement (@x2f/trade SettledStatement: trade, escrow address,
 -- kind, tx hash, tx secret key) this service signed for each sweep its watcher counted and the API
