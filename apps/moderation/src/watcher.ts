@@ -341,6 +341,16 @@ const reportBody = (trade: string, r: WatchReport, settledKind: SettleKind | Rul
   return { kind: 'late-funds', trade };
 };
 
+/**
+ * A report the API took. 409 `wrong-state` counts as taken: every report is safe to repeat, and the
+ * watch state is saved only after a whole pass was accepted, so a pass that crashed (or lost its save
+ * to a stale version) after the API applied its reports repeats them, and the API, already past them,
+ * answers `wrong-state`. Treating that as a refusal would stall the trade for good. The cost: a
+ * `wrong-state` that is NOT a repeat (the trade moved on some other way) is taken too; for `settled`
+ * the settled statement that follows is then checked by the API against the trade's own recorded tx
+ * (`wrong-tx`) and recorded here as refused, never posted again, so nothing is claimed that the
+ * trade does not record.
+ */
 const accepted = (r: { status: number; error: string | null }): boolean => r.status === 201 || r.status === 200 || (r.status === 409 && r.error === 'wrong-state');
 
 export function createWatcher(o: WatcherOptions): Watcher {
@@ -523,7 +533,7 @@ export function createWatcher(o: WatcherOptions): Watcher {
     const settledReport = step.reports.find((r) => r.kind === 'settled');
     if (o.signingSecret && settledReport !== undefined && settledReport.kind === 'settled' && spend !== null && settledReport.txHash === spend.txHash) {
       const txKey = own ? (handle.txKeyOf ? await handle.txKeyOf(spend.txHash).catch(() => null) : null) : (provedKeys.get(spend.txHash) ?? null);
-      await keepSettledStatement(o.db, { trade: row.trade, escrowAddress: row.escrow_address, kind: settledKind, txHash: spend.txHash, txKey }, o.signingSecret, o.log);
+      await keepSettledStatement(o.db, { trade: row.trade, escrowAddress: row.escrow_address, kind: settledKind, txHash: spend.txHash, txKey }, o.signingSecret, o.log, o.now());
     }
     // Review B1, M2: a lien recovery signed for this trade stops counting once it can no longer be
     // paid: a sweep counted here for a kind that never pays it (a refund), or a watch that ends with
@@ -600,7 +610,7 @@ export function createWatcher(o: WatcherOptions): Watcher {
     await passTrades();
     // Settled-without-device proof (phase 1): the statements kept (this pass or earlier) go to the API
     // until it took or refused each; never in the way of the watch itself.
-    if (o.signingSecret) await postSettledStatements(o.db, (b) => o.link.report(b), o.log).catch(() => o.log({ reason: 'settled-statements-post-failed' }));
+    if (o.signingSecret) await postSettledStatements(o.db, (b) => o.link.report(b), o.log, o.now()).catch(() => o.log({ reason: 'settled-statements-post-failed' }));
   };
 
   const passTrades = async (): Promise<void> => {

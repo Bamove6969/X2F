@@ -15,6 +15,11 @@ import type pg from 'pg';
  * ruling's payout: `buildRelease`'s key), `PartyHandle.txKeyOf`; for a seller–buyer settlement shown
  * only through an import, the trade party's `spend.info` key that `proveSweep` just proved. With no
  * key, no kind or no escrow address there is no statement (logged): the device then fails closed.
+ *
+ * Open, for phase 2 (lead review of 45ddacf2): a key that could not be read when the sweep was
+ * counted (txKeyOf rejected, e.g. the daemon did not answer in time) is never asked for again: the
+ * sweep is then in the saved watch state and no later pass keeps a statement for it. A retry of the
+ * missed key (a pending row per counted sweep, filled on a later pass) is left for phase 2.
  */
 
 /** What a statement is built from: the watcher's own facts for one counted sweep. */
@@ -35,7 +40,7 @@ export interface SettledFacts {
  * fact is `no-<fact>` and nothing is kept. Database errors propagate (the watcher's pass then saves
  * nothing and counts the sweep again next time).
  */
-export async function keepSettledStatement(db: pg.Pool, f: SettledFacts, signingSecret: Uint8Array, log: (e: { reason: string }) => void): Promise<'kept' | 'no-escrow' | 'no-kind' | 'no-key' | 'malformed'> {
+export async function keepSettledStatement(db: pg.Pool, f: SettledFacts, signingSecret: Uint8Array, log: (e: { reason: string }) => void, now: Date = new Date()): Promise<'kept' | 'no-escrow' | 'no-kind' | 'no-key' | 'malformed'> {
   const miss = f.escrowAddress === null || f.escrowAddress === '' ? 'no-escrow' : f.kind === null ? 'no-kind' : f.txKey === null || f.txKey === '' ? 'no-key' : null;
   if (miss !== null) {
     log({ reason: `settled-statement-${miss}` });
@@ -48,11 +53,19 @@ export async function keepSettledStatement(db: pg.Pool, f: SettledFacts, signing
   }
   const sig = await signSettledStatement(statement, signingSecret);
   await db.query(
-    'insert into mod_settled_statements (trade, tx_hash, statement, sig) values ($1, $2, $3, $4) on conflict (trade, tx_hash) do nothing',
-    [f.trade, f.txHash, JSON.stringify(statement), sig],
+    'insert into mod_settled_statements (trade, tx_hash, statement, sig, created_at) values ($1, $2, $3, $4, $5) on conflict (trade, tx_hash) do nothing',
+    [f.trade, f.txHash, JSON.stringify(statement), sig, now],
   );
   return 'kept';
 }
+
+/**
+ * How long a kept statement the API has not answered for good is posted again (the API down, a 5xx,
+ * an API without the route): 7 days from when it was kept, by this service's clock. Then it is
+ * recorded refused as `expired` and logged once (`settled-statement-expired`); the device that
+ * needed it fails closed (phase 2), as with no statement at all.
+ */
+export const SETTLED_STATEMENT_POST_MAX_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * The API's answers that end the posting for good (the statement is kept here, marked refused):
@@ -72,7 +85,13 @@ export async function postSettledStatements(
   db: pg.Pool,
   report: (body: unknown) => Promise<{ status: number; error: string | null }>,
   log: (e: { reason: string }) => void,
+  now: Date = new Date(),
 ): Promise<void> {
+  const expired = await db.query(
+    `update mod_settled_statements set refused = 'expired' where posted_at is null and refused is null and created_at <= $1`,
+    [new Date(now.getTime() - SETTLED_STATEMENT_POST_MAX_MS)],
+  );
+  for (let i = 0; i < (expired.rowCount ?? 0); i++) log({ reason: 'settled-statement-expired' });
   const { rows } = await db.query<{ trade: string; tx_hash: string; statement: unknown; sig: string }>(
     'select trade, tx_hash, statement, sig from mod_settled_statements where posted_at is null and refused is null order by created_at, trade',
   );

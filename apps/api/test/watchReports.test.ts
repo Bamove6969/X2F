@@ -961,6 +961,25 @@ describe('the settled statement (settled-without-device proof, phase 1)', () => 
     expect(((await get(t.code, await party(t.code, 'buyer'))).json() as { statement: SettledStatement }).statement).toEqual(first);
   });
 
+  it('a stale statement is never served: with two kept for one trade (re-closed with a new tx), only the one for the tx the trade records', async () => {
+    const { t, txHash: first } = await settled();
+    const a = statementFor(t.code, first);
+    expect((await post(t.code, a)).statusCode).toBe(201);
+    // The trade's recorded sweep changes (as a re-close would record): a statement for the new tx is kept too.
+    const second = randomBytes(32).toString('hex');
+    await deps.db.query('update trades set tx_hash = $2 where code = $1', [t.code, second]);
+    const b = statementFor(t.code, second, { txKey: '0'.repeat(62) + '0b' });
+    expect((await post(t.code, b)).statusCode).toBe(201);
+    expect((await deps.db.query('select 1 from settled_statements where code = $1', [t.code])).rows).toHaveLength(2);
+    const buyer = await party(t.code, 'buyer');
+    expect(((await get(t.code, buyer)).json() as { statement: SettledStatement }).statement).toEqual(b);
+    await deps.db.query('update trades set tx_hash = $2 where code = $1', [t.code, first]);
+    expect(((await get(t.code, buyer)).json() as { statement: SettledStatement }).statement).toEqual(a);
+    // A recorded tx with no statement kept: nothing is served (never the other one).
+    await deps.db.query('update trades set tx_hash = $2 where code = $1', [t.code, randomBytes(32).toString('hex')]);
+    expect((await get(t.code, buyer)).statusCode).toBe(204);
+  });
+
   it('goes with its trade (on delete cascade)', async () => {
     const { rows } = await deps.db.query<{ confdeltype: string }>(
       `select confdeltype from pg_constraint where conrelid = 'settled_statements'::regclass and contype = 'f'`,

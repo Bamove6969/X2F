@@ -20,6 +20,7 @@ import {
 import sodium from 'libsodium-wrappers';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { SETTLED_STATEMENT_POST_MAX_MS } from '../src/settled.js';
 import { relayRegisterMessage, reviveWatchState, startModeration, type Fetch, type ModerationHandle, type WorkItem } from '../src/main.js';
 import { MOD_TEMPLATE_DB } from './setup/postgres.js';
 
@@ -1286,6 +1287,50 @@ describe('the settled statement (settled-without-device proof, phase 1)', () => 
     net.answer = () => ({ status: 201 });
     await m.handle.watch();
     expect(statements(net, code)).toHaveLength(3);
+    await m.handle.stop();
+  });
+
+  it('settled taken as wrong-state (a repeat after a crash, or a trade that moved on): the statement is still offered, and a wrong-tx refusal is recorded and never asked again', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const { code, p } = await swept(net, m, 'buyer-cancel', true);
+    p.handle.builderOf = () => 'buyer';
+    p.txKeys.set(hash('b'), KEY);
+    net.answer = (r) => (r.kind === 'settled' ? { status: 409, error: 'wrong-state' } : r.kind === 'settled-statement' ? { status: 409, error: 'wrong-tx' } : { status: 201 });
+    await m.handle.watch();
+    expect(net.reports.filter((r) => r.kind === 'settled' && r.trade === code)).toHaveLength(1);
+    expect(statements(net, code)).toHaveLength(1);
+    expect(logs).toContain('settled-statement-refused-409');
+    const { rows } = await db.query<{ refused: string | null; posted_at: Date | null }>('select refused, posted_at from mod_settled_statements where trade = $1', [code]);
+    expect(rows).toEqual([{ refused: 'wrong-tx', posted_at: null }]);
+    await m.handle.watch();
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(1);
+    await m.handle.stop();
+  });
+
+  it('an API that never answers for good: asked again for 7 days from when it was kept, then recorded expired, logged once, and never asked again', async () => {
+    const { net, fetch } = fakeNetwork();
+    const logs: string[] = [];
+    const m = await moderation(fetch, logs);
+    const { code, p } = await swept(net, m, 'buyer-cancel', true);
+    p.handle.builderOf = () => 'buyer';
+    p.txKeys.set(hash('b'), KEY);
+    net.answer = (r) => (r.kind === 'settled-statement' ? { status: 503 } : { status: 201 });
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(1);
+    clock = new Date(clock.getTime() + SETTLED_STATEMENT_POST_MAX_MS - 60_000);
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(2);
+    expect(logs).not.toContain('settled-statement-expired');
+    clock = new Date(clock.getTime() + 60_000);
+    await m.handle.watch();
+    await m.handle.watch();
+    expect(statements(net, code)).toHaveLength(2);
+    expect(logs.filter((l) => l === 'settled-statement-expired')).toHaveLength(1);
+    const { rows } = await db.query<{ refused: string | null }>('select refused from mod_settled_statements where trade = $1', [code]);
+    expect(rows).toEqual([{ refused: 'expired' }]);
     await m.handle.stop();
   });
 });

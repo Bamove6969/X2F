@@ -1620,7 +1620,8 @@ export function runParty(a: PartyArgs): PartyHandle {
             if (typeof txHash !== 'string' || !TX_HASH.test(txHash)) return resolve(null);
             const rel = allReleases().find((r) => r.txHash === txHash && (r.phase === 'signed' || r.phase === 'done' || r.phase === 'superseded'));
             if (!rel) return resolve(null);
-            const key = rel.txKey ?? (session.txKey ? await session.txKey(txHash) : null);
+            // The wallet read is bounded like proveSweep's (a stuck daemon rejects as daemon-unavailable).
+            const key = rel.txKey ?? (session.txKey ? await bounded('tx key', () => session.txKey!(txHash)) : null);
             resolve(typeof key === 'string' && TX_KEY.test(key) ? key : null);
           } catch (e) {
             reject(e);

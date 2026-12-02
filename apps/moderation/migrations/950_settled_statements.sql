@@ -5,7 +5,8 @@
 -- kind, tx hash, tx secret key) this service signed for each sweep its watcher counted and the API
 -- accepted as `settled`, kept until the API took it (`posted_at`) or refused it for good (`refused`,
 -- the API's reason). One per (trade, tx): the same sweep again changes nothing. It holds the sweep's
--- tx secret key, so it goes with the trade (the trade shred, TRADE_SHRED_TABLES).
+-- tx secret key, so it goes with the trade (the trade shred, TRADE_SHRED_TABLES). That key is not a
+-- spend secret: it only proves where this one tx paid (check_tx_key) and can never move coins.
 create table mod_settled_statements (
   trade text not null,
   tx_hash text not null check (tx_hash ~ '^[0-9a-f]{64}$'),
