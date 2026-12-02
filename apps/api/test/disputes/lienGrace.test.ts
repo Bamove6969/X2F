@@ -172,6 +172,19 @@ describe('the moderator chooses how a ruled lien is paid', () => {
 });
 
 describe('the person owed signs off "I\'ve been paid"', () => {
+  it("a recovery-code session's window cannot sign it off: 403 method-not-allowed, the lien untouched", async () => {
+    const r = await ruled({ mode: 'grace', method: METHOD });
+    const l = await lienOf(r.code);
+    setNow(new Date(START.getTime() + 2 * DAY));
+    await r.buyer.browser.post('/t/login', { accountId: r.buyer.id });
+    const tok = r.buyer.browser.cookies['__Host-x2f_session'];
+    await deps.db.query("update sessions set recovery_until = $2 where token_hash = sha256(convert_to($1, 'utf8'))", [tok, new Date(START.getTime() + 2 * DAY + H)]);
+    expect(errorOf(await r.buyer.browser.post(`/v1/account/liens/${l.id}/paid`, {}))).toBe('method-not-allowed');
+    const after = await lienOf(r.code);
+    expect(after.status).toBe('active');
+    expect(after.repaid_off_platform_at).toBeNull();
+  });
+
   it('only the creditor\'s own session: the lien is repaid off the platform, remaining 0, logged, never recovering again', async () => {
     const r = await ruled({ mode: 'grace', method: METHOD });
     const l = await lienOf(r.code);
@@ -663,7 +676,7 @@ describe('lien grace & collect-now % edge cases (#45)', () => {
     // Team member on the creditor's account cannot sign off (ownerDeviceOnly -> 403 owner-only).
     const memberId = await seedAccount(deps, { loginName: `lgmem${randomUUID().slice(0, 8)}`, kind: 'member' });
     await deps.db.query(
-      `insert into team_members (account_id, display_name, display_key, abilities, invite_expires_at, member_account_id, joined_at, created_at)
+      `insert into team_members (account_id, trade_tag, display_key, abilities, invite_expires_at, member_account_id, joined_at, created_at)
        values ($1, 'LgMem', $2, $3, $4, $5, $4, $4)`,
       [r.buyer.id, `lgmem${randomUUID().slice(0, 6)}`, ['trades-see-active'], deps.clock(), memberId],
     );
@@ -672,17 +685,7 @@ describe('lien grace & collect-now % edge cases (#45)', () => {
     const asMember = await mb.post(`/v1/account/liens/${l.id}/paid`, {});
     expect({ status: asMember.statusCode, error: errorOf(asMember) }).toEqual({ status: 403, error: 'owner-only' });
 
-    // Active account hold blocks creditor sign-off (requireNotHeld -> 403 account-hold).
-    await deps.db.query(
-      `insert into account_holds (account_id, started_at, hold_until, reason, started_methods) values ($1, $2, $3, 'recovery-code', '{}')`,
-      [r.buyer.id, deps.clock(), new Date(deps.clock().getTime() + DAY)],
-    );
-    const held = await r.buyer.browser.post(`/v1/account/liens/${l.id}/paid`, {});
-    expect(held.statusCode).toBe(403);
-    expect((await lienOf(r.code)).repaid_off_platform_at).toBeNull();
-    await deps.db.query('delete from account_holds where account_id = $1', [r.buyer.id]);
-
-    // Once hold lifts, creditor sign-off succeeds.
+    // The creditor's own sign-off succeeds.
     expect((await r.buyer.browser.post(`/v1/account/liens/${l.id}/paid`, {})).statusCode).toBe(200);
   });
 

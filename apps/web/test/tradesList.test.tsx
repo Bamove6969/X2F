@@ -18,12 +18,12 @@ import { fire, render } from './render.js';
 
 const OPEN = {
   code: 'K7M2-9QXA-4FTR-8WPN', role: 'buyer', state: 'secured', amountAtomic: '1250000000000', fiatCents: '41250', currency: 'USD',
-  counterparty: { displayName: 'satoshi_ghost' }, takenAt: '2026-11-10T09:30:00.000Z', closedAt: null,
+  counterparty: { tradeTag: 'satoshi_ghost' }, takenAt: '2026-11-10T09:30:00.000Z', closedAt: null,
 };
-const OPEN2 = { ...OPEN, code: 'AB2C-3DEF-4GHJ-5KMN', role: 'seller', state: 'paid', counterparty: { displayName: 'moneta' }, takenAt: '2026-11-09T08:00:00.000Z' };
+const OPEN2 = { ...OPEN, code: 'AB2C-3DEF-4GHJ-5KMN', role: 'seller', state: 'paid', counterparty: { tradeTag: 'moneta' }, takenAt: '2026-11-09T08:00:00.000Z' };
 const DONE = {
   ...OPEN, code: 'Z9Y8-X7W6-V5T4-S3R2', role: 'seller', state: 'released', fiatCents: '9900', currency: 'EUR', amountAtomic: '300000000000',
-  counterparty: { displayName: 'oldfriend' }, takenAt: '2026-11-01T10:00:00.000Z', closedAt: '2026-11-01T12:15:00.000Z',
+  counterparty: { tradeTag: 'oldfriend' }, takenAt: '2026-11-01T10:00:00.000Z', closedAt: '2026-11-01T12:15:00.000Z',
 };
 
 type Answer = { status: number; json: unknown };
@@ -219,7 +219,7 @@ describe('My trades screen', () => {
 describe('File appeal on a Completed row (D-005, MyTrades board)', () => {
   const H = 3_600_000;
   const at = (ms: number) => new Date(Date.now() + ms).toISOString();
-  const DONE2 = { ...DONE, code: 'AB2C-3DEF-4GHJ-5KMP', counterparty: { displayName: 'harbor_lin' } };
+  const DONE2 = { ...DONE, code: 'AB2C-3DEF-4GHJ-5KMP', counterparty: { tradeTag: 'harbor_lin' } };
   const appealLinks = (el: Element) => [...el.querySelectorAll('a')].filter((a) => a.textContent === 'File appeal');
 
   it('parseTradeList keeps appealUntil and serverNow in their own form', () => {
@@ -270,7 +270,7 @@ describe('File appeal on a Completed row (D-005, MyTrades board)', () => {
   it('App passes the File appeal action to My trades', async () => {
     window.localStorage.setItem(WELCOME_SEEN_KEY, '1');
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
-    const FULL = { displayName: 'viewer_1', kind: 'trader', level: 'full', termsCurrent: true, methods: ['password'], hasBackup: true, suggestions: [], holdUntil: null };
+    const FULL = { tradeTag: 'viewer_1', kind: 'trader', level: 'full', termsCurrent: true, methods: ['pgp', 'passkey'], hasBackup: true, suggestions: [] };
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string) => {

@@ -16,7 +16,7 @@ import { refreshSession } from '../src/session/useSession.js';
 import { WELCOME_SEEN_KEY, resetWelcomeMemory } from '../src/tour/welcomeSeen.js';
 import { render } from './render.js';
 
-const FULL = { displayName: 'viewer_1', kind: 'trader', level: 'full', termsCurrent: true, methods: ['password'], hasBackup: true, suggestions: [], holdUntil: null };
+const FULL = { tradeTag: 'viewer_1', kind: 'trader', level: 'full', termsCurrent: true, methods: ['pgp', 'passkey'], hasBackup: true, suggestions: [] };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(() => {

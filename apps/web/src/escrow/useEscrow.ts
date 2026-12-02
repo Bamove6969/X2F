@@ -8,6 +8,7 @@ import type { ConfirmedTrade, EscrowAction, EscrowErrorCode, EscrowPhase, Escrow
 import type { UserSignal } from './signals.js';
 import type { RecoveryAddressStatement, SettleKind } from '@x2f/trade';
 import type { FromWorker, ToWorker } from './worker.js';
+import type { BoxKeyPair } from '@x2f/protocol';
 import { announceEscrowChanged } from './changed.js';
 
 export interface EscrowClient {
@@ -19,6 +20,12 @@ export interface EscrowClient {
   subscribe(code: string, cb: (s: EscrowStatus) => void): () => void;
   /** Lien recovery (Q2): this device's signed "pay my recoveries to `address`" for the dispute of trade `code`; null when it holds no record of that trade. */
   signRecoveryAddress?(code: string, address: string, issuedAt: string): Promise<{ statement: RecoveryAddressStatement; sig: string } | null>;
+  /** Escrow-key sync: opens and stores every trade copy this device does not hold; the codes, or null on a failure. */
+  restoreTrades?(reader: BoxKeyPair, o?: { member?: boolean }): Promise<string[] | null>;
+  /** Owner 2 Dec 2026: deletes every trade a team member restored on this device; the codes deleted. */
+  forgetMemberTrades?(): Promise<string[]>;
+  /** Team members' trade boxes (memberKey.ts): whether this device's escrow store holds trade `code`. */
+  holdsTrade?(code: string): Promise<boolean>;
 }
 
 /** An EscrowClient over a worker speaking the worker.ts protocol. Resumes every stored trade at once. */
@@ -27,6 +34,9 @@ export function workerClient(w: Pick<Worker, 'postMessage' | 'addEventListener'>
   const subs = new Map<string, Set<(s: EscrowStatus) => void>>();
   const waiting = new Map<number, (ok: boolean) => void>();
   const signing = new Map<number, (signed: { statement: RecoveryAddressStatement; sig: string } | null) => void>();
+  const restoring = new Map<number, (codes: string[] | null) => void>();
+  const holding = new Map<number, (held: boolean) => void>();
+  const forgetting = new Map<number, (codes: string[]) => void>();
   let nextId = 1;
   w.addEventListener('message', (e: MessageEvent<FromWorker>) => {
     const m = e.data;
@@ -41,6 +51,15 @@ export function workerClient(w: Pick<Worker, 'postMessage' | 'addEventListener'>
     } else if (m?.t === 'signed-recovery-address') {
       signing.get(m.id)?.(m.signed);
       signing.delete(m.id);
+    } else if (m?.t === 'restored-trades') {
+      restoring.get(m.id)?.(m.codes);
+      restoring.delete(m.id);
+    } else if (m?.t === 'holds-trade') {
+      holding.get(m.id)?.(m.held);
+      holding.delete(m.id);
+    } else if (m?.t === 'forgot-member-trades') {
+      forgetting.get(m.id)?.(m.codes);
+      forgetting.delete(m.id);
     }
   });
   const post = (m: ToWorker): void => w.postMessage(m);
@@ -59,6 +78,24 @@ export function workerClient(w: Pick<Worker, 'postMessage' | 'addEventListener'>
         const id = nextId++;
         signing.set(id, resolve);
         post({ t: 'sign-recovery-address', id, code, address, issuedAt });
+      }),
+    restoreTrades: (reader, o) =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        restoring.set(id, resolve);
+        post({ t: 'restore-trades', id, boxPublic: reader.boxPublic, boxSecret: reader.boxSecret, ...(o?.member ? { member: true } : {}) });
+      }),
+    forgetMemberTrades: () =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        forgetting.set(id, resolve);
+        post({ t: 'forget-member-trades', id });
+      }),
+    holdsTrade: (code) =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        holding.set(id, resolve);
+        post({ t: 'holds-trade', id, code });
       }),
     subscribe(code, cb) {
       let set = subs.get(code);

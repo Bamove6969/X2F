@@ -75,7 +75,7 @@ export function decidesProposal(c: Pick<DisputeCase, 'status' | 'proposedByYou' 
 }
 /** The API's send-back note limit (disputes/rulings.ts SEND_BACK_NOTE_MAX). */
 export const SEND_BACK_NOTE_MAX = 1000;
-const nameOf = (t: CaseTrader | null, side: Side) => t?.displayName ?? (side === 'buyer' ? 'the buyer' : 'the seller');
+const nameOf = (t: CaseTrader | null, side: Side) => t?.tradeTag ?? (side === 'buyer' ? 'the buyer' : 'the seller');
 
 /** A pending key tap: the dialog's intent and words, and what to do with the tap. */
 interface Tap {
@@ -179,7 +179,7 @@ export function ModCase({ role, keys: given, me }: {
   const buyer = nameOf(c.traders.buyer, 'buyer');
   const seller = nameOf(c.traders.seller, 'seller');
   // Owner 27 Nov (follow-up): who can be @mentioned: the moderator's own name and both traders' usernames.
-  const names = [me, c.traders.seller?.displayName, c.traders.buyer?.displayName].filter((n): n is string => typeof n === 'string' && n !== '');
+  const names = [me, c.traders.seller?.tradeTag, c.traders.buyer?.tradeTag].filter((n): n is string => typeof n === 'string' && n !== '');
   const live = c.status !== 'closed';
   const work = c.mayWork && live;
   const proposing = c.assignedToYou && ((c.round === 1 && c.status === 'open') || (c.round === 2 && c.status === 'appealed'));

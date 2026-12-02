@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
-import { displayNameOf, useSession } from '../../session/useSession.js';
+import { tradeTagOf, useSession } from '../../session/useSession.js';
 import { Icon } from '../../ui/icons.js';
 import { RetryButton } from '../../ui/RetryButton.js';
 import { Switch } from '../../ui/Switch.js';
@@ -36,7 +36,7 @@ export function visibleLines(s: TradedTotalSetting): string[] {
 
 function ProfileVisibilityScreen() {
   const session = useSession();
-  const name = session.status === 'signed-in' ? displayNameOf(session.me) : '';
+  const name = session.status === 'signed-in' ? tradeTagOf(session.me) : '';
   const [setting, setSetting] = useState<TradedTotalSetting | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);

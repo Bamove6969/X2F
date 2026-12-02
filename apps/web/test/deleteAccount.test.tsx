@@ -39,7 +39,7 @@ beforeEach(() => {
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ url: input, method, body });
     if (input === '/v1/account/me') {
-      return json(200, { kind: 'trader', level: 'full', displayName: 'nightowl_44', methods: ['pgp', 'passkey'], accountType: 'trader', member: null, termsCurrent: true });
+      return json(200, { kind: 'trader', level: 'full', tradeTag: 'nightowl_44', methods: ['pgp', 'passkey'], accountType: 'trader', member: null, termsCurrent: true });
     }
     if (input === '/v1/account/delete' && method === 'GET') return json(200, check);
     if (input === '/v1/account/delete' && method === 'POST') return json(deleteReply.status, deleteReply.body);

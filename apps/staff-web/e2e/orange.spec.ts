@@ -10,7 +10,7 @@ import { MIN_ORANGE, countOrange, maskedShot, orangeThings } from '../../web/e2e
 
 const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const NAV = ['overview', 'disputes', 'past-reputation', 'accounts', 'staff', 'performance', 'prices', 'training', 'log', 'feedback', 'tickets', 'settings'];
-const ME = { displayName: 'owner_1', role: 'owner', nav: NAV, sessionEndsAt: '2099-01-01T00:00:00.000Z' };
+const ME = { tradeTag: 'owner_1', role: 'owner', nav: NAV, sessionEndsAt: '2099-01-01T00:00:00.000Z' };
 
 type Mode = 'ok' | 'down';
 const SCREENS: readonly { name: string; path: string; door?: boolean }[] = [

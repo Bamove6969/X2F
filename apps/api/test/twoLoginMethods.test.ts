@@ -1,12 +1,13 @@
-// Owner Jess, 28 Nov 2026 (PR #120): a trader is set up with at least two login methods, counted as
-// keys (a second security key or a second passkey counts). The web held sign-up to that rule; these
-// check the API does too, for an account made without a password (`accounts.second_method_owed`,
-// migration 930; auth/setupOnly.ts):
-// - `POST /v1/account/onboarding/end` with one login method is 409 `second-method-required`;
+// Owner, 26 Nov 2026, restated 2 Dec 2026 (over the 28 Nov "counted as keys" reading, PR #120): a
+// trader holds at least two different kinds of login method, one of them a key (`enoughMethods`);
+// a second key of a kind already held is no second kind. The web holds sign-up to that rule; these
+// check the API does too (auth/setupOnly.ts), for every trader account; an account made at sign-up
+// is also flagged `accounts.second_method_owed` (migration 930) until it is seen with two kinds:
+// - `POST /v1/account/onboarding/end` with one kind is 409 `second-method-required`;
 // - "Finish on another device" (the web logs out with one key): the next login, on any device, is a
 //   setup-only session (`me.setupOnly`, which the web routes by) until the second method is added,
 //   confirmed with the key the account has;
-// - accounts made before the rule (no flag) and password sign-ups are not changed.
+// - accounts made before the rule (no flag) are held the same way (owner, 2 Dec 2026).
 // Also the 403 `confirm-required` path for a second key of the same kind inside the sign-up window
 // (`onlyIfNew` on the WebAuthn add), which was untested.
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -19,7 +20,6 @@ import { fileAttestationPolicy } from '../src/auth/attestation.js';
 import { insertPgpKey } from '../src/auth/pgp.js';
 import { accountIdByLoginName, seedAccount } from './helpers/accounts.js';
 import { testApp } from './helpers/app.js';
-import { fixtureLeakedList } from './helpers/leaked.js';
 import { codeOf, decrypt, genKey, type Pair } from './helpers/pgpKeys.js';
 import { SIG } from './helpers/signature.js';
 import { createSoftAuthenticator, createTestCa, writeTestMds, type SoftAuthenticator } from './helpers/softAuthenticator.js';
@@ -37,7 +37,6 @@ let now = T0;
 let step = 0;
 let n = 0;
 let mdsDir: string;
-let cleanup: () => Promise<void>;
 
 beforeAll(async () => {
   const ca = createTestCa();
@@ -45,10 +44,8 @@ beforeAll(async () => {
   await writeTestMds(mdsDir, ca, { statements: [ALLOWED], allow: [ALLOWED], ownerAllow: [ALLOWED] });
   const attestation = fileAttestationPolicy(mdsDir);
   await attestation.init();
-  const fixture = await fixtureLeakedList();
-  cleanup = fixture.cleanup;
   let set: (d: Date) => void;
-  ({ app, deps, setNow: set } = await testApp({ attestation, leaked: fixture.list }));
+  ({ app, deps, setNow: set } = await testApp({ attestation }));
   setNow = (d) => {
     now = d;
     set(d);
@@ -58,7 +55,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await app.close();
   await rm(mdsDir, { recursive: true, force: true });
-  await cleanup();
 });
 beforeEach(() => setNow(new Date(T0.getTime() + ++step * 24 * HOUR)));
 
@@ -71,7 +67,7 @@ async function signUp(kind: 'passkey' | 'security-key') {
   const name = loginName();
   const b = new Browser(app);
   const auth = key(kind);
-  const start = await b.post('/v1/register/webauthn/start', { displayName: `D${name}`, loginName: name, kind });
+  const start = await b.post('/v1/register/webauthn/start', { tradeTag: `D${name}`, loginName: name, kind });
   expect(start.statusCode, start.body).toBe(200);
   const fin = await b.post('/v1/register/webauthn/finish', {
     challengeId: start.json().challengeId, response: auth.register(start.json().options, ORIGIN), deviceLabel: 'Laptop', acceptedTerms: deps.config.termsVersion, termsSignature: SIG,
@@ -111,7 +107,7 @@ async function pgpSignUp() {
   const name = loginName();
   const b = new Browser(app);
   const k = await genKey();
-  const start = await b.post('/v1/register/pgp/start', { displayName: `D${name}`, loginName: name, publicKey: k.publicKey });
+  const start = await b.post('/v1/register/pgp/start', { tradeTag: `D${name}`, loginName: name, publicKey: k.publicKey });
   expect(start.statusCode, start.body).toBe(200);
   const code = codeOf(await decrypt(start.json().encryptedMessage, k.privateKey));
   const fin = await b.post('/v1/register/pgp/finish', { challengeId: start.json().challengeId, code, deviceLabel: 'L', acceptedTerms: deps.config.termsVersion, termsSignature: SIG });
@@ -133,7 +129,7 @@ const owed = async (id: string) => (await deps.db.query<{ owed: boolean }>('sele
 
 const methodRows = async (id: string) => (await deps.db.query('select 1 from webauthn_credentials where account_id = $1', [id])).rows.length;
 
-describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with two login methods', () => {
+describe('owner, 26 Nov 2026 (restated 2 Dec): a passwordless account finishes sign-up with two kinds of login method', () => {
   it('a passwordless sign-up is flagged; a seeded (older) account is not', async () => {
     const { id } = await signUp('passkey');
     const older = await seedAccount(deps, { loginName: loginName() });
@@ -157,13 +153,19 @@ describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with 
     });
   }
 
-  it('a second key of the same kind counts (the reviewer: keys, not kinds), confirmed with the first', async () => {
+  it('a second key of the same kind is no second kind (owner, 2 Dec 2026): still 409 until another kind is added', async () => {
     const { b, auth, id } = await signUp('security-key');
     const token = await confirmWith(b, auth, { kind: 'add-method', method: 'security-key' });
     const added = await addKey(b, 'security-key', token);
     expect(added.finish?.statusCode, added.finish?.body).toBe(201);
     expect(await methodRows(id)).toBe(2);
+    const end = await b.post('/v1/account/onboarding/end', {});
+    expect([end.statusCode, errorOf(end)]).toEqual([409, 'second-method-required']);
+    expect(await owed(id)).toBe(true);
+    const k = await genKey();
+    await insertPgpKey(deps.db, deps.config, { accountId: id, fingerprint: k.fingerprint, armored: k.publicKey, now });
     expect((await b.post('/v1/account/onboarding/end', {})).statusCode).toBe(200);
+    expect(await owed(id)).toBe(false);
   });
 
   it('the creating session is setup-only once its window has passed with one key', async () => {
@@ -244,14 +246,6 @@ describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with 
     expect(await owed(id)).toBe(true);
   });
 
-  it('a password sign-up is not flagged (its own rule, review M2, is unchanged)', async () => {
-    const name = loginName();
-    const b = new Browser(app);
-    const reg = await b.post('/v1/register/password', { displayName: `P${name}`, loginName: name, password: 'Correct-Horse-9', deviceLabel: 'P', acceptedTerms: deps.config.termsVersion, termsSignature: SIG });
-    expect(reg.statusCode, reg.body).toBe(201);
-    expect(await owed((await accountIdByLoginName(deps, name))!)).toBe(false);
-  });
-
   it('a PGP key usable now counts as a login method', async () => {
     const { b, id } = await signUp('passkey');
     const k = await genKey();
@@ -259,8 +253,8 @@ describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with 
     expect((await b.post('/v1/account/onboarding/end', {})).statusCode).toBe(200);
   });
 
-  it('an account made before the rule (no flag) with one key is not changed', async () => {
-    const id = await seedAccount(deps, { loginName: loginName() });
+  it('an account made before the rule (no flag) with one kind is held the same way (owner, 2 Dec 2026)', async () => {
+    const id = await seedAccount(deps, { loginName: loginName(), methods: false });
     const b = new Browser(app);
     expect((await b.post('/t/login', { accountId: id, firstSession: true })).statusCode).toBe(200);
     const a = key('passkey');
@@ -269,10 +263,11 @@ describe('owner Jess, 28 Nov 2026: a passwordless account finishes sign-up with 
        values ($1, $2, $3, 0, 'passkey', true, 'multiDevice', 'k', $4)`,
       [id, Buffer.from(a.credentialId, 'base64url'), a.cosePublicKey, now],
     );
-    expect((await b.post('/v1/account/onboarding/end', {})).statusCode).toBe(200);
+    const end = await b.post('/v1/account/onboarding/end', {});
+    expect([end.statusCode, errorOf(end)]).toEqual([409, 'second-method-required']);
     setNow(new Date(now.getTime() + 31 * MIN));
-    expect((await b.get('/v1/account/me')).json()).toMatchObject({ setupOnly: false });
-    expect((await b.get('/v1/wallets')).statusCode).toBe(200);
+    expect((await b.get('/v1/account/me')).json()).toMatchObject({ setupOnly: true });
+    expect(errorOf(await b.get('/v1/wallets'))).toBe('second-method-required');
   });
 });
 

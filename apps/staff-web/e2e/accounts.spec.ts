@@ -1,10 +1,10 @@
 // Spec 6.6 "Account actions" (Plan 4 Task 27) in a real browser: the Accounts page (find a trader
-// by display name or trade code; ban with a security-key tap, lift a ban, extend or end an account
-// hold after a confirm sheet), ModCase's Account actions card, the role gates, and the owner's
+// by Trade Tag or trade code; ban with a security-key tap, lift a ban; no account holds since
+// owner 26 Nov 2026), ModCase's Account actions card, the role gates, and the owner's
 // Reset security in the Staff list's Change sheet. Taps sign with a soft security key (Chromium's
 // virtual authenticator) over the honest `tapChallenge(intent + issuedAt, nonce)` the page checks
 // before it asks the key. The staff API is stubbed with page.route in the shapes of apps/api/src/
-// staff/{accountLookup,bans,holds,invites}.ts; apps/api/test/staff covers the server side. No board
+// staff/{accountLookup,bans,invites}.ts; apps/api/test/staff covers the server side. No board
 // draws these screens.
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { expect, test, type Page, type Route } from '@playwright/test';
@@ -14,9 +14,9 @@ const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, 
 const H = 3_600_000;
 const DAY = 24 * H;
 const ends = () => new Date(Date.now() + 8 * H).toISOString();
-const OWNER = { displayName: 'lumen.k', role: 'owner', nav: ['overview', 'disputes', 'past-reputation', 'accounts', 'staff', 'performance', 'prices', 'training', 'log', 'feedback', 'settings'], grants: [], sessionEndsAt: ends() };
-const SENIOR = { displayName: 'sarah.v', role: 'senior', nav: ['disputes', 'past-reputation', 'accounts', 'training', 'log', 'feedback'], grants: ['accounts.ban', 'accounts.unban'], sessionEndsAt: ends() };
-const MOD = { displayName: 'dmitri_k', role: 'mod', nav: ['disputes', 'past-reputation', 'training', 'log'], grants: [], sessionEndsAt: ends() };
+const OWNER = { tradeTag: 'lumen.k', role: 'owner', nav: ['overview', 'disputes', 'past-reputation', 'accounts', 'staff', 'performance', 'prices', 'training', 'log', 'feedback', 'settings'], grants: [], sessionEndsAt: ends() };
+const SENIOR = { tradeTag: 'sarah.v', role: 'senior', nav: ['disputes', 'past-reputation', 'accounts', 'training', 'log', 'feedback'], grants: ['accounts.ban', 'accounts.unban'], sessionEndsAt: ends() };
+const MOD = { tradeTag: 'dmitri_k', role: 'mod', nav: ['disputes', 'past-reputation', 'training', 'log'], grants: [], sessionEndsAt: ends() };
 const ACCT = '7c3f6a52-2f0e-4b8a-9d55-0a1b2c3d4e5f';
 const SELLER = '1b2c3d4e-2f0e-4b8a-9d55-0a1b2c3d4e5f';
 const CODE = '7RWD3MXEKQ84HN2T';
@@ -37,20 +37,18 @@ async function softKey(page: Page): Promise<string> {
 }
 
 interface World {
-  holdUntil: string | null;
   bans: Array<Record<string, unknown>>;
 }
 const account = (w: World, o: Record<string, unknown> = {}) => ({
-  accountId: ACCT, displayName: 'harbor_lin', matchedBy: 'name', side: null, completedTrades: 30, positivePct: 97, disputes: { won: 1, lost: 0 }, stage: 'graduated',
+  accountId: ACCT, tradeTag: 'harbor_lin', matchedBy: 'name', side: null, completedTrades: 30, positivePct: 97, disputes: { won: 1, lost: 0 }, stage: 'graduated',
   status: {
     bans: w.bans.filter((b) => b.active === true).map((b) => ({ id: b.id, kind: b.kind, reasonCode: b.reasonCode, until: b.until, permanent: b.until === null })),
-    hold: w.holdUntil === null ? null : { until: w.holdUntil, reason: 'recovery-code' },
     frozen: false,
     lien: false,
   },
   ...o,
 });
-const trader = (name: string) => ({ displayName: name, completedTrades: 30, online: false, lastSeenAt: null, typicalMinutes: null, positivePct: 100, badges: [], stage: 'graduated', tradedOverXmr: null, imported: [] });
+const trader = (name: string) => ({ tradeTag: name, completedTrades: 30, online: false, lastSeenAt: null, typicalMinutes: null, positivePct: 100, badges: [], stage: 'graduated', tradedOverXmr: null, imported: [] });
 const kase = () => ({
   code: CODE, incidentId: 'D-7RWD', seq: 1, status: 'open', round: 1, openedBy: 'buyer', reason: 'paid', note: '',
   afterRefund: false, openedAt: new Date(Date.now() - 2 * H).toISOString(), replyDueAt: new Date(Date.now() + 2 * H).toISOString(),
@@ -62,8 +60,8 @@ const kase = () => ({
   freezes: { buyer: false, seller: false },
 });
 const MEMBERS = [
-  { accountId: 'o-1', inviteId: null, displayName: 'lumen.k', role: 'owner', status: 'active', grants: [], hours: 'any', joinedAt: '2026-08-01T00:00:00Z', lastActiveAt: new Date().toISOString(), openCases: 0, expiresAt: null, missingMethods: [] },
-  { accountId: 'm-1', inviteId: null, displayName: 'dmitri_k', role: 'mod', status: 'active', grants: [], hours: 'any', joinedAt: '2026-10-02T00:00:00Z', lastActiveAt: new Date().toISOString(), openCases: 3, expiresAt: null, missingMethods: [] },
+  { accountId: 'o-1', inviteId: null, tradeTag: 'lumen.k', role: 'owner', status: 'active', grants: [], hours: 'any', joinedAt: '2026-08-01T00:00:00Z', lastActiveAt: new Date().toISOString(), openCases: 0, expiresAt: null, missingMethods: [] },
+  { accountId: 'm-1', inviteId: null, tradeTag: 'dmitri_k', role: 'mod', status: 'active', grants: [], hours: 'any', joinedAt: '2026-10-02T00:00:00Z', lastActiveAt: new Date().toISOString(), openCases: 3, expiresAt: null, missingMethods: [] },
 ];
 
 interface Stub {
@@ -72,7 +70,7 @@ interface Stub {
   world: World;
 }
 
-async function stub(page: Page, me: typeof SENIOR, credId: string | null, world: World = { holdUntil: null, bans: [] }): Promise<Stub> {
+async function stub(page: Page, me: typeof SENIOR, credId: string | null, world: World = { bans: [] }): Promise<Stub> {
   const s: Stub = { calls: [], taps: [], world };
   await page.route('**/staff/v1/**', async (route) => {
     const req = route.request();
@@ -86,7 +84,7 @@ async function stub(page: Page, me: typeof SENIOR, credId: string | null, world:
     if (key === 'GET /staff/v1/members') return json({ members: MEMBERS })(route);
     if (key === 'GET /staff/v1/accounts/lookup') {
       const q = url.searchParams.get('q') ?? '';
-      if (q === CODE) return json({ accounts: [account(world, { matchedBy: 'code', side: 'buyer' }), account(world, { accountId: SELLER, displayName: 'quietfox', matchedBy: 'code', side: 'seller' })] })(route);
+      if (q === CODE) return json({ accounts: [account(world, { matchedBy: 'code', side: 'buyer' }), account(world, { accountId: SELLER, tradeTag: 'quietfox', matchedBy: 'code', side: 'seller' })] })(route);
       return json({ accounts: q === 'harbor_lin' ? [account(world)] : [] })(route);
     }
     if (key === `GET /staff/v1/accounts/${ACCT}/bans` || key === `GET /staff/v1/accounts/${SELLER}/bans`) return json({ traderSince: '2026-03-02T10:00:00.000Z', priorOffences: world.bans.length, bans: world.bans, rules: BAN_RULES })(route);
@@ -116,14 +114,6 @@ async function stub(page: Page, me: typeof SENIOR, credId: string | null, world:
       b.liftedAt = new Date().toISOString();
       return json(b)(route);
     }
-    if (key === `POST /staff/v1/accounts/${ACCT}/hold/extend`) {
-      world.holdUntil = body.until as string;
-      return json({ holdUntil: world.holdUntil })(route);
-    }
-    if (key === `POST /staff/v1/accounts/${ACCT}/hold/end`) {
-      world.holdUntil = null;
-      return route.fulfill({ status: 204 });
-    }
     if (key === 'POST /staff/v1/members/m-1/reset-security') {
       if (body.tapId !== `tap-${s.taps.length}`) return json({ error: 'tap-invalid' }, 403)(route);
       return json({ inviteId: body.inviteId, link: 'http://localhost:4318/invite/RESET-TOKEN', expiresAt: body.expiresAt }, 201)(route);
@@ -143,7 +133,7 @@ function noErrors(page: Page): string[] {
 }
 
 async function lookUp(page: Page, q: string) {
-  await page.getByLabel('Display name or trade code').fill(q);
+  await page.getByLabel('Trade Tag or trade code').fill(q);
   await page.getByRole('button', { name: 'Look up' }).click();
 }
 
@@ -156,7 +146,7 @@ test('a senior moderator finds a trader, bans them for 7 days with a tap bound t
   await expect(page.locator('[data-screen="accounts"]')).toBeVisible();
   await lookUp(page, 'harbor_lin');
   const card = page.locator('[data-part="account-card"]');
-  await expect(card.locator('[data-part="account-status"]')).toHaveText('No ban, hold, freeze or lien.');
+  await expect(card.locator('[data-part="account-status"]')).toHaveText('No ban, freeze or lien.');
   await card.getByRole('button', { name: 'Ban harbor_lin' }).click();
   const form = page.locator('[data-part="ban-form"]');
   const review = form.getByRole('button', { name: 'Review the ban' });
@@ -182,34 +172,21 @@ test('a senior moderator finds a trader, bans them for 7 days with a tap bound t
   await card.getByRole('button', { name: 'Lift this trade ban' }).click();
   await expect(page.getByRole('dialog')).toContainText('ends now and the account works again');
   await page.getByRole('button', { name: 'Tap key and lift ban' }).click();
-  await expect(card.locator('[data-part="account-status"]')).toHaveText('No ban, hold, freeze or lien.');
+  await expect(card.locator('[data-part="account-status"]')).toHaveText('No ban, freeze or lien.');
   expect(s.taps[1]).toEqual({ kind: 'lift-ban', accountId: ACCT, banId: (intent as { banId: string }).banId });
   expect(errors).toEqual([]);
 });
 
-test('a senior moderator extends, then ends, an account hold, each after a sheet that says what happens', async ({ page }) => {
+test('owner 26 Nov 2026: no account holds; the card offers no hold to extend or end and calls no hold route', async ({ page }) => {
   const errors = noErrors(page);
-  const holdUntil = new Date(Date.now() + DAY).toISOString();
-  const s = await stub(page, SENIOR, null, { holdUntil, bans: [] });
+  const s = await stub(page, SENIOR, null);
   await page.goto('/accounts');
   await lookUp(page, 'harbor_lin');
   const card = page.locator('[data-part="account-card"]');
-  await expect(card.locator('[data-part="account-status"]')).toContainText('Account hold until');
-  await card.getByRole('button', { name: 'Extend the hold', exact: true }).click();
-  const want = new Date(Date.parse(holdUntil) + 3 * DAY).toISOString();
-  await page.locator(`[data-part="hold-days"] input[value="${want}"]`).check();
-  await page.getByRole('button', { name: 'Review the extension' }).click();
-  const confirm = page.locator('[data-part="account-confirm"]');
-  await expect(confirm).toContainText("can't trade or change their security");
-  await confirm.getByRole('button', { name: 'Extend the hold', exact: true }).click();
-  await expect(card.locator('[data-part="account-done"]')).toContainText('now ends at');
-  expect(s.calls.find((c) => c.path.endsWith('/hold/extend'))!.body).toEqual({ until: want });
-
-  await card.getByRole('button', { name: 'End the hold', exact: true }).click();
-  await expect(confirm).toContainText('dropped, not applied');
-  await confirm.getByRole('button', { name: 'End the hold', exact: true }).click();
-  await expect(card.locator('[data-part="account-status"]')).toHaveText('No ban, hold, freeze or lien.');
-  expect(s.calls.find((c) => c.path.endsWith('/hold/end'))!.body).toEqual({});
+  await expect(card.locator('[data-part="account-status"]')).toHaveText('No ban, freeze or lien.');
+  await expect(card).not.toContainText('hold');
+  await expect(card.getByRole('button', { name: /hold/i })).toHaveCount(0);
+  expect(s.calls.filter((c) => c.path.includes('/hold'))).toEqual([]);
   expect(errors).toEqual([]);
 });
 

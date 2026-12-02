@@ -54,14 +54,14 @@ export function MemberWelcome({ onContinue }: { onContinue: () => void }) {
   return (
     <main className="x2f-screen" data-screen="team-join-in">
       <Hero tone="escrow" kind="result" labelledBy="team-join-in-title" part="member-in" chip={<StatusChip tone="escrow" look="tint" icon="check" label={C.chip} />}>
-        <ResultHeadline id="team-join-in-title" title={C.title} lead={view === null ? C.bodyNoName : C.body(view.lead.displayName, start)} />
+        <ResultHeadline id="team-join-in-title" title={C.title} lead={view === null ? C.bodyNoName : C.body(view.lead.tradeTag, start)} />
       </Hero>
       {view !== null ? (
         <Facts
           layout="raised"
           part="member-in-who"
           rows={[
-            { key: 'vendor', label: C.vendor, value: <span data-username="">{view.lead.displayName}</span> },
+            { key: 'vendor', label: C.vendor, value: <span data-username="">{view.lead.tradeTag}</span> },
             { key: 'member', label: C.member, value: <span data-username="">{view.name}</span> },
           ]}
         />

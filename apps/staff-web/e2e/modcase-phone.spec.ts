@@ -1,4 +1,4 @@
-// ModCase at 390x844 with the longest trader names (20 characters, the display-name maximum):
+// ModCase at 390x844 with the longest trader names (20 characters, the Trade Tag maximum):
 // nothing on the case page may push it wider than the phone (board ModCase: the Traders card's
 // name line wraps, min-width 0). The staff API is stubbed with page.route in the shape of
 // apps/api/src/disputes/staffRoutes.ts, as mod-polish.spec.ts does.
@@ -7,12 +7,12 @@ import { expect, test, type Route } from '@playwright/test';
 const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const H = 60 * 60_000;
 const at = (ms: number) => new Date(Date.now() + ms).toISOString();
-const MOD = { displayName: 'dmitri_k', role: 'mod', nav: ['disputes', 'training', 'log'], sessionEndsAt: at(8 * H) };
+const MOD = { tradeTag: 'dmitri_k', role: 'mod', nav: ['disputes', 'training', 'log'], sessionEndsAt: at(8 * H) };
 const CODE = '7RWD3MXEKQ84HN2T';
 const BUYER = 'harbor_lin_overseas1';
 const SELLER = 'WMWMWMWMWMWMWMWMWMWM';
 
-const trader = (name: string) => ({ displayName: name, completedTrades: 1234, online: false, lastSeenAt: null, typicalMinutes: null, positivePct: 100, badges: [], stage: 'graduated', tradedOverXmr: null, imported: [] });
+const trader = (name: string) => ({ tradeTag: name, completedTrades: 1234, online: false, lastSeenAt: null, typicalMinutes: null, positivePct: 100, badges: [], stage: 'graduated', tradedOverXmr: null, imported: [] });
 const CASE = {
   code: CODE, incidentId: 'D-7RWD', seq: 1, status: 'open', round: 1, openedBy: 'buyer', reason: 'paid', note: '', afterRefund: false,
   openedAt: at(-2 * H), replyDueAt: at(2 * H), rulingDueAt: at(46 * H), firstReplyAt: at(-H), usd: '1320.00', overLimit: false, limitUsd: 1000,

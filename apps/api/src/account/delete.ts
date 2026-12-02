@@ -10,9 +10,8 @@
  * `POST /v1/account/delete { confirmToken }` → 200 `{ deleted: true }`, the session cookie cleared.
  * The account holder's own full session of a trader account only (a team member gets 403
  * `owner-only`, ability 66 `account-delete` is a hard owner-only rule; staff and owner accounts 403
- * `wrong-account-kind`; a backup session 403 `recovery-session`); refused during the account's
- * 24-hour hold (403 `recovery-hold`) and from a session whose login waits (403 `weak-session`: a
- * delete is never staged to apply later). The confirm-it's-you token for `delete-account` (403
+ * `wrong-account-kind`; a recovery-code session's window, or any proof but a login key, 403
+ * `method-not-allowed`). Nothing is ever staged (owner, 26 Nov 2026: no holds). The confirm-it's-you token for `delete-account` (403
  * `confirm-required` / `confirm-invalid`), any login method that may confirm a security change.
  *
  * Refusals (409, CantDoThat), checked under the locks, before the token is spent:
@@ -48,11 +47,11 @@ import { randomBytes } from 'node:crypto';
 import { DELETED_USER_NAME } from '@x2f/accounts';
 import { TIMERS } from '@x2f/trade';
 import type { FastifyInstance } from 'fastify';
-import { redeemConfirm } from '../auth/confirm.js';
+import { STRONG_CONFIRM_METHODS, redeemConfirm } from '../auth/confirm.js';
 import { BOUND_COOKIE } from '../auth/deviceBound.js';
 import { COOKIE_ATTRS } from '../auth/device.js';
 import { eraseChatKeyEnvelopes } from '../auth/chatKeys.js';
-import { holdInTx, holdRefusal, requireLiveSessionInTx, requireNotHeld, settleOf, weakOf, weakRefusal, withTx } from '../auth/hold.js';
+import { requireLiveSessionInTx, withTx } from '../auth/liveSession.js';
 import { realmOf, requireSession } from '../auth/sessions.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
@@ -99,7 +98,6 @@ export async function deleteRefusal(q: Queryable, accountId: string, now: Date):
  */
 export const DELETED: readonly (readonly [table: string, columns: readonly string[]])[] = [
   // Login methods and everything that proves or holds a login.
-  ['passwords', ['account_id']],
   ['totp', ['account_id']],
   ['recovery_codes', ['account_id']],
   ['recovery_code_reveals', ['account_id']],
@@ -109,8 +107,6 @@ export const DELETED: readonly (readonly [table: string, columns: readonly strin
   ['challenges', ['account_id']],
   ['login_approvals', ['account_id']],
   ['trusted_devices', ['account_id']],
-  ['account_holds', ['account_id']],
-  ['hold_changes', ['account_id']],
   ['closed_account_keys', ['account_id']],
   // Alert channels and alerts (the Jabber contact last of the channels: deleting it queues one
   // notice to the address that was getting them, so a thief cannot delete the account quietly).
@@ -125,7 +121,6 @@ export const DELETED: readonly (readonly [table: string, columns: readonly strin
   ['wallets', ['account_id']],
   ['nudge_settings', ['account_id']],
   ['badge_prefs', ['account_id']],
-  ['held_trades', ['account_id']],
   // Social rows either way.
   ['nudges', ['from_id', 'to_id']],
   ['account_blocks', ['account_id', 'blocked_id']],
@@ -134,6 +129,9 @@ export const DELETED: readonly (readonly [table: string, columns: readonly strin
   ['past_reputation', ['account_id']],
   ['account_action_minutes', ['account_id']],
   ['account_traded_totals', ['account_id']],
+  // The escrow-key sync's encrypted copies and reader keys (864; unlocks and wraps go by cascade).
+  ['escrow_blobs', ['account_id']],
+  ['escrow_readers', ['account_id']],
   // Support tickets (their messages go by cascade).
   ['tickets', ['account_id']],
   // The team: only removed members are left (an open one refuses), then the team log (950).
@@ -203,7 +201,7 @@ export async function deleteAccountInTx(db: Queryable, config: Parameters<typeof
   await burnNames(db, config, accountId);
   const { rowCount } = await db.query(
     `update accounts set
-       display_name = $2, display_key = 'deleted:' || id::text,
+       trade_tag = $2, display_key = 'deleted:' || id::text,
        login_tag = null, login_tag_key_id = null, login_name = null, login_key = null, legacy_login_name = false,
        webauthn_user_id = $3, had_wallet = false, terms_signature = null,
        disabled_at = coalesce(disabled_at, $4), closed_at = $4, closed_reason = 'deleted',
@@ -224,7 +222,7 @@ export function deleteAccountRoutes(app: FastifyInstance): void {
     return { refusal: await deleteRefusal(deps.db, req.auth.accountId, deps.clock()) };
   });
 
-  app.post(DELETE_ACCOUNT_PATH, { preHandler: [session, requireNotHeld] }, async (req, reply) => {
+  app.post(DELETE_ACCOUNT_PATH, { preHandler: session }, async (req, reply) => {
     const deps = req.server.deps;
     const body = req.body;
     const raw = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as { confirmToken?: unknown }).confirmToken : undefined;
@@ -243,16 +241,16 @@ export function deleteAccountRoutes(app: FastifyInstance): void {
       await c.query('select 1 from accounts where id = $1 for update', [accountId]);
       await c.query('select 1 from liens where debtor_account_id = $1 or creditor_account_id = $1 order by id for update', [accountId]);
       await c.query('select 1 from chats where buyer_account_id = $1 or seller_account_id = $1 order by code for update', [accountId]);
-      // The session, the hold and a waiting login, under the account lock (never staged).
+      // The session, under the account lock.
       const live = await requireLiveSessionInTx(c, req.auth, now);
       if (live.kind !== 'trader') throw new ApiError(403, 'wrong-account-kind');
-      const hold = await holdInTx(c, settleOf(req), accountId, now);
-      if (hold !== null) throw holdRefusal(hold.holdUntil);
-      if (weakOf(live, now)) throw weakRefusal();
       const refusal = await deleteRefusal(c, accountId, now);
       if (refusal !== null) throw new ApiError(409, refusal);
       // Only now is the token spent (a refusal above rolls back and spends nothing).
-      await redeemConfirm({ db: c, clock: deps.clock }, req, { kind: 'delete-account' }, token);
+      // A login key only (review of the 26 Nov merge): a recovery-code session's window confirms
+      // other changes without a token, never the delete (403 method-not-allowed, nothing written).
+      const method = await redeemConfirm({ db: c, clock: deps.clock }, req, { kind: 'delete-account' }, token);
+      if (!STRONG_CONFIRM_METHODS.includes(method)) throw new ApiError(403, 'method-not-allowed');
       await deleteAccountInTx(c, deps.config, accountId, now);
     });
     // Every live stream of the account ends; the cookies go.

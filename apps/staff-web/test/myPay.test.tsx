@@ -15,7 +15,7 @@ const webauthn = vi.hoisted(() => ({ startAuthentication: vi.fn(), startRegistra
 vi.mock('@simplewebauthn/browser', () => webauthn);
 
 const me = (role: 'owner' | 'senior' | 'mod' | 'helper') => ({
-  displayName: 'dmitri_k',
+  tradeTag: 'dmitri_k',
   role,
   nav: NAV[role],
   sessionEndsAt: new Date(Date.now() + 120 * 60_000).toISOString(),

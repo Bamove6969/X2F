@@ -5,7 +5,7 @@
  *   an appeal window, a lien, the window to dispute a refund, a team), shown with its words and the
  *   way to the open trades; nothing can be typed or confirmed;
  * - ready: what happens, then the danger confirm: the person types their username (their public
- *   display name, exactly), and only then "Delete my account forever" turns on; it asks
+ *   Trade Tag, exactly), and only then "Delete my account forever" turns on; it asks
  *   confirm-it's-you for `delete-account`;
  * - done: the account is gone and every device is logged out.
  *
@@ -18,10 +18,9 @@ import { AuthApiError, deleteAccountAction, withConfirm, type AccountOverview } 
 import { refreshSession } from '../../session/useSession.js';
 import { Button } from '../../ui/Button.js';
 import { CantDoThat, isCantDoCode, type CantDoCode } from '../../ui/CantDoThat.js';
-import { DELETE_ACCOUNT_REFUSALS, HOLD_CODE, deleteAccountCantDoText, deleteAccountCantDoTitle, deleteAccountWay } from '../../ui/cantDoCodes.js';
+import { DELETE_ACCOUNT_REFUSALS, deleteAccountCantDoText, deleteAccountCantDoTitle, deleteAccountWay } from '../../ui/cantDoCodes.js';
 import { ConfirmOpenProvider, isConfirmAbort, useConfirm } from '../auth/ConfirmSheet.js';
 import { authApi } from '../auth/authApi.js';
-import { holdSentence } from '../auth/refusals.js';
 import { DELETE_ACCOUNT_COPY as C, DELETE_ACCOUNT_PATH } from './deleteAccountCopy.js';
 import { OwnerOnly } from './OwnerOnly.js';
 import { ACCOUNT_PATH as SETTINGS_ACCOUNT_PATH } from './settingsCopy.js';
@@ -58,7 +57,7 @@ function DeleteAccountScreen() {
     void load();
   }, [load]);
 
-  const matches = me !== null && typed === me.displayName;
+  const matches = me !== null && typed === me.tradeTag;
 
   const deleteNow = async () => {
     if (busy || !matches) return;
@@ -69,8 +68,7 @@ function DeleteAccountScreen() {
       setState('done');
     } catch (e) {
       if (isConfirmAbort(e)) return;
-      if (e instanceof AuthApiError && e.code === HOLD_CODE) setError(holdSentence(e.holdUntil));
-      else if (e instanceof AuthApiError && isCantDoCode(e.code)) {
+      if (e instanceof AuthApiError && isCantDoCode(e.code)) {
         setCantDo(e.code);
         if (isDeleteRefusal(e.code)) setBlocked(e.code);
       } else setError(C.failed);
@@ -152,7 +150,7 @@ function DeleteAccountScreen() {
                 {C.howTitle}
               </h2>
               <label className="x2f-label" htmlFor={inputId}>
-                {C.typeLabel} <strong data-part="name">{me.displayName}</strong>
+                {C.typeLabel} <strong data-part="name">{me.tradeTag}</strong>
               </label>
               <input
                 className="x2f-input"

@@ -23,7 +23,7 @@ import { INSIDE } from './session.js';
 const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const ROWS = CATALOG.map((m) => ({ id: m.id, name: m.name, group: m.group, giftCard: m.giftCard === true, offers: 0, bestRate: null })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
 const ME = {
-  displayName: 'viewer_1',
+  tradeTag: 'viewer_1',
   needsLoginName: false,
   ...INSIDE,
   accountType: 'vendor',

@@ -17,6 +17,7 @@ import { purgeRemovedWalletAddresses } from './wallets/routes.js';
 import { purgeTradesJob } from './retention/tradePurge.js';
 import { purgeTickets } from './tickets/store.js';
 import { releaseStaleRecoveryHoldsJob } from './disputes/recovery.js';
+import { purgeEscrowBlobs } from './escrowSync/store.js';
 import { collectDailyStatsJob } from './stats/collect.js';
 
 /**
@@ -34,7 +35,8 @@ import { collectDailyStatsJob } from './stats/collect.js';
  * after purgeTrades: a support ticket goes 90 days (TICKET_KEEP_DAYS) after its last activity, or with the trade it names.
  * releaseStaleRecoveryHolds (lien recovery, re-review N3; not a purge) releases a recovery hold whose trade closed without a coin
  * longer than the moderation watch ago (or was purged), so complied is not refused for ever.
+ * purgeEscrowBlobs (migration 864) deletes the encrypted escrow copy of a trade purged or closed longer than the device keeps its own.
  * Plan 7's collectDailyStats (Task 14; not a purge) runs first, before every purge job: it counts each finished
  * UTC day into the aggregate daily_stats before anything that day's figures are built from can be deleted.
  */
-export const RETENTION_JOBS: readonly RetentionJob[] = [collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob];
+export const RETENTION_JOBS: readonly RetentionJob[] = [collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob, purgeEscrowBlobs];

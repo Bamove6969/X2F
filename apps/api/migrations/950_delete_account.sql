@@ -12,7 +12,7 @@ alter table accounts add constraint accounts_closed_reason_check check (closed_r
 alter table accounts add constraint accounts_deleted_holds_nothing check (
   closed_reason is distinct from 'deleted'
   or (login_tag is null and login_tag_key_id is null and login_name is null and login_key is null
-      and terms_signature is null and display_key = 'deleted:' || id::text and display_name = 'Deleted user')
+      and terms_signature is null and display_key = 'deleted:' || id::text and trade_tag = 'Deleted user')
 );
 
 -- 2. burned_names (owner 2026-10-29b): the display name and the login name of a deleted account are

@@ -2,7 +2,8 @@ import { LIEN_LAPSE_ESCALATE_HOURS, LIEN_LAPSE_STARTS_COLLECTING, applyDispute, 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { addAlert, addOwnerAlert } from '../alerts.js';
-import { requireLiveSessionInTx, requireNotHeld, withTx } from '../auth/hold.js';
+import { requireLiveSessionInTx, withTx } from '../auth/liveSession.js';
+import { inRecoveryWindow } from '../auth/confirm.js';
 import { requireSession } from '../auth/sessions.js';
 import { ApiError } from '../errors.js';
 import { appendLog } from '../log/append.js';
@@ -27,7 +28,7 @@ import { disputeSettings } from './settings.js';
  * - While in grace nothing is reserved from the debtor's trades (lien.ts `LIEN_COLLECTING_SQL`, the
  *   one predicate recovery.ts `pickRecovery` reads).
  * - `POST /v1/account/liens/:id/paid`: the person owed (the creditor's own session on the account
- *   owner's device, live, not during a hold) signs off "I've been paid": the lien is settled off the
+ *   owner's device, live) signs off "I've been paid": the lien is settled off the
  *   platform in full (`repaid_off_platform_at`; status `repaid`, or `active` recovering nothing more
  *   when it carries X2F's 1%, as `complied` does: NEEDS_OWNER_LIEN_FEE_AFTER_COMPLY). Logged
  *   `lien.repaid-off-platform`. Only while not collecting.
@@ -292,7 +293,7 @@ export function lienGraceRoutes(app: FastifyInstance, o: { push?: OwnerAlertDeps
 }
 
 export function accountLienGraceRoutes(app: FastifyInstance): void {
-  app.post('/v1/account/liens/:id/paid', { preHandler: [requireSession({ kinds: ['trader'] }), ownerDeviceOnly, requireNotHeld] }, async (req) => {
+  app.post('/v1/account/liens/:id/paid', { preHandler: [requireSession({ kinds: ['trader'] }), ownerDeviceOnly] }, async (req) => {
     const id = lienParam(req);
     bodyOf(req, []);
     const me = req.auth.accountId;
@@ -301,6 +302,8 @@ export function accountLienGraceRoutes(app: FastifyInstance): void {
     return withLienDispute(deps, id, async (client, now, d) => {
       // It ends what the creditor is owed: the session must still be live, under the account lock.
       await requireLiveSessionInTx(client, req.auth, now);
+      // Review of the 26 Nov merge: a recovery-code session's window never signs off a debt.
+      if (inRecoveryWindow(req, now)) throw new ApiError(403, 'method-not-allowed');
       const l = await lockLien(client, id);
       // Only the person owed: anyone else (the debtor included) is told nothing about it.
       if (l === undefined || l.creditor !== me) throw new ApiError(404, 'not-found');

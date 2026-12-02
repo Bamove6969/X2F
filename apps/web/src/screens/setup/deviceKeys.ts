@@ -14,9 +14,6 @@ export const DEVICE_CANT: Record<'security-key' | 'passkey', string> = {
   'security-key': "Your device can't make a security key here.",
   passkey: "Your device can't make a passkey here.",
 };
-// COPY-UNSIGNED (reviewer, 28 Nov 2026: said before any account is made)
-export const DEVICE_CANT_TWO =
-  "Your device can't make a passkey or a security key, so it can't set up the two ways to log in every X2F account needs. Sign up on a phone or computer with an up-to-date browser instead.";
 
 type Pkc = { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> };
 

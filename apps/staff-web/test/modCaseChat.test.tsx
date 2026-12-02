@@ -191,7 +191,7 @@ describe('ModCase: a trader\'s video evidence plays in the full chat (owner 30 N
 });
 
 describe('ModCase: private lanes (owner 27 Nov)', () => {
-  const traders = { buyer: { displayName: 'mira.k', completedTrades: 3, positivePct: 100 }, seller: { displayName: 'nightowl_44', completedTrades: 9, positivePct: 98 } };
+  const traders = { buyer: { tradeTag: 'mira.k', completedTrades: 3, positivePct: 100 }, seller: { tradeTag: 'nightowl_44', completedTrades: 9, positivePct: 98 } };
   const select = () => part('talking-to') as HTMLSelectElement;
   const choose = async (value: string) => {
     await act(async () => {
@@ -262,7 +262,7 @@ describe('ModCase: private lanes (owner 27 Nov)', () => {
 });
 
 describe('ModCase: the moderator switches private mode (owner 27 Nov follow-up)', () => {
-  const traders = { buyer: { displayName: 'mira.k', completedTrades: 3, positivePct: 100 }, seller: { displayName: 'nightowl_44', completedTrades: 9, positivePct: 98 } };
+  const traders = { buyer: { tradeTag: 'mira.k', completedTrades: 3, positivePct: 100 }, seller: { tradeTag: 'nightowl_44', completedTrades: 9, positivePct: 98 } };
   const select = () => part('talking-to') as HTMLSelectElement;
   const choose = async (value: string) => {
     await act(async () => {
@@ -412,7 +412,7 @@ describe('ModCase: the moderator switches private mode (owner 27 Nov follow-up)'
 });
 
 describe('ModCase: @mentions (owner 27 Nov follow-up)', () => {
-  const traders = { buyer: { displayName: 'mira.k', completedTrades: 3, positivePct: 100 }, seller: { displayName: 'nightowl_44', completedTrades: 9, positivePct: 98 } };
+  const traders = { buyer: { tradeTag: 'mira.k', completedTrades: 3, positivePct: 100 }, seller: { tradeTag: 'nightowl_44', completedTrades: 9, positivePct: 98 } };
   const picker = () => part('mention-picker');
   const options = () => [...(picker()?.querySelectorAll('[role="option"]') ?? [])].map((o) => o.textContent);
   const key = (el: Element, k: string) =>

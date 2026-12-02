@@ -67,7 +67,7 @@ import { CANT_DO_TITLE, chatCantDoText, isCantDoCode, type CantDoCode } from '..
 import { ModeratorTag } from '../screens/dispute/ModeratorTag.js';
 import { BlockAction } from '../screens/settings/BlockAction.js';
 import { useTradeLive } from '../screens/trade/seams.js';
-import { displayNameOf, useSession } from '../session/useSession.js';
+import { tradeTagOf, useSession } from '../session/useSession.js';
 import { ChatFailed, chatClient, openOfferChat, openTradeChat, type ChatFailure, type ChatSnapshot } from './client.js';
 import { useChatLive } from './live.js';
 import { CHAT_NOTICES } from './notices.js';
@@ -116,7 +116,7 @@ const failureOf = (e: unknown): ChatFailure => (e instanceof ChatFailed ? e.code
 
 export interface ChatPanelProps {
   chat: string;
-  /** The counterparty's public display name (never a login name, FU-A). */
+  /** The counterparty's public Trade Tag (never a login name, FU-A). */
   name: string;
   /** The linked trade, when there is one: its live events re-sync the panel (a dispute opening). */
   tradeCode?: string | undefined;
@@ -260,7 +260,7 @@ export function ChatPanel({ chat, name, tradeCode, dispute, pay }: ChatPanelProp
     else if (draftLane.current === null) draftLane.current = toMod;
   };
   const session = useSession();
-  const myName = session.status === 'signed-in' ? displayNameOf(session.me) : '';
+  const myName = session.status === 'signed-in' ? tradeTagOf(session.me) : '';
   // @mentions, in a chat with a dispute open: the moderator's name (once one joined) and the counterparty's
   // are offered in the picker; this trader's own display name is also highlighted in lines.
   const names = snap?.disputeOpen === true ? mentionNames(dispute?.moderator ?? null, name) : [];
@@ -350,7 +350,7 @@ export function ChatPanel({ chat, name, tradeCode, dispute, pay }: ChatPanelProp
   return (
     <section className="x2f-chat" aria-label={`Chat with ${name}`} data-chat-phase={phase ?? 'loading'}>
       <p className="x2f-chat__notice">{CHAT_NOTICE}</p>
-      <BlockAction displayName={name} onBlocked={() => void sync()} />
+      <BlockAction tradeTag={name} onBlocked={() => void sync()} />
       {snap?.systemCalled ? (
         // Design build task 7 (T2): this device handed the chat key to the moderator on the system's dispute. COPY-UNSIGNED
         <p className="x2f-chat__system" data-system="system-dispute">

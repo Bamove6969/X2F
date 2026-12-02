@@ -20,7 +20,7 @@ const ROWS = CATALOG.filter((m) => m.legalReview === undefined)
   .sort((a, b) => a.name.localeCompare(b.name, 'en'));
 
 const json = (body: unknown, status = 200) => (r: Route) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-const VENDOR = { displayName: 'nightowl_44', kind: 'trader', accountType: 'vendor', level: 'full', termsCurrent: true };
+const VENDOR = { tradeTag: 'nightowl_44', kind: 'trader', accountType: 'vendor', level: 'full', termsCurrent: true };
 
 async function stubPost(page: Page): Promise<void> {
   await page.route('**/v1/account/me', json(VENDOR));

@@ -40,7 +40,7 @@ beforeEach(() => {
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ url: input, method, body });
     if (input === '/v1/account/me')
-      return json(200, { kind: 'trader', level: 'full', termsCurrent: true, displayName: 'mira.k', member: member ? { name: 'Aurora', roles: ['trades'] } : null });
+      return json(200, { kind: 'trader', level: 'full', termsCurrent: true, tradeTag: 'mira.k', member: member ? { name: 'Aurora', roles: ['trades'] } : null });
     if (input === PATH && method === 'GET') return failGet ? json(500, { error: 'internal' }) : json(200, setting);
     if (input === PATH && method === 'PUT') {
       if (failPut) return json(500, { error: 'internal' });

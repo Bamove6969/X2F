@@ -90,7 +90,7 @@ export function FirstLoginNotice({
     setAgain(false);
   };
 
-  const m = shown === null ? undefined : members.find((x) => x.displayName === shown.member);
+  const m = shown === null ? undefined : members.find((x) => x.tradeTag === shown.member);
   const start = m !== undefined && catalogue !== null && m.abilities !== undefined ? startsWith(catalogue, m.abilities) : null;
   const rows = shown === null ? [] : [
     { key: 'member', label: C.memberTag, value: <span data-username="">{shown.member}</span> },

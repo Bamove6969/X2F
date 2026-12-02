@@ -64,7 +64,7 @@ describe('the web badge list and @x2f/reputation stay in sync', () => {
 });
 
 describe('past-rep:<id> on the card: left off (the summary has no site or trade count to word it, spec 5.5)', () => {
-  const mira = (): Offer => parseOffers(boardSellOffers(NOW)).find((o) => o.poster.displayName === 'mira.k')!;
+  const mira = (): Offer => parseOffers(boardSellOffers(NOW)).find((o) => o.poster.tradeTag === 'mira.k')!;
   const card = (offer: Offer) =>
     render(
       <MemoryRouter>

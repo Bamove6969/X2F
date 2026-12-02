@@ -14,9 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Methods } from '../src/screens/settings/Methods.js';
 import { RecoveryCodes } from '../src/screens/settings/RecoveryCodes.js';
 import { fire, render } from './render.js';
+import { PHRASE, answer, listedWords, passQuiz } from './recoveryWordsHelper.js';
 
-/** The server's one code (64 symbols). */
-const CODE = `${'ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-'.repeat(2).slice(0, 75)}0000`;
+/** The server's one code (16 words, owner proposal of 2 Dec 2026). */
+const CODE = PHRASE;
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -60,7 +61,24 @@ describe('Security settings speaks of the recovery code in the singular (owner, 
     expect(byPart(host, 'recovery-make')?.textContent).toBe('Show my recovery code');
     click(byPart(host, 'recovery-make'));
     await flush();
-    expect(host.querySelector('.x2f-note')?.textContent).toBe('Save this now. It works once, and you will not see it again.');
-    expect(byPart(host, 'recovery-done')?.textContent).toBe('I have saved it');
+    expect(byPart(host, 'recovery-save')?.textContent).toBe('Write these 16 words down now, in order. They work once, and you will not see them again.');
+  });
+
+  it('owner, 2 Dec 2026: the new code is 16 numbered words and the same two-question check as sign-up', async () => {
+    const onDone = vi.fn();
+    const { host } = render(<RecoveryCodes prove={async () => 'tok'} onDone={onDone} />);
+    click(byPart(host, 'recovery-make'));
+    await flush();
+    expect(listedWords(host, 'code-list')).toEqual(CODE.split(' '));
+    // A wrong word goes back to the words.
+    click(byPart(host, 'recovery-written'));
+    click(byPart(host, 'recovery-next'));
+    answer(host, CODE, { wrong: true });
+    expect(byPart(host, 'quiz-wrong')).not.toBeNull();
+    expect(listedWords(host, 'code-list')).toEqual(CODE.split(' '));
+    passQuiz(host, CODE);
+    expect(onDone).not.toHaveBeenCalled();
+    click(byPart(host, 'recovery-continue'));
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 });

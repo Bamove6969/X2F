@@ -232,7 +232,7 @@ export function StaffShell({
               ) : null}
             </Link>
           ) : null}
-          <RoleChip username={who.displayName} role={who.role} />
+          <RoleChip username={who.tradeTag} role={who.role} />
           {who.role !== 'owner' ? (
             <>
               {onShiftSince !== null ? (

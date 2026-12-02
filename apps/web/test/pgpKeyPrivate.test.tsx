@@ -24,7 +24,7 @@ describe('/setup/pgp-key: a private key', () => {
     const { privateKey } = await openpgp.generateKey({ type: 'ecc', curve: 'ed25519Legacy', userIDs: [{ name: 'T' }], format: 'armored' });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, get: () => ({ readText: async () => privateKey }) });
     const api: SetupApi = {
-      state: { ...INITIAL, terms: { version: 'v1' }, displayName: 'Lumen.K', loginName: 'juniper.oak' },
+      state: { ...INITIAL, terms: { version: 'v1' }, tradeTag: 'Lumen.K', loginName: 'juniper.oak' },
       update: vi.fn(),
       returnTo: '/sell',
       go: vi.fn(),

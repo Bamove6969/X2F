@@ -1,37 +1,39 @@
 // @vitest-environment happy-dom
 // Sign-up v2 (owner demo notes, 12 Nov 2026, /setup/name, /setup/login, /setup/backup): the login
 // methods are ticked (several at once) and set up one after another, the recovery code comes after
-// all of them; the recovery code is one long code, shown with "I've written it down" and Next, then
-// typed back without seeing it (red until it matches, green when it does), and Back shows the same
-// code again. Against a stubbed API.
+// all of them; the recovery code is 16 words (owner proposal, 2 Dec 2026), shown numbered with
+// "I've written it down" and Next, then two "Which is word #N?" questions with four words to tap,
+// then "You passed". Against a stubbed API.
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MIN_METHOD_KINDS } from '@x2f/auth-client';
 import { Backup } from '../src/screens/setup/Backup.js';
-import { DEVICE_CANT, DEVICE_CANT_TWO, detectDeviceKeys } from '../src/screens/setup/deviceKeys.js';
+import { DEVICE_CANT, detectDeviceKeys } from '../src/screens/setup/deviceKeys.js';
 import {
   INITIAL,
-  MIN_LOGIN_METHODS,
   SIGNUP_ORDER,
   SetupContext,
   alternatives,
   canLeaveForLater,
   finishMethod,
-  methodCount,
   nextStep,
   takeAlternative,
   type SetupApi,
   type SetupState,
 } from '../src/screens/setup/kit.js';
 import { Login, METHODS } from '../src/screens/setup/Login.js';
-import { ELSEWHERE_COPY, KeyStep } from '../src/screens/setup/MoreMethods.js';
+import { AuthenticatorStep, ELSEWHERE_COPY, KeyStep } from '../src/screens/setup/MoreMethods.js';
 import { readPendingSignup, writePendingSignup } from '../src/screens/setup/signupPending.js';
 import { PgpChallenge } from '../src/screens/setup/PgpChallenge.js';
 import { Username } from '../src/screens/setup/Username.js';
 import { fire, render } from './render.js';
+import { PHRASE, answer, listedWords, passQuiz, question } from './recoveryWordsHelper.js';
+import { ordinal } from '../src/screens/settings/recoveryCopy.js';
 
 /** A 64-symbol code as the server makes them (16 groups of four). */
-const CODE = 'K7M2-9QXA-4FTR-8WPN-ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789-0ABC-DEFG-HJKM-NPQR';
+/** The server's one code: 16 words (owner proposal, 2 Dec 2026). */
+const CODE = PHRASE;
 const SIGNING = { fingerprint: '3f2a9c417b0ed5a261c80e4b92d71f6ac3b80d15', publicKey: '-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nxjMEsigning\n-----END PGP PUBLIC KEY BLOCK-----\n' };
 
 function json(status: number, body: unknown): Response {
@@ -83,7 +85,7 @@ function type(input: HTMLInputElement, value: string) {
 
 function setup(state: Partial<SetupState> = {}): SetupApi {
   return {
-    state: { ...INITIAL, terms: { version: 'v1' }, displayName: 'Lumen.K', loginName: 'juniper.oak', ...state },
+    state: { ...INITIAL, terms: { version: 'v1' }, tradeTag: 'Lumen.K', loginName: 'juniper.oak', ...state },
     update: vi.fn(),
     returnTo: '/sell',
     go: vi.fn(),
@@ -110,37 +112,37 @@ describe('/setup/name (owner, 12 Nov 2026)', () => {
   });
 });
 
-describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026; owner Jess, 28 Nov 2026)', () => {
-  it('offers PGP, security key and passkey as checkboxes, PGP ticked first, and no password or authenticator app', () => {
+describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026)', () => {
+  it('offers PGP, security key, passkey and the authenticator app as checkboxes, no password; PGP and the passkey ticked', async () => {
     const host = show(<Login />, setup());
+    await flush();
     const ids = [...host.querySelectorAll('[data-method]')].map((e) => e.getAttribute('data-method'));
-    expect(ids).toEqual(['pgp', 'security-key', 'passkey']);
-    expect(METHODS.map((m) => m.id)).toEqual(['pgp', 'security-key', 'passkey']);
+    expect(ids).toEqual(['pgp', 'security-key', 'passkey', 'totp']);
     expect(host.querySelector('[role="radio"]')).toBeNull();
     for (const id of ids) expect(box(host, id!)).not.toBeNull();
     expect(box(host, 'pgp').checked).toBe(true);
-    // "I thought we got rid of passwords": nothing on the screen offers one.
-    expect(host.querySelector('[data-method="password"], [data-method="totp"], input[type="password"]')).toBeNull();
-    expect(host.textContent).not.toMatch(/Continue with a password|Set a password|RATED-WEAK|RATED-MEDIUM/);
+    expect(box(host, 'passkey').checked).toBe(true);
+    expect(box(host, 'totp').checked).toBe(false);
+    expect(host.querySelector('[data-method="password"]')).toBeNull();
+    expect(host.textContent).not.toContain('RATED-WEAK');
   });
 
-  it('labels PGP, the security key and the passkey Recommended and Strong (#134)', () => {
+  it('labels PGP, the security key and the passkey Recommended, with no strength label on any method (owner, 2 Dec 2026)', () => {
     const host = show(<Login />, setup());
-    const chip = (id: string) => host.querySelector(`[data-method="${id}"] [data-part="strength"]`)!;
     for (const id of ['pgp', 'security-key', 'passkey']) {
       expect(host.querySelector(`[data-method="${id}"] [data-part="recommended"]`)!.textContent).toBe('Recommended');
-      expect(chip(id).textContent).toBe('RATED-STRONG');
-      expect(chip(id).getAttribute('data-strength')).toBe('strong');
     }
-  });
-
-  it('says that at least two are chosen and that X2F does not offer passwords, and that more can be added later', () => {
-    const host = show(<Login />, setup());
-    expect(byPart(host, 'method-rule')!.textContent).toBe('Choose at least two ways to log in. X2F does not offer passwords.');
-    // Reviewer, 28 Nov 2026: the lead no longer says that anything not set up now can wait.
-    const lead = host.querySelector('.x2f-start__intro')!.textContent!;
-    expect(lead).toContain('You can add more ways to log in later in Settings.');
-    expect(lead).not.toContain("Anything you don't set up now can be added later");
+    expect(host.querySelector('[data-part="strength"]')).toBeNull();
+    expect(host.textContent).not.toMatch(/RATED-/);
+    expect(host.querySelector('[data-method="totp"] [data-part="recommended"]')).toBeNull();
+    // The authenticator app is there with its explanation.
+    expect(host.querySelector('[data-method="totp"]')!.textContent).toMatch(/6-digit code/);
+    // Owner, 26 Nov 2026: it counts as one of the two; 27 Nov: it logs in with the username, but never
+    // confirms, and no "Security Level" sentence (no low, medium and high security any more).
+    expect(host.querySelector('[data-method="totp"] [data-part="method-more"]')!.textContent).not.toMatch(/Security Level/i);
+    expect(host.querySelector('[data-method="totp"] [data-part="method-more"]')!.textContent).toBe(
+      "It counts as one of your two ways in, and with your username it logs you in, but it can't confirm changes or unlock your trade keys, so tick a PGP key, security key or passkey with it. You can add one authenticator app.",
+    );
   });
 
   // Reviewer, 28 Nov 2026: the device is asked before any account exists (deviceKeys.ts).
@@ -165,19 +167,22 @@ describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026; o
     expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'security-key'], done: [], method: 'pgp' });
   });
 
-  it('a device that can make no key is told so before anything is made, and cannot go on', async () => {
+  it('a device that can make no key still offers PGP and the authenticator app, and counts only what it can make', async () => {
     device(false, false);
     const api = setup({ methods: ['pgp', 'security-key'] });
     const host = show(<Login />, api);
     await flush();
     expect(box(host, 'security-key').disabled).toBe(true);
     expect(box(host, 'passkey').disabled).toBe(true);
-    expect(byPart(host, 'method-cant-two')!.textContent).toBe(DEVICE_CANT_TWO);
-    expect(byPart(host, 'method-none')).toBeNull();
+    expect(box(host, 'totp').disabled).toBe(false);
+    expect(byPart(host, 'method-none')!.textContent).toBe('Tick one more way to log in.');
     expect(disabled(byPart(host, 'method-continue'))).toBe(true);
     click(byPart(host, 'method-continue'));
     expect(api.update).not.toHaveBeenCalled();
-    expect(api.go).not.toHaveBeenCalled();
+    click(box(host, 'totp'));
+    expect(disabled(byPart(host, 'method-continue'))).toBe(false);
+    click(byPart(host, 'method-continue'));
+    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'totp'], done: [], method: 'pgp' });
     expect(calls).toEqual([]);
   });
 
@@ -197,11 +202,11 @@ describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026; o
     ).toEqual({ 'security-key': true, passkey: false });
   });
 
-  it('Learn About lists the three methods down the middle and opens one write-up at a time (owner demo note #221)', () => {
+  it('Learn About lists the four methods down the middle and opens one write-up at a time (owner demo note #221)', () => {
     const host = show(<Login />, setup());
     const learn = byPart(host, 'learn-about')!;
     expect(learn.querySelector('h2')!.textContent).toBe('Learn About');
-    expect([...learn.querySelectorAll('li > button')].map((b) => b.textContent)).toEqual(['PGP', 'Security Key', 'Passkey']);
+    expect([...learn.querySelectorAll('li > button')].map((b) => b.textContent)).toEqual(['PGP', 'Security Key', 'Passkey', 'OTP']);
     click(byPart(host, 'learn-passkey'));
     expect(byPart(host, 'learn-passkey-text')!.textContent).toMatch(/fingerprint, face or device PIN/);
     expect(byPart(host, 'learn-passkey')!.getAttribute('aria-expanded')).toBe('true');
@@ -210,7 +215,6 @@ describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026; o
     expect(byPart(host, 'learn-security-key-text')!.textContent).toMatch(/small physical device/);
     click(byPart(host, 'learn-security-key'));
     expect(byPart(host, 'learn-security-key-text')).toBeNull();
-    expect(byPart(host, 'learn-otp')).toBeNull();
     expect(byPart(host, 'learn-password')).toBeNull();
   });
 
@@ -224,37 +228,63 @@ describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026; o
     expect(t).toContain('PGPony (com.pgpony.android on F-Droid, our top Android pick)');
   });
 
-  // Owner Jess, 28 Nov 2026: "they will have to select at least 2 login methods".
-  it('Continue needs at least two ways to log in, and stores every ticked one in setup order', async () => {
+  it('the authenticator card no longer says the code is asked for only with a password (M3 sentence removed)', () => {
+    const host = show(<Login />, setup());
+    expect(byPart(host, 'totp-no-password')).toBeNull();
+    expect(host.textContent).not.toMatch(/only when you log in with a password/i);
+  });
+
+  // Owner, 26 Nov 2026 (no passwords): at least two kinds of login method; the authenticator app counts
+  // as one, but never alone, since it never confirms (the server refuses finishing sign-up otherwise,
+  // 409 second-method-required).
+  it('Continue needs two login methods: one key alone or the authenticator app alone cannot continue', async () => {
+    const host = show(<Login />, setup());
+    await flush();
+    expect(disabled(byPart(host, 'method-continue'))).toBe(false);
+    click(box(host, 'passkey'));
+    expect(disabled(byPart(host, 'method-continue'))).toBe(true);
+    expect(byPart(host, 'method-none')!.textContent).toBe('Tick one more way to log in.');
+    click(box(host, 'totp'));
+    expect(disabled(byPart(host, 'method-continue'))).toBe(false);
+    expect(byPart(host, 'method-none')).toBeNull();
+    click(box(host, 'pgp'));
+    expect(disabled(byPart(host, 'method-continue'))).toBe(true);
+    click(box(host, 'security-key'));
+    expect(disabled(byPart(host, 'method-continue'))).toBe(false);
+    expect(byPart(host, 'method-continue')!.textContent).toBe('Continue with security key');
+  });
+
+  it('PGP and the authenticator app are stored together, in setup order', async () => {
     const api = setup();
     const host = show(<Login />, api);
     await flush();
-    // PGP alone (the default tick) is one short.
-    expect(disabled(byPart(host, 'method-continue'))).toBe(true);
-    expect(byPart(host, 'method-none')!.textContent).toBe('Tick one more way to log in.');
-    click(byPart(host, 'method-continue'));
-    expect(api.update).not.toHaveBeenCalled();
-    click(box(host, 'pgp'));
-    expect(byPart(host, 'method-none')!.textContent).toBe('Tick two ways to log in.');
     click(box(host, 'passkey'));
-    expect(disabled(byPart(host, 'method-continue'))).toBe(true);
-    click(box(host, 'pgp'));
-    expect(disabled(byPart(host, 'method-continue'))).toBe(false);
-    expect(byPart(host, 'method-none')).toBeNull();
+    click(box(host, 'totp'));
     click(byPart(host, 'method-continue'));
-    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'passkey'], done: [], method: 'pgp' });
+    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'totp'], done: [], method: 'pgp' });
+    expect(api.go).toHaveBeenCalledWith('pgp-key');
+  });
+
+  it('stores every ticked one in setup order', async () => {
+    const api = setup();
+    const host = show(<Login />, api);
+    await flush();
+    click(box(host, 'totp'));
+    click(box(host, 'security-key'));
+    click(byPart(host, 'method-continue'));
+    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'security-key', 'passkey', 'totp'], done: [], method: 'pgp' });
     expect(api.go).toHaveBeenCalledWith('pgp-key');
   });
 
   it('after one is set up, the next ticked one comes; the recovery code comes after all of them', () => {
-    expect(SIGNUP_ORDER).toEqual(['pgp', 'security-key', 'passkey']);
-    expect(MIN_LOGIN_METHODS).toBe(2);
-    const s = { ...INITIAL, methods: ['pgp', 'security-key', 'passkey'] as SetupState['methods'] };
+    expect(SIGNUP_ORDER).toEqual(['pgp', 'security-key', 'passkey', 'totp']);
+    expect(MIN_METHOD_KINDS).toBe(2);
+    const s = { ...INITIAL, methods: ['pgp', 'security-key', 'totp'] as SetupState['methods'] };
     expect(nextStep({ ...s, done: [] })).toBe('pgp-key');
     expect(nextStep({ ...s, done: ['pgp'] })).toBe('security-key');
-    expect(nextStep({ ...s, done: ['pgp', 'security-key'] })).toBe('passkey');
-    expect(nextStep({ ...s, done: ['pgp', 'security-key', 'passkey'] })).toBe('backup');
-    expect(nextStep({ ...INITIAL, methods: ['passkey', 'security-key'], done: ['passkey', 'security-key'] })).toBe('backup');
+    expect(nextStep({ ...s, done: ['pgp', 'security-key'] })).toBe('authenticator');
+    expect(nextStep({ ...s, done: ['pgp', 'security-key', 'totp'] })).toBe('backup');
+    expect(nextStep({ ...INITIAL, methods: ['passkey', 'totp'], done: ['passkey', 'totp'] })).toBe('backup');
   });
 
   it('with every ticked method done but only one set up, a second is still owed before the recovery code', () => {
@@ -264,10 +294,11 @@ describe('/setup/login: tick every way you want to log in (owner, 12 Nov 2026; o
   });
 });
 
-describe('/setup/backup: one long recovery code, written down, then typed back unseen (owner, 12 Nov 2026)', () => {
+describe('/setup/backup: 16 words, written down, then two "Which is word #N?" questions (owner, 2 Dec 2026)', () => {
   async function shown(api = setup({ registered: true })) {
     const host = show(<Backup />, api);
     expect(byPart(host, 'backup-skip')).toBeNull();
+    click(byPart(host, 'recovery-understood'));
     click(byPart(host, 'recovery-make'));
     await flush();
     return { host, api };
@@ -277,78 +308,93 @@ describe('/setup/backup: one long recovery code, written down, then typed back u
     const host = show(<Backup />, setup({ registered: true }));
     expect(host.textContent).toContain('recovery code');
     expect(host.textContent).not.toMatch(/recovery codes/i);
+    click(byPart(host, 'recovery-understood'));
     click(byPart(host, 'recovery-make'));
     await flush();
     expect(host.textContent).not.toMatch(/recovery codes|these now|each works/i);
   });
 
-  it('screen A shows the code with "I\'ve written it down" and Next, which waits for the tick; nothing to type yet', async () => {
+  it('the warning says it is not a wallet seed (owner, 2 Dec 2026)', () => {
+    const host = show(<Backup />, setup({ registered: true }));
+    expect(byPart(host, 'backup-warning')!.textContent).toContain('This is not a wallet seed. Never type it into a wallet.');
+  });
+
+  it('the words screen numbers the 16 words 1 to 16, with "I\'ve written it down" and Next, which waits for the tick', async () => {
     const { host } = await shown();
-    expect((byPart(host, 'recovery-code') as HTMLTextAreaElement).value.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
-    expect(host.querySelector('#recovery-typeback')).toBeNull();
+    expect(listedWords(host)).toEqual(CODE.split(' '));
+    expect([...host.querySelectorAll('[data-part="recovery-code"] li')].map((li) => li.getAttribute('data-n'))).toEqual(
+      Array.from({ length: 16 }, (_, i) => String(i + 1)),
+    );
+    expect(host.querySelector('[data-part="recovery-code"]')!.tagName).toBe('OL');
+    expect(byPart(host, 'recovery-quiz')).toBeNull();
     expect(disabled(byPart(host, 'recovery-next'))).toBe(true);
     click(byPart(host, 'recovery-written'));
     expect(disabled(byPart(host, 'recovery-next'))).toBe(false);
   });
 
-  it('screen B hides the code, is red until the code matches and green when it does, then Next goes on', async () => {
+  it('two questions with four different words each, never the list; both right is "You passed", then Continue goes on', async () => {
     const { host, api } = await shown();
     click(byPart(host, 'recovery-written'));
     click(byPart(host, 'recovery-next'));
+    const words = CODE.split(' ');
+    const first = question(host);
+    expect(first.round).toBe(1);
+    expect(first.n).toBeGreaterThanOrEqual(1);
+    expect(first.n).toBeLessThanOrEqual(16);
+    expect(new Set(first.choices).size).toBe(6);
+    expect(first.choices).toContain(words[first.n - 1]);
+    expect(byPart(host, 'quiz-question')!.textContent).toBe(`What is the ${ordinal(first.n)} word of your recovery code?`);
+    expect(byPart(host, 'quiz-progress')!.textContent).toBe('Question 1 of 2');
+    // The words are never on a quiz screen, and neither is the page's warning.
     expect(byPart(host, 'recovery-code')).toBeNull();
-    expect(host.textContent).not.toContain(CODE.slice(5, 14));
-    const input = host.querySelector<HTMLInputElement>('#recovery-typeback')!;
-    const go = () => byPart(host, 'recovery-continue');
-    expect(input.getAttribute('data-match')).toBe('empty');
-    expect(disabled(go())).toBe(true);
-    type(input, CODE.slice(0, 20));
-    expect(input.getAttribute('data-match')).toBe('no');
-    expect(disabled(go())).toBe(true);
-    type(input, `${CODE.slice(0, -1)}0`);
-    expect(input.getAttribute('data-match')).toBe('no');
-    // Typed in lower case without dashes: the dashes go in by themselves, and it matches.
-    type(input, CODE.toLowerCase().replaceAll('-', ''));
-    expect(input.value).toBe(CODE);
-    expect(input.getAttribute('data-match')).toBe('yes');
-    expect(byPart(host, 'recovery-match')!.textContent).toBeTruthy();
-    expect(disabled(go())).toBe(false);
-    click(go());
+    expect(byPart(host, 'backup-warning')).toBeNull();
+    answer(host, CODE);
+    const second = question(host);
+    expect(second.round).toBe(2);
+    expect(second.n).not.toBe(first.n);
+    expect(byPart(host, 'quiz-progress')!.textContent).toBe('Question 2 of 2');
+    expect(api.update).not.toHaveBeenCalledWith({ backup: 'recovery-codes' });
+    answer(host, CODE);
+    expect(byPart(host, 'quiz-passed')!.textContent).toContain('You passed');
+    expect(api.update).not.toHaveBeenCalledWith({ backup: 'recovery-codes' });
+    click(byPart(host, 'recovery-continue'));
     expect(api.update).toHaveBeenCalledWith({ backup: 'recovery-codes' });
     // Nothing is sent for the check: one call made the code, none checked it.
     expect(made).toBe(1);
   });
 
-  it('dashes go in by themselves as the code is typed', async () => {
-    const { host } = await shown();
-    click(byPart(host, 'recovery-written'));
-    click(byPart(host, 'recovery-next'));
-    const input = host.querySelector<HTMLInputElement>('#recovery-typeback')!;
-    type(input, 'k7m29');
-    expect(input.value).toBe('K7M2-9');
+  it('a wrong word on either question goes back to the words with a plain message; Next asks again from question 1', async () => {
+    for (const at of [1, 2]) {
+      const { host, api } = await shown();
+      click(byPart(host, 'recovery-written'));
+      click(byPart(host, 'recovery-next'));
+      if (at === 2) answer(host, CODE);
+      const n = answer(host, CODE, { wrong: true });
+      expect(byPart(host, 'recovery-quiz')).toBeNull();
+      expect(byPart(host, 'quiz-wrong')!.textContent).toBe(
+        `That was not the ${ordinal(n)} word. Check your words against what you wrote down, then answer two new questions.`,
+      );
+      expect(listedWords(host)).toEqual(CODE.split(' '));
+      click(byPart(host, 'recovery-next'));
+      expect(question(host).round).toBe(1);
+      expect(byPart(host, 'quiz-wrong')).toBeNull();
+      answer(host, CODE);
+      answer(host, CODE);
+      click(byPart(host, 'recovery-continue'));
+      expect(api.update).toHaveBeenCalledWith({ backup: 'recovery-codes' });
+      host.remove();
+    }
+    expect(made).toBe(2);
   });
 
-  it('Back returns to screen A with the same code; no new code is made', async () => {
-    const { host } = await shown();
-    click(byPart(host, 'recovery-written'));
-    click(byPart(host, 'recovery-next'));
-    type(host.querySelector<HTMLInputElement>('#recovery-typeback')!, 'WRONG');
-    click(byPart(host, 'recovery-back'));
-    expect((byPart(host, 'recovery-code') as HTMLTextAreaElement).value.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
-    expect(made).toBe(1);
-    // And forward again the box starts empty.
-    expect(disabled(byPart(host, 'recovery-next'))).toBe(false);
-    click(byPart(host, 'recovery-next'));
-    expect(host.querySelector<HTMLInputElement>('#recovery-typeback')!.value).toBe('');
-  });
-
-  it('the code is kept in the flow\'s memory, so the step shown again shows the same code without making a new one', async () => {
+  it('the code is kept in the flow\'s memory, so the step shown again shows the same words without making a new one', async () => {
     const api = setup({ registered: true });
     const { host } = await shown(api);
     expect(api.update).toHaveBeenCalledWith({ recoveryCode: CODE });
     host.remove();
     const again = show(<Backup />, setup({ registered: true, recoveryCode: CODE }));
     expect(byPart(again, 'recovery-make')).toBeNull();
-    expect((byPart(again, 'recovery-code') as HTMLTextAreaElement).value.replace(/\s/g, '')).toBe(CODE.replaceAll('-', ''));
+    expect(listedWords(again)).toEqual(CODE.split(' '));
     expect(made).toBe(1);
   });
 });
@@ -357,11 +403,10 @@ describe('lead calls, 12 Nov 2026', () => {
   it('no "Add another backup" step: the recovery code goes straight on to the wallet', async () => {
     const api = setup({ registered: true });
     const host = show(<Backup />, api);
+    click(byPart(host, 'recovery-understood'));
     click(byPart(host, 'recovery-make'));
     await flush();
-    click(byPart(host, 'recovery-written'));
-    click(byPart(host, 'recovery-next'));
-    type(host.querySelector<HTMLInputElement>('#recovery-typeback')!, CODE);
+    passQuiz(host, CODE);
     click(byPart(host, 'recovery-continue'));
     expect(api.update).toHaveBeenCalledWith({ backup: 'recovery-codes' });
     expect(api.go).toHaveBeenCalledWith('wallet');
@@ -420,49 +465,69 @@ describe('note #219: the PGP code step waits for a whole code', () => {
   });
 });
 
-// Owner Jess, 28 Nov 2026: a later key step leaves itself for later only while two login methods are
-// still reached without it; otherwise it offers the other kind of key instead.
-describe('/setup/security-key and /setup/passkey: two login methods before the recovery code', () => {
-  const insteads = (host: ParentNode) =>
-    [...host.querySelectorAll('[data-part="method-instead"]')].map((b) => [b.textContent, b.getAttribute('data-kind'), b.getAttribute('data-another')]);
+// Owner, 26 Nov 2026 (no passwords): the authenticator app counts as one of the two kinds, so its step
+// can be left for later only when the other ticked methods make two kinds already.
+describe('/setup/authenticator: one of the two login methods (owner, 26 Nov 2026)', () => {
+  it('with one key besides it, the authenticator app cannot be left for later', async () => {
+    const host = show(<AuthenticatorStep />, setup({ registered: true, methods: ['pgp', 'totp'], done: ['pgp'] }));
+    await flush();
+    expect(byPart(host, 'totp-start')).not.toBeNull();
+    expect(byPart(host, 'method-later')).toBeNull();
+  });
 
-  it('with PGP done and only the passkey to come, there is no "Set up later", but a security key instead', async () => {
+  it('with two others, it can be left for later, and later drops it from the methods', async () => {
+    const api = setup({ registered: true, methods: ['pgp', 'passkey', 'totp'], done: ['pgp', 'passkey'] });
+    const host = show(<AuthenticatorStep />, api);
+    await flush();
+    click(byPart(host, 'method-later'));
+    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'passkey'] });
+    expect(api.go).toHaveBeenCalledWith('backup', { replace: true });
+  });
+
+  it('says it logs in with the username but never confirms (owner 27 Nov 2026), and nothing about a password', async () => {
+    const host = show(<AuthenticatorStep />, setup({ methods: ['pgp', 'totp'], done: ['pgp'] }));
+    await flush();
+    const lead = host.querySelector('h1')!.parentElement!.textContent!;
+    expect(lead).toContain("With your username it logs you in, but it can't confirm changes.");
+    expect(lead).not.toMatch(/password/i);
+  });
+});
+
+// Owner, 26 Nov 2026 (restated 2 Dec 2026): a later key step leaves itself for later only while two
+// kinds are still reached without it; otherwise it offers another kind instead.
+describe('/setup/security-key and /setup/passkey: two kinds of login method before the recovery code', () => {
+  const insteads = (host: ParentNode) =>
+    [...host.querySelectorAll('[data-part="method-instead"]')].map((b) => [b.textContent, b.getAttribute('data-kind')]);
+
+  it('with PGP done and only the passkey to come, there is no "Set up later", but a security key or the authenticator app instead', async () => {
     const api = setup({ registered: true, methods: ['pgp', 'passkey'], done: ['pgp'] });
     const host = show(<KeyStep kind="passkey" />, api);
     await flush();
     expect(byPart(host, 'method-later')).toBeNull();
-    expect(byPart(host, 'method-second')!.textContent).toBe('Every X2F account sets up at least two login methods, so this one comes before your recovery code.');
-    expect(insteads(host)).toEqual([['Use a security key instead', 'security-key', 'false']]);
+    expect(byPart(host, 'method-second')!.textContent).toBe('Every X2F account sets up at least two different kinds of login method, so this one comes before your recovery code.');
+    expect(insteads(host)).toEqual([
+      ['Use a security key instead', 'security-key'],
+      ['Use the authenticator app instead', 'totp'],
+    ]);
     click(byPart(host, 'method-instead'));
-    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'security-key'], again: null });
+    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'security-key'] });
     expect(api.go).toHaveBeenCalledWith('security-key', { replace: true });
   });
 
   // Reviewer, 28 Nov 2026: security key + passkey ticked, the security key made the account, and
-  // this device makes no passkey: one more security key is the way forward.
-  it('with a security key done and the passkey owed, it offers another security key, which counts as the second method', async () => {
+  // this device makes no passkey. A second security key is no new kind (owner, 2 Dec 2026): the
+  // authenticator app is the way forward.
+  it('with a security key done and the passkey owed, it offers the authenticator app, never another security key', async () => {
+    device(true, false);
     const api = setup({ registered: true, method: 'security-key', methods: ['security-key', 'passkey'], done: ['security-key'] });
     const host = show(<KeyStep kind="passkey" />, api);
     await flush();
     expect(byPart(host, 'method-later')).toBeNull();
-    expect(insteads(host)).toEqual([['Add another security key', 'security-key', 'true']]);
+    expect(insteads(host)).toEqual([['Use the authenticator app instead', 'totp']]);
+    expect(host.textContent).not.toContain('Add another');
     click(byPart(host, 'method-instead'));
-    expect(api.update).toHaveBeenCalledWith({ methods: ['security-key'], again: 'security-key' });
-    expect(api.go).toHaveBeenCalledWith('security-key', { replace: true });
-  });
-
-  it('on the second security key\'s step, a passkey is offered instead, and that key ends the owing', async () => {
-    const s = { registered: true, method: 'security-key' as const, methods: ['security-key' as const], done: ['security-key' as const], again: 'security-key' as const };
-    expect(nextStep(s)).toBe('security-key');
-    const api = setup(s);
-    const host = show(<KeyStep kind="security-key" />, api);
-    await flush();
-    expect(byPart(host, 'method-later')).toBeNull();
-    expect(insteads(host)).toEqual([['Use a passkey instead', 'passkey', 'false']]);
-    // The second security key is saved: two keys, so the recovery code is next.
-    finishMethod(api, 'security-key');
-    expect(api.update).toHaveBeenCalledWith({ done: ['security-key'], extra: 1, again: null });
-    expect(api.go).toHaveBeenCalledWith('backup', { replace: true });
+    expect(api.update).toHaveBeenCalledWith({ methods: ['security-key', 'totp'] });
+    expect(api.go).toHaveBeenCalledWith('authenticator', { replace: true });
   });
 
   it('never offers a kind the device cannot make, and says when this step\'s own kind is one', async () => {
@@ -471,10 +536,13 @@ describe('/setup/security-key and /setup/passkey: two login methods before the r
     const host = show(<KeyStep kind="passkey" />, api);
     await flush();
     expect(byPart(host, 'method-cant')!.textContent).toBe(DEVICE_CANT.passkey);
-    expect(insteads(host)).toEqual([['Use a security key instead', 'security-key', 'false']]);
+    expect(insteads(host)).toEqual([
+      ['Use a security key instead', 'security-key'],
+      ['Use the authenticator app instead', 'totp'],
+    ]);
     // The way out is there too.
     expect(byPart(host, 'method-elsewhere')!.textContent).toBe(ELSEWHERE_COPY.open);
-    const sk = show(<KeyStep kind="security-key" />, setup({ registered: true, methods: ['pgp', 'security-key'], done: ['pgp'] }));
+    const sk = show(<KeyStep kind="security-key" />, setup({ registered: true, methods: ['pgp', 'security-key', 'totp'], done: ['pgp'] }));
     await flush();
     expect(byPart(sk, 'method-cant')).toBeNull();
     expect(insteads(sk)).toEqual([]);
@@ -486,23 +554,22 @@ describe('/setup/security-key and /setup/passkey: two login methods before the r
     const host = show(<KeyStep kind="passkey" />, api);
     await flush();
     expect(byPart(host, 'method-second')).toBeNull();
-    // One more security key is still a way on, but the passkey can simply wait.
-    expect(insteads(host)).toEqual([['Add another security key', 'security-key', 'true']]);
+    expect(insteads(host)).toEqual([['Use the authenticator app instead', 'totp']]);
     expect(byPart(host, 'method-elsewhere')).toBeNull();
     click(byPart(host, 'method-later'));
-    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'security-key'], again: null });
+    expect(api.update).toHaveBeenCalledWith({ methods: ['pgp', 'security-key'] });
     expect(api.go).toHaveBeenCalledWith('backup', { replace: true });
   });
 
-  it('a failed add with nothing else to take shows "Finish on another device": log out, the account kept', async () => {
+  it('a failed add shows "Finish on another device" beside the authenticator app: log out, the account kept', async () => {
     device(true, false);
     vi.stubGlobal('navigator', { ...navigator, credentials: { create: async () => Promise.reject(Object.assign(new Error('no'), { name: 'NotAllowedError' })) } });
     vi.stubGlobal('fetch', async (url: string) => {
       calls.push(url);
-      if (url === '/v1/account/webauthn/start') return json(200, { challengeId: 'c1', options: { challenge: 'AA', rp: { id: 'x2f.test', name: 'X2F' }, user: { id: 'AA', name: 'n', displayName: 'n' }, pubKeyCredParams: [] } });
+      if (url === '/v1/account/webauthn/start') return json(200, { challengeId: 'c1', options: { challenge: 'AA', rp: { id: 'x2f.test', name: 'X2F' }, user: { id: 'AA', name: 'n', tradeTag: 'n' }, pubKeyCredParams: [] } });
       return json(200, {});
     });
-    writePendingSignup({ displayName: 'Lumen.K', method: 'pgp', methods: ['pgp', 'security-key'], done: ['pgp'] });
+    writePendingSignup({ tradeTag: 'Lumen.K', method: 'pgp', methods: ['pgp', 'security-key'], done: ['pgp'] });
     const api = setup({ registered: true, methods: ['pgp', 'security-key'], done: ['pgp'] });
     const host = show(<KeyStep kind="security-key" />, api);
     await flush();
@@ -510,7 +577,7 @@ describe('/setup/security-key and /setup/passkey: two login methods before the r
     click(byPart(host, 'key-add'));
     await flush();
     expect(byPart(host, 'key-error')).not.toBeNull();
-    expect(insteads(host)).toEqual([]);
+    expect(insteads(host)).toEqual([['Use the authenticator app instead', 'totp']]);
     click(byPart(host, 'method-elsewhere'));
     expect(byPart(host, 'method-elsewhere-note')!.textContent).toBe(ELSEWHERE_COPY.note);
     click(byPart(host, 'method-elsewhere-go'));
@@ -522,69 +589,58 @@ describe('/setup/security-key and /setup/passkey: two login methods before the r
     expect(api.go).not.toHaveBeenCalled();
   });
 
-  it('canLeaveForLater counts the methods set up and still to come, keys not kinds, without this one', () => {
+  it('canLeaveForLater counts the kinds set up and still to come, without this one (enoughMethods)', () => {
     expect(canLeaveForLater({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey')).toBe(false);
     expect(canLeaveForLater({ methods: ['pgp', 'security-key', 'passkey'], done: ['pgp'] }, 'passkey')).toBe(true);
     expect(canLeaveForLater({ methods: ['pgp'], done: ['pgp'] }, 'security-key')).toBe(false);
-    // A second security key asked for again is the one owed; another key already set up counts.
-    expect(canLeaveForLater({ methods: ['security-key'], done: ['security-key'], again: 'security-key' }, 'security-key')).toBe(false);
-    expect(canLeaveForLater({ methods: ['security-key', 'passkey'], done: ['security-key'], extra: 1 }, 'passkey')).toBe(true);
-    expect(canLeaveForLater({ methods: ['pgp', 'passkey'], done: ['pgp'], again: 'security-key' }, 'passkey')).toBe(true);
+    expect(canLeaveForLater({ methods: ['pgp', 'passkey', 'totp'], done: ['pgp'] }, 'totp')).toBe(true);
+    // A second key of one kind is no second kind.
+    expect(canLeaveForLater({ methods: ['security-key', 'passkey'], done: ['security-key'] }, 'passkey')).toBe(false);
   });
 
-  it('finishMethod counts a method once when its step already marked it done (the PGP code), and a key asked for again as one more', () => {
+  it('finishMethod marks a method done once, even when its step already marked it (the PGP code)', () => {
     const pgp = setup({ registered: true, methods: ['pgp', 'passkey'], done: ['pgp'] });
     finishMethod(pgp, 'pgp');
-    expect(pgp.update).toHaveBeenCalledWith({ done: ['pgp'], extra: 0, again: null });
+    expect(pgp.update).toHaveBeenCalledWith({ done: ['pgp'] });
     expect(pgp.go).toHaveBeenCalledWith('passkey', { replace: true });
-    // A security key finished again without being asked for: still one.
     const sk = setup({ registered: true, methods: ['security-key', 'passkey'], done: ['security-key'] });
     finishMethod(sk, 'security-key');
-    expect(sk.update).toHaveBeenCalledWith({ done: ['security-key'], extra: 0, again: null });
+    expect(sk.update).toHaveBeenCalledWith({ done: ['security-key'] });
+    expect(sk.go).toHaveBeenCalledWith('passkey', { replace: true });
   });
 
-  it('methodCount and nextStep count keys: a second key of one kind is a second method', () => {
-    expect(methodCount({ done: ['security-key'] })).toBe(1);
-    expect(methodCount({ done: ['security-key'], extra: 1 })).toBe(2);
-    expect(nextStep({ methods: ['security-key'], done: ['security-key'], extra: 1 })).toBe('backup');
-    expect(nextStep({ methods: ['passkey'], done: ['passkey'], again: 'passkey' })).toBe('passkey');
-    expect(nextStep({ methods: ['passkey'], done: ['passkey'], again: null })).toBe('security-key');
-    // A ticked one not done yet still comes before a key asked for again.
-    expect(nextStep({ methods: ['security-key', 'passkey'], done: ['security-key'], again: 'security-key' })).toBe('passkey');
+  it('nextStep counts kinds: with every ticked one done but one kind, the next later kind is owed', () => {
+    expect(nextStep({ methods: ['security-key'], done: ['security-key'] })).toBe('passkey');
+    expect(nextStep({ methods: ['passkey'], done: ['passkey'] })).toBe('security-key');
+    expect(nextStep({ methods: ['passkey', 'totp'], done: ['passkey', 'totp'] })).toBe('backup');
+    expect(nextStep({ methods: ['security-key', 'passkey'], done: ['security-key'] })).toBe('passkey');
   });
 
   // Reviewer, 28 Nov 2026: every still-possible option, each one offered or hidden for its reason.
-  it('alternatives: the other kind when not set up or still to come, one more of a kind set up, nothing the device cannot make', () => {
+  it('alternatives: each kind not set up or still to come that the device can make, the authenticator app on any device', () => {
     const all = { 'security-key': true, passkey: true } as const;
     const noPasskey = { 'security-key': true, passkey: false } as const;
     const none = { 'security-key': false, passkey: false } as const;
-    // PGP done, passkey owed: a security key instead.
-    expect(alternatives({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', all)).toEqual([{ kind: 'security-key', another: false }]);
-    // The security key is still to come: not offered as the one instead.
-    expect(alternatives({ methods: ['pgp', 'security-key', 'passkey'], done: ['pgp'] }, 'passkey', all)).toEqual([]);
-    expect(alternatives({ methods: ['pgp', 'security-key', 'passkey'], done: ['pgp'] }, 'security-key', all)).toEqual([]);
-    // A security key done: one more of it.
-    expect(alternatives({ methods: ['security-key', 'passkey'], done: ['security-key'] }, 'passkey', all)).toEqual([{ kind: 'security-key', another: true }]);
-    expect(alternatives({ methods: ['passkey', 'security-key'], done: ['passkey'] }, 'security-key', all)).toEqual([{ kind: 'passkey', another: true }]);
-    // The device decides: no passkey here, nothing at all without WebAuthn; unknown counts as able.
-    expect(alternatives({ methods: ['pgp', 'security-key'], done: ['pgp'] }, 'security-key', noPasskey)).toEqual([]);
-    expect(alternatives({ methods: ['pgp', 'security-key'], done: ['pgp'] }, 'security-key', all)).toEqual([{ kind: 'passkey', another: false }]);
-    expect(alternatives({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', none)).toEqual([]);
-    expect(alternatives({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', null)).toEqual([{ kind: 'security-key', another: false }]);
-    // Never this step's own kind.
-    expect(alternatives({ methods: ['security-key'], done: ['security-key'], again: 'security-key' }, 'security-key', all)).toEqual([{ kind: 'passkey', another: false }]);
+    expect(alternatives({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', all)).toEqual([{ kind: 'security-key' }, { kind: 'totp' }]);
+    // A kind still to come is not offered as the one instead.
+    expect(alternatives({ methods: ['pgp', 'security-key', 'passkey'], done: ['pgp'] }, 'passkey', all)).toEqual([{ kind: 'totp' }]);
+    expect(alternatives({ methods: ['pgp', 'security-key', 'passkey', 'totp'], done: ['pgp'] }, 'security-key', all)).toEqual([]);
+    // A kind already set up is never offered again.
+    expect(alternatives({ methods: ['security-key', 'passkey'], done: ['security-key'] }, 'passkey', all)).toEqual([{ kind: 'totp' }]);
+    // The device decides for keys; unknown counts as able.
+    expect(alternatives({ methods: ['pgp', 'security-key'], done: ['pgp'] }, 'security-key', noPasskey)).toEqual([{ kind: 'totp' }]);
+    expect(alternatives({ methods: ['pgp', 'security-key'], done: ['pgp'] }, 'security-key', all)).toEqual([{ kind: 'passkey' }, { kind: 'totp' }]);
+    expect(alternatives({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', none)).toEqual([{ kind: 'totp' }]);
+    expect(alternatives({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', null)).toEqual([{ kind: 'security-key' }, { kind: 'totp' }]);
   });
 
-  it('takeAlternative ticks the other kind in place of this one, or asks for one more of a kind set up', () => {
-    const run = (state: Partial<SetupState>, m: 'security-key' | 'passkey', alt: { kind: 'security-key' | 'passkey'; another: boolean }) => {
+  it('takeAlternative ticks the other kind in place of this one', () => {
+    const run = (state: Partial<SetupState>, m: 'security-key' | 'passkey', alt: { kind: 'security-key' | 'passkey' | 'totp' }) => {
       const api = setup({ registered: true, ...state });
       takeAlternative(api, m, alt);
       return [(api.update as ReturnType<typeof vi.fn>).mock.calls[0]![0], (api.go as ReturnType<typeof vi.fn>).mock.calls[0]![0]];
     };
-    expect(run({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', { kind: 'security-key', another: false })).toEqual([{ methods: ['pgp', 'security-key'], again: null }, 'security-key']);
-    expect(run({ methods: ['security-key', 'passkey'], done: ['security-key'] }, 'passkey', { kind: 'security-key', another: true })).toEqual([{ methods: ['security-key'], again: 'security-key' }, 'security-key']);
-    // From the second security key's step to a passkey: the "again" is dropped, the done key kept.
-    expect(run({ methods: ['security-key'], done: ['security-key'], again: 'security-key' }, 'security-key', { kind: 'passkey', another: false })).toEqual([{ methods: ['security-key', 'passkey'], again: null }, 'passkey']);
+    expect(run({ methods: ['pgp', 'passkey'], done: ['pgp'] }, 'passkey', { kind: 'security-key' })).toEqual([{ methods: ['pgp', 'security-key'] }, 'security-key']);
+    expect(run({ methods: ['security-key', 'passkey'], done: ['security-key'] }, 'passkey', { kind: 'totp' })).toEqual([{ methods: ['security-key', 'totp'] }, 'authenticator']);
   });
 });
-

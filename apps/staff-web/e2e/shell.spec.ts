@@ -183,7 +183,7 @@ test('staff page and solo titles compute to their board sizes, tracking, weight,
     const path = new URL(route.request().url()).pathname;
     if (path === '/staff/v1/me') {
       return json({
-        displayName: 'lumen.k',
+        tradeTag: 'lumen.k',
         role: 'owner',
         nav: ['log'],
         sessionEndsAt: new Date(Date.now() + 8 * 3_600_000).toISOString(),

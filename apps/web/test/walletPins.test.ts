@@ -3,15 +3,14 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import { openPayoutPins } from '../src/escrow/payoutPins.js';
-import { recordStagedAddress, recordTypedAddress } from '../src/screens/walletRecord.js';
+import { recordTypedAddress } from '../src/screens/walletRecord.js';
 import { until } from './escrow-helpers.js';
 
 describe('walletRecord pins the addresses typed on this device', () => {
-  it('a saved add and a staged add are both pinned; an untyped address is not', async () => {
+  it('a saved add is pinned; an untyped address is not (no staged adds since 26 Nov 2026)', async () => {
     const pins = openPayoutPins();
     recordTypedAddress('w-1', '4TypedForWalletOne');
-    recordStagedAddress('4TypedButStaged');
-    await until(async () => (await pins.isPinned('4TypedForWalletOne')) && (await pins.isPinned('4TypedButStaged')));
+    await until(async () => await pins.isPinned('4TypedForWalletOne'));
     expect(await pins.isPinned('4OnlyTheApiListedThis')).toBe(false);
   });
 });

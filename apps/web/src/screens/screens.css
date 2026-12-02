@@ -294,6 +294,12 @@ textarea.x2f-textarea--tall {
   min-height: 44px;
 }
 
+/* A team member's row holds its buttons, the open limits or boxes editor and the "Signed-in
+   sessions" disclosure: they wrap onto new lines on a phone instead of running past the side. */
+[data-part='member-list'] > .x2f-list__row {
+  flex-wrap: wrap;
+}
+
 .x2f-list__label {
   min-width: 0;
   word-break: break-word;
@@ -337,37 +343,180 @@ textarea.x2f-textarea--tall {
   letter-spacing: 0.04em;
 }
 
-/* Owner demo note (28 Nov 2026): a recovery code is a read-only field (RecoveryCodeBox), so a
-   long-press and Select All on a phone selects only the code, not the page. It keeps the
-   .x2f-codes look; word-spacing opens the gap between the groups of four. 16px: iOS zooms into
-   a field whose text is smaller. */
-textarea.x2f-codebox {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
+/* The 16-word recovery code (owner, 2 Dec 2026): numbered, large, 2 columns on a phone, 4 wide. */
+.x2f-words {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--x2f-space-2);
   margin: 0;
-  padding: var(--x2f-space-2);
-  border: 0;
+  padding: var(--x2f-space-3);
+  border-radius: var(--x2f-radius-md);
+  background: var(--x2f-surface-raised);
+  list-style: none;
+}
+
+.x2f-words__item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--x2f-line);
   border-radius: var(--x2f-radius-sm);
+  background: var(--x2f-surface);
+}
+
+.x2f-words__n {
+  flex: none;
+  min-width: 1.6em;
+  color: var(--x2f-ink-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.x2f-words__w {
+  overflow-wrap: anywhere;
+  color: var(--x2f-ink);
+  font-family: var(--x2f-font-mono);
+  font-size: 19px;
+  font-weight: 500; /* DM Mono's heaviest face */
+  line-height: 24px;
+}
+
+/* Owner, 2 Dec 2026: "Copy words" right under the list. */
+.x2f-words__copy {
+  display: flex;
+  text-align: center; /* Owner, 2 Dec 2026: the "Copied" line is centred. */
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  margin-top: var(--x2f-space-2);
+}
+
+/* Four to a row on a wide screen: the setup column stays narrow there, so the number goes above
+   the word and an 8-letter word fits without breaking. */
+@media (min-width: 720px) {
+  .x2f-words {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .x2f-words__item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 8px;
+  }
+
+  .x2f-words__n {
+    min-width: 0;
+    font-size: 13px;
+    text-align: left;
+  }
+
+  .x2f-words__w {
+    font-size: 17px;
+    overflow-wrap: normal;
+  }
+}
+
+/* The two-question word check: one question, six words to tap in a two-column grid (3 rows). */
+.x2f-quiz {
+  display: flex;
+  flex-direction: column;
+  gap: var(--x2f-space-3);
+  text-align: center;
+}
+
+.x2f-quiz__progress {
+  margin: 0;
+  color: var(--x2f-ink-muted);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.x2f-quiz__title {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  outline: none;
+}
+
+.x2f-quiz__lead {
+  margin: 0;
+  color: var(--x2f-ink-muted);
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.x2f-quiz__question {
+  margin: var(--x2f-space-3) 0 0;
+  color: var(--x2f-ink);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+}
+
+.x2f-quiz__choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--x2f-space-3);
+}
+
+.x2f-quiz__choice {
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid var(--x2f-line);
+  border-radius: var(--x2f-radius-md);
   background: var(--x2f-surface-raised);
   color: var(--x2f-ink);
   font-family: var(--x2f-font-mono);
-  font-size: 16px;
-  line-height: 1.6;
-  letter-spacing: 0.04em;
-  word-spacing: 0.6em;
-  white-space: pre;
-  overflow-x: auto;
-  overflow-y: hidden;
-  resize: none;
-  caret-color: transparent;
-  -webkit-user-select: text;
-  user-select: text;
+  font-size: 20px;
+  font-weight: 500; /* DM Mono's heaviest face */
+  cursor: pointer;
 }
 
-textarea.x2f-codebox:focus-visible {
+.x2f-quiz__choice:hover {
+  border-color: var(--x2f-ink-muted);
+}
+
+.x2f-quiz__choice:focus-visible {
   outline: 2px solid var(--x2f-ink);
   outline-offset: 2px;
+}
+
+/* Owner, 2 Dec 2026: the picked word is marked; the orange Next below lights up. */
+.x2f-quiz__choice--picked,
+.x2f-quiz__choice--picked:hover {
+  border: 2px solid var(--x2f-monero);
+  color: var(--x2f-monero);
+}
+
+.x2f-quiz > .x2f-quiz__next {
+  align-self: stretch;
+  margin-top: var(--x2f-space-3);
+}
+
+.x2f-quiz--passed {
+  align-items: center;
+  padding-top: var(--x2f-space-4);
+}
+
+.x2f-quiz__tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--x2f-surface-raised);
+  color: var(--x2f-good);
+}
+
+.x2f-quiz--passed .x2f-quiz__next {
+  align-self: stretch;
 }
 
 /* QR code: dark modules on a light ground, drawn as SVG rects (CSP-safe, no data: URI). */

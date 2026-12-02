@@ -5,55 +5,52 @@
  * SIGNUP_ORDER, which makes the account; each step after that goes on to the next ticked one
  * (`finishMethod`), and the recovery code comes after all of them. PGP goes on to the key and
  * code; a passkey or a security key ticked first is registered right here with the browser's own
- * prompt, a later one on its own step (MoreMethods.tsx).
+ * prompt, a later one on its own step (SetupKey.tsx).
  *
- * Owner's labels (12 Nov 2026): "Recommended" and, in green, "Strong" on each method.
- *
- * Owner Jess, 28 Nov 2026 (her notes on this screen and on Welcome: "I thought we got rid of
- * passwords"; "they will have to select at least 2 login methods and passwords will no longer be
- * an option"): no password, and with it no authenticator app (only ever a password's second step,
- * `@x2f/accounts` METHOD_PARTNERS). Continue needs at least two ticked (kit.ts MIN_LOGIN_METHODS),
- * and the later steps hold sign-up until two are set up.
+ * Owner, 26 Nov 2026 (no passwords; restated 2 Dec 2026): Continue needs at least two different
+ * kinds ticked (`enoughMethods`, MIN_METHOD_KINDS, @x2f/accounts loginRule.ts) from PGP key,
+ * security key, passkey and the authenticator app, and the later steps hold sign-up until two
+ * kinds are set up. There is one authenticator app at most, and it logs in only with the username and
+ * never confirms (owner, 27 Nov 2026), so two always include a key that does. The recovery code
+ * comes after and does not count.
  *
  * Reviewer, 28 Nov 2026 (no dead end): before anything is made, the screen asks the browser which
- * kinds of key it can make (deviceKeys.ts). A kind it cannot make is not offered, and a device that
- * cannot reach two ways to log in is told so, with Continue off, before any account exists.
+ * kinds of key it can make (deviceKeys.ts). A kind it cannot make is not offered; a PGP key and the
+ * authenticator app need nothing from the device, so every device can still reach two kinds.
  */
 import { useId, useState } from 'react';
 import { refreshSession } from '../../session/useSession.js';
 import { Button } from '../../ui/Button.js';
 import { keyErrorText } from '../auth/keyErrors.js';
 import { KEY_SAVED_COPY } from '../auth/KeySaved.js';
-import { DEVICE_CANT, DEVICE_CANT_TWO, useDeviceKeys } from './deviceKeys.js';
-import { MIN_LOGIN_METHODS, RegisterError, SIGNUP_ORDER, SetupFrame, SetupIntro, useSetup, type SignupMethod } from './kit.js';
+import { DEVICE_CANT, useDeviceKeys } from './deviceKeys.js';
+import { enoughMethods } from '@x2f/auth-client';
+import { RegisterError, SIGNUP_ORDER, SetupFrame, SetupIntro, useSetup, type LoginMethod, type SignupMethod } from './kit.js';
 import { errorCode, registerWebAuthn, setupError, termsChanged, type SetupError } from './register.js';
-
-export type Strength = 'strong' | 'medium' | 'weak';
 
 interface MethodDef {
   id: SignupMethod;
   name: string;
   cta: string;
   desc: string;
-  strength: Strength;
+  /** A second paragraph under the description (owner demo note #137). */
+  more?: string;
   rec?: boolean;
+  /** A sentence of warning under the description. */
+  warn?: string;
   later?: string;
 }
 
-// COPY-UNSIGNED: the strength words are the owner's (12 Nov 2026), their colours are for design.
-// Owner demo note #129 (23 Nov): "I want it to say RATED-STRONG". COPY-UNSIGNED.
-// Owner demo note #140 (23 Nov): Weak and Medium follow suit, on the right like RATED-STRONG.
-const STRENGTH_WORDS: Record<Strength, string> = { strong: 'RATED-STRONG', medium: 'RATED-MEDIUM', weak: 'RATED-WEAK' };
+// Owner decision (2 Dec 2026): no strength labels on the login methods; the Recommended badges stay.
 
-/** The methods in the order shown and set up. */
+/** The methods in the order shown (and set up). */
 export const METHODS: MethodDef[] = [
   {
     id: 'pgp',
     name: 'PGP key',
     rec: true,
-    strength: 'strong',
     cta: 'Continue with PGP key',
-    desc: 'Log in with a PGP key instead of a password. X2F stores only your public key, so there is no password for anyone to steal from us.',
+    desc: 'Log in with a PGP key. X2F stores only your public key, so there is nothing secret for anyone to steal from us.',
     // COPY-UNSIGNED: owner demo note #130 (23 Nov), his words, replacing the 13 Nov line.
     later:
       'Upon logging in, you will be provided with an encrypted message that only you can decrypt or unlock using your private PGP key that is stored in your PGP software. Upon decrypting the message, you will be presented with a unique one-time login code which proves you hold the matching key pair and will allow you to log into the site.',
@@ -63,7 +60,6 @@ export const METHODS: MethodDef[] = [
     name: 'Security key',
     // COPY-UNSIGNED: "Recommended" and "Strong" on the security key (owner, 12 Nov 2026).
     rec: true,
-    strength: 'strong',
     cta: 'Continue with security key',
     // COPY-UNSIGNED (signup round 3, from the owner's words, 13 Nov 2026; brands named in text only)
     // Owner demo note #131 (23 Nov), his words ("Yubikey" kept as the brand writes it: YubiKey).
@@ -74,10 +70,22 @@ export const METHODS: MethodDef[] = [
     name: 'Passkey',
     // Owner demo note #134 (23 Nov): passkeys rated strong and recommended, like PGP and the security key.
     rec: true,
-    strength: 'strong',
     cta: 'Continue with passkey',
     // Owner demo note #133 (23 Nov), his words; "Passkeys people are" made "People are" and "pin" made "PIN".
     desc: 'People are pretty familiar with passkeys by now. They allow you to log in with your face, fingerprint, or personal PIN. You can save them in your favorite password manager and also sync them across your devices.',
+  },
+  {
+    id: 'totp',
+    // COPY-UNSIGNED (owner, 12 Nov 2026: "Where is OTP and it's explanation - medium").
+    name: 'Authenticator app (OTP)',
+    cta: 'Continue',
+    // Owner demo note #135 (23 Nov), his words; "below" made "on the next screen", since the code box is there.
+    // not-a-refusal: explains how authenticator-app setup works
+    desc: 'Scan the QR code using your preferred authenticator app to generate a 6-digit code that refreshes every 30 seconds. Enter the current code on the next screen to finish setup. If you cannot scan the QR code, you can enter the setup key manually.',
+    // COPY-UNSIGNED (owner, 26 Nov 2026: no passwords; an authenticator app counts as one of the two; 27 Nov: it logs in with the username).
+    // Owner 27 Nov 2026: no "Security Level" sentence any more (no low, medium and high security).
+    // not-a-refusal: explains what an authenticator app does on X2F
+    more: "It counts as one of your two ways in, and with your username it logs you in, but it can't confirm changes or unlock your trade keys, so tick a PGP key, security key or passkey with it. You can add one authenticator app.",
   },
 ];
 
@@ -86,12 +94,12 @@ function ordered(picks: ReadonlySet<SignupMethod>): SignupMethod[] {
   return SIGNUP_ORDER.filter((m) => picks.has(m));
 }
 
-type LearnKey = 'pgp' | 'security-key' | 'passkey';
+type LearnKey = 'pgp' | 'security-key' | 'passkey' | 'otp';
 
 /**
  * Owner demo note #221 (25 Nov): the "Learn About" list, in his order. PGP is his #141/#142
- * paragraph word for word; the other two are COPY-UNSIGNED drafts for his review. The OTP and
- * Password write-ups went with those methods (owner Jess, 28 Nov 2026).
+ * paragraph word for word; the other three are COPY-UNSIGNED drafts for his review, checked against
+ * the code. The password entry went with passwords (owner, 26 Nov 2026).
  */
 const LEARN: readonly { key: LearnKey; label: string; text: string }[] = [
   {
@@ -112,6 +120,13 @@ const LEARN: readonly { key: LearnKey; label: string; text: string }[] = [
     text:
       'A passkey is a login stored on your phone or computer and unlocked with your fingerprint, face or device PIN. Like a security key, it proves who you are without ever sending a secret that could be stolen or guessed. Passkeys are quick and easy to use, but some devices copy them to your Apple, Google or Microsoft account to sync them between devices, so pick a security key or PGP if you would rather nothing about your X2F login touches those accounts.',
   },
+  {
+    key: 'otp',
+    label: 'OTP',
+    text:
+      // not-a-refusal: explains what an authenticator app does on X2F (owner, 27 Nov 2026)
+      'OTP means one-time password. You add X2F to an authenticator app, such as Aegis or 2FAS, by scanning a code once. From then on the app shows a new six-digit code every 30 seconds, and you type the current one when you log in. The codes come from a secret shared only between the app and X2F, and each one works only briefly, so a code someone sees over your shoulder is soon useless. On X2F an authenticator app counts as one of your two ways in. With your username it logs you in, but it can\'t confirm changes or unlock your trade keys: you also need a PGP key, security key or passkey.',
+  },
 ];
 
 export function Login() {
@@ -126,13 +141,14 @@ export function Login() {
   // Which kinds of key this device can make; null while the browser is asked, when no key counts
   // yet, so Continue waits for the answer.
   const device = useDeviceKeys();
-  const able = (m: SignupMethod) => m === 'pgp' || (device !== null && device[m]);
-  const cantTwo = device !== null && METHODS.filter((m) => able(m.id)).length < MIN_LOGIN_METHODS;
+  // A PGP key and the authenticator app need nothing from the device, so any device can make two.
+  const able = (m: SignupMethod) => m === 'pgp' || m === 'totp' || (device !== null && device[m]);
   const chosen = ordered(picks).filter(able);
-  const first = chosen[0];
-  const current = first !== undefined ? METHODS.find((m) => m.id === first)! : null;
-  // Owner Jess, 28 Nov 2026: at least two login methods.
-  const short = chosen.length < MIN_LOGIN_METHODS;
+  // SIGNUP_ORDER puts the authenticator app last, so the first ticked one is a key whenever two are ticked.
+  const first = chosen[0] as LoginMethod | undefined;
+  // Owner, 26 Nov 2026: at least two kinds, one of them a key.
+  const short = !enoughMethods(chosen);
+  const current = first !== undefined && !short ? METHODS.find((m) => m.id === first)! : null;
 
   const toggle = (m: MethodDef, on: boolean) => {
     setPicks((p) => {
@@ -150,7 +166,7 @@ export function Login() {
     setBusy(true);
     setError(null);
     try {
-      const { credentialId } = await registerWebAuthn({ displayName: state.displayName, loginName: state.loginName }, first, state.terms!);
+      const { credentialId } = await registerWebAuthn({ tradeTag: state.tradeTag, loginName: state.loginName }, first, state.terms!);
       // Owner 25 Nov security-key report: the key is saved, so say so and ask for its name
       // (FirstKeySaved, shown in this step's place by SetupFlow) before going on.
       update({ registered: true, done: [first], keySaved: { kind: first, credentialId } });
@@ -173,28 +189,23 @@ export function Login() {
   return (
     <SetupFrame
       screen="setup-login"
-      // Owner demo note #199: the display name is step 2 now, so choosing and setting up the login
+      // Owner demo note #199: the Trade Tag is step 2 now, so choosing and setting up the login
       // methods is step 3 together (the method screens were already 3), and "of 5" stays true.
       step={3}
-      // Review F8: the screen before this one is the display name.
-      back={path('display-name')}
+      // Review F8: the screen before this one is the Trade Tag.
+      back={path('trade-tag')}
       footer={
-        <Button variant="primary" disabled={busy || current === null || short} onClick={() => void next()} data-part="method-continue">
+        <Button variant="primary" disabled={busy || current === null} onClick={() => void next()} data-part="method-continue">
           {current?.cta ?? 'Continue'}
         </Button>
       }
     >
       {/* COPY-UNSIGNED (signup round 3, the owner's words, 13 Nov 2026) */}
       <SetupIntro title="How do you want to log in?">
-        {/* Owner demo note #128 (23 Nov): his sentence continued, in his words. */}
-        {/* Owner Jess, 28 Nov 2026: two are set up now, so the opening words say more can be added later. COPY-UNSIGNED */}
-        You can add more ways to log in later in Settings. The more options you choose, the more secure your account becomes, such as not
-        having to wait 24 hours for major changes to your account to take effect, which is explained in better detail in the FAQ.
+        {/* Owner, 26 Nov 2026 (no passwords): at least two. COPY-UNSIGNED. */}
+        Pick at least two. Anything else can be added later. The more you set up, the more ways you have back into your account if you
+        lose one.
       </SetupIntro>
-      {/* COPY-UNSIGNED (owner Jess, 28 Nov 2026: at least two login methods, and no passwords) */}
-      <p className="x2f-start__help" data-part="method-rule">
-        Choose at least two ways to log in. X2F does not offer passwords.
-      </p>
       <div className="x2f-start__choices" role="group" aria-label="Login methods">
         {METHODS.map((m) => {
           const can = able(m.id);
@@ -217,15 +228,20 @@ export function Login() {
                     Recommended
                   </span>
                 ) : null}
-                <span className="x2f-start__strength" data-part="strength" data-strength={m.strength}>
-                  {STRENGTH_WORDS[m.strength]}
-                </span>
               </span>
               <span className="x2f-start__choice-desc" id={`${id}-${m.id}`}>
                 {m.desc}
+                {m.more !== undefined ? (
+                  <>
+                    <br />
+                    <br />
+                    <span data-part="method-more">{m.more}</span>
+                  </>
+                ) : null}
+                {m.warn !== undefined ? <span className="x2f-start__choice-warn"> {m.warn}</span> : null}
               </span>
               {on && m.later !== undefined ? <span className="x2f-start__choice-later">{m.later}</span> : null}
-              {device !== null && !can && m.id !== 'pgp' ? (
+              {device !== null && !can && (m.id === 'security-key' || m.id === 'passkey') ? (
                 <span className="x2f-start__choice-later" data-part="method-cant">
                   {DEVICE_CANT[m.id]}
                 </span>
@@ -234,13 +250,8 @@ export function Login() {
           );
         })}
       </div>
-      {cantTwo ? (
-        <p className="x2f-error" role="alert" data-part="method-cant-two">
-          {DEVICE_CANT_TWO}
-        </p>
-      ) : null}
-      {short && !cantTwo ? (
-        // COPY-UNSIGNED (owner Jess, 28 Nov 2026)
+      {short ? (
+        // COPY-UNSIGNED (owner, 26 Nov 2026: at least two kinds of login method)
         <p className="x2f-start__help" role="status" data-part="method-none">
           {chosen.length === 0 ? 'Tick two ways to log in.' : 'Tick one more way to log in.'}
         </p>
@@ -251,7 +262,7 @@ export function Login() {
         </p>
       ) : null}
       <RegisterError error={error} />
-      {/* Owner demo note #221 (25 Nov): "Learn About", underlined, with the five methods straight down the
+      {/* Owner demo note #221 (25 Nov): "Learn About", underlined, with the methods straight down the
           middle; each opens a write-up the way "New to PGP?" did. PGP keeps his #141/#142 paragraph. */}
       <section className="x2f-start__learn" aria-labelledby={`${learnId}-head`} data-part="learn-about">
         <h2 className="x2f-start__learn-head" id={`${learnId}-head`}>

@@ -6,7 +6,7 @@
  * exists only as that tag (FU-D). Checked in both namespaces inside `namesTaken` (accounts.ts), with
  * the ban list, so a burned name can be neither a display name nor a login name: 409
  * `names-unavailable` at the end of a sign-up, and a burned display name already 409
- * `display-name-taken` early (`assertDisplayNameFree`; display names are public).
+ * `trade-tag-taken` early (Trade Tags are public).
  */
 import { loginTag, loginTags } from '../accounts.js';
 import type { Config } from '../config.js';
@@ -23,9 +23,9 @@ export const burnedTagSql = (ids: number, kind?: 'display' | 'login'): string =>
 /**
  * True when the display key is a burned DISPLAY name, under any key of the ring. Only display names:
  * this answers early, and a burned private login name must never be told apart from any other
- * taken name (`namesTaken` finds it at the end, generically), as `displayNameBanned` does.
+ * taken name (`namesTaken` finds it at the end, generically), as `tradeTagBanned` does.
  */
-export async function displayNameBurned(db: Queryable, config: Config, key: string): Promise<boolean> {
+export async function tradeTagBurned(db: Queryable, config: Config, key: string): Promise<boolean> {
   const t = loginTags(config, key);
   const { rows } = await db.query<{ burned: boolean }>(`select ${burnedTagSql(1, 'display')} as burned`, [t.ids, t.tags]);
   return rows[0]!.burned;

@@ -23,7 +23,7 @@ function clipboardIs(clipboard: Partial<Clipboard> | undefined) {
 }
 
 const api = (): SetupApi => ({
-  state: { ...INITIAL, terms: { version: 'v1' }, displayName: 'Lumen.K', loginName: 'juniper.oak' },
+  state: { ...INITIAL, terms: { version: 'v1' }, tradeTag: 'Lumen.K', loginName: 'juniper.oak' },
   update: vi.fn(),
   returnTo: '/sell',
   go: vi.fn(),

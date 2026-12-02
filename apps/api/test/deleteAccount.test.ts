@@ -9,11 +9,11 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DELETED, DELETE_REFUSALS, KEPT_TABLES, deleteRefusal } from '../src/account/delete.js';
 import { addAlert } from '../src/alerts.js';
-import { assertDisplayNameFree, createAccount, loginTag } from '../src/accounts.js';
+import { assertTradeTagFree, createAccount, loginTag } from '../src/accounts.js';
 import type { Deps } from '../src/app.js';
 import { issueConfirmToken } from '../src/auth/confirm.js';
 import { insertPgpKey } from '../src/auth/pgp.js';
-import { withTx } from '../src/auth/hold.js';
+import { withTx } from '../src/auth/liveSession.js';
 import { withDispute } from '../src/disputes/store.js';
 import { ApiError } from '../src/errors.js';
 import { purgeTrades } from '../src/retention/tradePurge.js';
@@ -68,8 +68,8 @@ const tokenUsed = async (t: string): Promise<boolean> =>
 const del = async (who: Who, confirmToken?: string) => who.browser.post('/v1/account/delete', confirmToken === undefined ? {} : { confirmToken });
 
 const accountRow = async (id: string) =>
-  (await deps.db.query<{ display_name: string; display_key: string; closed_reason: string | null; login_tag: Buffer | null }>(
-    'select display_name, display_key, closed_reason, login_tag from accounts where id = $1',
+  (await deps.db.query<{ trade_tag: string; display_key: string; closed_reason: string | null; login_tag: Buffer | null }>(
+    'select trade_tag, display_key, closed_reason, login_tag from accounts where id = $1',
     [id],
   )).rows[0]!;
 
@@ -217,7 +217,7 @@ describe('refusals (409, nothing written, the confirm token not spent)', () => {
     const a = await trader();
     await makeVendor(deps, a.id);
     await deps.db.query(
-      `insert into team_members (account_id, display_name, display_key, abilities, invite_expires_at, created_at) values ($1, 'Helper1', 'helper1', '{}', $2, $2)`,
+      `insert into team_members (account_id, trade_tag, display_key, abilities, invite_expires_at, created_at) values ($1, 'Helper1', 'helper1', '{}', $2, $2)`,
       [a.id, now],
     );
     await refused(a, 'team-not-empty');
@@ -241,39 +241,20 @@ describe('the step-up', () => {
     expect((await accountRow(a.id)).closed_reason).toBeNull();
   });
 
-  it('a session whose login waits: 403 weak-session, never staged, token not spent', async () => {
+  it("a recovery-code session: 403 method-not-allowed, inside its window with no token or with a recovery-code token; nothing deleted, the token not spent (main's recovery-session refusal)", async () => {
     const a = await trader();
-    const t = await token(a);
-    await deps.db.query(`update sessions set strength = 'weak-single', onboarding_until = null where id = $1`, [await sessionId(a.browser)]);
-    const res = await del(a, t);
-    expect(res.statusCode, res.body).toBe(403);
-    expect(res.json().error).toBe('weak-session');
-    expect(await tokenUsed(t)).toBe(false);
-    expect((await deps.db.query('select 1 from hold_changes where account_id = $1', [a.id])).rowCount).toBe(0);
+    const sid = await sessionId(a.browser);
+    await deps.db.query('update sessions set recovery_until = $2 where id = $1', [sid, new Date(now.getTime() + HOUR)]);
+    const r1 = await del(a);
+    expect(r1.statusCode).toBe(403);
+    expect(r1.json().error).toBe('method-not-allowed');
+    await deps.db.query('update sessions set recovery_until = null where id = $1', [sid]);
+    const weak = await issueConfirmToken(deps, { sessionId: sid, accountId: a.id, action: { kind: 'delete-account' }, method: 'recovery-code' });
+    const r2 = await del(a, weak);
+    expect(r2.statusCode).toBe(403);
+    expect(r2.json().error).toBe('method-not-allowed');
+    expect(await tokenUsed(weak)).toBe(false);
     expect((await accountRow(a.id)).closed_reason).toBeNull();
-  });
-
-  it("during the account's hold: 403 recovery-hold", async () => {
-    const a = await trader();
-    const t = await token(a);
-    await deps.db.query(
-      `insert into account_holds (account_id, started_at, hold_until, reason, started_methods) values ($1, $2, $3, 'weak-new-device', '{}')`,
-      [a.id, now, new Date(now.getTime() + DAY)],
-    );
-    const res = await del(a, t);
-    expect(res.statusCode).toBe(403);
-    expect(res.json().error).toBe('recovery-hold');
-    expect(await tokenUsed(t)).toBe(false);
-  });
-
-  it('a backup (recovery) session: 403 recovery-session', async () => {
-    const id = await seedAccount(deps, { loginName: 'backupdel01x' });
-    const { Browser } = await import('./helpers/totp.js');
-    const b = new Browser(app);
-    expect((await b.post('/t/login', { accountId: id, level: 'recovery' })).statusCode).toBe(200);
-    const res = await b.post('/v1/account/delete', { confirmToken: 'x'.repeat(43) });
-    expect(res.statusCode).toBe(403);
-    expect(res.json().error).toBe('recovery-session');
   });
 
   it('a staff account: 403 wrong-account-kind', async () => {
@@ -324,7 +305,7 @@ describe('a delete', () => {
   it('the old session no longer works and no login method is left', async () => {
     expect((await a.browser.get('/v1/account/me')).statusCode).toBe(401);
     expect(await accountIdByLoginName(deps, a.loginName)).toBeUndefined();
-    for (const table of ['sessions', 'passwords', 'totp', 'recovery_codes', 'pgp_keys', 'webauthn_credentials', 'trusted_devices', 'confirm_tokens']) {
+    for (const table of ['sessions', 'totp', 'recovery_codes', 'pgp_keys', 'webauthn_credentials', 'trusted_devices', 'confirm_tokens']) {
       expect((await deps.db.query(`select 1 from ${table} where account_id = $1`, [a.id])).rowCount, table).toBe(0);
     }
   });
@@ -338,8 +319,8 @@ describe('a delete', () => {
 
   it('no row holds either name or the login tag; the tombstone shows "Deleted user"', async () => {
     const row = await accountRow(a.id);
-    expect(row).toEqual({ display_name: DELETED_USER_NAME, display_key: `deleted:${a.id}`, closed_reason: 'deleted', login_tag: null });
-    const lower = a.displayName.toLowerCase();
+    expect(row).toEqual({ trade_tag: DELETED_USER_NAME, display_key: `deleted:${a.id}`, closed_reason: 'deleted', login_tag: null });
+    const lower = a.tradeTag.toLowerCase();
     expect((await deps.db.query('select 1 from accounts where display_key = $1 or login_tag = $2', [lower, oldTag])).rowCount).toBe(0);
     expect((await deps.db.query('select 1 from name_keys where key = $1', [lower])).rowCount).toBe(0);
     // The whole database, as text: neither name appears in any row of any table.
@@ -364,13 +345,13 @@ describe('a delete', () => {
   });
 
   it('readers: the profile is gone; the trade, the summary and the pending review show "Deleted user"', async () => {
-    expect((await b.browser.get(`/v1/traders/${encodeURIComponent(a.displayName)}`)).statusCode).toBe(404);
+    expect((await b.browser.get(`/v1/traders/${encodeURIComponent(a.tradeTag)}`)).statusCode).toBe(404);
     expect((await b.browser.get(`/v1/traders/${encodeURIComponent(DELETED_USER_NAME)}`)).statusCode).toBe(404);
     const view = await b.browser.get(`/v1/trades/${code}`);
     expect(view.statusCode, view.body).toBe(200);
-    expect(view.json().counterparty.displayName).toBe(DELETED_USER_NAME);
-    expect(view.body).not.toContain(a.displayName);
-    expect((await traderSummary(deps.db, a.id, now, null)).displayName).toBe(DELETED_USER_NAME);
+    expect(view.json().counterparty.tradeTag).toBe(DELETED_USER_NAME);
+    expect(view.body).not.toContain(a.tradeTag);
+    expect((await traderSummary(deps.db, a.id, now, null)).tradeTag).toBe(DELETED_USER_NAME);
   });
 
   it('a review left about the deleted account afterwards names it "Deleted user" in the pending list', async () => {
@@ -406,14 +387,14 @@ describe('burned names at sign-up', () => {
     expect((await del(a, await token(a))).statusCode).toBe(200);
     // Ten years later (fake clock): nothing in burned_names has a date.
     setNow(new Date(START.getTime() + 3650 * DAY));
-    const display = a.displayName.toLowerCase();
+    const display = a.tradeTag.toLowerCase();
     const login = a.loginName.toLowerCase();
-    const attempt = async (displayName: string, loginKey: string): Promise<string> => {
+    const attempt = async (tradeTag: string, loginKey: string): Promise<string> => {
       try {
         await withTx(deps.db, async (c) => {
-          await assertDisplayNameFree(c, { displayName, displayKey: displayName.toLowerCase(), loginKey }, deps.config);
+          await assertTradeTagFree(c, { tradeTag, displayKey: tradeTag.toLowerCase(), loginKey }, deps.config);
           await createAccount(c, deps.config, {
-            displayName, displayKey: displayName.toLowerCase(), loginKey, kind: 'trader', termsVersion: deps.config.termsVersion, termsSignature: null, now,
+            tradeTag, displayKey: tradeTag.toLowerCase(), loginKey, kind: 'trader', termsVersion: deps.config.termsVersion, termsSignature: null, now,
           });
         });
         return 'created';
@@ -423,7 +404,7 @@ describe('burned names at sign-up', () => {
       }
     };
     // The old display name, as a display name (early) and as a login name (at the end).
-    expect(await attempt(a.displayName, 'freshlogin01x')).toBe('display-name-taken');
+    expect(await attempt(a.tradeTag, 'freshlogin01x')).toBe('trade-tag-taken');
     expect(await attempt('Freshdisp01x', display)).toBe('names-unavailable');
     // The old login name, as a login name and as a display name.
     expect(await attempt('Freshdisp02x', login)).toBe('names-unavailable');

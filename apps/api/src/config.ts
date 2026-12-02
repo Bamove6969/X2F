@@ -12,7 +12,6 @@ export interface Config {
   origins: string[];
   rpId: string;
   databaseUrl: string;
-  leakedListPath: string;
   serverKey: Uint8Array /* 32 bytes */;
   attestationDir: string;
   moneroNetwork: 'mainnet' | 'stagenet' | 'testnet';
@@ -30,8 +29,6 @@ export interface Config {
   priceRoutes: PriceRouteName[];
   /** `PRICE_ROUTE_MAX_GAP_PCT` as basis points: routes further apart leave the currency unpriced; default 300 (OC2); null (`off`) = no check. */
   priceRouteMaxGapBps: number | null;
-  /** Peppers mixed into password hashes (HMAC before Argon2id); `X2F_PASSWORD_PEPPERS`. */
-  passwordPeppers: Keyring;
   /** Keys of the recovery-code HMAC; `X2F_RECOVERY_CODE_KEYS`. */
   recoveryCodeKeys: Keyring;
   /** Keys that seal TOTP secrets (the file/env key store, `totpBox`); `X2F_TOTP_KEYS`. */
@@ -47,7 +44,7 @@ export interface Config {
   ticketKeys: Keyring;
   /**
    * `X2F_LEGACY_SECRETS` (`on` by default, or `off`): whether values stored before FU-C are still
-   * accepted: unpeppered password hashes, SHA-256 recovery codes and format-0 TOTP blobs. Turned off
+   * accepted: SHA-256 recovery codes and format-0 TOTP blobs. Turned off
    * once their counts reach 0 (docs/dev-setup.md); with `off` each fails like a wrong credential.
    */
   legacySecrets: boolean;
@@ -57,14 +54,6 @@ export interface Config {
    * Optional so a config built without it reads as off.
    */
   deviceBoundSessions?: boolean;
-  /**
-   * Owner Jess, 28 Nov 2026 (no new passwords): `X2F_ALLOW_PASSWORD_SIGNUP` (`off` by default, or
-   * `on`): whether `POST /v1/register/password` makes new trader accounts. Off, it answers 403
-   * `password-signup-closed`; logging in with an existing account's password is untouched. Only
-   * the demo seed, the regtest kit and the API tests turn it on, never production. Optional so a
-   * config built without it reads as off.
-   */
-  passwordSignup?: boolean;
   /**
    * Owner rule p5-7 (Jabber account-change notices): the key ring that seals each Jabber address at
    * rest (`X2F_JABBER_KEYS`, env or file, like the other rings). Optional: without it, or without
@@ -284,8 +273,6 @@ export function loadConfig(env: Env): Config {
   const databaseUrl = required(env, 'DATABASE_URL');
   if (!/^postgres(ql)?:\/\//.test(databaseUrl)) throw malformed('DATABASE_URL', 'a postgres:// URL');
 
-  const leakedListPath = required(env, 'X2F_LEAKED_LIST_PATH');
-
   const rawKey = required(env, 'X2F_SERVER_KEY');
   if (!BASE64.test(rawKey)) throw malformed('X2F_SERVER_KEY', 'base64 of 32 random bytes');
   const serverKey = new Uint8Array(Buffer.from(rawKey, 'base64'));
@@ -311,7 +298,6 @@ export function loadConfig(env: Env): Config {
   const fxSources = parseFxSources(env.FX_SOURCES);
   const priceRoutes = parsePriceRoutes(env.PRICE_ROUTES);
   const priceRouteMaxGapBps = parsePriceRouteMaxGap(env.PRICE_ROUTE_MAX_GAP_PCT);
-  const passwordPeppers = parseKeyring('X2F_PASSWORD_PEPPERS', ringSource(env, 'X2F_PASSWORD_PEPPERS'));
   const recoveryCodeKeys = parseKeyring('X2F_RECOVERY_CODE_KEYS', ringSource(env, 'X2F_RECOVERY_CODE_KEYS'));
   const totpKeys = parseKeyring('X2F_TOTP_KEYS', ringSource(env, 'X2F_TOTP_KEYS'));
   const loginNameKeys = parseKeyring('X2F_LOGIN_NAME_KEYS', ringSource(env, 'X2F_LOGIN_NAME_KEYS'));
@@ -322,9 +308,6 @@ export function loadConfig(env: Env): Config {
   const bound = env.X2F_DEVICE_BOUND_SESSIONS || 'off';
   if (bound !== 'on' && bound !== 'off') throw malformed('X2F_DEVICE_BOUND_SESSIONS', 'on or off');
   const deviceBoundSessions = bound === 'on';
-  const signup = env.X2F_ALLOW_PASSWORD_SIGNUP || 'off';
-  if (signup !== 'on' && signup !== 'off') throw malformed('X2F_ALLOW_PASSWORD_SIGNUP', 'on or off');
-  const passwordSignup = signup === 'on';
   const hasRing = (name: string) => Boolean(env[name] || env[`${name}_FILE`]);
   const jabberKeys = hasRing('X2F_JABBER_KEYS') ? parseKeyring('X2F_JABBER_KEYS', ringSource(env, 'X2F_JABBER_KEYS')) : null;
   const xmpp = parseXmpp(env);
@@ -332,7 +315,7 @@ export function loadConfig(env: Env): Config {
   const trainingIdKey = parseTrainingIdKey(env, moneroNetwork);
   assertSeparate(serverKey, [
     ['X2F_TRAINING_ID_KEY', { current: 1, keys: new Map([[1, trainingIdKey]]) }],
-    ['X2F_PASSWORD_PEPPERS', passwordPeppers], ['X2F_RECOVERY_CODE_KEYS', recoveryCodeKeys], ['X2F_TOTP_KEYS', totpKeys],
+    ['X2F_RECOVERY_CODE_KEYS', recoveryCodeKeys], ['X2F_TOTP_KEYS', totpKeys],
     ['X2F_LOGIN_NAME_KEYS', loginNameKeys], ['X2F_TICKET_KEYS', ticketKeys], ...(jabberKeys ? [['X2F_JABBER_KEYS', jabberKeys] as [string, Keyring]] : []),
   ]);
 
@@ -355,9 +338,9 @@ export function loadConfig(env: Env): Config {
   if (payrollWallet !== null && payrollWallet === feeWallet) throw malformed('X2F_PAYROLL_WALLET', 'not X2F_FEE_WALLET');
 
   return {
-    siteName, origins, rpId, databaseUrl, leakedListPath, serverKey, attestationDir,
-    moneroNetwork, termsVersion, pgpSigningKeyPath, pgpSigningFingerprint, passwordPeppers, recoveryCodeKeys, totpKeys,
-    loginNameKeys, ticketKeys, legacySecrets, deviceBoundSessions, passwordSignup, vapidPublic, vapidPrivate, priceSources, fxSources, priceRoutes, priceRouteMaxGapBps,
+    siteName, origins, rpId, databaseUrl, serverKey, attestationDir,
+    moneroNetwork, termsVersion, pgpSigningKeyPath, pgpSigningFingerprint, recoveryCodeKeys, totpKeys,
+    loginNameKeys, ticketKeys, legacySecrets, deviceBoundSessions, vapidPublic, vapidPrivate, priceSources, fxSources, priceRoutes, priceRouteMaxGapBps,
     jabberKeys, xmpp, trainingIdKey, feeWallet, payrollWallet,
   };
 }

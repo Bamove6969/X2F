@@ -53,8 +53,6 @@ describe('setup backups', () => {
 
 // The Welcome rows became the owner's checklist (12 Nov 2026): ownerCopy1.test.tsx.
 
-// The setup password screen and its rules are gone (owner Jess, 28 Nov 2026: no passwords).
-
 describe('groupFingerprint', () => {
   it('groups of four with a wider gap half way, upper case', () => {
     expect(groupFingerprint('3f2a9c417b0ed5a261c80e4b92d71f6ac3b80d15')).toBe('3F2A 9C41 7B0E D5A2 61C8  0E4B 92D7 1F6A C3B8 0D15');
@@ -63,14 +61,14 @@ describe('groupFingerprint', () => {
 
 describe('register errors', () => {
   it("maps FU-A's name refusals from the typed client and nothing else", () => {
-    // Owner Q54: the private login name is the "username", the public one the "display name".
-    expect(nameError(new AuthApiError(409, 'display-name-taken'))).toBe('That display name is taken. Pick another.');
+    // Owner Q54: the private login name is the "username", the public one the "Trade Tag".
+    expect(nameError(new AuthApiError(409, 'trade-tag-taken'))).toBe('That Trade Tag is taken. Pick another.');
     expect(nameError(new AuthApiError(400, 'login-name-invalid'))).toBe('That username cannot be used. Pick another.');
-    expect(nameError(new AuthApiError(400, 'names-same'))).toBe('Your display name must be different from your username.');
+    expect(nameError(new AuthApiError(400, 'names-same'))).toBe('Your Trade Tag must be different from your username.');
     expect(nameError(new AuthApiError(409, 'names-unavailable'))).toBe('Those names cannot be used. Pick others.');
     // Codes the API does not send, as from an older or newer build: still not a name refusal.
     expect(nameError(new ApiCallError(409, 'username-taken' as never))).toBeNull();
-    expect(nameError(new ApiCallError(400, 'password-weak'))).toBeNull();
+    expect(nameError(new ApiCallError(400, 'password-weak' as never))).toBeNull();
     expect(nameError(new TypeError('network'))).toBeNull();
     expect(nameError(new ApiCallError(400, 'constructor' as never))).toBeNull();
   });
@@ -122,15 +120,8 @@ describe('setupError (review fix round M1, M2, I1)', () => {
     expect(setupError(new AuthApiError(503, 'busy', { retryAfterSeconds: 30 }), fallback).text).toBe('X2F is busy right now. Try again in 1 minute.');
     expect(setupError(new AuthApiError(503, 'busy'), fallback).text).toBe('X2F is busy right now. Try again in 1 minute.');
   });
-  it("lists what a weak password still needs, from the server's missing list", () => {
-    expect(setupError(new AuthApiError(400, 'password-weak', { missing: ['length', 'symbol'] }), fallback).text).toBe(
-      'That password still needs: 10 characters or more, a symbol.',
-    );
-    // Owner demo note #108: the server's `space` rule is named too.
-    expect(setupError(new AuthApiError(400, 'password-weak', { missing: ['space'] }), fallback).text).toBe('That password still needs: no spaces.');
-  });
   it('names refusals link back to the names screen; anything else is the fallback', () => {
-    expect(setupError(new AuthApiError(409, 'display-name-taken'), fallback)).toEqual({ text: 'That display name is taken. Pick another.', names: 'display-name' });
+    expect(setupError(new AuthApiError(409, 'trade-tag-taken'), fallback)).toEqual({ text: 'That Trade Tag is taken. Pick another.', names: 'trade-tag' });
     expect(setupError(new TypeError('network'), fallback)).toEqual({ text: fallback });
   });
 });

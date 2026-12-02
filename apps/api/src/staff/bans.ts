@@ -41,7 +41,7 @@ import { BAN_RULES, banRule, checkBanTerm, type BanReasonCode } from '@x2f/staff
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import type { Deps } from '../app.js';
-import { lockAccount, withTx } from '../auth/hold.js';
+import { lockAccount, withTx } from '../auth/liveSession.js';
 import { requireSession } from '../auth/sessions.js';
 import { activeBans, unfinishedTrades } from '../banState.js';
 import { recordBan } from '../bans.js';
@@ -76,8 +76,8 @@ interface BanRow {
  * select and an insert's or update's `returning`.
  */
 const COLUMNS = `id, kind, rule_id, reason_code, until, note, created_at, ended_at, lifted_at,
-  (select p.display_name from accounts p where p.id = account_bans.placed_by) as placed_by_name,
-  (select l.display_name from accounts l where l.id = account_bans.lifted_by) as lifted_by_name`;
+  (select p.trade_tag from accounts p where p.id = account_bans.placed_by) as placed_by_name,
+  (select l.trade_tag from accounts l where l.id = account_bans.lifted_by) as lifted_by_name`;
 
 function staffView(r: BanRow, now: Date) {
   return {
@@ -250,7 +250,7 @@ export function staffBanRoutes(app: FastifyInstance, o: StaffBanOptions = {}): v
 
 /** The trader's own ban notice (D-020, owner G39): what is in force and how to reach a moderator. */
 export function traderBanRoutes(app: FastifyInstance): void {
-  const pre = requireSession({ kinds: ['trader'], allowStaleTerms: true, allowRecovery: true, allowHeld: true, member: 'any' });
+  const pre = requireSession({ kinds: ['trader'], allowStaleTerms: true, member: 'any' });
   app.get('/v1/account/ban', { preHandler: pre }, async (req) => {
     const { db, clock } = req.server.deps;
     const bans = await activeBans(db, req.auth.accountId, clock());

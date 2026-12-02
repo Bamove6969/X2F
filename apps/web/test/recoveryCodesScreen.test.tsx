@@ -7,6 +7,7 @@ import { CONFIRM_CANCELLED } from '../src/screens/auth/ConfirmSheet.js';
 import { authApi } from '../src/screens/auth/authApi.js';
 import { RecoveryCodes } from '../src/screens/settings/RecoveryCodes.js';
 import { fire, render } from './render.js';
+import { PHRASE, passQuiz } from './recoveryWordsHelper.js';
 
 function mount(ui: React.ReactNode) {
   return render(<MemoryRouter>{ui}</MemoryRouter>);
@@ -39,10 +40,9 @@ describe('RecoveryCodes screen component', () => {
   it('generates and displays new recovery codes on click when applied', async () => {
     const prove = vi.fn().mockResolvedValue('confirm-token-123');
     const onDone = vi.fn();
-    const fakeCodes = ['ABCD-1234', 'EFGH-5678', 'IJKL-9012'];
+    const fakeCodes = [PHRASE];
 
     vi.spyOn(authApi, 'newRecoveryCodes').mockResolvedValue({
-      status: 'applied',
       codes: fakeCodes,
     } as any);
 
@@ -54,52 +54,23 @@ describe('RecoveryCodes screen component', () => {
     });
 
     // Verification notice
-    expect(host.querySelector('.x2f-note')?.textContent).toBe('Save this now. It works once, and you will not see it again.');
+    expect(host.querySelector('[data-part="recovery-save"]')?.textContent).toBe(
+      'Write these 16 words down now, in order. They work once, and you will not see them again.',
+    );
 
-    // Not staged
-    expect(host.querySelector('.x2f-note--staged')).toBeNull();
+    // The 16 words, numbered
+    const items = [...host.querySelectorAll('[data-part="code-list"] li')].map((li) => li.querySelector('.x2f-words__w')?.textContent);
+    expect(items).toEqual(PHRASE.split(' '));
 
-    // Codes list
-    // Owner demo note (28 Nov 2026): a read-only field, so a long-press and Select All selects only the codes.
-    const list = host.querySelector<HTMLTextAreaElement>('[data-part="code-list"]');
-    expect(list?.tagName).toBe('TEXTAREA');
-    expect(list!.readOnly).toBe(true);
-    expect(list!.getAttribute('aria-label')).toBe('Your recovery code');
-    expect(list!.getAttribute('data-gramm')).toBe('false');
-    expect(list!.hasAttribute('data-1p-ignore')).toBe(true);
-    expect(list!.value).toBe('ABCD 1234\n\nEFGH 5678\n\nIJKL 9012');
-
-    // Done button
-    const doneBtn = host.querySelector('[data-part="recovery-done"]')!;
-    expect(doneBtn.textContent).toBe('I have saved it');
+    // Done only after the two-question check
+    passQuiz(host, PHRASE);
+    const doneBtn = host.querySelector('[data-part="recovery-continue"]')!;
+    expect(doneBtn.textContent).toBe('Continue');
 
     act(() => {
       fire(doneBtn, new MouseEvent('click', { bubbles: true }));
     });
     expect(onDone).toHaveBeenCalledTimes(1);
-  });
-
-  it('renders StagedNote when recovery codes status is staged', async () => {
-    const prove = vi.fn().mockResolvedValue('confirm-token-123');
-    const onDone = vi.fn();
-    const fakeCodes = ['STAGED-1', 'STAGED-2'];
-
-    vi.spyOn(authApi, 'newRecoveryCodes').mockResolvedValue({
-      status: 'staged',
-      codes: fakeCodes,
-    } as any);
-
-    const { host } = mount(<RecoveryCodes prove={prove} onDone={onDone} />);
-    const makeBtn = host.querySelector('[data-part="recovery-make"]')!;
-
-    await act(async () => {
-      fire(makeBtn, new MouseEvent('click', { bubbles: true }));
-    });
-
-    expect(host.querySelector<HTMLTextAreaElement>('[data-part="code-list"]')!.value).toBe('STAG ED1\n\nSTAG ED2');
-
-    // Staged draft note should be present
-    expect(host.textContent).toContain('Saved as a draft. Nothing changes until you submit it.');
   });
 
   it('displays error message when generation fails', async () => {

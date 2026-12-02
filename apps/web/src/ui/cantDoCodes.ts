@@ -32,35 +32,22 @@ export const CANT_DO_CODES = [
   // Plan 3 Task 4 (post an offer).
   'trading-hold',
   'too-many-offers',
-  // Plan 2: a backup login and the account's login methods.
-  'recovery-session',
-  'recovery-hold',
+  // Plan 2: the account's login methods.
   'security-key-limit',
   'login-name-set',
   'last-login-method',
-  // Owner, 16 Nov 2026: the authenticator app goes only with a password (no TOTP without one, no
-  // password removal while TOTP is on), and a password never stands alone. totp-needs-password is
-  // API only, no words here: the web offers the authenticator app only with a password.
-  'totp-needs-password',
-  // Owner Jess, 28 Nov 2026: X2F makes no new password accounts (API only, no words here: the web's
-  // sign-up offers no password, so it never calls POST /v1/register/password).
-  'password-signup-closed',
-  'password-has-totp',
-  'password-alone',
-  // Owner Jess, 28 Nov 2026: a trader account holding two or more login methods keeps two.
+  // Owner, 26 Nov 2026 (no passwords; restated 2 Dec 2026): at least two kinds of login method.
+  // Removing one below that:
   'methods-minimum',
-  // Security review of wip/lead-notes-all, M2: a password-only account's session is setup-only.
+  // Ending sign-up without two kinds, and a setup-only session's other routes:
   'second-method-required',
   'method-not-allowed',
   'account-disabled',
-  // Hold model v3: a new device with nothing to approve it and no passkey, security key or PGP key
-  // (API only so far, no words here); the 20-change cap (owner G36, `holdChangesCantDoText`); a
-  // trade event refused because the partner's account has a temporary problem (no words yet).
+  // A new device with nothing to approve it and no passkey, security key or PGP key (API only so
+  // far, no words here).
   'approval-unavailable',
-  'too-many-changes',
   // Notes on traders (review 2026-11-09 m4): the account's note cap (notesCantDoText).
   'too-many-notes',
-  'counterparty-unavailable',
   // Plan 3 Task 26: the nudge limit. Task 6: no more payment-time extensions.
   'too-soon',
   'no-extensions-left',
@@ -74,15 +61,19 @@ export const CANT_DO_CODES = [
   // feedback link (a throttle on tries stays a `slow-down` fault).
   'too-many-devices',
   'too-many-approvals',
-  // Plan 2 Task 17 review round 2 (N-I3, N-M3): a session whose login waits may not log a stronger
-  // one out, answer a strong login, or hide the hold's warnings.
-  'weak-session',
   // Plan 2 Task 18: team members (owner-only actions, a role a member lacks, the member limit,
   // and escrow signing, which stays on the account owner's device until Plan 3 Task 42).
   'owner-only',
   'forbidden',
   'too-many-members',
   'member-cannot-sign',
+  // Owner question trades-release (26 Nov 2026): Release coins ticked without Hold trade keys.
+  'release-needs-trade-keys',
+  // Owner 26 Nov 2026 18:41 UTC: Fund the escrow ticked without Hold trade keys.
+  'fund-needs-trade-keys',
+  // Owner Jess, 2 Dec 2026: a member's trade access (Hold trade keys or a member trade step) was
+  // taken away, or never given: refused on every trade at once, including ones already opened.
+  'trade-access-ended',
   // J-20 (owner p7-4, p7-11; review S-m4): a member outside their trade-size band, and a session
   // end past their working hours.
   'outside-trade-band',
@@ -125,6 +116,15 @@ export type CantDoCode = (typeof CANT_DO_CODES)[number];
 
 /** Every other code the web knows, with why it is not a "can't do that" refusal. */
 export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
+  // Trade key backup (owner, 26 Nov 2026): the person's own key did not unlock or cannot be used; they pick another key on the same screen.
+  'no-prf': 'the chosen passkey or security key cannot make a backup key (no PRF); the person picks another key (inline on the trade key backup section)',
+  'bad-unlock': 'the key or pasted text did not open the trade key backup; the person tries again or picks another key (inline)',
+  // Escrow-key sync (Plan 3 Task 42; apps/api escrowSync/routes.ts): answers to the browser's own
+  // background sync (escrow/keySync.ts), never to something the person tapped.
+  'unlock-method-not-allowed': 'the sync offered an unlock method the API does not take (a passkey or security key PRF, or a PGP key only); a fault in the sync, retried quietly',
+  'holder-wrap-missing': "the sync's copy was not sealed to the account holder's own reader key; a fault in the sync, retried quietly",
+  'reader-not-assigned': 'the sync sealed a copy to a member no longer assigned the trade-keys box; it re-reads the readers and seals again (quietly)',
+  'stale-version': "another device wrote a newer copy of the trade's escrow record first; the sync reads it and merges (quietly)",
   // Lien recovery (review B1, provisional owner answers 17 Nov 2026).
   'lien-recovery-changed': 'the lien recovery the quote showed moved before the take; the quote reads it again and asks for a fresh tap (inline, like price-changed)',
   'recovery-address-refused': "a creditor's recovery wallet that another account holds; they pick another wallet (inline on the liens screen). Audit 28 Nov 2026: also a wallet add of an address that is another account's lien recovery address (inline on Wallets and the new-address sheet, `addError`, as wallet-exists)",
@@ -167,8 +167,6 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'session-proof-required': "a bound session's short-lived cookie ran out: the client renews it with the device key",
   'session-proof-invalid': 'this browser could not prove the session key: the session ends',
   'not-bound': 'the session has no device key: nothing to renew',
-  // Hold model v3: the drafts submitted are not the ones there are (another tab changed them): reload and review again.
-  'changes-changed': 'a state conflict: the list changed since it was reviewed',
   'not-found': 'nothing there',
   'unsupported-media-type': 'a fault',
   // Plan 5 Task 15: a picked proof image that can't be read (ProofInputError); shown as PROOF_CANT_USE.
@@ -180,14 +178,12 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   internal: 'a server fault',
   busy: 'the server is busy (try again)',
   'lien-busy': 'the server is busy (try again): a dispute change raced new lien recovery holds, nothing was written',
-  'display-name-invalid': 'an input check on a typed name',
-  'display-name-reserved': 'an input check on a typed name',
-  'display-name-taken': 'an input check on a typed name',
+  'trade-tag-invalid': 'an input check on a typed name',
+  'trade-tag-reserved': 'an input check on a typed name',
+  'trade-tag-taken': 'an input check on a typed name',
   'login-name-invalid': 'an input check on a typed name',
   'names-unavailable': 'an input check on a typed name',
   'names-same': 'an input check on a typed name',
-  'password-weak': 'an input check on a typed password',
-  'password-leaked': 'an input check on a typed password',
   'key-unreadable': 'an input check on a pasted key',
   'key-too-large': 'an input check on a pasted key',
   'key-private': 'an input check on a pasted key',
@@ -229,7 +225,6 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'lifetime-not-allowed': 'a staff ban action: D-017 term rules (staff app only)',
   // mod-rules: D-070 moderator methods and D-064's channel check (staff app only).
   'moderator-methods-required': 'a moderator keeps a PGP key and a passkey (staff app only)',
-  'no-secure-jabber': 'ending a recovery hold via secure Jabber (staff app only)',
   // Owner, 8 Nov 2026: the signature given with the Terms; the pad never sends these.
   'signature-required': 'an input check on the Terms signature',
   'signature-invalid': 'an input check on the Terms signature',
@@ -417,7 +412,6 @@ export const CANT_DO_TITLE = {
   myOffersHold: "You can't turn offers on during a trading hold",
   login: "You can't log in here yet",
   approve: "This login can't be let in",
-  devices: "That device can't be logged out from here",
   chat: "This chat can't open",
   team: "This can't be done on the team",
   accountType: "You can't switch to a vendor account",
@@ -429,11 +423,10 @@ export const CANT_DO_TITLE = {
   teamOwnerOnly: 'Only the owner can do this',
   // COPY-UNSIGNED: 'forbidden' is a role issue, not an owner-only one (lead's review, 7 Nov).
   teamRole: "Your role doesn't include this",
-  teamWeak: 'Needs a Strong login',
+  // Owner Jess, 2 Dec 2026 (trade access ends at once). COPY-UNSIGNED
+  teamTradeAccess: 'Your trade access has ended',
   // COPY-UNSIGNED: the design review's title for shot 19 (too-many-members, now a server fallback).
   teamFull: 'Your team is full',
-  // Hold model v3, owner G36: the 20-change cap. COPY-UNSIGNED
-  changes: "This change can't be saved yet",
   // Job 1c (owner S-094, p7-8): notes on traders. COPY-UNSIGNED
   notes: "This note can't be saved",
   // J-14 (D-059): the compromised form's own budget or its per-name daily cap. COPY-UNSIGNED
@@ -634,87 +627,35 @@ export function postCantDoText(code: CantDoCode, caps: OfferCaps | null = null, 
   }
 }
 
-/** 403 `recovery-session`: a backup login cannot change where coins are paid (Plan 2). */
-export const RECOVERY_SESSION_WALLETS =
-  "You logged in with a backup, so you can't add wallets in this session. Log in with your usual method to add one.";
-
-/**
- * Owner demo note #226, security review of wip/lead-note-226 (Medium 2): 403 `weak-session` on a
- * wallet rename: a login that waits (just a username and password) renames no wallet. COPY-UNSIGNED (note #226)
- */
-export const WALLET_RENAME_WEAK =
-  "This device logged in with just a username and password, so it can't rename wallets. Do this from a device where you logged in with a passkey, a security key, a PGP key, or your username, password and authenticator code.";
-
-/** What a refused wallet rename says (owner demo note #226), for the codes with words of their own (else null). */
-export function walletRenameCantDoText(code: CantDoCode): string | null {
-  return code === 'weak-session' ? WALLET_RENAME_WEAK : null;
-}
-
-/** What a refused wallet add says, for the codes that have Wallets-specific words (else null). */
-export function walletsCantDoText(code: CantDoCode): string | null {
-  return code === 'recovery-session' ? RECOVERY_SESSION_WALLETS : null;
-}
-
 /** The code for the account's only login method. */
 export const LAST_METHOD_CODE = 'last-login-method' satisfies CantDoCode;
 
 /** 409 `last-login-method` (and the client's own check before asking): the account's only way to log in. */
 export const LAST_METHOD_MESSAGE = 'That is your only way to log in. Add another login method before removing this one.';
 
-/** The code for removing the password while the authenticator app is on (owner, 16 Nov 2026). */
-export const PASSWORD_HAS_TOTP_CODE = 'password-has-totp' satisfies CantDoCode;
+/** Owner, 26 Nov 2026 (restated 2 Dec 2026): the code for an account short of two kinds of login method. */
+export const SECOND_METHOD_CODE = 'second-method-required' satisfies CantDoCode;
 
-/** 409 `password-has-totp` (and the client's own check before asking). COPY-UNSIGNED */
-export const PASSWORD_HAS_TOTP_MESSAGE = 'Your authenticator app works with your password. Remove the authenticator app first.';
-
-/** The code for a change that would leave a password alone (owner, 16 Nov 2026). */
-export const PASSWORD_ALONE_CODE = 'password-alone' satisfies CantDoCode;
-
-/** 409 `password-alone` (and the client's own check before asking). COPY-UNSIGNED */
-export const PASSWORD_ALONE_MESSAGE = 'A password needs the authenticator app or another way to log in. Add one before removing this.';
-
-/** The code for a removal that would leave a trader account holding two or more login methods with fewer (owner Jess, 28 Nov 2026). */
+/** The code for a removal that would leave a trader account with fewer than two kinds of login method (owner, 26 Nov 2026). */
 export const METHODS_MINIMUM_CODE = 'methods-minimum' satisfies CantDoCode;
 
 /** 409 `methods-minimum`: the server counted fewer than the list showed (a PGP key not usable now, a change elsewhere). COPY-UNSIGNED */
-export const METHODS_MINIMUM_MESSAGE = 'Every X2F account keeps at least two login methods. Add another one before removing this.';
+export const METHODS_MINIMUM_MESSAGE = 'Your account needs at least two kinds of login method. Add another one before removing this.';
 
-/** Under Login methods while Remove is off on the rows that would leave fewer than two (owner Jess, 28 Nov 2026). COPY-UNSIGNED */
-export const METHODS_MINIMUM_NOTE = 'Every X2F account keeps at least two login methods. To remove one, add another first.';
+/** Under Login methods while Remove is off on the rows that would leave fewer than two kinds (owner, 26 Nov 2026). COPY-UNSIGNED */
+export const METHODS_MINIMUM_NOTE = 'Your account needs at least two kinds of login method. To remove one, add another kind first.';
 
-/** The code a backup (recovery) session gets on a route it may not use. */
-export const RECOVERY_SESSION_CODE = 'recovery-session' satisfies CantDoCode;
-
-/** Review L1: a key test from a backup (recovery) session, which confirms nothing (403 `recovery-session`). COPY-UNSIGNED */
-export const KEY_TEST_RECOVERY = "You're logged in with a backup login, which can't test a key. Log in with your security key or another way, then test it from Settings.";
-
-/** Review M2: the code a setup-only session (a password alone) gets on every other route. */
-export const SECOND_METHOD_CODE = 'second-method-required' satisfies CantDoCode;
-
-/** Review M2: what a setup-only session is told, above Login methods. COPY-UNSIGNED */
+/** What a setup-only session is told, above Login methods. COPY-UNSIGNED */
 export const SECOND_METHOD_TITLE = 'Add a second way to log in';
 export const SECOND_METHOD_MESSAGE =
-  "A password alone can't finish setting up your account. Add the authenticator app, a security key, a passkey or a PGP key below. Until then you can only add one, write down your recovery code, or log out.";
+  'Your account needs at least two ways to log in. Add a security key, a passkey, a PGP key or the authenticator app below. Until then you can only add one, write down your recovery code, or log out.';
 
-/** Review M2: sign-up reached its end with a password alone (409 `password-alone` from onboarding/end). COPY-UNSIGNED */
-export const SECOND_METHOD_SIGNUP = "A password alone can't finish your sign-up. Choose a second way to log in: the authenticator app, a security key, a passkey or a PGP key.";
+/** Sign-up reached its end with fewer than two kinds of login method (409 `second-method-required` from onboarding/end). COPY-UNSIGNED */
+export const SECOND_METHOD_SIGNUP = 'Your sign-up needs at least two ways to log in. Add a second one: a security key, a passkey, a PGP key or the authenticator app.';
 
-/**
- * Owner Jess, 28 Nov 2026 (at least two login methods): what a setup-only session of an account made
- * without a password, with one login method, is told above Login methods (the API's
- * `second_method_owed`, e.g. after "Finish on another device"). COPY-UNSIGNED
- */
-export const SECOND_METHOD_KEYS_MESSAGE =
-  'Every X2F account sets up at least two login methods. Add a security key, a passkey or a PGP key below, and write down your recovery code. Until then you can only add one, write down your recovery code, or log out.';
-
-/** Owner Jess, 28 Nov 2026: sign-up reached its end with one login method (409 `second-method-required` from onboarding/end). COPY-UNSIGNED */
-export const SECOND_METHOD_KEYS_SIGNUP = 'Every X2F account sets up at least two login methods. Add your second one in Settings, Security: a security key, a passkey or a PGP key.';
-
-/** Which setup-only words fit: a password alone (review M2), or an account without a password owing its second method. */
-export function secondMethodWords(methods: readonly string[] | undefined): { message: string; signup: string } {
-  return methods !== undefined && methods.includes('password')
-    ? { message: SECOND_METHOD_MESSAGE, signup: SECOND_METHOD_SIGNUP }
-    : { message: SECOND_METHOD_KEYS_MESSAGE, signup: SECOND_METHOD_KEYS_SIGNUP };
+/** The setup-only words (owner, 26 Nov 2026: at least two kinds of login method): above Login methods, and at the end of sign-up. */
+export function secondMethodWords(): { message: string; signup: string } {
+  return { message: SECOND_METHOD_MESSAGE, signup: SECOND_METHOD_SIGNUP };
 }
 
 /** 409 `no-extensions-left` (Plan 3 Task 6): the payment time was already extended as often as allowed. */
@@ -833,69 +774,15 @@ export const MY_OFFERS_HIDDEN = {
 export type MyOffersHidden = keyof typeof MY_OFFERS_HIDDEN;
 
 // ---------------------------------------------------------------------------------------------
-// Plan 2 Tasks 16-17: new-device approval and the 24-hour hold. COPY-UNSIGNED (Plan 3 Task 41).
+// Plan 2 Task 16: new-device approval. COPY-UNSIGNED (Plan 3 Task 41).
 
 /** The device limit's code. */
 export const TOO_MANY_DEVICES_CODE = 'too-many-devices' satisfies CantDoCode;
 /** The hourly cap on login approvals (the web's code for 429 `slow-down` `{ reason: 'approvals' }`). */
 export const TOO_MANY_APPROVALS_CODE = 'too-many-approvals' satisfies CantDoCode;
-/** The 24-hour hold's code (a held backup session, or the account's hold). */
-export const HOLD_CODE = 'recovery-hold' satisfies CantDoCode;
-
-/**
- * S-026 (owner 30 Oct; lead window N50, N55): during a recovery hold X2F reaches the person only on
- * Matrix, Telegram or a secure Jabber account set up before the hold (D-064: staff end a hold by
- * Jabber only on an address proven before it began). Every hold message carries it, so a message
- * that arrives any other way during the hold can be recognised as not from X2F. COPY-UNSIGNED
- */
-export const HOLD_CONTACT_TEXT =
-  'While the hold is on, X2F will contact you only on Matrix, Telegram or the secure Jabber account you set up before the hold.';
-
-/**
- * 403 `recovery-hold`: the account's 24-hour hold (hold model v3: only a recovery-code login starts
- * one; a passkey, security key or PGP key the account held before it ends it, an authenticator
- * code does not; owner 2 Nov and 6 Nov 2026, Q81). `when` is "until Tue 3:05 PM" or "for a day".
- */
-export function holdText(when: string): string {
-  // DESIGN: wording (owner 6 Nov 2026, Q14 and Q81). COPY-UNSIGNED (lead review 8 Nov: held trades
-  // are paused for the account's own sessions too, owner G7; the old "can still be finished" was wrong).
-  return `Your account is on a 24-hour hold after a login with a recovery code, so new trades, wallet changes and login changes wait ${when}. Your open trades are paused until the hold ends or a moderator decides. Logging in with a passkey, a security key or a PGP key you had before the hold ends it. ${HOLD_CONTACT_TEXT}`;
-}
-
-/**
- * 403 `recovery-hold` on the login screen (review round 3 R3-M3): this login was refused a session
- * because it waits, and the hold is still running. `when` is "until 6 Nov 2026, 15:00 UTC" or "for a day".
- * It says what this login cannot do and what the reader can do, whatever methods the account has
- * (the login screen does not know them). It offers no backup login (lead review 8 Nov: the used
- * code is spent and its replacement sealed until the owner's next login). COPY-UNSIGNED
- */
-export function holdLoginText(when: string): string {
-  // DESIGN: wording (owner 6 Nov 2026, Q14 and Q81). COPY-UNSIGNED (lead review 8 Nov: no backup
-  // login meanwhile, as the used code is spent and its replacement sealed; held trades are paused).
-  return `This login can't get in ${when}. Your account is on a 24-hour hold after a login with a recovery code, and a login like this one waits until the hold ends. If you had a passkey, a security key or a PGP key set up before the hold, log in with it now: that ends the hold. If not, wait and log in again when the hold ends. Your open trades are paused until the hold ends or a moderator decides. ${HOLD_CONTACT_TEXT}`;
-}
-
 /** 429 `slow-down` `{ reason: 'approvals' }`: too many login approvals asked for in an hour. */
 export const TOO_MANY_APPROVALS =
   'Your account has asked for too many login approvals in the last hour. Wait a while, then log in again, or use a backup.';
-
-/** The code of a session whose login waits (Plan 2 Task 17 review round 2). */
-export const WEAK_SESSION_CODE = 'weak-session' satisfies CantDoCode;
-
-/**
- * 403 `weak-session`: this device logged in with a username and password and nothing stronger, so
- * it cannot log out a device that logged in more strongly or earlier than itself (owner g64, lead
- * review 8 Nov: it may log out the owner's newer username-and-password devices), nor answer a
- * strong login (a passkey, security key, PGP key since Q81, or password and code).
- */
-// DESIGN: wording (owner 6 Nov 2026, Q14 and Q81)
-export const WEAK_SESSION_TEXT =
-  "This device logged in with just a username and password, so it can't log out devices that logged in more securely, or answer their logins. Do this from a device where you logged in with a passkey, a security key, a PGP key, or your username, password and authenticator code.";
-
-/** 403 `recovery-hold` when approving a new device during the hold; blocking it still works. */
-export function holdApproveText(when: string): string {
-  return `${holdText(when)} New devices can't be let in until then, but you can still block this login.`;
-}
 
 /** Plan 4 Task 30: TICKET_OPEN_AT_ONCE tickets not closed (409 `too-many-tickets`). */
 export const TOO_MANY_TICKETS_CODE = 'too-many-tickets' satisfies CantDoCode;
@@ -914,10 +801,21 @@ export const TOO_MANY_MEMBERS_CODE = 'too-many-members' satisfies CantDoCode;
  * COPY-UNSIGNED
  */
 /** The team refusal's title: who may do it, or why this device can't (design build review 7 Nov). */
+/** Owner Jess, 2 Dec 2026: the code for a member whose trade access was taken away. */
+export const TRADE_ACCESS_ENDED_CODE = 'trade-access-ended' satisfies CantDoCode;
+
+/**
+ * What a member is told when the API refuses a trade step or the trade keys with
+ * `trade-access-ended`; their device has just deleted the account's trade keys it held.
+ * COPY-UNSIGNED (owner 2 Dec 2026) // DESIGN: wording
+ */
+export const TRADE_ACCESS_ENDED_TEXT =
+  'The account owner took away your access to trades. It ended on every trade at once, including ones you already opened, and the trade keys on this device are deleted.';
+
 export function teamCantDoTitle(code: CantDoCode | string): string {
   if (code === 'owner-only') return CANT_DO_TITLE.teamOwnerOnly;
   if (code === 'forbidden') return CANT_DO_TITLE.teamRole;
-  if (code === 'weak-session') return CANT_DO_TITLE.teamWeak;
+  if (code === TRADE_ACCESS_ENDED_CODE) return CANT_DO_TITLE.teamTradeAccess;
   if (code === TOO_MANY_MEMBERS_CODE) return CANT_DO_TITLE.teamFull;
   return CANT_DO_TITLE.team;
 }
@@ -933,18 +831,23 @@ export function teamCantDoText(code: CantDoCode, o: { max?: number } = {}): stri
     case 'too-many-members':
       return `A team can have at most ${o.max ?? 3} members. Remove one before inviting someone new.`;
     case 'member-cannot-sign':
-      return "Starting or accepting a trade, and securing or releasing coins, stay on the account owner's device for now. Ask the account owner to do this step.";
+      // Owner question trades-release: releasing is no longer in this list (a member with Release coins may).
+      // Owner 26 Nov 2026 18:41 UTC: funding left it too (a member with Fund the escrow may).
+      return "Starting or accepting a trade stays on the account owner's device for now. Ask the account owner to do this step.";
+    // Owner question trades-release (26 Nov 2026). COPY-UNSIGNED // DESIGN: wording
+    case 'release-needs-trade-keys':
+      return 'Release coins only works together with Hold trade keys. Tick both for this member, or neither.';
+    // Owner 26 Nov 2026 18:41 UTC. COPY-UNSIGNED // DESIGN: wording
+    case 'fund-needs-trade-keys':
+      return 'Fund the escrow only works together with Hold trade keys. Tick both for this member, or neither.';
+    case 'trade-access-ended':
+      return TRADE_ACCESS_ENDED_TEXT;
     // J-20 (owner p7-4). COPY-UNSIGNED // DESIGN: wording
     case 'outside-trade-band':
       return 'This is outside the trade sizes the account owner set for you. Ask the account owner to do this step.';
     // J-20 (owner p7-11, review S-m4). COPY-UNSIGNED // DESIGN: wording
     case 'past-working-hours':
       return 'Your working hours end before then, so your session cannot run that long.';
-    // Owner 1 Nov 2026: inviting a member needs a strong login (API 403 weak-session). Owner p5-7:
-    // role changes and removals from such a device are not refused; they wait 24 hours.
-    case 'weak-session':
-      // DESIGN: wording (owner 6 Nov 2026, Q14 and Q81). COPY-UNSIGNED (lead review 8 Nov: role changes are staged now)
-      return "This device logged in with just a username and password, so it can't invite team members. Do this from a device where you logged in with a passkey, a security key, a PGP key, or your username, password and authenticator code.";
     default:
       return "This can't be done on the team right now.";
   }
@@ -985,7 +888,7 @@ export const VENDOR_NEEDS_KEY_CODE = 'vendor-needs-key' satisfies CantDoCode;
 export const NOT_VENDOR_POST_TEXT = 'Only vendor accounts can post offers. Traders take offers that vendors post. Switch to a vendor account in Settings, Account type.';
 
 /** 403 `vendor-needs-key` on the switch. */
-export const VENDOR_NEEDS_KEY_TEXT = "You can't switch to a vendor account yet. The account holder needs a passkey, security key or PGP key. A username and password alone isn't enough.";
+export const VENDOR_NEEDS_KEY_TEXT = "You can't switch to a vendor account yet. The account holder needs a passkey, security key or PGP key.";
 
 /** What a refused switch to vendor says (CantDoThat on Settings, Account type). */
 export function accountTypeCantDoText(code: CantDoCode): string {
@@ -993,7 +896,7 @@ export function accountTypeCantDoText(code: CantDoCode): string {
     case 'vendor-needs-key':
       return VENDOR_NEEDS_KEY_TEXT;
     case 'method-not-allowed':
-      return 'Switching to a vendor account needs your passkey, security key or PGP key to confirm. A password is not enough for this.';
+      return 'Switching to a vendor account needs your passkey, security key or PGP key to confirm.';
     case 'owner-only':
       return teamCantDoText(code);
     default:
@@ -1052,8 +955,6 @@ export function deleteAccountCantDoText(code: CantDoCode): string {
       return 'A refunded trade of yours can still be disputed by the buyer. Once that window is over, you can delete your account.';
     case 'team-not-empty':
       return 'Your account still has team members or an open invite. Remove them in Settings, Team, then you can delete your account.';
-    case 'weak-session':
-      return 'Deleting your account needs a Strong login. Log in with your passkey, security key or PGP key, then try again.';
     case 'owner-only':
       return teamCantDoText(code);
     default:
@@ -1069,13 +970,3 @@ export const KEY_MODEL_REFUSED_CODE = 'method-not-allowed' satisfies CantDoCode;
 /** What setup, Backup and Settings say for it (screens/auth/keyErrors.ts). COPY-UNSIGNED */
 export const KEY_MODEL_REFUSED_TEXT = "This key model isn't accepted yet. Use a different security key.";
 
-// ---------------------------------------------------------------------------------------------
-// Hold model v3 (owner G36, 7 Nov 2026): at most 20 changes (drafts and waiting ones) per account.
-
-/** The change cap's code (409 `too-many-changes` `{ max }`). */
-export const TOO_MANY_CHANGES_CODE = 'too-many-changes' satisfies CantDoCode;
-
-/** 409 `too-many-changes`: the account already holds the most changes it can. COPY-UNSIGNED */
-export function holdChangesCantDoText(max: number | undefined): string {
-  return `Your account already has ${max ?? 20} changes waiting or in drafts, the most it can hold at once. Submit or cancel some of them under Account changes, then make this change again.`;
-}

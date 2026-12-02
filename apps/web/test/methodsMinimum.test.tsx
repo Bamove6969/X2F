@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-// Owner Jess, 28 Nov 2026 (at least two login methods, counted as keys): a trader account holding
-// two or more keeps two. Settings turns Remove off on a row whose removal would leave fewer, says
-// why in one line, and shows the API's 409 `methods-minimum` in CantDoThat. An account holding
-// fewer (made before the rule) keeps its old checks.
+// Owner, 26 Nov 2026 (restated 2 Dec 2026: at least two different kinds of login method, one of them
+// a key, `enoughMethods`): Settings turns Remove off on a row whose removal would break the rule,
+// says why in one line, and shows the API's 409 `methods-minimum` in CantDoThat. An account short of
+// the rule keeps its old checks (the API refuses the removal all the same).
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ function entry(t: string, i = 1): Entry {
   if (t === 'pgp:dead') return { ...base, type: 'pgp', id: `pgp-dead-${i}`, usable: false };
   if (t === 'pgp:old') return { ...base, type: 'pgp', id: `pgp-old-${i}` };
   if (t === 'pgp') return { ...base, type: 'pgp', id: `pgp-${i}`, usable: true };
-  return { ...base, type: t, id: ['password', 'totp', 'recovery-codes'].includes(t) ? t : `${t}-${i}` };
+  return { ...base, type: t, id: ['totp', 'recovery-codes'].includes(t) ? t : `${t}-${i}` };
 }
 const list = (types: string[]) => types.map((t, i) => entry(t, i));
 
@@ -66,7 +66,7 @@ async function shown(types: string[]) {
 const disabledFlags = (host: HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('[data-part="remove"]')].map((b) => b.disabled);
 
 describe('belowMinimum', () => {
-  it('is true only for a counted method of an account holding exactly two', () => {
+  it('is true only for a counted method whose removal would leave fewer than two kinds', () => {
     const two = list(['passkey', 'security-key', 'recovery-codes']);
     expect(two.map((m) => belowMinimum(m as never, two as never))).toEqual([true, true, false]);
     const three = list(['pgp', 'passkey', 'security-key']);
@@ -76,18 +76,27 @@ describe('belowMinimum', () => {
     expect(one.map((m) => belowMinimum(m as never, one as never))).toEqual([false, false]);
   });
 
-  it('counts the password and the authenticator app, not recovery codes nor a PGP key not usable now', () => {
-    const pw = list(['password', 'totp']);
-    expect(pw.map((m) => belowMinimum(m as never, pw as never))).toEqual([true, true]);
+  it('counts the authenticator app, not recovery codes nor a PGP key not usable now', () => {
+    const app = list(['passkey', 'totp', 'recovery-codes']);
+    expect(app.map((m) => belowMinimum(m as never, app as never))).toEqual([true, true, false]);
     const dead = list(['pgp:dead', 'passkey', 'security-key']);
     expect(dead.map((m) => belowMinimum(m as never, dead as never))).toEqual([false, true, true]);
     // A PGP entry from an older API build (no `usable`) counts.
     const old = list(['pgp:old', 'passkey']);
     expect(old.map((m) => belowMinimum(m as never, old as never))).toEqual([true, true]);
   });
+
+  it('counts kinds, not keys: a second key of one kind is no second kind', () => {
+    // Two passkeys and a PGP key: either passkey can go, the PGP key cannot.
+    const twoPasskeys = list(['passkey', 'passkey', 'pgp']);
+    expect(twoPasskeys.map((m) => belowMinimum(m as never, twoPasskeys as never))).toEqual([false, false, true]);
+    // Two security keys alone are one kind: short of the rule already, so the old checks decide.
+    const sameKind = list(['security-key', 'security-key']);
+    expect(sameKind.map((m) => belowMinimum(m as never, sameKind as never))).toEqual([false, false]);
+  });
 });
 
-describe('Settings, Login methods: at least two (owner Jess, 28 Nov 2026)', () => {
+describe('Settings, Login methods: at least two kinds (owner, 26 Nov 2026)', () => {
   it('with two, the login methods show Replace, not Remove (owner Jess, 30 Nov 2026), and one line says why; recovery codes can still go', async () => {
     const host = await shown(['passkey', 'security-key', 'recovery-codes']);
     expect(disabledFlags(host)).toEqual([false]);
@@ -96,16 +105,6 @@ describe('Settings, Login methods: at least two (owner Jess, 28 Nov 2026)', () =
     expect(note.textContent).toBe(METHODS_MINIMUM_NOTE);
     expect(host.querySelector('[data-method="passkey"] [data-part="replace"]')!.getAttribute('aria-describedby')).toBe(note.id);
     expect(host.querySelector('[data-method="recovery-codes"] [data-part="remove"]')!.hasAttribute('aria-describedby')).toBe(false);
-  });
-
-  it('with two, a row kept that cannot be replaced (a password beside the app) keeps Remove, off, and removes nothing', async () => {
-    const host = await shown(['password', 'totp']);
-    const pw = host.querySelector<HTMLButtonElement>('[data-method="password"] [data-part="remove"]')!;
-    expect(pw.disabled).toBe(true);
-    expect(pw.getAttribute('aria-describedby')).toBe(host.querySelector('[data-part="keeps-two"]')!.id);
-    click(pw);
-    await flush();
-    expect(seen.filter((s) => s.startsWith('DELETE'))).toEqual([]);
   });
 
   it('with three, every Remove is on and there is no line', async () => {

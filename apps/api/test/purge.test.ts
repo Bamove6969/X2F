@@ -20,6 +20,7 @@ import { purgeStaffInviteLeftovers } from '../src/staff/invites.js';
 import { TRADE_ADDRESS_RETENTION_MS, purgeTradeAddresses, purgeTradeAddressesJob } from '../src/trades/purge.js';
 import { closeInactiveAccounts } from '../src/accountInactivity.js';
 import { purgeChatKeyEnvelopes } from '../src/auth/chatKeys.js';
+import { purgeEscrowBlobs } from '../src/escrowSync/store.js';
 import { purgeRemovedWalletAddresses } from '../src/wallets/routes.js';
 import { collectDailyStatsJob } from '../src/stats/collect.js';
 import { seedAccount } from './helpers/accounts.js';
@@ -158,8 +159,8 @@ describe('trade_events is append-only', () => {
 });
 
 describe('retention scheduler jobs (X-12)', () => {
-  it('runs collectDailyStats first (Plan 7 Task 14: before every purge), then every purge in order (purgeJabberPending, purgeJabberPreKeys and purgeChatKeyEnvelopes last of them, J-23 review F5), then closeInactiveAccounts (owner answer Q77), then releaseStaleRecoveryHolds (re-review N3)', () => {
-    expect(RETENTION_JOBS).toEqual([collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob]);
+  it('runs collectDailyStats first (Plan 7 Task 14: before every purge), then every purge in order (purgeJabberPending, purgeJabberPreKeys and purgeChatKeyEnvelopes last of them, J-23 review F5), then closeInactiveAccounts (owner answer Q77), then releaseStaleRecoveryHolds (re-review N3), then purgeEscrowBlobs', () => {
+    expect(RETENTION_JOBS).toEqual([collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob, purgeEscrowBlobs]);
     expect(purgeTradeAddressesJob.name).toBe('purgeTradeAddresses');
   });
 

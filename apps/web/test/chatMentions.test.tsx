@@ -83,7 +83,7 @@ describe('ChatPanel own-name mentions (trader)', () => {
     refreshSession();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ displayName: 'Alice' }), { status: 200, headers: { 'content-type': 'application/json' } })),
+      vi.fn(async () => new Response(JSON.stringify({ tradeTag: 'Alice' }), { status: 200, headers: { 'content-type': 'application/json' } })),
     );
     const snap: ChatSnapshot = {
       phase: 'ready',

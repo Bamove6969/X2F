@@ -8,18 +8,13 @@ export type ApiErrorCode =
   | 'unsupported-media-type'
   | 'internal'
   | 'busy'
-  | 'display-name-invalid'
-  | 'display-name-reserved'
-  | 'display-name-taken'
+  | 'trade-tag-invalid'
+  | 'trade-tag-reserved'
+  | 'trade-tag-taken'
   | 'login-name-invalid'
   | 'names-unavailable'
   | 'names-same'
   | 'login-name-set'
-  | 'password-weak'
-  | 'password-leaked'
-  // Owner Jess, 28 Nov 2026: new accounts are made without a password. POST /v1/register/password
-  // answers 403 unless X2F_ALLOW_PASSWORD_SIGNUP is on (the demo seed, the regtest kit, the tests).
-  | 'password-signup-closed'
   | KeyRefusal
   | 'key-in-use'
   | 'challenge-expired'
@@ -32,34 +27,23 @@ export type ApiErrorCode =
   | 'wrong-account-kind'
   | 'confirm-required'
   | 'confirm-invalid'
-  | 'recovery-session'
-  | 'recovery-hold'
   // S-085 device-bound sessions (auth/deviceBound.ts): the bound cookie is missing or stale, the
   // signature over the challenge failed, the session has no key to prove.
   | 'session-proof-required'
   | 'session-proof-invalid'
   | 'not-bound'
-  // Hold model v3: a new device with nothing to approve it and no passkey, security key or PGP key,
-  // the staged changes are not the ones reviewed, too many changes, the trade partner's account has
-  // a temporary problem (never "hold" to the partner).
+  // A new device with nothing to approve it and no passkey, security key or PGP key. No semicolon
+  // inside this type: the web's cantDoThat-lint reads the union up to the first one.
   | 'approval-unavailable'
-  | 'changes-changed'
-  | 'too-many-changes'
   // Notes on traders (review 2026-11-09 m4): the account's notes are at NOTES_PER_ACCOUNT.
   | 'too-many-notes'
-  | 'counterparty-unavailable'
   | 'method-not-allowed'
   | 'last-login-method'
-  // Owner, 16 Nov 2026: the authenticator app goes only with a password (@x2f/accounts
-  // METHOD_PARTNERS): no TOTP enrolment without a password, no password removal while TOTP is on.
-  | 'totp-needs-password'
-  | 'password-has-totp'
-  // Owner, 16 Nov 2026: a password does not stand alone (TOTP or a PGP key, passkey or security key with it).
-  | 'password-alone'
-  // Owner Jess, 28 Nov 2026 (at least two login methods): a trader account holding two or more may
-  // not remove one that would leave fewer (auth/methods.ts `removable`); carries `min`.
+  // Owner, 26 Nov 2026 (restated 2 Dec 2026: at least two kinds of login method, `enoughMethods`):
+  // a trader may not remove one that would leave fewer (auth/methods.ts `removable`); carries `min`.
   | 'methods-minimum'
-  // Review M2: a password-only account's setup-only session, outside the routes that add a second method.
+  // An account short of two kinds: ending sign-up, and every route but the ones that add a method
+  // once sign-up is over (auth/setupOnly.ts).
   | 'second-method-required'
   | 'webauthn-failed'
   // Owner 25 Nov security-key report: a key name outside checkKeyName (@x2f/accounts), with its `reason`.
@@ -79,9 +63,6 @@ export type ApiErrorCode =
   // Plan 2 Task 16: new-device approval.
   | 'approval-ended'
   | 'too-many-devices'
-  // Plan 2 Task 17 (review round 2 N-I3, N-M3): a session whose login waits may not end, vet or
-  // hide what a stronger login does.
-  | 'weak-session'
   // Plan 3 (Task 3 onwards).
   | 'price-unavailable'
   // Plan 3, Task 4: posting and relisting offers.
@@ -227,6 +208,14 @@ export type ApiErrorCode =
   | 'forbidden'
   | 'too-many-members'
   | 'member-cannot-sign'
+  // Owner question trades-release (26 Nov 2026): Release coins needs Hold trade keys (team/abilities.ts ABILITY_REQUIRES).
+  | 'release-needs-trade-keys'
+  // Owner 26 Nov 2026 18:41 UTC: Fund the escrow needs Hold trade keys too.
+  | 'fund-needs-trade-keys'
+  // Owner Jess, 2 Dec 2026: a member's trade access was taken away (or never given): an escrow-key
+  // read or a member trade step (fund, release, proof upload, I've paid) without its box, refused
+  // on every trade at once, including ones the member already opened (team/abilities.ts TRADE_ACCESS_BOXES).
+  | 'trade-access-ended'
   // J-20 (owner p7-4, p7-11; review S-m4): a member's action on a trade or offer outside their
   // trade-size band, and a session end asked for past the member's working hours.
   | 'outside-trade-band'
@@ -249,8 +238,6 @@ export type ApiErrorCode =
   | 'all-three-methods-required'
   // D-070 (owner p11-19): a moderator or senior moderator holds a PGP key and a passkey.
   | 'moderator-methods-required'
-  // D-064: ending a recovery hold `via: 'secure-jabber'` on an account with no Jabber address proven before the hold.
-  | 'no-secure-jabber'
   // Plan 4 Task 27: a trade ban refuses posting and taking (409); a site ban refuses the trader app
   // but the notice and what finishes open trades (403, with kind, reasonCode, until); a second
   // standing ban of a kind (409); D-017's term rules (409).
@@ -322,6 +309,13 @@ export type ApiErrorCode =
   | 'ticket-closed'
   | 'too-many-tickets'
   | 'ticket-taken'
+  // Escrow-key sync (migration 864): an unlock method that makes no key (an authenticator code, or
+  // anything but prf / pgp); a trade copy without the holder's own wrap; a wrap to a reader the
+  // holder did not assign; a copy older than the stored one (409 { version }).
+  | 'unlock-method-not-allowed'
+  | 'holder-wrap-missing'
+  | 'reader-not-assigned'
+  | 'stale-version'
   // D-059 (J-14, ported): a trade one of whose accounts is locked by a compromised report takes no
   // trader or moderator event (409); a compromised report does not close while its lock holds (409).
   | 'trade-held'
