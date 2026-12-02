@@ -79,12 +79,21 @@ describe('Task 27 seams still stand in for parts other tasks build', () => {
     expect(readFileSync(ROOT + 'apps/web/src/screens/dispute/rules.ts', 'utf8')).toContain('This ruling and its evidence are kept with the trade.');
   });
 
-  it('NEEDS_PLAN_5: evidence upload and the unblurred copy wait for the on-device proof pipeline', () => {
-    // EvidenceUpload in screens/dispute/seams.tsx is a stand-in (no file input at all). Plan 5 Tasks
-    // 13-15 replace it (strip metadata, blur, check, seal). UnblurredRequest is wired (Task 15:
-    // SendUnblurred, behind VITE_X2F_PROOF_UPLOAD), and so is useTradeProofs (this side's payment
-    // proofs from the trade's chat, behind the same flag).
-    expect(has('apps/web/src/proof/pipeline.ts'), 'Plan 5 pipeline landed: replace the evidence seams').toBe(false);
+  it('NEEDS_PLAN_5: a picture as dispute evidence waits for the picture pipeline to seal evidence', () => {
+    // Retargeted 2 Dec 2026: this used to wait for apps/web/src/proof/pipeline.ts, a file that was
+    // never made. The on-device picture pipeline landed as proof/upload.ts (sendProof: strip, blur,
+    // check, seal) and screens/proof/AddProof.tsx; the unblurred copy (Task 15) and a video as
+    // evidence (proof/video.ts, owner 30 Nov) are wired, and so is useTradeProofs. What is still a
+    // stand-in is EvidenceUpload in screens/dispute/seams.tsx ("Add more evidence", no file input):
+    // the picture pipeline seals only kind 'proof' and 'unblurred'. When it seals a picture as
+    // 'evidence', wire EvidenceUpload to it (DisputeRoom, while the dispute is open, as AddVideo) and
+    // delete this check.
+    const upload = readFileSync(ROOT + 'apps/web/src/proof/upload.ts', 'utf8');
+    const kinds = [...upload.matchAll(/encryptProof\([^)]*kind:\s*'([a-z]+)'/g)].map((m) => m[1]);
+    expect(kinds.length, 'sendProof still seals through encryptProof in proof/upload.ts').toBeGreaterThan(0);
+    expect(kinds.filter((k) => k !== 'proof' && k !== 'unblurred'), 'the picture pipeline seals evidence: wire EvidenceUpload to it').toEqual([]);
+    const seams = readFileSync(ROOT + 'apps/web/src/screens/dispute/seams.tsx', 'utf8');
+    expect(/<input/.test(seams), 'EvidenceUpload has a file input: check it goes through the picture pipeline, then delete this').toBe(false);
   });
 
   it('NEEDS_REFUND_REASON: the refunded view infers the reason until trades record refund_reason', () => {

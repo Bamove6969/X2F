@@ -10,8 +10,9 @@
 //   screens/proof/SendUnblurred.tsx, behind VITE_X2F_PROOF_UPLOAD). NEEDS_PLAN_5 evidence: no file
 //   can be picked for evidence yet (no file input), so nothing unprocessed can ever be sent.
 // - Proofs already in the trade (the paid card's proof slot, Plan 5 Task 14, wired): the "Zelle
-//   screenshot · Already in this trade, blurred" card and the "Your Zelle screenshot" evidence chip,
-//   read from this side's own `proof.attached` lines in the trade's chat (useTradeProofs).
+//   screenshot · Already in this trade, blurred" card (the second line only when the blur hid
+//   something) and the "Your Zelle screenshot" evidence chip, read from this side's own
+//   `proof.attached` lines in the trade's chat (useTradeProofs).
 import { useEffect, useState, type ReactNode } from 'react';
 import { chatPaymentDetailsSource, latestChatSnapshot } from '../../chat/payDetailsFeed.js';
 import type { ChatSnapshot } from '../../chat/engine.js';
@@ -66,8 +67,10 @@ export function systemCardsFor(trade: DisputeTrade, d: DisputeView, unblurredSen
 export interface TradeProof {
   /** The proof's id (the list key: a trader may send more than one). */
   id: string;
-  /** "Zelle screenshot" */
+  /** "Zelle screenshot", then "Zelle screenshot 2", "Zelle screenshot 3" for more than one. */
   label: string;
+  /** The blur hid something (the payload's `hidden` is not empty): only then does the card say it was blurred. */
+  blurred: boolean;
 }
 
 /**
@@ -79,14 +82,15 @@ export interface TradeProof {
 export function tradeProofsOfSnapshot(snap: ChatSnapshot | null, methodName: string): TradeProof[] {
   if (snap === null) return [];
   const seen = new Set<string>();
-  const out: { id: string; line: bigint }[] = [];
+  const out: { id: string; line: bigint; blurred: boolean }[] = [];
   for (const l of snap.lines) {
     if (!l.mine || l.missing === true || l.proof?.kind !== 'proof' || seen.has(l.proof.proofId)) continue;
     seen.add(l.proof.proofId);
-    out.push({ id: l.proof.proofId, line: BigInt(l.id) });
+    out.push({ id: l.proof.proofId, line: BigInt(l.id), blurred: l.proof.hidden.length > 0 });
   }
   out.sort((a, b) => (a.line < b.line ? -1 : a.line > b.line ? 1 : 0));
-  return out.map((p) => ({ id: p.id, label: `${methodName} screenshot` }));
+  // COPY-UNSIGNED: the number after the second and later screenshots (lead, 2 Dec 2026).
+  return out.map((p, i) => ({ id: p.id, label: i === 0 ? `${methodName} screenshot` : `${methodName} screenshot ${i + 1}`, blurred: p.blurred }));
 }
 
 /** Calls `on` with the trade's newest chat snapshot now and on every change; returns the unsubscribe. */

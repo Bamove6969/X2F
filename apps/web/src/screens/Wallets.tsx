@@ -34,6 +34,7 @@ import { ADD_SWAPPED, DEFAULT_TAG, IN_USE_NOTE, IN_USE_WORD, KEEP_FOR, MAKE_DEFA
 import { RenameSheet } from './WalletRename.js';
 import { matchesRecord, recordStagedAddress, recordTypedAddress } from './walletRecord.js';
 import { DB_NAME as ESCROW_DB, TRADES as TRADES_STORE } from '../escrow/store.js';
+import { onEscrowChanged } from '../escrow/changed.js';
 
 /** An address already in the list (was the error on Save; live since owner demo note #219). */
 export const ADDRESS_REPEATED = 'That address is already in your list.';
@@ -88,10 +89,9 @@ export function addError(e: unknown): string {
 // deleted when the trade closes. The names are the store's own exports, never copies; the reader
 // is tested against the real store in escrow-store.test.ts.
 //
-// TODO(x2f:escrow-changed): nothing fires this event yet. The store lives in the escrow worker
-// (escrow/worker.ts), whose window is not this page's, so a dispatch there never reaches this
-// listener; it needs a worker message (or a BroadcastChannel, for other tabs) on a new record and
-// on a delete. Until then the list re-reads on focus and when the page becomes visible.
+// The list re-reads when a record is added or deleted (escrow/changed.ts: the worker's
+// `escrow-changed` message for this tab, a BroadcastChannel for the others), and on focus and
+// visibility as a fallback.
 // ---------------------------------------------------------------------------------------------
 
 /**
@@ -171,12 +171,12 @@ function useOpenEscrowKeys(): string[] {
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
-    window.addEventListener('x2f:escrow-changed', refresh);
+    const offChanged = onEscrowChanged(refresh);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       live = false;
-      window.removeEventListener('x2f:escrow-changed', refresh);
+      offChanged();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', onVisible);
     };

@@ -340,7 +340,10 @@ async function wrapKey(db: IDBDatabase, subtle: SubtleCrypto, make = true): Prom
 
 const aad = (store: string, code: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(`x2f-escrow/v1\0${store}\0${code}`);
 
-export async function openEscrowStore(o: { indexedDB?: IDBFactory; crypto?: Crypto } = {}): Promise<EscrowStore> {
+/** A trade record was added to or deleted from `trades` (escrow/changed.ts tells the page and other tabs). */
+export type EscrowChange = (code: string, change: 'added' | 'deleted') => void;
+
+export async function openEscrowStore(o: { indexedDB?: IDBFactory; crypto?: Crypto; onChange?: EscrowChange } = {}): Promise<EscrowStore> {
   const idb = o.indexedDB ?? globalThis.indexedDB;
   const cr = o.crypto ?? globalThis.crypto;
   if (!idb || !cr?.subtle) throw new EscrowStoreError('unavailable');
@@ -418,8 +421,11 @@ export async function openEscrowStore(o: { indexedDB?: IDBFactory; crypto?: Cryp
       const w = await wrap(TRADES, rec.code, rec);
       const { db } = await conn();
       const tx = db.transaction(TRADES, 'readwrite');
+      // In the same transaction, before the put: whether this save adds the trade's first record.
+      const had = tx.objectStore(TRADES).getKey(rec.code);
       tx.objectStore(TRADES).put(w, rec.code);
       await done(tx);
+      if (had.result === undefined) o.onChange?.(rec.code, 'added');
     },
     async password(code) {
       const v = (await get(SECRETS, code)) as { password?: unknown } | null;
@@ -447,9 +453,11 @@ export async function openEscrowStore(o: { indexedDB?: IDBFactory; crypto?: Cryp
     async delete(code) {
       const { db } = await conn();
       const tx = db.transaction([TRADES, SECRETS], 'readwrite');
+      const had = tx.objectStore(TRADES).getKey(code);
       tx.objectStore(TRADES).delete(code);
       tx.objectStore(SECRETS).delete(code);
       await done(tx);
+      if (had.result !== undefined) o.onChange?.(code, 'deleted');
     },
     close() {
       ended = true;

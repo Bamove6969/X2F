@@ -465,15 +465,15 @@ describe('owner 30 Nov 2026: video is a standard evidence upload (behind the pro
 });
 
 describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slot landed with Plan 5 Task 14)', () => {
-  const p = (proofId: string, kind: 'proof' | 'evidence' = 'proof') =>
-    ({ proofId, kind, key: 'k', sha256: 's', width: 1, height: 1, mime: 'image/png', hidden: ['name'], photoTakenAt: null }) as ProofAttachedPayload;
+  const p = (proofId: string, kind: 'proof' | 'evidence' = 'proof', hidden: string[] = ['name']) =>
+    ({ proofId, kind, key: 'k', sha256: 's', width: 1, height: 1, mime: 'image/png', hidden, photoTakenAt: null }) as ProofAttachedPayload;
   type Line = ChatSnapshot['lines'][number];
   const line = (id: string, over: Partial<Line>): Line => ({ id, from: 'buyer', text: '', at: null, mine: true, gapBefore: false, ...over }) as Line;
   const snap = (lines: Array<Partial<ChatSnapshot['lines'][number]>>) => ({ phase: 'ready', more: false, lines }) as unknown as ChatSnapshot;
 
   it("lists this side's own payment proofs, oldest first, once each; never evidence, the other side's or a missing line", () => {
     const s = snap([
-      line('9', { proof: p('p-2') }),
+      line('9', { proof: p('p-2', 'proof', []) }),
       line('3', { proof: p('p-1') }),
       line('4', { mine: false, from: 'seller', proof: p('theirs') }),
       line('5', { proof: p('video-1', 'evidence') }),
@@ -481,10 +481,13 @@ describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slo
       line('7', { text: 'hello' }),
       line('12', { proof: p('p-1') }),
     ]);
+    // A second screenshot is numbered (lead, 2 Dec 2026); `blurred` only when the blur hid something.
     expect(tradeProofsOfSnapshot(s, 'Zelle')).toEqual([
-      { id: 'p-1', label: 'Zelle screenshot' },
-      { id: 'p-2', label: 'Zelle screenshot' },
+      { id: 'p-1', label: 'Zelle screenshot', blurred: true },
+      { id: 'p-2', label: 'Zelle screenshot 2', blurred: false },
     ]);
+    const three = snap([line('1', { proof: p('a') }), line('2', { proof: p('b') }), line('3', { proof: p('c') })]);
+    expect(tradeProofsOfSnapshot(three, 'Wise').map((x) => x.label)).toEqual(['Wise screenshot', 'Wise screenshot 2', 'Wise screenshot 3']);
     expect(tradeProofsOfSnapshot(null, 'Zelle')).toEqual([]);
     expect(tradeProofsOfSnapshot(snap([]), 'Zelle')).toEqual([]);
   });
@@ -516,11 +519,17 @@ describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slo
       const open = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
       expect(cards(open.host)).toEqual(['Zelle screenshotAlready in this trade, blurredIncluded']);
       open.unmount();
+      // A screenshot the blur left whole: no "blurred" line (the board has none for it).
+      current = snap([line('3', { proof: p('p-1') }), line('5', { proof: p('p-whole', 'proof', []) })]);
+      const whole = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      expect(cards(whole.host)).toEqual(['Zelle screenshotAlready in this trade, blurredIncluded', 'Zelle screenshot 2Included']);
+      whole.unmount();
+      current = snap([line('3', { proof: p('p-1') })]);
       const t = trade({ state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
       const room = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
       expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
       act(() => push!(snap([line('3', { proof: p('p-1') }), line('8', { proof: p('p-2') })])));
-      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Your Zelle screenshot', 'Trade chat']);
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Your Zelle screenshot 2', 'Trade chat']);
       room.unmount();
       expect(push).toBeNull();
     });

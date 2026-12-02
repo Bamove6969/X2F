@@ -3,6 +3,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EscrowStatus } from '../src/escrow/runtime.js';
 import { setEscrowClient, useEscrow, workerClient, type EscrowClient, type UseEscrow } from '../src/escrow/useEscrow.js';
+import { ESCROW_CHANGED_CHANNEL, ESCROW_CHANGED_EVENT, onEscrowChanged } from '../src/escrow/changed.js';
 import { RUNTIME_FAILED, serveEscrow, workerConfig, type FromWorker, type Port } from '../src/escrow/worker.js';
 import { confirmedFor } from './escrow-helpers.js';
 import { render } from './render.js';
@@ -116,6 +117,45 @@ describe('worker protocol', () => {
     expect(calls).not.toContain('act steal');
     client.retry(CODE);
     await vi.waitFor(() => expect(calls).toContain(`retry ${CODE}`));
+  });
+
+  it("a record added or deleted in the worker's store reaches this page (window event) and the other tabs (BroadcastChannel)", async () => {
+    const { port, worker } = pair();
+    let changed!: (code: string) => void;
+    serveEscrow(port, async (_onStatus, onChange) => {
+      changed = onChange;
+      return { start: async () => {}, resumeAll: async () => {}, act: async () => {}, retry: async () => {}, stop: async () => {}, stopAll: async () => {} };
+    });
+    workerClient(worker);
+    const page: string[] = [];
+    const onPage = (e: Event) => page.push(e.type);
+    window.addEventListener(ESCROW_CHANGED_EVENT, onPage);
+    const otherTab = new BroadcastChannel(ESCROW_CHANGED_CHANNEL);
+    const tab: unknown[] = [];
+    otherTab.onmessage = (e) => tab.push(e.data);
+    let heard = 0;
+    const off = onEscrowChanged(() => heard++);
+    try {
+      await vi.waitFor(() => expect(changed).toBeTypeOf('function'));
+      changed(CODE);
+      await vi.waitFor(() => expect(page).toEqual([ESCROW_CHANGED_EVENT]));
+      await vi.waitFor(() => expect(tab).toEqual([{ t: 'escrow-changed', code: CODE }]));
+      // Wallets' listener: this page's event, and the shared sender's broadcast (a second, harmless re-read).
+      await vi.waitFor(() => expect(heard).toBe(2));
+      // Another tab's message alone (its own worker wrote) still reaches the listener.
+      otherTab.postMessage({ t: 'escrow-changed', code: 'OTHR-TABS-CODE-0000' });
+      await vi.waitFor(() => expect(heard).toBe(3));
+      otherTab.postMessage({ t: 'something-else' });
+      off();
+      window.dispatchEvent(new Event(ESCROW_CHANGED_EVENT));
+      otherTab.postMessage({ t: 'escrow-changed', code: CODE });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(heard).toBe(3);
+    } finally {
+      off();
+      otherTab.close();
+      window.removeEventListener(ESCROW_CHANGED_EVENT, onPage);
+    }
   });
 
   it('a runtime that cannot be made (missing config) stops every trade with escrow-failed and refuses every action', async () => {

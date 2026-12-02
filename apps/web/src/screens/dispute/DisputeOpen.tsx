@@ -184,7 +184,8 @@ export function DisputeOpen({
               <span className="dispute-proof__thumb" aria-hidden="true" />
               <span className="dispute-stack grow">
                 <span className="dispute-strong">{p.label}</span>
-                <span className="dispute-muted-sm">Already in this trade, blurred</span>
+                {/* Only when the blur hid something; the board has no line for a screenshot it left whole (lead, 2 Dec 2026). */}
+                {p.blurred ? <span className="dispute-muted-sm">Already in this trade, blurred</span> : null}
               </span>
               <span className="dispute-included">
                 <Icon name="check" size={14} stroke={2} />

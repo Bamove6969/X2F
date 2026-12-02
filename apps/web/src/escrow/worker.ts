@@ -33,6 +33,8 @@ export type ToWorker =
 
 export type FromWorker =
   | { t: 'status'; code: string; status: EscrowStatus }
+  // A trade's record was added to or deleted from this device's store (store.ts onChange).
+  | { t: 'escrow-changed'; code: string }
   | { t: 'acted'; id: number; ok: boolean }
   | { t: 'signed-recovery-address'; id: number; signed: { statement: RecoveryAddressStatement; sig: string } | null };
 
@@ -75,8 +77,15 @@ export const RUNTIME_FAILED: EscrowStatus = {
 };
 
 /** Answers the page's messages with `runtime` (made once `makeRuntime` resolves). */
-export function serveEscrow(port: Port, makeRuntime: (onStatus: (code: string, s: EscrowStatus) => void) => Promise<EscrowRuntime>): void {
-  const runtime = (async () => makeRuntime((code, status) => port.postMessage({ t: 'status', code, status })))();
+export function serveEscrow(
+  port: Port,
+  makeRuntime: (onStatus: (code: string, s: EscrowStatus) => void, onChange: (code: string) => void) => Promise<EscrowRuntime>,
+): void {
+  const runtime = (async () =>
+    makeRuntime(
+      (code, status) => port.postMessage({ t: 'status', code, status }),
+      (code) => port.postMessage({ t: 'escrow-changed', code }),
+    ))();
   runtime.catch(() => undefined);
   port.addEventListener('message', (e) => {
     const m = e.data;
@@ -181,7 +190,7 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
   serveChatKeys(globalThis as unknown as ChatKeysPort, async () => createAckKeeper({ store: await sharedChatStore(), newBoxKeyPair: generateBoxKeyPair }));
   // Before any wallet exists: monero-ts's own wallet worker, served by this origin (moneroWorker.ts).
   installMoneroWorker();
-  serveEscrow(globalThis as unknown as Port, async (onStatus) => {
+  serveEscrow(globalThis as unknown as Port, async (onStatus, onChange) => {
     // Each key is named, so the build inlines only these five and never the whole env object
     // (which would carry VITE_FIXTURES and any other VITE_ variable into the production worker).
     const { network, ...config } = workerConfig({
@@ -194,7 +203,7 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
     });
     return createEscrowRuntime({
       api: httpEscrowApi(),
-      store: await openEscrowStore(),
+      store: await openEscrowStore({ onChange: (code) => onChange(code) }),
       config,
       engine: new MoneroMultisigEngine({ network }),
       newIdentity: generateIdentity,
