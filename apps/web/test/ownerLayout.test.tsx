@@ -83,6 +83,18 @@ describe('/setup/welcome layout (owner #34, #37)', () => {
   });
 });
 
+describe('/setup/display-name showcase badges layout', () => {
+  it('wraps badge items cleanly without splitting long labels like "Security key verified" onto two lines', () => {
+    const css = read('screens/setup/setup.css');
+    const list = /\.x2f-start__showcase-badges\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(list).toContain('display: flex;');
+    expect(list).toContain('flex-wrap: wrap;');
+    const badge = /\.x2f-start__showcase-badge\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(badge).toContain('white-space: nowrap;');
+    expect(badge).toContain('max-width: 100%;');
+  });
+});
+
 describe('ScreenHeader: logo D top left, the screen name beside it', () => {
   it('draws the 24 px logo, then the name', () => {
     const { host } = render(
