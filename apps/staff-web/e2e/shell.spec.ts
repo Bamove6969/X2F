@@ -159,31 +159,26 @@ test('OwnerSetup parity at the board size, the code and username inputs masked',
   expect(failures.filter((f) => !KNOWN_A9.includes(f))).toEqual([]);
 });
 
-test('staff page and solo titles compute to 28px/32px bold display font from --x2f-title-* tokens', async ({ page }) => {
-  await stubSetup(page);
-  await page.goto('/setup');
-  const soloTitle = page.locator('.x2f-staff-solo__title');
-  await expect(soloTitle).toBeVisible();
-  const soloStyle = await soloTitle.evaluate((el) => {
-    const s = getComputedStyle(el);
-    const root = getComputedStyle(document.documentElement);
-    return {
-      fontSize: s.fontSize,
-      lineHeight: s.lineHeight,
-      fontWeight: s.fontWeight,
-      fontFamily: s.fontFamily,
-      displayFamily: root.getPropertyValue('--x2f-font-display').trim(),
-      titleFamily: root.getPropertyValue('--x2f-title-family').trim(),
-    };
-  });
-  expect(soloStyle.titleFamily).toBe(soloStyle.displayFamily);
-  expect(soloStyle.fontFamily).toContain('DM Sans');
-  expect(soloStyle.fontSize).toBe('28px');
-  expect(soloStyle.lineHeight).toBe('32px');
-  expect(soloStyle.fontWeight).toBe('700');
+test('staff page and solo titles compute to their board sizes, tracking, weight, and display font', async ({ page }) => {
+  const readStyle = async (selector: string) => {
+    const loc = page.locator(selector);
+    await expect(loc).toBeVisible();
+    return loc.evaluate((el) => {
+      const s = getComputedStyle(el);
+      const root = getComputedStyle(document.documentElement);
+      return {
+        fontSize: s.fontSize,
+        lineHeight: s.lineHeight,
+        fontWeight: s.fontWeight,
+        letterSpacing: s.letterSpacing,
+        fontFamily: s.fontFamily,
+        displayFamily: root.getPropertyValue('--x2f-font-display').trim(),
+        titleFamily: root.getPropertyValue('--x2f-title-family').trim(),
+      };
+    });
+  };
 
-  // Signed-in shell page (.x2f-staff-page__title).
-  await page.unroute('**/staff/v1/**');
+  // StaffLogin (.x2f-staff-solo__title): 28/32 px bold display, -0.01em.
   await page.route('**/staff/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/staff/v1/me') {
@@ -196,22 +191,62 @@ test('staff page and solo titles compute to 28px/32px bold display font from --x
     }
     if (path === '/staff/v1/owner/alerts') return json({ items: [], unread: 0, next: null })(route);
     if (path === '/staff/v1/log') return json({ entries: [], nextCursor: null })(route);
+    if (path === '/staff/v1/setup/finish') return json({ error: 'not-authenticated' }, 401)(route);
+    if (path === '/staff/v1/terms') return json({ version: '1' })(route);
+    if (path === '/staff/v1/invites/accept/good-token') {
+      return json({
+        role: 'mod',
+        hours: 'any',
+        expiresAt: new Date(Date.now() + 8 * 3_600_000).toISOString(),
+        resume: null,
+      })(route);
+    }
+    if (path === '/staff/v1/invites/accept/bad-token') return json({ error: 'invite-not-found' }, 404)(route);
     return json({ error: 'not-found' }, 404)(route);
   });
+
+  await page.goto('/login');
+  const loginStyle = await readStyle('.x2f-staff-solo__title');
+  expect(loginStyle.titleFamily).toBe(loginStyle.displayFamily);
+  expect(loginStyle.fontFamily).toContain('DM Sans');
+  expect(loginStyle.fontSize).toBe('28px');
+  expect(loginStyle.lineHeight).toBe('32px');
+  expect(loginStyle.fontWeight).toBe('700');
+  expect(loginStyle.letterSpacing).toBe('-0.28px');
+
+  // OwnerSetup (.x2f-staff-solo__title--setup): 34/40 px bold display, -0.01em.
+  await page.goto('/setup');
+  const setupStyle = await readStyle('.x2f-staff-solo__title--setup');
+  expect(setupStyle.fontFamily).toContain('DM Sans');
+  expect(setupStyle.fontSize).toBe('34px');
+  expect(setupStyle.lineHeight).toBe('40px');
+  expect(setupStyle.fontWeight).toBe('700');
+  expect(setupStyle.letterSpacing).toBe('-0.34px');
+
+  // Invite (.x2f-staff-solo__title--invite): 32/38 px bold display, -0.01em.
+  await page.goto('/invite/good-token');
+  const inviteStyle = await readStyle('.x2f-staff-solo__title--invite');
+  expect(inviteStyle.fontFamily).toContain('DM Sans');
+  expect(inviteStyle.fontSize).toBe('32px');
+  expect(inviteStyle.lineHeight).toBe('38px');
+  expect(inviteStyle.fontWeight).toBe('700');
+  expect(inviteStyle.letterSpacing).toBe('-0.32px');
+
+  // InviteInvalid (.x2f-staff-solo__title--invite-invalid): 32/36 px bold display, -0.02em.
+  await page.goto('/invite/bad-token');
+  const invalidStyle = await readStyle('.x2f-staff-solo__title--invite-invalid');
+  expect(invalidStyle.fontFamily).toContain('DM Sans');
+  expect(invalidStyle.fontSize).toBe('32px');
+  expect(invalidStyle.lineHeight).toBe('36px');
+  expect(invalidStyle.fontWeight).toBe('700');
+  expect(invalidStyle.letterSpacing).toBe('-0.64px');
+
+  // Signed-in shell page (.x2f-staff-page__title): 28/32 px bold display, -0.01em.
   await page.goto('/log');
-  const pageTitle = page.locator('.x2f-staff-page__title');
-  await expect(pageTitle).toBeVisible();
-  const pageStyle = await pageTitle.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return {
-      fontSize: s.fontSize,
-      lineHeight: s.lineHeight,
-      fontWeight: s.fontWeight,
-      fontFamily: s.fontFamily,
-    };
-  });
+  const pageStyle = await readStyle('.x2f-staff-page__title');
   expect(pageStyle.fontFamily).toContain('DM Sans');
   expect(pageStyle.fontSize).toBe('28px');
   expect(pageStyle.lineHeight).toBe('32px');
   expect(pageStyle.fontWeight).toBe('700');
+  expect(pageStyle.letterSpacing).toBe('-0.28px');
 });

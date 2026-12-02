@@ -6,12 +6,13 @@
  * `x2f-staff*`, so nothing here can collide with apps/web's stylesheets.
  */
 
-/* Staff page and solo titles (boards StaffMyPay, StaffLogin: 28/32 px bold display). */
+/* Staff page and solo titles (boards StaffMyPay, StaffLogin: 28/32 px bold display, -0.01em). */
 :root {
   --x2f-title-family: var(--x2f-font-display);
   --x2f-title-size: 28px;
   --x2f-title-line: 32px;
   --x2f-title-weight: 700;
+  --x2f-title-tracking: -0.01em;
 }
 
 .x2f-staff {
@@ -109,6 +110,7 @@
   font-size: var(--x2f-title-size);
   line-height: var(--x2f-title-line);
   font-weight: var(--x2f-title-weight);
+  letter-spacing: var(--x2f-title-tracking);
 }
 
 .x2f-staff-page__lead {
@@ -215,10 +217,30 @@
 
 .x2f-staff-solo__title {
   margin: 0;
-  font-family: var(--x2f-display-family);
+  font-family: var(--x2f-title-family);
   font-size: var(--x2f-title-size);
   line-height: var(--x2f-title-line);
-  font-weight: 700;
+  font-weight: var(--x2f-title-weight);
+  letter-spacing: var(--x2f-title-tracking);
+}
+
+/* Board OwnerSetup: 34/40 px bold display. */
+.x2f-staff-solo__title--setup {
+  font-size: 34px;
+  line-height: 40px;
+}
+
+/* Board Invite: 32/38 px bold display. */
+.x2f-staff-solo__title--invite {
+  font-size: 32px;
+  line-height: 38px;
+}
+
+/* Board InviteInvalid: 32/36 px bold display, -0.02em tracking. */
+.x2f-staff-solo__title--invite-invalid {
+  font-size: 32px;
+  line-height: 36px;
+  letter-spacing: -0.02em;
 }
 
 .x2f-staff-step {
