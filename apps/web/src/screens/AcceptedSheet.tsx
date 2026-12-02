@@ -6,7 +6,7 @@ import { matchesRecord } from './walletRecord.js';
 import { NEW_ADDRESS } from './quote/addressCopy.js';
 import type { LiveEvent } from '../api/events.js';
 import { addressEnd, confirmableAddress } from '../ui/addressEnd.js';
-import { LIEN_QUOTE_COPY, SELLER_LIEN_COPY } from './liens/liensCopy.js';
+import { FEE_OWED_COPY, LIEN_QUOTE_COPY, SELLER_LIEN_COPY } from './liens/liensCopy.js';
 import { storeConfirmed, type ConfirmedTrade } from './quote/confirmed.js';
 import { Button } from '../ui/Button.js';
 import { Sheet } from '../ui/Sheet.js';
@@ -42,6 +42,9 @@ export interface AcceptedTradeView {
   lienRecoveryAtomic?: string;
   /** Seller lien recovery (owner 27 Nov 2026): the seller's own view only, the extra this trade's escrow holds for the person they owe; absent = none. */
   sellerLienRecoveryAtomic?: string;
+  /** Owed fees (docs/lien-recovery.md "Owed fees"): each side's own view only, the fee owed from an earlier trade this trade collects; absent = none. */
+  buyerFeeOwedAtomic?: string;
+  sellerFeeOwedAtomic?: string;
 }
 
 export async function loadAcceptedTrade(code: string): Promise<AcceptedTradeView> {
@@ -84,6 +87,16 @@ export function posterSellerRecovery(v: AcceptedTradeView): bigint | undefined |
   return typeof v.sellerLienRecoveryAtomic === 'string' && POSITIVE.test(v.sellerLienRecoveryAtomic) ? BigInt(v.sellerLienRecoveryAtomic) : null;
 }
 
+/**
+ * The owed fee the poster's own view carries for their own side (docs/lien-recovery.md "Owed fees"):
+ * undefined when none, null when malformed (the sheet then confirms nothing).
+ */
+export function posterFeeOwed(v: AcceptedTradeView): bigint | undefined | null {
+  const raw = v.role === 'buyer' ? v.buyerFeeOwedAtomic : v.role === 'seller' ? v.sellerFeeOwedAtomic : undefined;
+  if (raw === undefined) return undefined;
+  return typeof raw === 'string' && POSITIVE.test(raw) ? BigInt(raw) : null;
+}
+
 /** Where the sheet sends the poster: the trade room, carrying the ConfirmedTrade as router state (Task 22's seam). */
 export function acceptedNavigation(code: string, confirmed: ConfirmedTrade): [string, { state: { confirmed: ConfirmedTrade } }] {
   return [`/trade/${encodeURIComponent(code)}`, { state: { confirmed } }];
@@ -95,15 +108,20 @@ export async function loadPosterWallets(): Promise<AcceptedWallet[]> {
 }
 
 /**
- * `POST /v1/trades/:code/wallet { walletId, sellerLienRecoveryAtomic? }` → 204 (Task 5,
+ * `POST /v1/trades/:code/wallet { walletId, sellerLienRecoveryAtomic?, sellerFeeOwedAtomic? }` → 204 (Task 5,
  * apps/api/src/trades/take.ts: poster only, in `setup`, once; 409 `no-wallet`, `wallet-not-ready`,
  * `wrong-party`, `wrong-state`; a poster who sells sends the extra they were shown for their own
- * lien, and any other figure is 409 `lien-recovery-changed`, owner 27 Nov 2026). This
+ * lien, and any other figure is 409 `lien-recovery-changed`, owner 27 Nov 2026; likewise the owed fee
+ * from an earlier trade they were shown, 409 `fee-owed-changed`). This
  * is the only call site; Task 5's tests own the route, and Task 23 (trade room) checks the room
  * moves to "Setting up escrow" end to end (apps/web/e2e/accepted.spec.ts lands with it).
  */
-export async function postTradeWallet(code: string, walletId: string, sellerLienRecoveryAtomic?: bigint): Promise<void> {
-  const body = sellerLienRecoveryAtomic === undefined ? { walletId } : { walletId, sellerLienRecoveryAtomic: sellerLienRecoveryAtomic.toString() };
+export async function postTradeWallet(code: string, walletId: string, sellerLienRecoveryAtomic?: bigint, sellerFeeOwedAtomic?: bigint): Promise<void> {
+  const body = {
+    walletId,
+    ...(sellerLienRecoveryAtomic === undefined ? {} : { sellerLienRecoveryAtomic: sellerLienRecoveryAtomic.toString() }),
+    ...(sellerFeeOwedAtomic === undefined ? {} : { sellerFeeOwedAtomic: sellerFeeOwedAtomic.toString() }),
+  };
   await api(`/v1/trades/${encodeURIComponent(code)}/wallet`, { method: 'POST', body });
 }
 
@@ -135,7 +153,7 @@ export function AcceptedSheet({
   onClose: () => void;
   loadWallets?: () => Promise<AcceptedWallet[]>;
   loadTrade?: (code: string) => Promise<AcceptedTradeView>;
-  submit?: (code: string, walletId: string, sellerLienRecoveryAtomic?: bigint) => Promise<void>;
+  submit?: (code: string, walletId: string, sellerLienRecoveryAtomic?: bigint, sellerFeeOwedAtomic?: bigint) => Promise<void>;
   /** The rate-first content's loaders (tests). */
   rateFirst?: RateFirstLoaders;
 }) {
@@ -144,6 +162,7 @@ export function AcceptedSheet({
   const [deal, setDeal] = useState<ConfirmedTrade['deal'] | null>(null);
   const [recovery, setRecovery] = useState<bigint | undefined | null>(undefined);
   const [sellerRecovery, setSellerRecovery] = useState<bigint | undefined | null>(undefined);
+  const [feeOwed, setFeeOwed] = useState<bigint | undefined | null>(undefined);
   const [role, setRole] = useState<ConfirmedTrade['role'] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -171,6 +190,7 @@ export function AcceptedSheet({
         setDeal(d);
         setRecovery(view.role === 'buyer' ? posterRecovery(view) : undefined);
         setSellerRecovery(view.role === 'seller' ? posterSellerRecovery(view) : undefined);
+        setFeeOwed(posterFeeOwed(view));
         setRole(d ? view.role : null);
         if (!d) setFailed(true);
         setPhase('pick');
@@ -189,17 +209,22 @@ export function AcceptedSheet({
   const use = async () => {
     const wallet = wallets.find((w) => w.id === picked);
     if (!wallet || !deal || !role || !confirmableAddress(wallet.address)) return;
-    if (recovery === null || sellerRecovery === null) return;
+    if (recovery === null || sellerRecovery === null || feeOwed === null) return;
     const confirmed: ConfirmedTrade = {
       role, ownAddress: wallet.address, deal,
       ...(recovery !== undefined ? { lienRecoveryAtomic: recovery } : {}),
       ...(sellerRecovery !== undefined ? { sellerLienRecoveryAtomic: sellerRecovery } : {}),
+      ...(feeOwed !== undefined && role === 'buyer' ? { buyerFeeOwedAtomic: feeOwed } : {}),
+      ...(feeOwed !== undefined && role === 'seller' ? { sellerFeeOwedAtomic: feeOwed } : {}),
     };
     setFailed(false);
     setPhase('sending');
     try {
       // Owner 27 Nov 2026: a poster who sells sends the extra shown here, accepted with the wallet.
-      if (sellerRecovery !== undefined) await submit(event.code, wallet.id, sellerRecovery);
+      // Owed fees: a poster who sells sends the owed fee shown here too (the buyer's needs no send:
+      // the take reserved it, and the device signs only the figure shown here).
+      if (role === 'seller' && feeOwed !== undefined) await submit(event.code, wallet.id, sellerRecovery, feeOwed);
+      else if (sellerRecovery !== undefined) await submit(event.code, wallet.id, sellerRecovery);
       else await submit(event.code, wallet.id);
     } catch (e) {
       // Plan 5 Task 6, the rate-first gate (409 review-pending on the poster's wallet pick): rate
@@ -272,6 +297,13 @@ export function AcceptedSheet({
             // and accepts it with the wallet; the device then funds and signs only that figure.
             <p className="x2f-sheet__body" data-part="seller-lien-recovery">
               {SELLER_LIEN_COPY.sheet(`${formatXmrExact(sellerRecovery)} XMR`)}
+            </p>
+          ) : null}
+          {role !== null && typeof feeOwed === 'bigint' && feeOwed > 0n ? (
+            // Owed fees: the poster sees the fee owed from an earlier trade this trade collects, and
+            // accepts it with the wallet; the device then signs (and, selling, funds) only that figure.
+            <p className="x2f-sheet__body" data-part="fee-owed">
+              {role === 'buyer' ? FEE_OWED_COPY.buyerSheet(`${formatXmrExact(feeOwed)} XMR`) : FEE_OWED_COPY.sellerSheet(`${formatXmrExact(feeOwed)} XMR`)}
             </p>
           ) : null}
           <p className="x2f-sheet__body">Pick the wallet for this trade. Escrow setup starts after that.</p>

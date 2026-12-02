@@ -101,9 +101,24 @@ export function readConfirmed(code: string): ConfirmedTrade | null {
     if (r === null || o.role !== 'seller') return null;
     sellerLienRecoveryAtomic = r;
   }
+  // Owed fees (docs/lien-recovery.md "Owed fees"): each side's own figure only, the same way.
+  let buyerFeeOwedAtomic: bigint | undefined;
+  if (o.buyerFeeOwedAtomic !== undefined) {
+    const r = bigString(o.buyerFeeOwedAtomic);
+    if (r === null || o.role !== 'buyer') return null;
+    buyerFeeOwedAtomic = r;
+  }
+  let sellerFeeOwedAtomic: bigint | undefined;
+  if (o.sellerFeeOwedAtomic !== undefined) {
+    const r = bigString(o.sellerFeeOwedAtomic);
+    if (r === null || o.role !== 'seller') return null;
+    sellerFeeOwedAtomic = r;
+  }
   return {
     role: o.role, ownAddress: o.ownAddress, deal: { poster: deal.poster, takeAmountAtomic, currency: deal.currency, centsPerXmr, maxFiatCents },
     ...(lienRecoveryAtomic !== undefined ? { lienRecoveryAtomic } : {}),
     ...(sellerLienRecoveryAtomic !== undefined ? { sellerLienRecoveryAtomic } : {}),
+    ...(buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic } : {}),
+    ...(sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic } : {}),
   };
 }

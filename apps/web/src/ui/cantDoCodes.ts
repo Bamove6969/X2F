@@ -129,6 +129,8 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'stale-version': "another device wrote a newer copy of the trade's escrow record first; the sync reads it and merges (quietly)",
   // Lien recovery (review B1, provisional owner answers 17 Nov 2026).
   'lien-recovery-changed': 'the lien recovery the quote showed moved before the take; the quote reads it again and asks for a fresh tap (inline, like price-changed)',
+  // Owed fees (docs/lien-recovery.md "Owed fees").
+  'fee-owed-changed': 'the owed fee from an earlier trade that the quote (or the accepted sheet) showed moved before the take; the quote reads it again and asks for a fresh tap (inline, like lien-recovery-changed)',
   'recovery-address-refused': "a creditor's recovery wallet that another account holds; they pick another wallet (inline on the liens screen). Audit 28 Nov 2026: also a wallet add of an address that is another account's lien recovery address (inline on Wallets and the new-address sheet, `addError`, as wallet-exists)",
   // Plan 4 Tasks 5 and 7: staff-API answers traders never get (their words come with the staff web
   // app, Plan 4 Task 16).

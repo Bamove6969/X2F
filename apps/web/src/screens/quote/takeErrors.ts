@@ -76,6 +76,9 @@ export function takeRefusal(e: unknown, offer: QuoteOffer): string {
     case 'lien-recovery-changed':
       // The quote fetches the figure again when it sees this refusal (Quote.tsx). COPY-UNSIGNED
       return 'What this purchase pays to the person you owe changed. Check it and tap Trade again.';
+    case 'fee-owed-changed':
+      // Owed fees: the quote fetches the figure again when it sees this refusal (Quote.tsx). COPY-UNSIGNED
+      return 'What this trade collects of the fee you owe from an earlier trade changed. Check it and tap Trade again.';
     case 'ad-busy':
       return 'Someone is already taking this offer for that amount. Try again in a few minutes.';
     default:

@@ -206,6 +206,8 @@ export interface UseEscrow {
   payoutToConfirm?: string | null;
   /** Plan 6 Task 17: the buyer confirms that `address` (as `payoutToConfirm` showed it) is its own wallet. Absent in fakes. */
   confirmPayout?(address: string): Promise<void>;
+  /** `EscrowStatus.sellerFeeOwedAtomic`: to the seller only, the owed fee from an earlier trade this escrow holds on top; null or absent: none. */
+  sellerFeeOwedAtomic?: bigint | null;
   release(): Promise<void>;
   buildRefund(): Promise<void>;
   buyerCancel(): Promise<void>;
@@ -295,6 +297,7 @@ export function useEscrow(code: string, confirmed?: ConfirmedTrade): UseEscrow {
     sellerLienRecoveryAtomic: status.sellerLienRecoveryAtomic ?? null,
     payoutToConfirm: status.payoutToConfirm ?? null,
     confirmPayout: (address) => act({ type: 'confirm-payout', address }),
+    sellerFeeOwedAtomic: status.sellerFeeOwedAtomic ?? null,
     release: () => act({ type: 'release' }),
     buildRefund: () => act({ type: 'build-refund' }),
     buyerCancel: () => act({ type: 'buyer-cancel' }),

@@ -3276,3 +3276,36 @@ describe('Plan 4 Task 21 bug 2: the seller of an after-refund dispute keeps the 
     expect(again.last()?.restitution).toEqual({ address: ADDR.buyer, amountAtomic: AMOUNT });
   });
 });
+
+describe('owed fees in the attested terms (docs/lien-recovery.md "Owed fees")', () => {
+  const owed = (a: Attestation): Attestation => ({ ...a, terms: { ...a.terms!, buyerFeeOwedAtomic: '4000000000', sellerFeeOwedAtomic: '3000000000' } });
+
+  it('each device goes ahead only when the signed owed fee is exactly the one it confirmed; the seller\'s status carries its own', async () => {
+    const t = await setup({ tamper: owed });
+    const buyer = await t.mk('buyer');
+    const seller = await t.mk('seller');
+    await buyer.runtime.start(CODE, { ...confirmedFor('buyer'), buyerFeeOwedAtomic: 4_000_000_000n });
+    await seller.runtime.start(CODE, { ...confirmedFor('seller'), sellerFeeOwedAtomic: 3_000_000_000n });
+    await until(() => buyer.last()?.phase === 'ready' && seller.last()?.phase === 'ready');
+    expect(seller.last()!.sellerFeeOwedAtomic).toBe(3_000_000_000n);
+    expect(buyer.last()!.sellerFeeOwedAtomic).toBeNull();
+  });
+
+  it('a device that confirmed none, or another figure, refuses the signed owed fee: deal-mismatch, nothing set up', async () => {
+    const t = await setup({ tamper: owed });
+    const buyer = await t.mk('buyer');
+    const seller = await t.mk('seller');
+    await buyer.runtime.start(CODE);
+    await seller.runtime.start(CODE, { ...confirmedFor('seller'), sellerFeeOwedAtomic: 3_000_000_001n });
+    expect(await buyer.status((s) => s.phase === 'error')).toMatchObject({ error: 'deal-mismatch' });
+    expect(await seller.status((s) => s.phase === 'error')).toMatchObject({ error: 'deal-mismatch' });
+    expect(t.parties.calls).toEqual([]);
+  });
+
+  it('a confirmed owed fee on the other side\'s figure is not a confirmation at all (not-confirmed)', async () => {
+    const t = await setup({ tamper: owed });
+    const buyer = await t.mk('buyer');
+    await buyer.runtime.start(CODE, { ...confirmedFor('buyer'), sellerFeeOwedAtomic: 3_000_000_000n });
+    expect(await buyer.status((s) => s.phase === 'error')).toMatchObject({ error: 'not-confirmed' });
+  });
+});

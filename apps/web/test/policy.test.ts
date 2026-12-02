@@ -634,3 +634,61 @@ describe('seller lien recovery in the signed terms', () => {
     expect(deviceAmount(d, AMOUNT, plan.sellerFundsAtomic, plan.sellerFundsAtomic)).toBeGreaterThan(AMOUNT);
   });
 });
+
+// Owed fees (docs/lien-recovery.md "Owed fees"): the buyer's comes out of its proceeds, the seller's
+// is funded on top; a completed trade pays both with the 1% to X2F's fee outputs, every refund
+// returns the seller's, and each side co-signs only the owed fee it accepted.
+describe('owed fees in the signed terms', () => {
+  const B_OWED = 4_000_000_000n;
+  const S_OWED = 3_000_000_000n;
+  const plan = escrowPlan({ amountAtomic: AMOUNT, poster: 'seller', sellerFeeOwedAtomic: S_OWED });
+  const withOwed = (role: 'buyer' | 'seller', accepted: { b?: bigint; s?: bigint } = { b: B_OWED, s: S_OWED }, o: Parameters<typeof ctx>[1] = {}): PolicyContext => {
+    const c = ctx(role, { state: 'paid', paidAt: '2026-12-02T12:00:00.000Z', balance: plan.sellerFundsAtomic, ...o });
+    return {
+      ...c,
+      own: role === 'buyer'
+        ? { ...c.own, ...(accepted.b !== undefined ? { buyerFeeOwedAtomic: accepted.b } : {}) }
+        : { ...c.own, ...(accepted.s !== undefined ? { sellerFeeOwedAtomic: accepted.s } : {}) },
+      signedTerms: { ...c.signedTerms, buyerFeeOwedAtomic: B_OWED, sellerFeeOwedAtomic: S_OWED },
+    };
+  };
+  const set = (kind: SettleKind, balance: bigint): Payout[] =>
+    payoutsFor({ kind, amountAtomic: AMOUNT, poster: 'seller', feeAtomic: plan.feeAtomic, sellerFundsAtomic: plan.sellerFundsAtomic, balanceAtomic: balance,
+      buyerPayout: BUYER, sellerRefund: SELLER, feeWallet: FEE, payrollWallet: PAYROLL, buyerFeeOwedAtomic: B_OWED, sellerFeeOwedAtomic: S_OWED });
+
+  it('the release pays the buyer its proceeds less its owed fee, and both owed fees with the 1%; both sides co-sign only it', () => {
+    const to = set('release', plan.sellerFundsAtomic);
+    const plain = expected('release', ctx('buyer', { state: 'paid', paidAt: '2026-12-02T12:00:00.000Z' }));
+    expect(to[0]).toEqual({ ...plain[0]!, amountAtomic: plain[0]!.amountAtomic - B_OWED });
+    const fees = (xs: Payout[]) => xs.filter((p) => p.address === FEE || p.address === PAYROLL).reduce((a, p) => a + p.amountAtomic, 0n);
+    expect(fees(to)).toBe(fees(plain) + B_OWED + S_OWED);
+    expect(cosignPolicy(withOwed('buyer'), out(to, 'seller', 'buyer'))).toBe(true);
+    expect(outcomeFor('release', withOwed('seller'))?.to).toEqual(to);
+    // The set without the owed fees (the buyer paid more): refused.
+    expect(cosignPolicy(withOwed('buyer'), out(plain, 'seller', 'buyer'))).toBe(false);
+  });
+
+  it('a refund returns the whole balance, the seller\'s owed fee included, to the seller', () => {
+    for (const kind of ['buyer-cancel', 'mutual-cancel', 'auto-refund', 'lapse-refund'] as const) {
+      expect(set(kind, plan.sellerFundsAtomic)).toEqual([{ address: SELLER, amountAtomic: plan.sellerFundsAtomic }]);
+    }
+    expect(outcomeFor('buyer-cancel', withOwed('buyer', undefined, { state: 'secured', paidAt: null }))?.to).toEqual([{ address: SELLER, amountAtomic: plan.sellerFundsAtomic }]);
+  });
+
+  it('each side refuses signed terms whose own owed fee it did not accept (injected, inflated, or dropped)', () => {
+    const to = set('release', plan.sellerFundsAtomic);
+    expect(cosignPolicy(withOwed('buyer', { b: B_OWED - 1n }), out(to, 'seller', 'buyer'))).toBe(false);
+    expect(cosignPolicy(withOwed('buyer', {}), out(to, 'seller', 'buyer'))).toBe(false);
+    expect(outcomeFor('release', withOwed('seller', { s: S_OWED + 1n }))).toBeNull();
+    expect(outcomeFor('release', withOwed('seller', {}))).toBeNull();
+    // Accepted but the signed terms carry none.
+    const c = ctx('buyer', { state: 'paid', paidAt: '2026-12-02T12:00:00.000Z' });
+    expect(cosignPolicy({ ...c, own: { ...c.own, buyerFeeOwedAtomic: B_OWED } }, out(expected('release', c), 'seller', 'buyer'))).toBe(false);
+  });
+
+  it('growth never counts the seller\'s owed fee', () => {
+    const d: Deal = { poster: 'seller', takeAmountAtomic: AMOUNT, currency: 'USD', centsPerXmr: 33_000n, maxFiatCents: 10_000_000n };
+    expect(deviceAmount(d, AMOUNT, plan.sellerFundsAtomic, plan.sellerFundsAtomic, 0n, S_OWED)).toBe(AMOUNT);
+    expect(deviceAmount(d, AMOUNT, plan.sellerFundsAtomic, plan.sellerFundsAtomic)).toBeGreaterThan(AMOUNT);
+  });
+});

@@ -367,3 +367,59 @@ describe('owner 27 Nov 2026: a poster who sells and owes after a dispute', () =>
     expect(posted).toEqual([[EVENT.code, 'w1']]);
   });
 });
+
+describe('owed fees: a poster who owes the 1% from an earlier trade', () => {
+  it('a poster who sells sees it, sends it with the wallet (with any lien extra), and the record carries it', async () => {
+    const posted: unknown[][] = [];
+    const done: Array<[string, ConfirmedTrade]> = [];
+    render(
+      <AcceptedSheet event={EVENT} loadWallets={async () => WALLETS} loadTrade={async () => ({ ...VIEW, sellerFeeOwedAtomic: '4000000000' })}
+        submit={async (...a) => void posted.push(a)} onDone={(code, confirmed) => done.push([code, confirmed])} onClose={() => undefined} />,
+    );
+    await flush();
+    const note = sheet().querySelector('[data-part="fee-owed"]')?.textContent ?? '';
+    expect(note).toContain('Includes 0.004000 XMR owed from an earlier trade');
+    expect(note).toContain('you get it back if the trade is refunded');
+    fire(sheet().querySelector('input[value="w1"]') as HTMLInputElement, new MouseEvent('click', { bubbles: true }));
+    await act(async () => {
+      button('Use this wallet').click();
+    });
+    await flush();
+    expect(posted).toEqual([[EVENT.code, 'w1', undefined, 4_000_000_000n]]);
+    expect(done[0]![1].sellerFeeOwedAtomic).toBe(4_000_000_000n);
+    expect(done[0]![1].buyerFeeOwedAtomic).toBeUndefined();
+    expect(readConfirmed(EVENT.code)?.sellerFeeOwedAtomic).toBe(4_000_000_000n);
+  });
+  it('a poster who buys sees it and the record carries it; the wallet is posted alone (the take reserved it)', async () => {
+    const posted: unknown[][] = [];
+    const done: Array<[string, ConfirmedTrade]> = [];
+    render(
+      <AcceptedSheet event={EVENT} loadWallets={async () => WALLETS} loadTrade={async () => ({ ...VIEW, role: 'buyer', poster: 'buyer', buyerFeeOwedAtomic: '4000000000' })}
+        submit={async (...a) => void posted.push(a)} onDone={(code, confirmed) => done.push([code, confirmed])} onClose={() => undefined} />,
+    );
+    await flush();
+    expect(sheet().querySelector('[data-part="fee-owed"]')?.textContent).toContain('out of the XMR you buy');
+    fire(sheet().querySelector('input[value="w1"]') as HTMLInputElement, new MouseEvent('click', { bubbles: true }));
+    await act(async () => {
+      button('Use this wallet').click();
+    });
+    await flush();
+    expect(posted).toEqual([[EVENT.code, 'w1']]);
+    expect(done[0]![1].buyerFeeOwedAtomic).toBe(4_000_000_000n);
+    expect(done[0]![1].sellerFeeOwedAtomic).toBeUndefined();
+  });
+  it('a malformed figure posts nothing', async () => {
+    const posted: unknown[][] = [];
+    render(
+      <AcceptedSheet event={EVENT} loadWallets={async () => WALLETS} loadTrade={async () => ({ ...VIEW, sellerFeeOwedAtomic: '0' })}
+        submit={async (...a) => void posted.push(a)} onDone={() => undefined} onClose={() => undefined} />,
+    );
+    await flush();
+    fire(sheet().querySelector('input[value="w1"]') as HTMLInputElement, new MouseEvent('click', { bubbles: true }));
+    await act(async () => {
+      button('Use this wallet').click();
+    });
+    await flush();
+    expect(posted).toEqual([]);
+  });
+});

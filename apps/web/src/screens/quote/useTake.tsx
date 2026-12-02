@@ -57,6 +57,9 @@ export const isPriceChanged = (e: unknown): boolean => e instanceof ApiCallError
 /** Review B1: the take reserved another lien recovery than the one the buyer accepted on the quote. */
 export const isLienRecoveryChanged = (e: unknown): boolean => e instanceof ApiCallError && e.status === 409 && e.code === 'lien-recovery-changed';
 
+/** Owed fees: the take reserved another owed fee than the one the taker accepted on the quote. */
+export const isFeeOwedChanged = (e: unknown): boolean => e instanceof ApiCallError && e.status === 409 && e.code === 'fee-owed-changed';
+
 /**
  * Review B1 (lien recovery): the take answered with another recovery than the one the quote showed
  * and the buyer accepted. The API refuses that itself; the device records nothing either way.
@@ -70,7 +73,7 @@ export class LienRecoveryMismatchError extends Error {
 
 export interface TakeArgs {
   /** The quote as shown: amount, rate and total. */
-  quote: Pick<TakeRequest, 'amountAtomic' | 'centsPerXmr' | 'fiatCents' | 'methodId' | 'currency' | 'giftCardTerms' | 'lienRecoveryAtomic' | 'sellerLienRecoveryAtomic'>;
+  quote: Pick<TakeRequest, 'amountAtomic' | 'centsPerXmr' | 'fiatCents' | 'methodId' | 'currency' | 'giftCardTerms' | 'lienRecoveryAtomic' | 'sellerLienRecoveryAtomic' | 'buyerFeeOwedAtomic' | 'sellerFeeOwedAtomic'>;
   walletId: string | null;
   confirmed: ConfirmedTrade | null;
   /**
@@ -128,7 +131,10 @@ export function useTake(
           // Owner 27 Nov 2026: a seller likewise funds only the extra it accepted for its own lien.
           if (
             (confirmed.role === 'buyer' && (taken.lienRecoveryAtomic ?? 0n) !== (confirmed.lienRecoveryAtomic ?? 0n)) ||
-            (confirmed.role === 'seller' && (taken.sellerLienRecoveryAtomic ?? 0n) !== (confirmed.sellerLienRecoveryAtomic ?? 0n))
+            (confirmed.role === 'seller' && (taken.sellerLienRecoveryAtomic ?? 0n) !== (confirmed.sellerLienRecoveryAtomic ?? 0n)) ||
+            // Owed fees: each side keeps only the owed fee it accepted (none: none).
+            (confirmed.role === 'buyer' && (taken.buyerFeeOwedAtomic ?? 0n) !== (confirmed.buyerFeeOwedAtomic ?? 0n)) ||
+            (confirmed.role === 'seller' && (taken.sellerFeeOwedAtomic ?? 0n) !== (confirmed.sellerFeeOwedAtomic ?? 0n))
           ) {
             updateQuote(offerId, { busy: false, error: new LienRecoveryMismatchError() });
             dropIfLeft(offerId);
@@ -160,7 +166,7 @@ export function useTake(
             void navigate(setupHref(a.resumeHref()));
             return;
           }
-          if (isPriceChanged(error) || isLienRecoveryChanged(error)) onPriceChanged?.();
+          if (isPriceChanged(error) || isLienRecoveryChanged(error) || isFeeOwedChanged(error)) onPriceChanged?.();
           updateQuote(offerId, { busy: false, error });
           dropIfLeft(offerId);
         },
