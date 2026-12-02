@@ -12,11 +12,11 @@ import { generateBoxKeyPair, generateIdentity, type BoxKeyPair } from '@x2f/prot
 import { httpEscrowApi } from './adapters.js';
 import { installMoneroWorker } from './moneroWorker.js';
 import { createEscrowRuntime, type ConfirmedTrade, type EscrowAction, type EscrowRuntime, type EscrowStatus, type RuntimeDeps } from './runtime.js';
-import { httpKeySyncApi, restoreTrades, withKeySync } from './keySync.js';
+import { httpKeySyncApi, withKeySync } from './keySync.js';
 import { openPayoutPins } from './payoutPins.js';
 import { openEscrowStore, type EscrowStore } from './store.js';
 import { storeHolds } from './memberKey.js';
-import { forgetMemberTrades, openMemberCopies } from './memberCopies.js';
+import { forgetMemberTrades, openMemberCopies, restoreSyncedTrades } from './memberCopies.js';
 import { RUNTIME_FAILED } from './failed.js';
 import { backupLedger, backupPin } from './backupPin.js';
 import { backUpEvery, backupUploader, httpBackupApi, identityMatches, readBackup, withBackup, type BackupContent, type BackupUploader } from './backup.js';
@@ -333,25 +333,9 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       prepareChat: tradeChatPreparer({ openTradeChat: httpOpenTradeChat(), engine: sharedChatEngine }),
       onStatus,
     });
-  }, async (reader, { member }) => {
+  }, async (reader, { member }) =>
     // Its own connection to the same store; the plain store, so a restored trade is not uploaded again.
-    const store = await openEscrowStore();
-    try {
-      const codes = await restoreTrades(store, httpKeySyncApi(), reader);
-      // A member's restored trades are listed, to delete them the moment their trade access ends.
-      if (member && codes.length > 0) {
-        const copies = await openMemberCopies();
-        try {
-          await copies.add(codes);
-        } finally {
-          copies.close();
-        }
-      }
-      return codes;
-    } finally {
-      store.close();
-    }
-  }, async (code) => {
+    restoreSyncedTrades({ openStore: () => openEscrowStore(), api: httpKeySyncApi(), openCopies: () => openMemberCopies() }, reader, { member }), async (code) => {
     const store = await openEscrowStore();
     try {
       return await storeHolds(store, code);

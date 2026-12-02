@@ -3,10 +3,14 @@ import * as openpgp from 'openpgp';
 import { describe, expect, it } from 'vitest';
 import {
   KeySyncError, fromB64, newReaderKey, openPgpPaste, openPrfEnvelope, openTrade, pgpEnvelope, pgpEnvelopeText, prfEnvelope,
-  restoreTrades, sealTrade, toB64, withKeySync, type KeySyncApi, type Reader, type TradeCopy, type UnlockEnvelope,
+  SYNC_VERSION_TAG, restoreTrades, sealTrade, toB64, withKeySync, type KeySyncApi, type Reader, type TradeCopy, type UnlockEnvelope,
 } from '../src/escrow/keySync.js';
-import { openEscrowStore, type EscrowRecord } from '../src/escrow/store.js';
-import { forgetMemberTrades, openMemberCopies } from '../src/escrow/memberCopies.js';
+import { encode, openEscrowStore, type EscrowRecord } from '../src/escrow/store.js';
+import { sealTo } from '@x2f/protocol';
+import { forgetMemberTrades, openMemberCopies, restoreSyncedTrades } from '../src/escrow/memberCopies.js';
+import { restoredForRun } from '../src/escrow/backup.js';
+import { storeHolds } from '../src/escrow/memberKey.js';
+import type { PartyState } from '@x2f/escrow';
 
 // Escrow-key sync (migration 860): the browser's end-to-end wrap and unwrap. The server (here a
 // fake API) only ever sees ciphertext; each reader opens only with its own reader secret.
@@ -164,7 +168,10 @@ describe('sync on write and restore on a new device', () => {
 
     const fresh = await openEscrowStore({ indexedDB: new IDBFactory() });
     expect(await restoreTrades(fresh, api, reader)).toEqual([CODE]);
-    expect((await fresh.load(CODE))?.partyState).toEqual(record(CODE).partyState);
+    // R26: the copy carries the wallet's keys only, and runs as a restored trade on the new device.
+    const back = (await fresh.load(CODE))!;
+    expect(back.partyState).toEqual({ ...record(CODE).partyState!, session: { v: 1, keys: MARK, cache: '' } });
+    expect(back.restored).toBe(true);
     expect(await fresh.password(CODE)).toBe(pw);
     // Already there: not restored twice; a stranger's key restores nothing.
     expect(await restoreTrades(fresh, api, reader)).toEqual([]);
@@ -263,6 +270,117 @@ describe("a member device's restored trades (memberCopies.ts)", () => {
     expect(await copies.list()).toEqual([]);
     // Nothing listed: nothing deleted.
     expect(await forgetMemberTrades(store, copies, async () => undefined)).toEqual([]);
+    copies.close();
+  });
+});
+
+/** A trade copy as a device before the R26 fix sealed it: the record as stored, wallet cache and all. */
+async function sealTradeRaw(code: string, version: number, rec: EscrowRecord, password: string, readers: Reader[]): Promise<TradeCopy> {
+  const contentKey = crypto.getRandomValues(new Uint8Array(32));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['encrypt']);
+  const aad = new TextEncoder().encode(`${SYNC_VERSION_TAG}\0trade\0${code}\0${version}`);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, encode({ v: 1, code, record: rec, password })));
+  const out = new Uint8Array(12 + ct.length);
+  out.set(iv);
+  out.set(ct, 12);
+  const wraps = [];
+  for (const r of readers) wraps.push({ readerId: r.id, wrapped: toB64(await sealTo(r.publicKey, contentKey)) });
+  return { ciphertext: toB64(out), wraps };
+}
+
+describe('R26: a synced copy never shares nonces with the device it came from', () => {
+  const cosigning = (): PartyState['release'] =>
+    ({ outcome: 'ab'.repeat(32), part: 'cosigner', counterpart: 'buyer', attempt: 1, committed: true, phase: 'cosigning', txSet: 'set', feeCeiling: '9' }) as unknown as PartyState['release'];
+  const live = (code: string): EscrowRecord => {
+    const r = record(code);
+    return { ...r, partyState: { ...r.partyState!, release: cosigning(), session: { v: 1, keys: MARK, cache: 'CACHE-WITH-NONCES' } }, restored: true };
+  };
+
+  it('a pushed copy carries no wallet cache and no restored mark (seal, and reseal)', async () => {
+    const reader = await newReaderKey();
+    const { api, copies, reseal } = fakeApi([{ id: 'h', publicKey: reader.boxPublic }], 'h');
+    const local = withKeySync(await openEscrowStore({ indexedDB: new IDBFactory() }), api);
+    await local.save(live(CODE));
+    await local.idle();
+    // A member was revoked after that: the trade is flagged for reseal.
+    reseal.push(CODE);
+    const first = copies.get(CODE)!;
+    expect(asText(first.ciphertext)).not.toContain('CACHE-WITH-NONCES');
+    const opened = await openTrade(CODE, first.version, first.ciphertext, first.wraps[0]!.wrapped, reader);
+    expect(opened.record.partyState!.session.cache).toBe('');
+    expect(opened.record.restored).toBeUndefined();
+    // reseal goes through the same push.
+    expect(await local.reseal()).toEqual([CODE]);
+    const again = copies.get(CODE)!;
+    expect(again.version).toBeGreaterThan(first.version);
+    expect((await openTrade(CODE, again.version, again.ciphertext, again.wraps[0]!.wrapped, reader)).record.partyState!.session.cache).toBe('');
+  });
+
+  it('a copy sealed with a cache (before this fix) is restored with none, marked restored', async () => {
+    const reader = await newReaderKey();
+    const { api, copies } = fakeApi([{ id: 'h', publicKey: reader.boxPublic }], 'h');
+    // Sealed by hand, as an older device would have: cache included.
+    const old = live(CODE);
+    copies.set(CODE, { version: 7, ...(await sealTradeRaw(CODE, 7, old, PASSWORD, [{ id: 'h', publicKey: reader.boxPublic }])) });
+    const fresh = await openEscrowStore({ indexedDB: new IDBFactory() });
+    expect(await restoreTrades(fresh, api, reader)).toEqual([CODE]);
+    const got = (await fresh.load(CODE))!;
+    expect(got.partyState!.session.cache).toBe('');
+    expect(got.restored).toBe(true);
+  });
+
+  it('two devices restoring the same trade each run a fresh export/import round before signing, with no cache carried', async () => {
+    const reader = await newReaderKey();
+    const { api } = fakeApi([{ id: 'h', publicKey: reader.boxPublic }], 'h');
+    const origin = withKeySync(await openEscrowStore({ indexedDB: new IDBFactory() }), api);
+    await origin.importPassword(CODE, PASSWORD);
+    await origin.save(live(CODE));
+    await origin.idle();
+    const runs: EscrowRecord[] = [];
+    for (let i = 0; i < 2; i++) {
+      const device = await openEscrowStore({ indexedDB: new IDBFactory() });
+      expect(await restoreTrades(device, api, reader)).toEqual([CODE]);
+      const stored = (await device.load(CODE))!;
+      expect(stored.restored).toBe(true);
+      // What the runtime runs first on that device (runtime.ts: restored records go through restoredForRun).
+      runs.push(restoredForRun(stored));
+    }
+    for (const r of runs) {
+      expect(r.partyState!.session.cache).toBe('');
+      // The co-sign under way on the origin device is abandoned: the next attempt, uncommitted, from a
+      // fresh export/import round, with no transaction set of the old one.
+      expect(r.partyState!.release).toEqual({ outcome: 'ab'.repeat(32), part: 'cosigner', counterpart: 'buyer', attempt: 2, committed: false, phase: 'waiting-funds' });
+    }
+  });
+
+  it('a team member\'s trade-box restore stores restored, keys-only trades too, listed for forgetting; holds-trade sees them', async () => {
+    const reader = await newReaderKey();
+    const { api } = fakeApi([{ id: 'm', publicKey: reader.boxPublic }], 'm');
+    const origin = withKeySync(await openEscrowStore({ indexedDB: new IDBFactory() }), api);
+    await origin.importPassword(CODE, PASSWORD);
+    await origin.save(live(CODE));
+    await origin.idle();
+    const idb = new IDBFactory();
+    const copiesIdb = new IDBFactory();
+    const codes = await restoreSyncedTrades(
+      { openStore: () => openEscrowStore({ indexedDB: idb }), api, openCopies: () => openMemberCopies({ indexedDB: copiesIdb }) },
+      reader,
+      { member: true },
+    );
+    expect(codes).toEqual([CODE]);
+    const device = await openEscrowStore({ indexedDB: idb });
+    const got = (await device.load(CODE))!;
+    expect(got.restored).toBe(true);
+    expect(got.partyState!.session.cache).toBe('');
+    expect(await storeHolds(device, CODE)).toBe(true);
+    const copies = await openMemberCopies({ indexedDB: copiesIdb });
+    expect(await copies.list()).toEqual([CODE]);
+    // Their access ends: the restored trade is stopped and deleted.
+    const stopped: string[] = [];
+    expect(await forgetMemberTrades(device, copies, async (c) => void stopped.push(c))).toEqual([CODE]);
+    expect(stopped).toEqual([CODE]);
+    expect(await storeHolds(device, CODE)).toBe(false);
     copies.close();
   });
 });

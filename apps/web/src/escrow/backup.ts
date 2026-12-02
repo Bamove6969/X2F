@@ -16,7 +16,7 @@
 import { freshRoundAfterRestore, RESTORE_SEQ_GAP } from '@x2f/escrow';
 import { normalizeTradeCode } from '@x2f/core';
 import sodium from 'libsodium-wrappers';
-import { decode, encode, type EscrowRecord, type EscrowStore } from './store.js';
+import { decode, encode, withoutWalletCache, type EscrowRecord, type EscrowStore } from './store.js';
 
 /** The API's limit on one stored backup (armored), and so the device's. */
 export const BACKUP_MAX_BYTES = 64 * 1024;
@@ -84,17 +84,6 @@ export async function makeBackup(content: BackupContent, publicKeyArmored: strin
   }
   if (new TextEncoder().encode(armored).length > BACKUP_MAX_BYTES) throw new BackupError('too-large');
   return armored;
-}
-
-/**
- * The record with its wallet's cache left out: the keys only (a few KiB; a real cache is hundreds of
- * KiB and grows with the chain, far past the API's 64 KiB). The restored wallet opens from its keys
- * and scans the chain again (@x2f/escrow SavedSession), so it holds no multisig nonce from before the
- * loss at all; its key images come back with the fresh export/import round `restoredForRun` asks for.
- */
-function withoutWalletCache(rec: EscrowRecord): EscrowRecord {
-  if (rec.partyState === null) return rec;
-  return { ...rec, partyState: { ...rec.partyState, session: { ...rec.partyState.session, cache: '' } } };
 }
 
 function isRecord(x: unknown): x is Record<string, unknown> {

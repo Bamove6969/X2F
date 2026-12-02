@@ -264,6 +264,18 @@ function unhex(s: string): Uint8Array {
   return out;
 }
 
+/**
+ * The record with its wallet's cache left out: the keys only. Every copy that leaves this device
+ * (the PGP backup, escrow/backup.ts; the escrow-key sync copy, keySync.ts) carries this, never the
+ * cache: a cache can hold multisig nonces this device already used (R26). A wallet opened from its
+ * keys scans the chain again (@x2f/escrow SavedSession) and holds no nonce from before; its key
+ * images come back with the fresh export/import round `restored` asks for (runtime.ts).
+ */
+export function withoutWalletCache(rec: EscrowRecord): EscrowRecord {
+  if (rec.partyState === null) return rec;
+  return { ...rec, partyState: { ...rec.partyState, session: { ...rec.partyState.session, cache: '' } } };
+}
+
 /** The store's encoding (tagged bigint and bytes); escrow-key sync (keySync.ts) encrypts the same bytes. */
 export function encode(v: unknown): Uint8Array<ArrayBuffer> {
   const json = JSON.stringify(v, function (this: Record<string, unknown>, k: string, val: unknown) {

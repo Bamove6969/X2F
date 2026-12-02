@@ -66,6 +66,16 @@ describe('save and resume on regtest', () => {
     open.push(buyer);
     expect(await buyer.sync()).toEqual(synced);
 
+    // R26 (Plan 6 Task 18, escrow-key sync): a copy carries the keys only, an empty cache. The wallet
+    // opens from its keys, scans the chain again, finds the same address and balance, and holds no
+    // nonce from before; the co-sign below runs on it, after a fresh export/import round.
+    await buyer.close();
+    open.splice(open.indexOf(buyer), 1);
+    buyer = await engine.resume({ ...afterFunding, cache: '' }, opts);
+    open.push(buyer);
+    expect(await buyer.address()).toBe(address);
+    expect(await buyer.sync()).toEqual(synced);
+
     // The resumed buyer co-signs a release the seller built.
     await seller.sync();
     const [hb, hs] = [await buyer.exportState(), await seller.exportState()];
