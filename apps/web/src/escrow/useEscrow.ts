@@ -7,7 +7,7 @@ import type { Deal } from './policy.js';
 import type { ConfirmedTrade, EscrowAction, EscrowErrorCode, EscrowPhase, EscrowRefusal, EscrowStatus } from './runtime.js';
 import type { UserSignal } from './signals.js';
 import type { RecoveryAddressStatement, SettleKind } from '@x2f/trade';
-import type { FromWorker, ToWorker } from './worker.js';
+import type { FromWorker, RestoreResult, ToWorker } from './worker.js';
 import type { BoxKeyPair } from '@x2f/protocol';
 import { announceEscrowChanged } from './changed.js';
 import { escrowWorkerPort, type WorkerPort } from './checkedWorker.js';
@@ -29,6 +29,8 @@ export interface EscrowClient {
   forgetMemberTrades?(): Promise<string[]>;
   /** Team members' trade boxes (memberKey.ts): whether this device's escrow store holds trade `code`. */
   holdsTrade?(code: string): Promise<boolean>;
+  /** Plan 6 Task 18: restores a trade from a backup's decrypted text on this device, and starts it. */
+  restore?(text: string): Promise<RestoreResult>;
 }
 
 /** An EscrowClient over a worker speaking the worker.ts protocol. Resumes every stored trade at once. */
@@ -37,9 +39,10 @@ export function workerClient(w: WorkerPort): EscrowClient {
   const subs = new Map<string, Set<(s: EscrowStatus) => void>>();
   const waiting = new Map<number, (ok: boolean) => void>();
   const signing = new Map<number, (signed: { statement: RecoveryAddressStatement; sig: string } | null) => void>();
-  const restoring = new Map<number, (codes: string[] | null) => void>();
+  const restoringTrades = new Map<number, (codes: string[] | null) => void>();
   const holding = new Map<number, (held: boolean) => void>();
   const forgetting = new Map<number, (codes: string[]) => void>();
+  const restoring = new Map<number, (r: RestoreResult) => void>();
   let nextId = 1;
   w.addEventListener('message', (e: MessageEvent<FromWorker>) => {
     const m = e.data;
@@ -55,14 +58,17 @@ export function workerClient(w: WorkerPort): EscrowClient {
       signing.get(m.id)?.(m.signed);
       signing.delete(m.id);
     } else if (m?.t === 'restored-trades') {
-      restoring.get(m.id)?.(m.codes);
-      restoring.delete(m.id);
+      restoringTrades.get(m.id)?.(m.codes);
+      restoringTrades.delete(m.id);
     } else if (m?.t === 'holds-trade') {
       holding.get(m.id)?.(m.held);
       holding.delete(m.id);
     } else if (m?.t === 'forgot-member-trades') {
       forgetting.get(m.id)?.(m.codes);
       forgetting.delete(m.id);
+    } else if (m?.t === 'restored') {
+      restoring.get(m.id)?.(m.result);
+      restoring.delete(m.id);
     }
   });
   const post = (m: ToWorker): void => w.postMessage(m);
@@ -85,7 +91,7 @@ export function workerClient(w: WorkerPort): EscrowClient {
     restoreTrades: (reader, o) =>
       new Promise((resolve) => {
         const id = nextId++;
-        restoring.set(id, resolve);
+        restoringTrades.set(id, resolve);
         post({ t: 'restore-trades', id, boxPublic: reader.boxPublic, boxSecret: reader.boxSecret, ...(o?.member ? { member: true } : {}) });
       }),
     forgetMemberTrades: () =>
@@ -99,6 +105,12 @@ export function workerClient(w: WorkerPort): EscrowClient {
         const id = nextId++;
         holding.set(id, resolve);
         post({ t: 'holds-trade', id, code });
+      }),
+    restore: (text) =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        restoring.set(id, resolve);
+        post({ t: 'restore', id, text });
       }),
     subscribe(code, cb) {
       let set = subs.get(code);

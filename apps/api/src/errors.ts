@@ -134,6 +134,9 @@ export type ApiErrorCode =
   | 'own-offer'
   | 'chat-not-ready'
   | 'stale-seq'
+  // Plan 6 Task 18: an escrow-key backup over 64 KiB, or not newer than the stored one.
+  | 'backup-too-large'
+  | 'backup-version-stale'
   | 'wrong-channel'
   | 'wrong-sender'
   // Private moderator lanes (private-mod-chat-2026-11-27): a v3 envelope for another lane, a lane

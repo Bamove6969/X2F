@@ -304,6 +304,9 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   // Plan 3 Task 20 (encrypted chat): the chat's own protocol and state, never a rule about the user.
   'chat-not-ready': 'the chat is still being secured (wait)',
   'stale-seq': 'a device step out of order (the engine re-syncs; a fault)',
+  // Plan 6 Task 18: the escrow worker's backup upload, never shown (the next save tries again).
+  'backup-too-large': 'a device check on its own escrow backup (never shown)',
+  'backup-version-stale': 'a device step out of order (a newer backup is stored; never shown)',
   // Private moderator lanes (owner 27 Nov): the lane's own state, never a rule about the user.
   'wrong-lane': 'a device check on a private moderator message (a fault)',
   'no-lane': 'the moderator has no private line to this trader yet (the engine waits)',

@@ -254,6 +254,16 @@ async function storedKeys(deps: Deps, accountId: string): Promise<StoredKey[]> {
 }
 
 /**
+ * Plan 6 Task 18: the account's stored keys `inspectPublicKey` accepts now, oldest first, for the
+ * trader's device to encrypt its escrow-key backup to (public keys only; none: empty).
+ */
+export async function escrowBackupKeys(deps: Deps, accountId: string, now: Date): Promise<StoredKey[]> {
+  const keys = await storedKeys(deps, accountId);
+  const checked = await Promise.all(keys.map(async (k) => ({ k, ok: (await inspectPublicKey(k.armored, now)).ok })));
+  return checked.filter((c) => c.ok).map((c) => c.k);
+}
+
+/**
  * The stored keys `inspectPublicKey` accepts now. None usable → 400 `key-revoked` when every key
  * is revoked, else 400 `key-expired`; never a date, fingerprint or `detail` (P2-C3).
  */

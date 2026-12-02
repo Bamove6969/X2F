@@ -60,6 +60,7 @@ import type { JabberSender } from './jabber/sender.js';
 import { noteRoutes } from './team/notes.js';
 import { escrowSyncRoutes } from './escrowSync/routes.js';
 import { tradeIdentityRoutes } from './trades/identity.js';
+import { escrowBackupRoutes } from './trades/backupRoutes.js';
 import { chatRoutes } from './chat/routes.js';
 import { proofRoutes } from './proofs/routes.js';
 import { newBudgets, type Budgets } from './limits.js';
@@ -390,6 +391,8 @@ export async function buildApi(deps: Deps, options: BuildOptions = {}): Promise<
   accountLienGraceRoutes(app);
   // Plan 3 Task 8: a trade's participant identities and the moderation attestation (traders only).
   tradeIdentityRoutes(app);
+  // Plan 6 Task 18: the trader's escrow-key backup, encrypted on the device to their own PGP key.
+  escrowBackupRoutes(app);
   chatRoutes(app);
   // Plan 5 Task 14: proof ciphertexts (proofs/routes.ts).
   proofRoutes(app);

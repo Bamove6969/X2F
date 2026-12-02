@@ -105,6 +105,9 @@ export const OWN_DATA_READS: Readonly<Record<string, string>> = {
   'GET /v1/trades/:code/dispute': 'one of my own trades (participants only)',
   'GET /v1/trades/:code/ruling-statement': 'one of my own trades (participants only)',
   'GET /v1/trades/:code/settled-statement': 'one of my own trades (participants only)',
+  // Plan 6 Task 18: my own side's escrow-key backup (ciphertext only) and my own PGP public keys.
+  'GET /v1/trades/:code/escrow-backup': "my own side's escrow-key backup for one of my own trades (participants only; ciphertext)",
+  'GET /v1/account/escrow-backup-key': 'my own PGP public keys, to encrypt my escrow-key backups to',
   // Review p4t22 M2: the signed after-refund ruling statement the seller's app verifies.
   'GET /v1/trades/:code/after-refund-statement': 'one of my own trades (participants only)',
   'GET /v1/trades/:code/review': 'one of my own trades (participants only)',
@@ -214,6 +217,7 @@ export const OWN_DATA_WRITES: Readonly<Record<string, string>> = {
   'POST /v1/trades/:code/events': 'an event in one of my own trades (participants only); answers its view',
   'POST /v1/trades/:code/wallet': "the poster's payout wallet for one of my own trades, from my own wallets",
   'POST /v1/trades/:code/identity': 'my identity for one of my own trades (participants only)',
+  'PUT /v1/trades/:code/escrow-backup': "my own side's escrow-key backup ciphertext for one of my own trades (participants only); no data back",
   'POST /v1/trades/:code/chat': 'the chat of one of my own trades (participants only)',
   'PUT /v1/trades/:code/proofs/:id': 'a proof ciphertext for one of my own trades (participants only); no data back',
   'POST /v1/trades/:code/dispute': 'opens a dispute on one of my own trades (participants only)',

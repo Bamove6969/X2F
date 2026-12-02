@@ -17,6 +17,7 @@ import { NewRecoveryCode } from './NewRecoveryCode.js';
 import { DEVICES_PATH, DEVICES_TITLE } from './devicesCopy.js';
 import { Methods } from './Methods.js';
 import { TradeKeys } from './TradeKeys.js';
+import { EscrowBackup } from './EscrowBackup.js';
 import { MyAccess } from './MyAccess.js';
 import { MovedSectionRedirect, SettingsPage, SettingsRow, useKnownMember } from './SettingsTabs.js';
 import { SETTINGS_COPY } from './settingsCopy.js';
@@ -132,6 +133,8 @@ function SecurityScreen() {
                 {/* A new recovery code to write down (after a recovery-code login). */}
                 <NewRecoveryCode />
                 <Methods prove={prove} />
+                {/* Plan 6 Task 18: the escrow-key backup to the owner's own PGP key, and restoring a trade here. */}
+                {!setupOnly ? <EscrowBackup /> : null}
               </>
             ) : null}
             {/* Escrow-key sync (owner, 26 Nov 2026): the holder's backup, or an assigned member's own reader key. */}

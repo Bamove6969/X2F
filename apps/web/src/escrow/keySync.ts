@@ -351,6 +351,12 @@ export function withKeySync(inner: EscrowStore, api: KeySyncApi, o: { now?: () =
     load: (code) => inner.load(code),
     password: (code) => inner.password(code),
     importPassword: (code, pw) => inner.importPassword(code, pw),
+    // Plan 6 Task 18: a trade restored from its PGP backup is sealed for the readers like any write.
+    async restore(rec, password) {
+      const ok = await inner.restore(rec, password);
+      if (ok) enqueue(rec.code, () => push(rec.code));
+      return ok;
+    },
     async save(rec) {
       await inner.save(rec);
       enqueue(rec.code, () => push(rec.code));

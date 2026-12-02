@@ -35,6 +35,7 @@ import {
 } from '@x2f/trade';
 import sodium from 'libsodium-wrappers';
 import { parseTradeView, type EscrowTradeView } from './adapters.js';
+import { restoredForRun } from './backup.js';
 import { cosignPolicy, deviceAmount, outcomeFor, rulingOutcomeFor, settledPayouts, type Deal, type PolicyContext } from './policy.js';
 import { checkSettled, rechecking, SETTLED_RECHECK_EVERY_MS, settledKindsFor, settledVerdict, statementExpected, type SettledExpected, type SettledKind } from './settled.js';
 import { runSignals, sameDeal, type SignalsHandle, type UserSignal } from './signals.js';
@@ -709,6 +710,12 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       const loaded = await deps.store.load(this.code);
       if (loaded) {
         this.rec = loaded;
+        // Plan 6 Task 18: a record restored from a backup runs only as restoredForRun makes it (a
+        // fresh export/import round before any build or co-sign, R26), stored before anything runs.
+        if (loaded.restored === true) {
+          this.rec = restoredForRun(loaded);
+          await this.persist();
+        }
         // A deal mismatch kept by a record from before the fix of 2026-10-26 (one bad view or
         // trade.terms stopped the device for good) is dropped: it is checked again below.
         if (loaded.failed === 'deal-mismatch') {
