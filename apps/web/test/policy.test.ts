@@ -331,11 +331,13 @@ describe('cosignPolicy refuses', () => {
     }
   });
 
-  it('own address that is not the one this side signed, a zero or unread balance, or an outcome this side is not part of', () => {
+  it('no signed own address, a zero or unread balance, or an outcome this side is not part of', () => {
     const c = ctx('buyer');
     const rel = out(expected('release', c), 'seller', 'buyer');
-    expect(cosignPolicy({ ...c, own: { payout: ATTACKER } }, rel)).toBe(false);
-    expect(cosignPolicy({ ...c, own: {} }, rel)).toBe(false);
+    // p3 follow-up 4: the own address is bound by the run's attestation check, not compared here.
+    expect(cosignPolicy({ ...c, signedTerms: { ...c.signedTerms, payout: '' } }, rel)).toBe(false);
+    expect(cosignPolicy(c, rel)).toBe(true);
+    expect(cosignPolicy({ ...c, own: {} }, rel)).toBe(true); // `own` carries no address check any more
     expect(cosignPolicy({ ...c, balance: 0n }, rel)).toBe(false);
     expect(cosignPolicy(c, out(expected('release', c), 'seller', 'mod'))).toBe(false);
     expect(cosignPolicy({ ...c, role: 'mod' as never }, rel)).toBe(false);

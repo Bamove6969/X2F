@@ -196,6 +196,13 @@ describe('the other pure parts', () => {
     expect(boundedPaid(b, 1000n, addrs, { received: [690n, 50n, 250n], feeAtomic: 10n })).toBe(true); // the take amount's share, less the fee it bears
     expect(boundedPaid(b, 1000n, addrs, { received: [680n, 60n, 250n], feeAtomic: 10n })).toBe(false); // buyer below its share at the take amount
     expect(boundedPaid(b, 1000n, addrs, { received: [700n, 30n, 261n], feeAtomic: 9n })).toBe(false); // seller above its surplus at the take amount
+    // p3 follow-up 1: every other output is capped at what the largest size owes it (the slack the two
+    // ranges leave may not go to the fee wallet, the payroll wallet or a lien creditor).
+    expect(boundedPaid(b, 1000n, addrs, { received: [800n, 100n, 90n], feeAtomic: 10n })).toBe(false); // fee wallet above its largest share
+    expect(boundedPaid(b, 1000n, addrs, { received: [800n, 50n, 140n], feeAtomic: 10n })).toBe(true);
+    const withPayroll = [...addrs, PAYROLL_WALLET];
+    expect(boundedPaid(b, 1000n, withPayroll, { received: [800n, 50n, 130n, 10n], feeAtomic: 10n })).toBe(false); // owed nothing in the set
+    expect(boundedPaid(b, 1000n, withPayroll, { received: [800n, 50n, 140n, 0n], feeAtomic: 10n })).toBe(true);
   });
 
   it('Q3 rechecking: only for an alarm that names its time, for the window from it', () => {
@@ -400,6 +407,47 @@ describe('the runtime: a trade closed by the other two parties', () => {
     await until(async () => (await again.store.load(CODE))?.settledWithoutDevice === true);
     expect(await again.store.load(CODE)).toMatchObject({ failed: null, settledRecheckFrom: null, settledRecoveredAt: t.now() });
     expect(t.parties.settles.filter((x) => x.role === 'seller')).toEqual([]); // nothing handed over meanwhile
+  });
+
+  it('p3 follow-up 3: during the recheck a view that shows the trade open again is not acted on: no growth, no paid, no settle, no proof', async () => {
+    const t = await closed({ role: 'seller', close: buyerCancel });
+    await t.parties.ticks('seller', 3);
+    t.advance(GRACE);
+    expect(await t.me.status((s) => s.phase === 'error')).toMatchObject({ error: 'escrow-failed' });
+    await until(async () => (await t.me.store.load(CODE))?.settledRecheckFrom != null);
+    const before = (await t.me.store.load(CODE))!;
+    const reads = t.state.settledReads?.seller ?? 0;
+    // The API shows it secured again, the wallet shows more coins: growth would follow on a live trade.
+    t.state.view = tradeView({ state: 'secured' });
+    t.parties.fundsFor.seller = { ...funded('seller', 50_000_000_000n), chainHeight: 300 };
+    const fundsReads = t.parties.reads.seller ?? 0;
+    t.advance(SETTLED_RECHECK_EVERY_MS);
+    await new Promise((r) => setTimeout(r, 300));
+    const after = (await t.me.store.load(CODE))!;
+    expect(after.sizeAtomic).toBe(before.sizeAtomic);
+    expect(after.paidSeen ?? false).toBe(before.paidSeen ?? false);
+    expect(after.failed).toBe('escrow-failed');
+    expect(t.me.last()).toMatchObject({ phase: 'error', error: 'escrow-failed' });
+    expect(t.parties.settles.filter((x) => x.role === 'seller')).toEqual([]);
+    expect(t.state.settledReads?.seller ?? 0).toBe(reads);
+    expect(t.parties.reads.seller ?? 0).toBe(fundsReads); // not even the wallet is read
+  });
+
+  it('p3 follow-up 3: on the closed trade too, the recheck re-proves and does nothing else (a paid the API now shows is not taken in)', async () => {
+    const t = await closed({ role: 'seller', close: buyerCancel });
+    await t.parties.ticks('seller', 3);
+    t.advance(GRACE);
+    expect(await t.me.status((s) => s.phase === 'error')).toMatchObject({ error: 'escrow-failed' });
+    await until(async () => (await t.me.store.load(CODE))?.settledRecheckFrom != null);
+    expect((await t.me.store.load(CODE))!.paidSeen ?? false).toBe(false);
+    const reads = t.state.settledReads?.seller ?? 0;
+    t.state.view = tradeView({ ...buyerCancel, paidAt: '2026-10-25T13:00:00.000Z' });
+    t.advance(SETTLED_RECHECK_EVERY_MS);
+    await until(() => (t.state.settledReads?.seller ?? 0) > reads); // the proof is asked again
+    await t.parties.ticks('seller', 3);
+    expect((await t.me.store.load(CODE))!.paidSeen ?? false).toBe(false);
+    expect(t.me.last()).toMatchObject({ phase: 'error', error: 'escrow-failed' });
+    expect(t.parties.settles.filter((x) => x.role === 'seller')).toEqual([]);
   });
 
   it('Q3: after the 7-day window the alarm is final: a reload stops it, the statement is never asked for again', async () => {

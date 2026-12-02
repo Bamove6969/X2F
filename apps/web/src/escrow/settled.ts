@@ -133,7 +133,11 @@ export function boundedPaid(b: Bounded, total: bigint, addresses: readonly strin
   // The payout that bears the network fee gets its share less that fee (payoutsFor).
   const least = (set: Payout[], a: string): bigint => owed(set, a) - (set.some((p) => p.address === a && p.bearsNetworkFee === true) ? got.feeAtomic : 0n);
   const paid = got.received.reduce((x, r) => x + r, 0n);
-  return paid + got.feeAtomic >= total
+  // p3 follow-up 1: every other output (the fee and payroll wallets, a lien creditor: a third party's
+  // address, docs/lien-recovery.md) gets no more than it is owed at the largest size, so no slack the
+  // two sides' ranges leave can go to it. One not in the set at all is owed nothing.
+  const others = addresses.every((a) => a === b.buyer || a === b.seller || at(a) <= owed(b.maxSet, a));
+  return paid + got.feeAtomic >= total && others
     && at(b.buyer) >= least(b.minSet, b.buyer) && at(b.buyer) <= owed(b.maxSet, b.buyer)
     && at(b.seller) >= least(b.maxSet, b.seller) && at(b.seller) <= owed(b.minSet, b.seller);
 }

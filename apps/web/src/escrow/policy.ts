@@ -186,9 +186,12 @@ function check(c: PolicyContext, o: Outcome): boolean {
   // The API's view must agree with the deal this device holds, or nothing is settled.
   if (c.trade.poster !== c.deal.poster || c.trade.amountAtomic !== c.deal.amountAtomic) return false;
   if (o.builder === o.cosigner || (o.builder !== c.role && o.cosigner !== c.role)) return false;
-  const mine = c.role === 'buyer' ? c.own.payout : c.own.refund;
-  const signedMine = c.role === 'buyer' ? c.signedTerms.payout : c.signedTerms.refund;
-  if (typeof mine !== 'string' || mine === '' || mine !== signedMine) return false;
+  // p3 follow-up 4 (as settledPayouts, review (c)): the runtime builds `own` and signedTerms' own
+  // address from the same record field, so comparing them proved nothing and is gone. The address is
+  // bound by every run's verifyAttestation (`ownAddress`, deal-mismatch otherwise) before any party
+  // runs. Here only that the signed set has this side's address to pay.
+  const mine = c.role === 'buyer' ? c.signedTerms.payout : c.signedTerms.refund;
+  if (typeof mine !== 'string' || mine === '') return false;
   // Review B1: the buyer (the debtor) co-signs only signed terms whose recovery is exactly the one it
   // accepted before the take (none accepted: none), whatever the API or the signed terms say.
   if (c.role === 'buyer' && (c.signedTerms.lienRecovery?.amountAtomic ?? 0n) !== (c.own.lienRecoveryAtomic ?? 0n)) return false;

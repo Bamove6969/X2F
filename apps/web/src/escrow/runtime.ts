@@ -1368,6 +1368,10 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       const v = this.view;
       if (!v) return;
       const closed = CLOSED.includes(v.state);
+      // Q3 follow-up: while an alarm is rechecked this device only re-proves the close. A view that
+      // shows the trade open again (the API's word only) reads, keeps and acts on nothing: no funds,
+      // no growth, no paid, no settle. Closed, the proof runs in afterClose below, then the same.
+      if (!closed && this.inRecheck()) return this.refresh();
       // Review p4t22 M2: the seller's after-refund payment order (a refunded trade disputed again, or
       // closed), only once its signed statement verifies on this device; before any early return.
       if ((this.rec as EscrowRecord | undefined)?.role === 'seller' && (closed || v.state === 'disputed')) await this.loadAfterRefund();
@@ -1407,7 +1411,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         if (this.relayClosed) this.isReady = true;
         if (await this.afterClose(f, v)) return;
         // Q3: an alarm being rechecked does nothing else on this closed trade.
-        if (this.error !== null && this.inRecheck()) return this.refresh();
+        if (this.inRecheck()) return this.refresh();
       }
       // The API's view disagrees with the deal this device signed: shown, nothing settled this tick,
       // nothing kept (the view may be right again next tick). The counterparty's terms cannot
