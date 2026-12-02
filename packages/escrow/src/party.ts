@@ -34,7 +34,7 @@ export interface Outcome {
 export const MAX_LATER_RELEASES = 10;
 const TX_HASH = /^[0-9a-f]{64}$/;
 
-export type PartyErrorCode = 'equivocation' | 'address-mismatch' | 'bad-outcome' | 'bad-state' | 'stopped' | 'settled-elsewhere';
+export type PartyErrorCode = 'equivocation' | 'address-mismatch' | 'bad-outcome' | 'bad-state' | 'stopped' | 'settled-elsewhere' | 'unbuildable';
 
 export class PartyError extends Error {
   constructor(readonly code: PartyErrorCode, detail?: string) {
@@ -49,7 +49,7 @@ interface Received {
 }
 
 /** 'superseded': this party's signed tx can never confirm because another tx emptied the escrow. */
-type ReleasePhase = 'waiting-funds' | 'export' | 'built' | 'cosigning' | 'signed' | 'done' | 'exhausted' | 'superseded';
+type ReleasePhase = 'waiting-funds' | 'export' | 'built' | 'cosigning' | 'signed' | 'done' | 'exhausted' | 'unbuildable' | 'superseded';
 
 interface ReleaseState {
   /** Digest of the outcome being settled; its first 16 hex chars tag every release message. */
@@ -130,7 +130,7 @@ function isShownTx(x: unknown): x is ShownTx {
     && (t.feeAtomic === undefined || (typeof t.feeAtomic === 'string' && /^(0|[1-9][0-9]*)$/.test(t.feeAtomic)));
 }
 
-const PHASES: readonly string[] = ['waiting-funds', 'export', 'built', 'cosigning', 'signed', 'done', 'exhausted', 'superseded'];
+const PHASES: readonly string[] = ['waiting-funds', 'export', 'built', 'cosigning', 'signed', 'done', 'exhausted', 'unbuildable', 'superseded'];
 
 /** Review I2: a saved earlier release as this code writes it (the history moves only done releases). */
 function isSavedRelease(x: unknown): boolean {
@@ -620,7 +620,7 @@ export function runParty(a: PartyArgs): PartyHandle {
     if (!state.received[SPEND_ACK]?.mod) await sendSpend();
     const rel = state.release;
     if (!rel) return;
-    if (rel.phase === 'exhausted' || rel.phase === 'superseded') return;
+    if (rel.phase === 'exhausted' || rel.phase === 'unbuildable' || rel.phase === 'superseded') return;
     if (rel.phase !== 'waiting-funds') await send(exportKey(rel), [rel.counterpart]);
     if (rel.part === 'builder' && rel.phase === 'built') await send(txSetKey(rel), [rel.counterpart]);
     if (rel.phase === 'done' && rel.part === 'cosigner') await send(doneKey(rel), [rel.counterpart]);
@@ -753,17 +753,22 @@ export function runParty(a: PartyArgs): PartyHandle {
   };
 
   /**
-   * Give up on this outcome only; the party stays alive and can settle another (the caller sees
-   * `bad-outcome` "...used up", the app's attempts-exhausted). `why` names a permanent refusal.
+   * Give up on this outcome only; the party stays alive and can settle another. Exhausted attempts
+   * reject with `bad-outcome` "...used up" (the app's attempts-exhausted); an unbuildable set
+   * rejects with `unbuildable` so the app can distinguish it from retried failures.
    */
-  const giveUp = async (rel: ReleaseState, why?: string): Promise<void> => {
+  const giveUp = async (rel: ReleaseState, reason: 'exhausted' | 'unbuildable' = 'exhausted', why?: string): Promise<void> => {
     rel.committed = false;
     delete rel.txSet;
     delete rel.txKey;
     delete rel.feeCeiling;
-    rel.phase = 'exhausted';
+    rel.phase = reason;
     await saveState();
-    settleWaiter?.reject(new PartyError('bad-outcome', `settlement attempts for this outcome are used up${why ? ` (${why})` : ''}`));
+    settleWaiter?.reject(
+      reason === 'unbuildable'
+        ? new PartyError('unbuildable', why ?? 'this release cannot be built')
+        : new PartyError('bad-outcome', `settlement attempts for this outcome are used up${why ? ` (${why})` : ''}`),
+    );
   };
 
   /** The escrow holds exactly what the outcome pays, all of it unlocked. */
@@ -961,6 +966,10 @@ export function runParty(a: PartyArgs): PartyHandle {
     const o = settleOutcome;
     const rel = state.release;
     if (!o || !rel || !checked() || rel.outcome !== outcomeDigest(o) || rel.phase === 'exhausted') return;
+    if (rel.phase === 'unbuildable') {
+      settleWaiter?.reject(new PartyError('unbuildable', 'this release cannot be built'));
+      return;
+    }
     if (rel.phase === 'superseded') {
       settleWaiter?.reject(new PartyError('settled-elsewhere', 'another transaction emptied the escrow'));
       return;
@@ -1022,7 +1031,7 @@ export function runParty(a: PartyArgs): PartyHandle {
           // for another outcome (the seller refund still builds).
           if (e instanceof EscrowError && e.code === 'build-failed' && UNBUILDABLE.test(e.message)) {
             ignored('release-unbuildable');
-            await giveUp(rel, e.message);
+            await giveUp(rel, 'unbuildable', e.message);
             return;
           }
           if (!(e instanceof EscrowError) || !RETRYABLE.has(e.code)) throw e;
@@ -1196,7 +1205,7 @@ export function runParty(a: PartyArgs): PartyHandle {
     }
     if (!state.address || !checked()) return new PartyError('bad-state', 'setup has not ended');
     const ph = state.release?.phase;
-    if (ph !== undefined && ph !== 'done' && ph !== 'exhausted' && ph !== 'superseded' && ph !== 'waiting-funds') {
+    if (ph !== undefined && ph !== 'done' && ph !== 'exhausted' && ph !== 'unbuildable' && ph !== 'superseded' && ph !== 'waiting-funds') {
       return new PartyError('bad-state', 'a release of this party is under way');
     }
     return null;
