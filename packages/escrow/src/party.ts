@@ -293,6 +293,20 @@ export interface PartyHandle {
    * nothing is proven).
    */
   keyPays?(txHash: string, txKey: string, to: Payout[]): Promise<boolean | 'unavailable'>;
+  /**
+   * Phase 2: the block height of `txHash` on this party's own daemon, null when it is not in a block
+   * (in the pool, or unknown). The device counts only the escrow's deposits from before it (later
+   * coins are late funds, never part of that sweep). Rejects as funds() does. Optional (test doubles).
+   */
+  txHeight?(txHash: string): Promise<number | null>;
+  /**
+   * Phase 2: with a tx's secret key, what each of `addresses` received from `txHash` (check_tx_key on
+   * this party's own daemon) and the tx's network fee, only for a tx in a block (txSeen); null when the
+   * key does not fit, the tx is not in a block, or the engine cannot; 'unavailable' when the daemon could
+   * not read the tx. For a check the device cannot make payout by payout (the amounts are not its to
+   * know), only bounds. Read-only, in the work queue; rejects as funds() does. Optional (test doubles).
+   */
+  keyReceived?(txHash: string, txKey: string, addresses: string[]): Promise<{ received: bigint[]; feeAtomic: bigint } | null | 'unavailable'>;
   stop(): Promise<void>;
 }
 
@@ -1643,6 +1657,38 @@ export function runParty(a: PartyArgs): PartyHandle {
             const pays = await keyPays(txHash, txKey, to);
             if (pays !== true) return resolve(pays);
             resolve((await daemon.txSeen(txHash)) ? true : false);
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+    },
+    txHeight(txHash) {
+      return new Promise((resolve, reject) => {
+        chain = chain.then(async () => {
+          if (stopped) return reject(new PartyError('stopped'));
+          if (failure && (failure instanceof PartyError || !session)) return reject(failure); // as funds(): no peer needed
+          try {
+            if (!session.txHeight || typeof txHash !== 'string' || !TX_HASH.test(txHash)) return resolve(null);
+            resolve(await bounded('tx lookup', () => session.txHeight!(txHash)));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+    },
+    keyReceived(txHash, txKey, addresses) {
+      return new Promise((resolve, reject) => {
+        chain = chain.then(async () => {
+          if (stopped) return reject(new PartyError('stopped'));
+          if (failure && (failure instanceof PartyError || !session)) return reject(failure); // as funds(): no peer needed
+          try {
+            if (!session.txKeyPays || typeof txHash !== 'string' || !TX_HASH.test(txHash) || typeof txKey !== 'string' || !TX_KEY.test(txKey)) return resolve(null);
+            if (!Array.isArray(addresses) || addresses.length === 0 || !addresses.every((a) => typeof a === 'string' && a !== '')) return resolve(null);
+            const r = await bounded('check tx key', () => session.txKeyPays!(txHash, txKey, addresses));
+            if (r === 'unavailable') return resolve('unavailable');
+            if (r === null || r.inPool || r.received.length !== addresses.length) return resolve(null);
+            resolve((await daemon.txSeen(txHash)) ? { received: r.received, feeAtomic: r.feeAtomic } : null);
           } catch (e) {
             reject(e);
           }

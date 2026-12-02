@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { HttpClient } from 'monero-ts';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DAEMON_TIMEOUT_MS } from '../src/engine.js';
-import { MoneroMultisigSession, txStatusOf } from '../src/monero.js';
+import { MoneroMultisigSession, txPlaceOf, txStatusOf } from '../src/monero.js';
 
 const H = 'ab'.repeat(32);
 
@@ -123,6 +123,10 @@ describe('txStatusOf: monerod\'s /get_transactions answer, for exactly that hash
 
   it('none only when the daemon names the hash in missed_tx (review L1)', () => {
     expect(txStatusOf({ status: 'OK', missed_tx: [H] }, H)).toBe('none');
+    // Phase 2: the same reading with the block height, for a tx in a block only.
+    expect(txPlaceOf({ status: 'OK', txs: [{ tx_hash: H, in_pool: false, block_height: 120 }] }, H)).toEqual({ status: 'block', height: 120 });
+    expect(txPlaceOf({ status: 'OK', txs: [{ tx_hash: H, in_pool: true, block_height: 0 }] }, H)).toEqual({ status: 'pool', height: null });
+    expect(txPlaceOf({ status: 'OK', missed_tx: [H] }, H)).toEqual({ status: 'none', height: null });
     expect(txStatusOf({ status: 'OK', txs: [], missed_tx: ['cd'.repeat(32), H] }, H)).toBe('none');
   });
 
