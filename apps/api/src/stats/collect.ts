@@ -24,7 +24,9 @@ import type { RetentionJob } from '../retention.js';
  * over a day and a market; no row names an account, a trade, an offer, a device or an address, and
  * nothing is read that a purge would remove before it is counted (the job runs first on the one
  * retention scheduler, every 10 minutes, and no trade or dispute is purged within 30 days of the
- * day it is counted on). A row is written once and never recounted, so a purge after collection
+ * day it is counted on; the trade purge also deletes no trade whose days are not in `daily_stats`
+ * yet, and takes STATS_LOCK shared so it never runs alongside a collection: retention/tradePurge.ts).
+ * A row is written once and never recounted, so a purge after collection
  * changes nothing (704's trigger).
  *
  * Which days: each finished UTC day after the last one collected, up to yesterday. On the very

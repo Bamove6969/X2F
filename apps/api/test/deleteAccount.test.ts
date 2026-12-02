@@ -24,6 +24,7 @@ import { genKey } from './helpers/pgpKeys.js';
 import { tradeApp } from './helpers/tradeApp.js';
 import type { Browser } from './helpers/totp.js';
 import { driveTo, fakeAddress, seedTrade } from './helpers/trades.js';
+import { markStatsCollected } from './helpers/stats.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -39,6 +40,7 @@ type Who = Awaited<ReturnType<typeof trader>>;
 beforeAll(async () => {
   const t = await tradeApp();
   ({ app, deps, trader } = t);
+  await markStatsCollected(deps.db);
   setNow = (d) => {
     now = d;
     t.setNow(d);
