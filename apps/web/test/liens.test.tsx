@@ -243,3 +243,68 @@ describe("owner 27 Nov 2026: the seller's accepted extra travels to the escrow (
     expect(LIENS_COPY.sellNote('25%')).toContain('You get it back if the trade is refunded.');
   });
 });
+
+describe('written-off (uncollectible) liens', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  const WRITTEN_OFF_OWES = { ...OWES, id: 'l-wo-1', status: 'uncollectible', remainingAtomic: '0' };
+  const WRITTEN_OFF_OWED_TO = { ...OWED_TO, id: 'l-wo-2', status: 'uncollectible', remainingAtomic: '0' };
+  const GRACE = { mode: 'grace', method: 'Bank transfer', graceUntil: '2026-12-03T12:00:00.000Z', lapsed: false, paidOffPlatform: false };
+
+  it('parseLiens accepts uncollectible liens with remainingAtomic 0 and refuses non-zero remainder', () => {
+    const r = parseLiens({ owes: [WRITTEN_OFF_OWES], owedTo: [WRITTEN_OFF_OWED_TO] });
+    expect(r.owes[0]).toMatchObject({ id: 'l-wo-1', status: 'uncollectible', remainingAtomic: 0n, recoveredAtomic: XMR / 2n });
+    expect(r.owedTo[0]).toMatchObject({ id: 'l-wo-2', status: 'uncollectible', remainingAtomic: 0n, recoveredAtomic: XMR / 2n });
+    expect(() => parseLiens({ owes: [{ ...WRITTEN_OFF_OWES, remainingAtomic: ((3n * XMR) / 2n).toString() }], owedTo: [] })).toThrow(LiensShapeError);
+    expect(() => parseLiens({ owes: [], owedTo: [{ ...WRITTEN_OFF_OWED_TO, remainingAtomic: '1' }] })).toThrow(LiensShapeError);
+  });
+
+  async function screen(raw: unknown) {
+    vi.resetModules();
+    vi.doMock('../src/session/useSession.js', () => ({ useSession: () => ({ status: 'signed-in' }) }));
+    vi.doMock('../src/screens/liens/liensApi.js', async (orig) => ({
+      ...(await orig<typeof import('../src/screens/liens/liensApi.js')>()),
+      fetchLiens: async () => parseLiens(raw),
+    }));
+    const { Liens } = await import('../src/screens/liens/Liens.js');
+    const { host } = render(<Liens />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    return host;
+  }
+
+  it('the debtor sees "Written off" with 0 remaining and no active repayment instructions, rate, or grace countdown', async () => {
+    const host = await screen({ owes: [{ ...WRITTEN_OFF_OWES, grace: GRACE }], owedTo: [] });
+    const text = host.textContent ?? '';
+    expect(host.querySelector('[data-part="status"]')?.textContent).toBe('Written off');
+    expect(text).toContain('2.000000 XMR');
+    expect(text).toContain('0.500000 XMR');
+    expect(text).toContain('0.000000 XMR');
+    expect(text).toContain('AB12-CD34-EF56-GH78');
+    expect(text).not.toContain(LIENS_COPY.owesIntro('100%'));
+    expect(text).not.toContain(LIENS_COPY.sellNote('100%'));
+    expect(text).not.toContain(LIENS_COPY.rate);
+    expect(text).not.toContain('Bank transfer');
+    expect(host.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('the creditor sees "Written off" with 0 remaining and no recovery wallet picker or "I\'ve been paid" action', async () => {
+    const host = await screen({ owes: [], owedTo: [{ ...WRITTEN_OFF_OWED_TO, grace: GRACE }] });
+    const text = host.textContent ?? '';
+    expect(host.querySelector('[data-part="status"]')?.textContent).toBe('Written off');
+    expect(text).toContain('2.000000 XMR');
+    expect(text).toContain('0.500000 XMR');
+    expect(text).toContain('0.000000 XMR');
+    expect(text).not.toContain(LIENS_COPY.owedToIntro);
+    expect(text).not.toContain(LIENS_COPY.addressNeeded);
+    expect(text).not.toContain(LIENS_COPY.addressSet);
+    expect(text).not.toContain(LIENS_COPY.graceConfirm);
+    expect(text).not.toContain('Bank transfer');
+    expect(host.querySelectorAll('button')).toHaveLength(0);
+  });
+});
+

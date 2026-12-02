@@ -242,11 +242,12 @@ const ADDRESS_CLOCK_SKEW_MS = 5 * 60_000;
 
 /**
  * The trader's own liens:
- * - `GET /v1/account/liens`: as debtor, each active or suspended lien's owed, recovered, left and
- *   rate; as creditor (review M4, provisional owner answer Q4: totals only), each lien's owed,
- *   recovered and left, its source trade (the creditor's own, to sign the address with) and whether
- *   a recovery address is set; never the debtor's purchases (no per-trade rows, no times, no rate),
- *   no account ids, no addresses.
+ * - `GET /v1/account/liens`: as debtor, each active, suspended, or written-off (`uncollectible`)
+ *   lien's owed, recovered, left and rate; as creditor (review M4, provisional owner answer Q4:
+ *   totals only), each lien's owed, recovered and left (including repaid and written-off), its
+ *   source trade (the creditor's own, to sign the address with) and whether a recovery address is
+ *   set; never the debtor's purchases (no per-trade rows, no times, no rate), no account ids, no
+ *   addresses. Written-off liens report `remainingAtomic: '0'` and no active grace.
  * - `GET /v1/account/liens/preview?offerId&amountAtomic&walletId` (review B1): the recovery taking
  *   that offer for that amount to that wallet would reserve now (`pickRecovery`), for the buyer's
  *   quote to show and the buyer to accept; the take refuses any other figure. Owner 27 Nov 2026: a
@@ -268,7 +269,7 @@ export function accountLienRoutes(app: FastifyInstance): void {
     const rows = (
       await db.query<LienFiguresRow & { address_set: boolean }>(
         `${LIEN_FIGURES_SQL.replace('from liens l', ', l.creditor_address is not null as address_set from liens l')}
-          where (l.debtor_account_id = $1 or l.creditor_account_id = $1) and l.status in ('active', 'suspended', 'repaid')
+          where (l.debtor_account_id = $1 or l.creditor_account_id = $1) and l.status in ('active', 'suspended', 'repaid', 'uncollectible')
           order by l.created_at, l.id`,
         [me],
       )
@@ -279,23 +280,26 @@ export function accountLienRoutes(app: FastifyInstance): void {
     // Absent (not null) on a lien never given the grace, so that answer is unchanged.
     // Review item 3: staff may end any lien as paid off the platform; `paidOffPlatform: true` (absent
     // otherwise) says why nothing is left, with or without a grace.
-    const graceFor = (id: string) => {
+    const graceFor = (id: string, status: string) => {
+      if (status === 'uncollectible') return {};
       const g = graces.get(id);
       const paid = g?.repaidOffPlatformAt != null ? { paidOffPlatform: true as const } : {};
       if (g === undefined || g.graceUntil === null) return paid;
       return { ...paid, grace: { mode: g.mode, method: g.method, graceUntil: g.graceUntil, lapsed: g.lapsedAt !== null, paidOffPlatform: g.repaidOffPlatformAt !== null } };
     };
+    const remainingFor = (f: ReturnType<typeof lienFigures>) =>
+      f.status === 'uncollectible' ? '0' : remainingWith(f.remainingAtomic, graces.get(f.id));
     const owes = rows
       .filter((x) => x.debtor === me && x.status !== 'repaid')
       .map((r) => {
         const f = lienFigures(r);
-        return { id: f.id, status: f.status, amountAtomic: f.amountAtomic, recoveredAtomic: f.recoveredAtomic, remainingAtomic: remainingWith(f.remainingAtomic, graces.get(f.id)), rateBps: f.rateBps, defaultRateBps: f.defaultRateBps, fromCode: f.fromCode, ...graceFor(f.id) };
+        return { id: f.id, status: f.status, amountAtomic: f.amountAtomic, recoveredAtomic: f.recoveredAtomic, remainingAtomic: remainingFor(f), rateBps: f.rateBps, defaultRateBps: f.defaultRateBps, fromCode: f.fromCode, ...graceFor(f.id, f.status) };
       });
     const owedTo = rows
       .filter((x) => x.creditor === me)
       .map((r) => {
         const f = lienFigures(r);
-        return { id: f.id, status: f.status, amountAtomic: f.amountAtomic, recoveredAtomic: f.recoveredAtomic, remainingAtomic: remainingWith(f.remainingAtomic, graces.get(f.id)), fromCode: f.fromCode, recoveryAddressSet: r.address_set, ...graceFor(f.id) };
+        return { id: f.id, status: f.status, amountAtomic: f.amountAtomic, recoveredAtomic: f.recoveredAtomic, remainingAtomic: remainingFor(f), fromCode: f.fromCode, recoveryAddressSet: r.address_set, ...graceFor(f.id, f.status) };
       });
     return { owes, owedTo };
   });
