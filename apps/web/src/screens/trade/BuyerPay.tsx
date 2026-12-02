@@ -464,7 +464,7 @@ function focusAsideChat(from: HTMLElement): void {
 
 
 // Plan 6 Task 17 (security review): Finish waits for the payout wallet confirm (payModel finishBlock). COPY-UNSIGNED
-const FINISH_PAYOUT_UNCONFIRMED = " Confirm your payout wallet on this device first. Don't pay again.";
+export const FINISH_PAYOUT_UNCONFIRMED = " Confirm your payout wallet on this device first. Don't pay again.";
 
 export function BuyerPay(p: TradeScreenProps) {
   const { view, escrow, serverClock, wide } = p;

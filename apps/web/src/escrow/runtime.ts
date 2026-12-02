@@ -1239,7 +1239,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     private async checkPin(force = false): Promise<void> {
       const r = this.rec;
       if (this.payoutPinned || r.role !== 'buyer' || r.ownAddress === null || r.ownAddress === '') return;
-      if (!force && this.pinChecked && this.pinNegativeAt !== null && now() - this.pinNegativeAt < pollMs) return;
+      // A clock that moved back (negative age) never extends the cache: the database is asked again.
+      const age = this.pinNegativeAt === null ? null : now() - this.pinNegativeAt;
+      if (!force && this.pinChecked && age !== null && age >= 0 && age < pollMs) return;
       const pinned = await deps.pins.isPinned(r.ownAddress).catch(() => false);
       if (pinned === true) {
         this.payoutPinned = true;

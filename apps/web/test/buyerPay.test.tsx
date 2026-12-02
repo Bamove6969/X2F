@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BuyerCancelling, BuyerPay, SellerWaiting, TASK23_SLOTS } from '../src/screens/trade/BuyerPay.js';
+import { BuyerCancelling, BuyerPay, FINISH_PAYOUT_UNCONFIRMED, SellerWaiting, TASK23_SLOTS } from '../src/screens/trade/BuyerPay.js';
+import { payBlockText, refusalText } from '../src/screens/trade/PaidFlowSheet.js';
 import { confirmWindow, disputeOpensAt, NUDGE_AGAIN_MS } from '../src/screens/trade/PaidWaiting.js';
 import { noteFinishFailed } from '../src/screens/trade/payModel.js';
 import { GIFT_CARD_WARNING, setProofSource, setTradeChat, setPaymentDetailsSource } from '../src/screens/trade/paySeams.js';
@@ -561,6 +562,30 @@ describe("I've paid and PaidConfirmSheet", () => {
     await flush();
     expect(calls).toEqual(['escrow:markPaid(41250)']);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('security review: Finish waits for the payout wallet confirm, and says so', async () => {
+    mount(props({ view: tradeView({ ...SECURED, state: 'paid', paidAt: at(-1) }), escrow: fakeEscrow({ refusal: 'amount-unknown', payoutToConfirm: '4AdUndXXXXXXXXk3Fzq9Xs' }) }));
+    const finish = byText('Finish marking as paid', 'button') as HTMLButtonElement;
+    expect(finish.disabled).toBe(true);
+    expect(document.querySelector('[data-paid-unrecorded]')!.textContent).toContain(FINISH_PAYOUT_UNCONFIRMED);
+    expect(FINISH_PAYOUT_UNCONFIRMED).toBe(" Confirm your payout wallet on this device first. Don't pay again.");
+    await click(finish);
+    expect(calls).toEqual([]);
+  });
+
+  it("security review: \"I've paid\" stays shut on an unconfirmed payout wallet even behind amount-out-of-range", async () => {
+    const escrow = fakeEscrow({ refusal: 'amount-out-of-range', payoutToConfirm: '4AdUndXXXXXXXXk3Fzq9Xs' });
+    mount(props({ view: tradeView(SECURED), escrow }));
+    const paid = byText("I've paid", 'button') as HTMLButtonElement;
+    expect(paid.disabled).toBe(true);
+    const note = document.querySelector('[data-pay-block="payout-not-confirmed"]');
+    expect(note?.textContent).toBe(payBlockText('payout-not-confirmed', escrow));
+    expect(payBlockText('payout-not-confirmed', escrow)).toBe(refusalText('payout-not-confirmed'));
+    expect(note?.textContent).toBe("Confirm your payout wallet on this device first. Don't send any money until you have.");
+    await click(paid);
+    expect(calls).toEqual([]);
+    expect(dialog()).toBeNull();
   });
 
   it("Finish is refused, and says why, when the device's total is not the trade's", async () => {

@@ -23,7 +23,7 @@ import { useMemberActs } from './memberActs.js';
 import { isCantDoCode } from '../../ui/cantDoCodes.js';
 
 /** The parts of the room's escrow handle the paid step reads. */
-export type PaidFlowEscrow = Pick<TradeEscrow, 'phase' | 'error' | 'retryable' | 'refusal' | 'fiatCents' | 'amountAtomic' | 'deal' | 'markPaid'>;
+export type PaidFlowEscrow = Pick<TradeEscrow, 'phase' | 'error' | 'retryable' | 'refusal' | 'fiatCents' | 'amountAtomic' | 'deal' | 'markPaid' | 'payoutToConfirm'>;
 
 /** The sum to pay as THIS device works it out (Task 12's `escrow.fiatCents`); null when the device has none. */
 export interface DeviceTotal {

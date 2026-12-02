@@ -249,4 +249,33 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
     expect(reads).toBeGreaterThan(cached);
     await t.buyer.status((x) => (x.payoutToConfirm ?? null) === null);
   });
+
+  it('"I\'ve paid" reads past a cached "not pinned": a pin stored directly is honoured at once', async () => {
+    const clock = Date.now();
+    const t = await ready({ pinBuyer: false, buyer: { now: () => clock } });
+    t.parties.funds = funded();
+    t.state.view = tradeView({ state: 'secured' });
+    await t.buyer.status((x) => x.refusal === 'payout-not-confirmed');
+    // Pinned elsewhere (another tab's add-a-wallet): the frozen clock keeps the "not pinned" cached.
+    await t.buyer.pins.pin(ADDR.buyer);
+    await t.parties.ticks('buyer', 2);
+    expect(t.buyer.last()?.payoutToConfirm).toBe(ADDR.buyer);
+    await t.buyer.runtime.act(CODE, { type: 'paid', fiatCents: fiatCents(AMOUNT, { currency: 'USD', centsPerXmr: 33_000n }) });
+    expect((await t.buyer.store.load(CODE))?.paidSeen).toBe(true);
+  });
+
+  it('a clock that moved back does not keep a "not pinned" cached', async () => {
+    let clock = Date.now();
+    const real = openPayoutPins({ indexedDB: new IDBFactory() });
+    let reads = 0;
+    const pins: PayoutPins = { ...real, isPinned: async (a) => (reads++, real.isPinned(a)) };
+    const t = await ready({ pinBuyer: false, buyer: { pins, now: () => clock } });
+    t.state.view = tradeView({ state: 'funding' });
+    await t.buyer.status((x) => x.payoutToConfirm === ADDR.buyer);
+    await t.parties.ticks('buyer', 2);
+    const before = reads;
+    clock -= 60_000;
+    await t.parties.ticks('buyer', 2);
+    expect(reads).toBeGreaterThan(before);
+  });
 });
