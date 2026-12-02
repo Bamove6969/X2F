@@ -12,6 +12,7 @@ import { purgeTrades } from '../src/retention/tradePurge.js';
 import { RETENTION_JOBS } from '../src/retentionJobs.js';
 import {
   OFFERS_SNAPSHOT_GRACE_MS,
+  STATS_LOCK,
   STATS_PUBLISH_MIN_COUNT,
   collectDailyStats,
   collectDailyStatsJob,
@@ -112,14 +113,17 @@ describe('collectDailyStats', () => {
     ids.push(await trade(c, { takenAt: at(D, -2), state: 'released', closedAt: at(D, 0, -1) }));
     ids.push(await trade(c, { takenAt: at(D, -2), state: 'released', closedAt: at(D, 1) }));
     // EUR/sepa: one refunded and one lapsed on D, both taken earlier; a dispute opened on D on an
-    // open trade, and one opened before D and closed on D.
+    // open trade, and two opened before D and closed on D (so D has 1 opened and 2 closed: closing
+    // is counted by closed_at, not opened_at).
     ids.push(await trade(c, { takenAt: at(D, -3), currency: 'EUR', method: 'sepa', state: 'refunded', closedAt: at(D, 0, 600_000) }));
     ids.push(await trade(c, { takenAt: at(D, -3), currency: 'EUR', method: 'sepa', state: 'lapsed', closedAt: at(D, 0, 700_000) }));
     const disputedOpen = await trade(c, { takenAt: at(D, -3), currency: 'EUR', method: 'sepa' });
     await dispute(c, disputedOpen, { openedAt: at(D, 0, 3600_000) });
     const disputedClosed = await trade(c, { takenAt: at(D, -4), currency: 'EUR', method: 'sepa', state: 'released', closedAt: at(D, -2) });
     await dispute(c, disputedClosed, { openedAt: at(D, -3), closedAt: at(D, 0, 3600_000) });
-    ids.push(disputedOpen, disputedClosed);
+    const disputedClosed2 = await trade(c, { takenAt: at(D, -6), currency: 'EUR', method: 'sepa', state: 'released', closedAt: at(D, -4) });
+    await dispute(c, disputedClosed2, { openedAt: at(D, -5), closedAt: at(D, 0, 10 * 3600_000) });
+    ids.push(disputedOpen, disputedClosed, disputedClosed2);
     // Offers: two live USD/zelle, one paused and one removed (not live), one live EUR/sepa.
     ids.push(await offer(c, { currency: 'USD', method: 'zelle', status: 'live' }));
     ids.push(await offer(c, { currency: 'USD', method: 'zelle', status: 'live' }));
@@ -142,7 +146,7 @@ describe('collectDailyStats', () => {
       'trades_refunded_or_cancelled USD zelle': '1',
       'trades_refunded_or_cancelled EUR sepa': '2',
       'disputes_opened EUR sepa': '1',
-      'disputes_closed EUR sepa': '1',
+      'disputes_closed EUR sepa': '2',
       'offers_live USD zelle': '2',
       'offers_live EUR sepa': '1',
     });
@@ -156,6 +160,13 @@ describe('collectDailyStats', () => {
     await trade(c, { takenAt: at(D, 0, 3600_000), state: 'released', closedAt: at(D, 0, 7200_000) });
     expect(await collectDailyStats(c.db, at(D, 1, 23 * 3600_000))).toBe(0);
     expect(await all(c)).toEqual(before);
+  });
+
+  it('holds one site-wide row per day: a second accounts_new row for a day is refused (nulls not distinct)', async () => {
+    await expect(
+      c.db.query(`insert into daily_stats (day, metric, currency, method, value) values ('2026-11-10', 'accounts_new', null, null, 7)`),
+    ).rejects.toMatchObject({ code: '23505', constraint: 'daily_stats_key' });
+    expect(asMap(dayRows(await all(c), '2026-11-10'))['accounts_new - -']).toBe('2');
   });
 
   it('catches up every missed day; only the day that ended at the latest midnight reads the live offers', async () => {
@@ -189,6 +200,7 @@ describe('collectDailyStats', () => {
       await client.query('rollback');
       await expect(client.query(`update daily_stats set value = 0 where day = '2026-11-10'`)).rejects.toMatchObject({ code: '42501' });
       await expect(client.query(`delete from daily_stats where day = '2026-11-10'`)).rejects.toMatchObject({ code: '42501' });
+      await expect(client.query('truncate daily_stats')).rejects.toMatchObject({ code: '42501' });
     } finally {
       client.release();
     }
@@ -224,6 +236,22 @@ describe('collectDailyStats, first run and races', () => {
       'accounts_new - -': '0', 'trades_started USD zelle': '1', 'trades_completed USD zelle': '1', 'xmr_volume_atomic USD zelle': String(AMOUNT),
     });
     expect(new Set((await all(c)).map((r) => r.day))).toEqual(new Set(['2026-11-10']));
+  });
+
+  it('steps aside while another collector holds the lock: returns 0 and writes nothing, then the day is collected once it is free', async () => {
+    const holder = await c.db.connect();
+    try {
+      await holder.query('begin');
+      await holder.query('select pg_advisory_xact_lock($1)', [STATS_LOCK]);
+      // A day not collected yet (D+1); a collector that ignored the lock would write it now.
+      expect(await collectDailyStats(c.db, at(D, 2, 60_000))).toBe(0);
+      expect(new Set((await all(c)).map((r) => r.day))).toEqual(new Set(['2026-11-10']));
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+    }
+    expect(await collectDailyStats(c.db, at(D, 2, 60_000))).toBeGreaterThan(0);
+    expect(new Set((await all(c)).map((r) => r.day))).toEqual(new Set(['2026-11-10', '2026-11-11']));
   });
 
   it('refuses a bad clock', async () => {

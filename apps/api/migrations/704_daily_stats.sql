@@ -32,7 +32,7 @@ create table daily_stats (
 );
 
 -- Written once: a collected day is never recounted or removed (a later purge of the trades it was
--- built from must not change it).
+-- built from must not change it), row by row or by TRUNCATE.
 create function daily_stats_written_once() returns trigger
   language plpgsql
   set search_path = pg_catalog
@@ -45,3 +45,7 @@ $$;
 create trigger daily_stats_written_once
   before update or delete on daily_stats
   for each row execute function daily_stats_written_once();
+
+create trigger daily_stats_no_truncate
+  before truncate on daily_stats
+  for each statement execute function daily_stats_written_once();

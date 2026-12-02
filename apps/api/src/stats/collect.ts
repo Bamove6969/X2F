@@ -34,8 +34,9 @@ import type { RetentionJob } from '../retention.js';
  * the latest midnight, and only within OFFERS_SNAPSHOT_GRACE_MS of it; a day caught up later
  * (after downtime) has no `offers_live` rows rather than wrong ones.
  *
- * Safe to run twice at once: one transaction under an advisory lock, and the unique key refuses a
- * second row.
+ * Safe to run twice at once: one transaction under a transaction-level advisory lock, taken with a
+ * try (a second collector that finds it held writes nothing and returns 0, the way payrollSend.ts
+ * and feeSweep.ts step aside), and the unique key refuses a second row.
  */
 
 export const STATS_METRICS = [
@@ -57,7 +58,7 @@ export const STATS_PUBLISH_MIN_COUNT = 5;
 export const OFFERS_SNAPSHOT_GRACE_MS = 3_600_000;
 
 /** Serialises collectors (two API processes, or two overlapping ticks). "x2st". */
-const STATS_LOCK = 0x7832_7374;
+export const STATS_LOCK = 0x7832_7374;
 const DAY_MS = 86_400_000;
 
 export interface StatsRow {
@@ -126,7 +127,12 @@ export async function collectDailyStats(db: pg.Pool, now: Date): Promise<number>
   const client = await db.connect();
   try {
     await client.query('begin');
-    await client.query('select pg_advisory_xact_lock($1)', [STATS_LOCK]);
+    const locked = (await client.query<{ ok: boolean }>('select pg_try_advisory_xact_lock($1) as ok', [STATS_LOCK])).rows[0]?.ok === true;
+    if (!locked) {
+      // Another collector is at work; it will write these days. Nothing to do on this tick.
+      await client.query('rollback');
+      return 0;
+    }
     const { rows } = await client.query<{ last: string | null }>(`select to_char(max(day), 'YYYY-MM-DD') as last from daily_stats`);
     const last = rows[0]?.last ?? null;
     const first = last === null ? yesterday : Date.parse(`${last}T00:00:00Z`) + DAY_MS;
