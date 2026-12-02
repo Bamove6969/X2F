@@ -119,7 +119,7 @@ describe('GET /v1/trades/:code', () => {
     expect(res.body).not.toContain(sides.sellerRefund!);
   });
 
-  it('NEEDS_TASK_3_IN_VIEW: carries the method profile, the same for both traders, with method-level copy only', async () => {
+  it('carries the method profile, the same for both traders, with method-level copy only', async () => {
     const seller = await trader();
     const buyer = await trader();
     const instructions = 'zelle: pay-me-here@example.test';
