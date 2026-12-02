@@ -534,23 +534,53 @@ describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slo
       expect(push).toBeNull();
     });
 
+    const A = 'K7M2-9QXA-4FTR-8WPN';
+    const B = 'B000-0000-0000-0001';
+    const disputed = (code: string) => trade({ code, state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
+    const roomFor = (code: string) => inRouter(<DisputeRoom trade={disputed(code)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />);
+
     it("review 2 Dec 2026 (blocker): moving to another trade whose chat has no proof never keeps the first trade's proofs", () => {
       vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
-      const A = 'K7M2-9QXA-4FTR-8WPN';
-      const B = 'B000-0000-0000-0001';
       setTradeProofSource((code, on) => {
         on(code === A ? snap([line('3', { proof: p('p-1') })]) : snap([]));
         return () => undefined;
       });
-      const t = (code: string) => trade({ code, state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
-      const room = render(inRouter(<DisputeRoom trade={t(A)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      const room = render(roomFor(A));
       expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
-      room.rerender(inRouter(<DisputeRoom trade={t(B)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      room.rerender(roomFor(B));
       expect(chips(room.host)).toEqual(['Trade chat']);
-      // And a source that has nothing yet for the new trade (no call before the chat syncs).
-      setTradeProofSource(() => () => undefined);
-      room.rerender(inRouter(<DisputeRoom trade={t(A)} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      room.unmount();
+    });
+
+    it("review 2 Dec 2026 (blocker): a trade whose chat has not answered yet shows none of the previous trade's proofs", () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      // A answers at once with a proof; B's source never calls `on` (its chat has not synced).
+      setTradeProofSource((code, on) => {
+        if (code === A) on(snap([line('3', { proof: p('p-1') })]));
+        return () => undefined;
+      });
+      const room = render(roomFor(A));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
+      room.rerender(roomFor(B));
       expect(chips(room.host)).toEqual(['Trade chat']);
+      room.unmount();
+    });
+
+    it("review 2 Dec 2026 (blocker): a late answer for the trade left behind is ignored; the new trade's own answer shows", () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      // Neither source answers on subscribe: each callback is kept and fired by hand.
+      const ons = new Map<string, (s: ChatSnapshot | null) => void>();
+      setTradeProofSource((code, on) => {
+        ons.set(code, on);
+        return () => undefined;
+      });
+      const room = render(roomFor(A));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      room.rerender(roomFor(B));
+      act(() => ons.get(A)!(snap([line('3', { proof: p('p-1') })])));
+      expect(chips(room.host)).toEqual(['Trade chat']);
+      act(() => ons.get(B)!(snap([line('4', { proof: p('p-b') })])));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
       room.unmount();
     });
 
