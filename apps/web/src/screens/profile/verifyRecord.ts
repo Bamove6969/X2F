@@ -13,7 +13,8 @@
  * - the signed text starts with the fixed header line (review 2026-10-24).
  *
  * What the screen shows afterwards is the text as signed, never the pasted text around it.
- * openpgp is imported lazily, so only `/verify` loads it.
+ * openpgp is imported with `import()`, but that does not split it out: it is already in the main
+ * chunk through @x2f/auth-client.
  */
 
 /** apps/api/src/reputation/record.ts RECORD_HEADER (test/verifyRecord.test.ts keeps them equal). */

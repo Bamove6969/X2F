@@ -15,7 +15,7 @@ import { Button } from '../../ui/Button.js';
 import { Facts } from '../../ui/Facts.js';
 import { Notice } from '../../ui/Notice.js';
 import { fetchSigningKey } from './api.js';
-import { VERIFY_COPY as C } from './profileCopy.js';
+import { VERIFY_COPY as C } from './verifyCopy.js';
 import { checkRecord, pinnedFingerprint, type RecordCheck } from './verifyRecord.js';
 import '../screens.css';
 import './profile.css';

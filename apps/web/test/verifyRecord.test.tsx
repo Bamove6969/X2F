@@ -9,7 +9,7 @@ import * as openpgp from 'openpgp';
 import { act } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VerifyRecord } from '../src/screens/profile/VerifyRecord.js';
-import { VERIFY_COPY } from '../src/screens/profile/profileCopy.js';
+import { VERIFY_COPY } from '../src/screens/profile/verifyCopy.js';
 import { PURPOSE_NOTATION, RECORD_HEADER, RECORD_PURPOSE, checkRecord, normalizeFingerprint, pinnedFingerprint } from '../src/screens/profile/verifyRecord.js';
 import { fire, render } from './render.js';
 

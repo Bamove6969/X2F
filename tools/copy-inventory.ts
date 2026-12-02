@@ -107,6 +107,10 @@ const SCREEN_GROUPS: readonly { test: RegExp; group: ScreenGroup }[] = [
     group: { id: 'trades', order: 18, title: 'Trades List (Open & Past Trades)', route: '`/trades`' },
   },
   {
+    test: /^apps\/web\/src\/screens\/profile\/(?:VerifyRecord|verifyRecord|verifyCopy)\./,
+    group: { id: 'profile-verify', order: 19.5, title: 'Profile — Check a Signed Record', route: '`/verify`' },
+  },
+  {
     test: /^(?:apps\/web\/src\/screens\/trade\/|apps\/web\/src\/chat\/|apps\/web\/src\/screens\/proof\/|apps\/web\/src\/screens\/review\/|apps\/web\/src\/screens\/profile\/|packages\/trade\/src\/payFields\.ts$|data\/payment-method-profiles\.json$|packages\/proof\/|packages\/reputation\/)/,
     group: { id: 'trade-room', order: 19, title: 'Trade Room, Chat, Payment Details, Proof & Ratings', route: '`/trade/:id`, `/profile/:name`' },
   },

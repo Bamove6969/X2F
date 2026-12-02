@@ -91,25 +91,11 @@ export const RECORD_COPY = {
   failed: "The record couldn't be made. Try again.",
   show: 'Show on my profile',
   showNote: 'Anyone signed in to X2F can then read it from your profile. The copy on your profile never lists a PGP fingerprint.',
-  pgpHint: 'Using PGP? Add your own signature to the downloaded file with your PGP app (for example gpg --clearsign), so others can check it came from your key too.',
+  pgpHint:
+    'Using PGP? Add your own signature as a separate file with your PGP app (for example gpg --armor --detach-sign), so others can check it came from your key too. Leave the downloaded file as it is, so it can still be checked on X2F.',
   publicTitle: (name: string) => `${name}’s signed record`,
   publicNote: 'Signed by X2F. Check the signature with X2F’s public key in your PGP app.',
   publicMissing: "This trader hasn't shared a signed record.",
   fileName: (isoDate: string) => `x2f-reputation-${isoDate}.txt`,
   checkLink: 'Check a signed record',
-} as const;
-
-export const VERIFY_COPY = {
-  // COPY-UNSIGNED: the whole VerifyRecord screen (`/verify`, no board). Plan 5 Task 12 gives the
-  // two answers word for word ("Signed by X2F", "This record was changed or not signed by X2F.").
-  title: 'Check a signed record',
-  intro: 'Paste an X2F signed record to check that X2F signed it and that nothing in it was changed.',
-  label: 'Signed record',
-  check: 'Check',
-  signed: 'Signed by X2F',
-  bad: 'This record was changed or not signed by X2F.',
-  failed: "The record couldn't be checked. Try again.",
-  unavailable:
-    "Checking a record is unavailable here: this copy of X2F was built without X2F's key fingerprint. Check the signature with X2F's public key in your PGP app instead.",
-  signedText: 'The record as X2F signed it',
 } as const;
