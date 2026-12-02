@@ -449,4 +449,39 @@ describe('D-011: no eligible reviewer', () => {
     expect(names).not.toContain(await nameOf(proposer.id));
     expect(names).not.toContain(await nameOf(approver.id));
   });
+
+  it('appeal-reviewers returns 403 forbidden-case for an owner involved in the case (pre-appeal, post-appeal, or seen-only)', async () => {
+    const owner = await staff('owner', ownerId);
+
+    // 1. Pre-appeal (round 1): uninvolved owner gets 200; once they open the case, they get 403 forbidden-case.
+    const r1 = await ruled();
+    const url1 = `/staff/v1/disputes/${r1.code}/appeal-reviewers`;
+    expect((await owner.b.get(url1)).statusCode).toBe(200);
+    expect((await owner.b.get(`/staff/v1/disputes/${r1.code}`)).statusCode).toBe(200);
+    const res1 = await owner.b.get(url1);
+    expect([res1.statusCode, res1.json()]).toEqual([403, { error: 'forbidden-case' }]);
+
+    // 2. Post-appeal (round 2): owner uninvolved in round 1 gets 200, then opens the appealed case -> 403 forbidden-case.
+    const r2 = await ruled();
+    setNow(at(2 * H));
+    await relogin(r2.seller, r2.buyer);
+    expect((await r2.buyer.browser.post(appealOf(r2.code), { why: WHY })).statusCode).toBe(200);
+    const url2 = `/staff/v1/disputes/${r2.code}/appeal-reviewers`;
+    expect((await owner.b.get(url2)).statusCode).toBe(200);
+    expect((await owner.b.get(`/staff/v1/disputes/${r2.code}`)).statusCode).toBe(200);
+    const res2 = await owner.b.get(url2);
+    expect([res2.statusCode, res2.json()]).toEqual([403, { error: 'forbidden-case' }]);
+
+    // 3. Seen-only (d.seen / round1.involved with no activity_log entry for the owner): 403 forbidden-case before and after appeal.
+    const r3 = await ruled();
+    await withDispute(deps, { code: r3.code }, async (d) => ({ ...d, seen: [...d.seen, ownerId] }));
+    const url3 = `/staff/v1/disputes/${r3.code}/appeal-reviewers`;
+    const res3Pre = await owner.b.get(url3);
+    expect([res3Pre.statusCode, res3Pre.json()]).toEqual([403, { error: 'forbidden-case' }]);
+    setNow(at(2 * H));
+    await relogin(r3.seller, r3.buyer);
+    expect((await r3.buyer.browser.post(appealOf(r3.code), { why: WHY })).statusCode).toBe(200);
+    const res3Post = await owner.b.get(url3);
+    expect([res3Post.statusCode, res3Post.json()]).toEqual([403, { error: 'forbidden-case' }]);
+  });
 });
