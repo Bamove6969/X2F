@@ -1011,6 +1011,31 @@ export function deleteAccountCantDoTitle(code: CantDoCode): string {
   return code === 'trade-open' || code === 'dispute-open' ? CANT_DO_TITLE.deleteAccountOpen : CANT_DO_TITLE.deleteAccount;
 }
 
+/**
+ * The blocked card's one way out per refusal (lead review 59395550): where each is settled. The
+ * paths are the routes' own (LIENS_PATH in screens/liens/Liens.tsx, TEAM_PATH in teamCopy.ts; the
+ * web test pins them to those). Any other code, a refusal the web does not know among them, takes
+ * `trade-open`'s.
+ */
+export const DELETE_ACCOUNT_WAY: Record<(typeof DELETE_ACCOUNT_REFUSALS)[number], { to: string; label: string; part: string }> = {
+  'trade-open': { to: '/trades', label: 'See my open trades', part: 'see-trades' },
+  'dispute-open': { to: '/trades', label: 'See my open trades', part: 'see-trades' },
+  // COPY-UNSIGNED: an appeal or refund window (the trade itself is closed).
+  'appeal-window': { to: '/trades', label: 'See my trades', part: 'see-trades' },
+  'refund-dispute-window': { to: '/trades', label: 'See my trades', part: 'see-trades' },
+  // COPY-UNSIGNED: a lien, an unpaid fee or a freeze (Settings > What you owe).
+  lien: { to: '/settings/liens', label: 'See what you owe', part: 'see-liens' },
+  // COPY-UNSIGNED: team members or an open invite (Settings > Team).
+  'team-not-empty': { to: '/settings/team', label: 'Go to Team', part: 'see-team' },
+};
+
+/** The way out for a delete refusal (`trade-open`'s for any code outside DELETE_ACCOUNT_REFUSALS). */
+export function deleteAccountWay(code: CantDoCode): { to: string; label: string; part: string } {
+  return (DELETE_ACCOUNT_REFUSALS as readonly CantDoCode[]).includes(code)
+    ? DELETE_ACCOUNT_WAY[code as (typeof DELETE_ACCOUNT_REFUSALS)[number]]
+    : DELETE_ACCOUNT_WAY['trade-open'];
+}
+
 /** Why the account can't be deleted yet, and what to do. COPY-UNSIGNED (board DeleteAccount for the first two). */
 export function deleteAccountCantDoText(code: CantDoCode): string {
   switch (code) {

@@ -18,32 +18,14 @@ import { AuthApiError, deleteAccountAction, withConfirm, type AccountOverview } 
 import { refreshSession } from '../../session/useSession.js';
 import { Button } from '../../ui/Button.js';
 import { CantDoThat, isCantDoCode, type CantDoCode } from '../../ui/CantDoThat.js';
-import { DELETE_ACCOUNT_REFUSALS, HOLD_CODE, deleteAccountCantDoText, deleteAccountCantDoTitle } from '../../ui/cantDoCodes.js';
+import { DELETE_ACCOUNT_REFUSALS, HOLD_CODE, deleteAccountCantDoText, deleteAccountCantDoTitle, deleteAccountWay } from '../../ui/cantDoCodes.js';
 import { ConfirmOpenProvider, isConfirmAbort, useConfirm } from '../auth/ConfirmSheet.js';
 import { authApi } from '../auth/authApi.js';
 import { holdSentence } from '../auth/refusals.js';
 import { DELETE_ACCOUNT_COPY as C, DELETE_ACCOUNT_PATH } from './deleteAccountCopy.js';
-import { LIENS_PATH } from '../liens/Liens.js';
 import { OwnerOnly } from './OwnerOnly.js';
 import { ACCOUNT_PATH as SETTINGS_ACCOUNT_PATH } from './settingsCopy.js';
-import { TEAM_PATH } from './teamCopy.js';
 import '../screens.css';
-
-/** Where a refusal is settled: the blocked card's one way out (lead review 59395550). */
-function blockedWay(code: CantDoCode): { to: string; label: string; part: string } {
-  switch (code) {
-    case 'lien': // not-a-refusal: picks the link out of a refusal CantDoThat already words (deleteAccountCantDoText)
-      return { to: LIENS_PATH, label: C.seeLiens, part: 'see-liens' };
-    case 'team-not-empty': // not-a-refusal: picks the link out of a refusal CantDoThat already words (deleteAccountCantDoText)
-      return { to: TEAM_PATH, label: C.seeTeam, part: 'see-team' };
-    case 'appeal-window': // not-a-refusal: picks the link out of a refusal CantDoThat already words (deleteAccountCantDoText)
-    case 'refund-dispute-window': // not-a-refusal: picks the link out of a refusal CantDoThat already words (deleteAccountCantDoText)
-      return { to: '/trades', label: C.seeAllTrades, part: 'see-trades' };
-    default:
-      // An open trade or dispute, and a refusal the web does not know (shown as an open trade).
-      return { to: '/trades', label: C.seeTrades, part: 'see-trades' };
-  }
-}
 
 export { DELETE_ACCOUNT_PATH } from './deleteAccountCopy.js';
 
@@ -141,8 +123,8 @@ function DeleteAccountScreen() {
               {deleteAccountCantDoTitle(blocked)}
             </h2>
             <p className="x2f-sheet__body">{deleteAccountCantDoText(blocked)}</p>
-            <Link className="x2f-button x2f-button--primary" to={blockedWay(blocked).to} data-primary="" data-part={blockedWay(blocked).part}>
-              {blockedWay(blocked).label}
+            <Link className="x2f-button x2f-button--primary" to={deleteAccountWay(blocked).to} data-primary="" data-part={deleteAccountWay(blocked).part}>
+              {deleteAccountWay(blocked).label}
             </Link>
             <Link className="x2f-button x2f-button--quiet" to={SETTINGS_ACCOUNT_PATH} data-part="back">
               {C.back}

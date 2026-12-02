@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeleteAccount } from '../src/screens/settings/DeleteAccount.js';
 import { DELETE_ACCOUNT_COPY as C } from '../src/screens/settings/deleteAccountCopy.js';
 import { settingsTabOf } from '../src/screens/settings/settingsCopy.js';
+import { TEAM_PATH } from '../src/screens/settings/teamCopy.js';
+import { LIENS_PATH } from '../src/screens/liens/Liens.js';
 import { CANT_DO_CODES, deleteAccountCantDoText } from '../src/ui/cantDoCodes.js';
 import { refreshSession } from '../src/session/useSession.js';
 import { fire, render } from './render.js';
@@ -85,12 +87,14 @@ describe('Delete my account', () => {
 
   it('each refusal points to where it is settled', async () => {
     const want: Record<string, [string, string, string]> = {
-      'trade-open': ['see-trades', '/trades', C.seeTrades],
-      'dispute-open': ['see-trades', '/trades', C.seeTrades],
-      'appeal-window': ['see-trades', '/trades', C.seeAllTrades],
-      'refund-dispute-window': ['see-trades', '/trades', C.seeAllTrades],
-      lien: ['see-liens', '/settings/liens', C.seeLiens],
-      'team-not-empty': ['see-team', '/settings/team', C.seeTeam],
+      'trade-open': ['see-trades', '/trades', 'See my open trades'],
+      'dispute-open': ['see-trades', '/trades', 'See my open trades'],
+      'appeal-window': ['see-trades', '/trades', 'See my trades'],
+      'refund-dispute-window': ['see-trades', '/trades', 'See my trades'],
+      lien: ['see-liens', LIENS_PATH, 'See what you owe'],
+      'team-not-empty': ['see-team', TEAM_PATH, 'Go to Team'],
+      // A refusal the web does not know takes the open trade's way.
+      'something-new': ['see-trades', '/trades', 'See my open trades'],
     };
     for (const [code, [part, href, label]] of Object.entries(want)) {
       check = { refusal: code };
