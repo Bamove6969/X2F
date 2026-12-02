@@ -33,6 +33,7 @@ import { ChoiceGroup } from '../ui/Choice.js';
 import { ADD_SWAPPED, DEFAULT_TAG, IN_USE_NOTE, IN_USE_WORD, KEEP_FOR, MAKE_DEFAULT, MAKE_DEFAULT_FAILED, MAKE_DEFAULT_WAITING, NOT_MATCHING, ONE_TIME_TAG, RENAME, walletNameHelp } from './walletsCopy.js';
 import { RenameSheet } from './WalletRename.js';
 import { matchesRecord, recordStagedAddress, recordTypedAddress } from './walletRecord.js';
+import { DB_NAME as ESCROW_DB, TRADES as TRADES_STORE } from '../escrow/store.js';
 
 /** An address already in the list (was the error on Save; live since owner demo note #219). */
 export const ADDRESS_REPEATED = 'That address is already in your list.';
@@ -82,20 +83,16 @@ export function addError(e: unknown): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Open escrow keys, read from escrowStore's IndexedDB (Task 12, apps/web/src/escrow/store.ts).
+// Open escrow keys, read from escrowStore's IndexedDB (Task 12, apps/web/src/escrow/store.ts):
+// database DB_NAME, one record per open trade in TRADES keyed by its trade code, both records
+// deleted when the trade closes. The names are the store's own exports, never copies; the reader
+// is tested against the real store in escrow-store.test.ts.
 //
-// TRIPWIRE / TODO(Task 12 merge): escrowStore is built on a different branch. The documented
-// interface (plan 3, "Task 12") is: IndexedDB database `x2f-escrow`, one record per open trade
-// keyed by its trade code, in a store separate from `x2f-escrow-secrets`; both records are deleted
-// when the trade closes. This reader depends only on that contract and on a `x2f:escrow-changed`
-// window event the store should dispatch on add/remove (we also re-read on focus/visibility). At
-// merge, confirm the store's object-store name and that its keys are the trade codes, and that it
-// fires `x2f:escrow-changed`; drop this note once wired.
-// 10 Nov 2026 (J-23 follow-up): the object-store name is confirmed as `trades` (escrow/store.ts
-// TRADES, keys are the trade codes; tested in escrow-store.test.ts). The event is still open.
+// TODO(x2f:escrow-changed): nothing fires this event yet. The store lives in the escrow worker
+// (escrow/worker.ts), whose window is not this page's, so a dispatch there never reaches this
+// listener; it needs a worker message (or a BroadcastChannel, for other tabs) on a new record and
+// on a delete. Until then the list re-reads on focus and when the page becomes visible.
 // ---------------------------------------------------------------------------------------------
-const ESCROW_DB = 'x2f-escrow';
-const TRADES_STORE = 'trades';
 
 /**
  * Exported for tests (`idb` defaults to the browser's). Lead 10 Nov: the short-lived connection also

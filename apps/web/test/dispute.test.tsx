@@ -25,6 +25,9 @@ import {
   xmrInTextExact,
   VIDEO_EVIDENCE,
 } from '../src/screens/dispute/rules.js';
+import { setTradeProofSource, tradeProofsOfSnapshot } from '../src/screens/dispute/seams.js';
+import type { ChatSnapshot } from '../src/chat/engine.js';
+import type { ProofAttachedPayload } from '@x2f/proof';
 import { fire, render } from './render.js';
 
 const T0 = Date.parse('2026-10-15T10:00:00Z');
@@ -458,6 +461,77 @@ describe('owner 30 Nov 2026: video is a standard evidence upload (behind the pro
     expect(r.host.querySelector('input[type=file]')).toBeNull();
     expect(r.host.querySelector('[data-part="video-evidence"]')?.textContent).toContain(VIDEO_EVIDENCE.keep);
     r.unmount();
+  });
+});
+
+describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slot landed with Plan 5 Task 14)', () => {
+  const p = (proofId: string, kind: 'proof' | 'evidence' = 'proof') =>
+    ({ proofId, kind, key: 'k', sha256: 's', width: 1, height: 1, mime: 'image/png', hidden: ['name'], photoTakenAt: null }) as ProofAttachedPayload;
+  type Line = ChatSnapshot['lines'][number];
+  const line = (id: string, over: Partial<Line>): Line => ({ id, from: 'buyer', text: '', at: null, mine: true, gapBefore: false, ...over }) as Line;
+  const snap = (lines: Array<Partial<ChatSnapshot['lines'][number]>>) => ({ phase: 'ready', more: false, lines }) as unknown as ChatSnapshot;
+
+  it("lists this side's own payment proofs, oldest first, once each; never evidence, the other side's or a missing line", () => {
+    const s = snap([
+      line('9', { proof: p('p-2') }),
+      line('3', { proof: p('p-1') }),
+      line('4', { mine: false, from: 'seller', proof: p('theirs') }),
+      line('5', { proof: p('video-1', 'evidence') }),
+      line('6', { proof: p('gone'), missing: true }),
+      line('7', { text: 'hello' }),
+      line('12', { proof: p('p-1') }),
+    ]);
+    expect(tradeProofsOfSnapshot(s, 'Zelle')).toEqual([
+      { id: 'p-1', label: 'Zelle screenshot' },
+      { id: 'p-2', label: 'Zelle screenshot' },
+    ]);
+    expect(tradeProofsOfSnapshot(null, 'Zelle')).toEqual([]);
+    expect(tradeProofsOfSnapshot(snap([]), 'Zelle')).toEqual([]);
+  });
+
+  describe('on the screens', () => {
+    let current: ChatSnapshot | null = null;
+    let push: ((s: ChatSnapshot | null) => void) | null = null;
+    beforeEach(() => {
+      current = snap([line('3', { proof: p('p-1') })]);
+      setTradeProofSource((_code, on) => {
+        push = on;
+        on(current);
+        return () => {
+          push = null;
+        };
+      });
+    });
+    afterEach(() => {
+      setTradeProofSource(null);
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    });
+    const cards = (host: HTMLElement) => [...host.querySelectorAll('.dispute-proof')].map((c) => c.textContent);
+    const chips = (host: HTMLElement) => [...host.querySelectorAll('.dispute-evidence-chip')].map((c) => c.textContent);
+
+    it('DisputeOpen shows the board card for the buyer\'s screenshot; DisputeRoom shows its chip and follows the chat', () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } })));
+      const open = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      expect(cards(open.host)).toEqual(['Zelle screenshotAlready in this trade, blurredIncluded']);
+      open.unmount();
+      const t = trade({ state: 'disputed', role: 'buyer', dispute: { by: 'buyer', at: iso(130) } });
+      const room = render(inRouter(<DisputeRoom trade={t} methodName="Zelle" dispute={dispute()} serverClock={at(200)} chat={null} />));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Trade chat']);
+      act(() => push!(snap([line('3', { proof: p('p-1') }), line('8', { proof: p('p-2') })])));
+      expect(chips(room.host)).toEqual(['Your Zelle screenshot', 'Your Zelle screenshot', 'Trade chat']);
+      room.unmount();
+      expect(push).toBeNull();
+    });
+
+    it('none while the proof-upload flag is off (no proof can have been sent), and the chat is not read', () => {
+      vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '');
+      const open = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
+      expect(cards(open.host)).toEqual([]);
+      expect(push).toBeNull();
+      open.unmount();
+    });
   });
 });
 

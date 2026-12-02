@@ -5,7 +5,7 @@
 // data: URL. The decrypted bytes never reach an <img>, a Blob URL, a FileReader or a download link, in
 // the trader app or the staff app. ChatPanel's `proof.attached` card (screens/proof/ChatProof.tsx,
 // wip/lead-proof-chat-receive) mounts ProofThumb with the decrypted bytes; the paid card's proof slot,
-// DisputeRoom's evidence chips (seams.tsx: tradeProofs is empty) and the moderator's view are still
+// DisputeRoom's evidence chips (seams.tsx useTradeProofs: labels only, no image) and the moderator's view are still
 // Task 15's, and each mounts ProofThumb the same way, so the only <img> in either app stays
 // ProofThumb's own. Extend IMG_ALLOWED only for an image that is not a proof (a logo or avatar from
 // the app's own files), never for a proof.

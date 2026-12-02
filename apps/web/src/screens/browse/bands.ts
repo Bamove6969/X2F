@@ -9,7 +9,7 @@
 // one band: the offer's min to max at its price, in the unit the poster set (owner 8 Nov, "Offer
 // amounts in XMR or fiat"). When bands reach the API (FlexOffer-Post, not built), `offerBands` is the
 // one place that reads them; the rest already handles several.
-import { atomicForFiat, formatXmr, formatXmrExact, offerRate, rangeInBoth, type AmountUnit, type Price } from '@x2f/trade';
+import { displayRate, formatXmrExact, rangeInBoth, type AmountUnit, type Price } from '@x2f/trade';
 import { formatMinor, type Offer, type Pricing } from './api.js';
 import { APPROX, offerRange, xmrRangeText } from './offerAmounts.js';
 
@@ -81,22 +81,27 @@ export function bandRange(band: Band, currency: string, exponent = 2): string {
 // "Offer amounts in XMR or fiat": the quote carries the markup, the ranges in both units, and the
 // with/without-markup view. All money maths is bigint (@x2f/trade); nothing goes through a float.
 // The band's price against the market is worded by ui/margin.ts (design final call 10 Nov 2026).
-// TODO(wip/lead-offer-units): switch bandRate and bandXmr to that branch's exported conversion
-// helpers when it lands; an offer set in XMR then converts the other way.
+// The rate and both conversions are the offer card's own (@x2f/trade displayRate and rangeInBoth,
+// formatted by offerAmounts.ts), so a band's "≈" row reads exactly as the card's converted row.
 
 /**
- * The band's rate per XMR: its own price with `withMarkup` (offerRate), else the market price;
- * null when that price is not known (a market band with the feed down; the market without one).
+ * The band's rate per XMR (@x2f/trade displayRate): its own price with `withMarkup` (offerRate), else
+ * the market price; null when that price is not known (a market band with the feed down; the market
+ * without one).
  */
 export function bandRate(band: Band, currency: string, market: bigint | null, withMarkup: boolean): Price | null {
-  const marketPrice = market === null ? null : { currency, centsPerXmr: market };
-  return withMarkup ? offerRate(band.pricing, currency, marketPrice) : marketPrice;
+  return displayRate(band.pricing, currency, market === null ? null : { currency, centsPerXmr: market }, withMarkup);
 }
 
-/** A fiat band's edges in XMR at `rate`: "0.151515 – 4.545454" (atomicForFiat floors, 6 places, truncated). */
+/**
+ * A fiat band's edges in XMR at `rate`, as the offer card's converted row: "0.151516 – 4.545454"
+ * (rangeInBoth floors, then xmrRangeText rounds the minimum up and the maximum down at 6 places, so
+ * the range shown is never wider than the one the band takes).
+ */
 export function bandXmr(band: Band, rate: Price): string {
   if (band.unit !== 'fiat') throw new RangeError('bandXmr takes a fiat band');
-  return `${formatXmr(atomicForFiat(band.from, rate), 6)} – ${formatXmr(atomicForFiat(band.to, rate), 6)}`;
+  const b = rangeInBoth({ unit: 'fiat', min: band.from, max: band.to }, rate);
+  return xmrRangeText(b.minAtomic, b.maxAtomic);
 }
 
 /** An XMR band's edges in the currency at `rate`: "$165.77 – $1,500" (@x2f/trade fiatCents, half up; the quote's exponent). */
