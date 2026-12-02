@@ -42,12 +42,52 @@ beforeEach(() => {
 });
 
 describe('Login', () => {
-  it('offers a security key or PGP', async () => {
+  it('offers a security key, a passkey or PGP first', async () => {
     fakeApi({});
     await open('/login');
     const labels = [...document.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent);
-    expect(labels).toEqual(['Security key', 'PGP key']);
+    expect(labels).toEqual(['Security key', 'Passkey', 'PGP key']);
     expect(document.querySelectorAll('[data-primary]')).toHaveLength(1);
+  });
+
+  it('owner Jess, 2 Dec 2026: a passkey first (no login name), then a second passkey the API asks for', async () => {
+    const api = fakeApi({
+      'POST /staff/v1/login/security-key/start': { body: { challengeId: 'c1', options: { challenge: TAP_LOOKALIKE }, loginNonce: NONCE } },
+      'POST /staff/v1/login/security-key/finish': { body: { status: 'second-factor', pendingId: 'p5', needs: ['pgp', 'security-key', 'passkey'] } },
+      'GET /staff/v1/me': { body: ME },
+    });
+    await open('/login');
+    await click(document.querySelector('input[type="radio"][value="passkey"]'));
+    expect(document.querySelector('input[autocomplete="username"]')).toBeNull();
+    await click(button('Use passkey'));
+    // No login name: the browser offers the person's passkeys (a discoverable request).
+    expect(api.calls[0]!.body).toEqual({});
+    expect(webauthn.startAuthentication).toHaveBeenCalledWith({ optionsJSON: { challenge: LOGIN_CHALLENGE } });
+    // The second step offers a key again (the same kind is allowed) or PGP; a key is preselected.
+    expect(document.querySelector('h1')?.textContent).toBe('Now your second key');
+    const labels = [...document.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent);
+    expect(labels).toEqual(['Security key or passkey', 'PGP key']);
+    api.set('POST /staff/v1/login/security-key/start', { body: { challengeId: 'c2', options: { challenge: 'y' }, loginNonce: NONCE } });
+    api.set('POST /staff/v1/login/security-key/finish', { body: { status: 'ok' } });
+    await click(button('Tap security key'));
+    expect(api.calls[2]!.body).toEqual({ pendingId: 'p5' });
+    expect(api.calls[3]!.body).toMatchObject({ challengeId: 'c2', pendingId: 'p5' });
+    expect(document.querySelector('nav[aria-label="Staff"]')).not.toBeNull();
+  });
+
+  it('owner Jess, 2 Dec 2026: after PGP the API may ask for PGP again, and the second PGP step is offered', async () => {
+    fakeApi({
+      'POST /staff/v1/login/pgp/start': { body: { challengeId: 'c1', encryptedMessage: 'msg', expiresAt: new Date().toISOString() } },
+      'POST /staff/v1/login/pgp/finish': { body: { status: 'second-factor', pendingId: 'p7', needs: ['pgp', 'security-key', 'passkey'] } },
+    });
+    await open('/login');
+    await click(document.querySelector('input[type="radio"][value="pgp"]'));
+    typeInto(field('Your PGP public key'), PGP_KEY);
+    await click(button('Send message'));
+    typeInto(field('Code from the message'), '1234');
+    await click(button('Log in'));
+    const labels = [...document.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent);
+    expect(labels).toEqual(['Security key or passkey', 'PGP key']);
   });
 
   it('security key first, then the PGP key the API asks for, bound to its pendingId, then the shell', async () => {

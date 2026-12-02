@@ -61,8 +61,9 @@ export async function holdsAllThree(db: Queryable, accountId: string): Promise<b
 export const THREE_METHOD_ROLES: readonly StaffRole[] = ['mod', 'senior'];
 
 /**
- * Owner G3 (7 Nov): a moderator logs in with two of their three methods on a new device and with
- * one on a device they have logged in on before (`trusted_devices`, the last 90 days). Only for
+ * Owner G3 (7 Nov): a moderator logs in with two methods on a new device (since owner Jess,
+ * 2 Dec 2026, any two of their PGP keys, security keys and passkeys, two of one kind included:
+ * `pairAllowed`) and with one on a device they have logged in on before (`trusted_devices`, the last 90 days). Only for
  * moderators and senior moderators who hold all three; the owner and helpers always use two.
  */
 export function knownDeviceRule(deps: Pick<Deps, 'db' | 'clock'>): (accountId: string, device: Buffer) => Promise<boolean> {
@@ -75,22 +76,11 @@ export function knownDeviceRule(deps: Pick<Deps, 'db' | 'clock'>): (accountId: s
 }
 
 /**
- * Owner G3 (7 Nov): "two of the three" means two different methods, so two PGP keys (one method,
- * usually one keyring on one laptop) are no pair for a moderator or senior moderator. Helpers keep
- * the two-PGP pair until the owner says otherwise.
- */
-export function pgpPairRule(deps: Pick<Deps, 'db'>): (accountId: string) => Promise<boolean> {
-  return async (accountId) => {
-    const s = await loadStaff(deps.db, accountId);
-    return s !== null && THREE_METHOD_ROLES.includes(s.role);
-  };
-}
-
-/**
  * The staff login, logout and `me` routes:
  * - `POST /staff/v1/login/security-key/{start,finish}` and `POST /staff/v1/login/pgp/{start,finish}`
- *   (Plan 2's plugins, kinds staff and owner, two factors but for owner G3's known device, never two
- *   PGP keys for a moderator); a security key whose AAGUID is no
+ *   (Plan 2's plugins, kinds staff and owner, two factors but for owner G3's known device); a staff
+ *   passkey may be the first factor by `start {}` (discoverable, owner Jess 2 Dec 2026: two
+ *   passkeys are a staff pair); a security key whose AAGUID is no
  *   longer on the current allowlist is not offered and is refused (`recheckAllowlist`, Plan 4 M1);
  * - `POST /staff/v1/logout` (never 401, clears the staff cookie);
  * - `GET /staff/v1/me` → `{ tradeTag, role, nav, grants, sessionEndsAt }`, where `sessionEndsAt` is the
@@ -99,12 +89,12 @@ export function pgpPairRule(deps: Pick<Deps, 'db'>): (accountId: string) => Prom
 export async function staffLoginRoutes(app: FastifyInstance): Promise<void> {
   const afterAuthenticate = staffLoginCheck(app.deps);
   const oneFactorOnKnownDevice = knownDeviceRule(app.deps);
-  const pgpPairRefused = pgpPairRule(app.deps);
   const kinds = ['staff', 'owner'] as const;
   await app.register(securityKeyLoginRoutes, {
-    prefix: '/staff/v1/login/security-key', kinds: [...kinds], realm: 'staff', afterAuthenticate, oneFactorOnKnownDevice, pgpPairRefused, routeConfig: PUBLIC_LOGIN, recheckAllowlist: true,
+    prefix: '/staff/v1/login/security-key', kinds: [...kinds], realm: 'staff', afterAuthenticate, oneFactorOnKnownDevice, routeConfig: PUBLIC_LOGIN, recheckAllowlist: true,
+    staffPasskeyFirst: true,
   });
-  await app.register(async (sub) => pgpLoginRoutes(sub, { kinds: [...kinds], afterAuthenticate, oneFactorOnKnownDevice, pgpPairRefused, routeConfig: PUBLIC_LOGIN }), {
+  await app.register(async (sub) => pgpLoginRoutes(sub, { kinds: [...kinds], afterAuthenticate, oneFactorOnKnownDevice, routeConfig: PUBLIC_LOGIN }), {
     prefix: '/staff/v1/login/pgp',
   });
   logoutRoute(app, '/staff/v1/logout', PUBLIC_LOGIN);

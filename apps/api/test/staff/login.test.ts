@@ -126,8 +126,8 @@ describe('staff login with login hours', () => {
     const b = new StaffBrowser(app);
     const first = await keyFirstStep(b, s.loginName, key);
     expect(first.statusCode).toBe(200);
-    // Owner G3: after a security key, PGP or a passkey completes the pair.
-    expect(first.json()).toMatchObject({ status: 'second-factor', needs: ['pgp', 'passkey'] });
+    // Owner Jess, 2 Dec 2026: after a security key, PGP, another security key or a passkey completes the pair.
+    expect(first.json()).toMatchObject({ status: 'second-factor', needs: ['pgp', 'security-key', 'passkey'] });
     const res = await fullLogin(b, s.id, s.loginName, key);
     expect(res.json()).toEqual({ status: 'ok' });
     expect(b.cookies[STAFF_SESSION_COOKIE]).toBeDefined();
@@ -292,7 +292,10 @@ describe('staff login with login hours', () => {
   });
 });
 
-describe('owner G3: two PGP keys are not a moderator\'s pair (review P-I2)', () => {
+// Owner Jess, 2 Dec 2026 ("Moderators don't have option for otp, they just choose between two items
+// of either pgp, security key, or passkey, or multiple of one of them"): this replaces owner G3's
+// "never two PGP keys" (review P-I2). Two different credentials of one kind are a staff pair.
+describe('owner Jess, 2 Dec 2026: any two staff credentials, two of one kind included', () => {
   /** A PGP login step on the staff site with `key` (the second step when `pendingId` is given). */
   async function pgpStep(b: StaffBrowser, key: Awaited<ReturnType<typeof genKey>>, pendingId?: string) {
     const start = await b.post('/staff/v1/login/pgp/start', { key: key.publicKey, ...(pendingId ? { pendingId } : {}) });
@@ -306,29 +309,98 @@ describe('owner G3: two PGP keys are not a moderator\'s pair (review P-I2)', () 
     for (const k of keys) await insertPgpKey(deps.db, deps.config, { accountId: s.id, fingerprint: k.fingerprint, armored: k.publicKey, now: deps.clock() });
     return { s, keys };
   }
+  /** A passkey, stored as registration stores a staff one (unattested). */
+  async function addPasskey(accountId: string): Promise<SoftAuthenticator> {
+    const pk = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    await deps.db.query(
+      `insert into webauthn_credentials (account_id, credential_id, public_key, counter, kind, backed_up, device_type, attested, label, created_at)
+       values ($1, $2, $3, 0, 'passkey', true, 'multiDevice', false, 'p', $4)`,
+      [accountId, Buffer.from(pk.credentialId, 'base64url'), pk.cosePublicKey, deps.clock()],
+    );
+    return pk;
+  }
+  /** The second key step after `pendingId`: the staff site sends only the pendingId (no login name). */
+  async function keySecondStep(b: StaffBrowser, key: SoftAuthenticator, pendingId: string) {
+    const start = (await b.post('/staff/v1/login/security-key/start', { pendingId })).json();
+    const res = await b.post('/staff/v1/login/security-key/finish', {
+      challengeId: start.challengeId, response: key.authenticate(start.options, STAFF_ORIGIN), deviceLabel: 'Desk', pendingId,
+    });
+    return { res, listed: start.options.allowCredentials.map((c: { id: string }) => c.id) as string[] };
+  }
+  const sessions = async (id: string) => (await deps.db.query('select 1 from sessions where account_id = $1', [id])).rows.length;
 
-  for (const role of ['mod', 'senior'] as const) {
-    it(`a ${role === 'mod' ? 'moderator' : 'senior moderator'}: PGP first offers no PGP second step, and a second PGP key is refused`, async () => {
+  for (const role of ['mod', 'senior', 'helper'] as const) {
+    it(`a ${role}: two different PGP keys log in`, async () => {
       const { s, keys } = await withTwoPgpKeys(role);
       const b = new StaffBrowser(app);
       const first = await pgpStep(b, keys[0]!);
-      expect(first.json()).toEqual({ status: 'second-factor', pendingId: expect.any(String), needs: ['security-key', 'passkey'] });
+      expect(first.json()).toEqual({ status: 'second-factor', pendingId: expect.any(String), needs: ['pgp', 'security-key', 'passkey'] });
       const second = await pgpStep(b, keys[1]!, first.json().pendingId);
-      expect([second.statusCode, errorOf(second)]).toEqual([403, 'method-not-allowed']);
-      expect(b.cookies[STAFF_SESSION_COOKIE]).toBeUndefined();
-      const { rows } = await deps.db.query('select 1 from sessions where account_id = $1', [s.id]);
-      expect(rows).toEqual([]);
+      expect(second.json()).toEqual({ status: 'ok' });
+      expect(b.cookies[STAFF_SESSION_COOKIE]).toBeDefined();
+      expect(await sessions(s.id)).toBe(1);
     });
   }
 
-  it('a helper still logs in with two different PGP keys (until the owner says otherwise)', async () => {
-    const { keys } = await withTwoPgpKeys('helper');
+  it('a moderator: two different security keys log in; the first key is not offered again', async () => {
+    const s = await seedStaff(deps, { role: 'mod' });
+    const k1 = await addKey(s.id);
+    const k2 = await addKey(s.id);
     const b = new StaffBrowser(app);
-    const first = await pgpStep(b, keys[0]!);
-    expect(first.json()).toMatchObject({ status: 'second-factor', needs: ['pgp', 'security-key', 'passkey'] });
-    const second = await pgpStep(b, keys[1]!, first.json().pendingId);
-    expect(second.json()).toEqual({ status: 'ok' });
+    const first = await keyFirstStep(b, s.loginName, k1);
+    expect(first.json()).toEqual({ status: 'second-factor', pendingId: expect.any(String), needs: ['pgp', 'security-key', 'passkey'] });
+    const pendingId = first.json().pendingId as string;
+    // The same key again: not listed, so its tap answers nothing.
+    const same = await keySecondStep(b, k1, pendingId);
+    expect(same.listed).toContain(k2.credentialId);
+    expect(same.listed).not.toContain(k1.credentialId);
+    expect(same.res.statusCode).toBe(401);
+    expect(await sessions(s.id)).toBe(0);
+    const ok = await keySecondStep(b, k2, pendingId);
+    expect(ok.res.json()).toEqual({ status: 'ok' });
     expect(b.cookies[STAFF_SESSION_COOKIE]).toBeDefined();
+    expect(await sessions(s.id)).toBe(1);
+  });
+
+  it('a moderator: two different passkeys log in, the first by a discoverable request with the staff nonce (X2)', async () => {
+    const { staffLoginChallenge } = await import('@x2f/staff');
+    const s = await seedStaff(deps, { role: 'mod' });
+    const p1 = await addPasskey(s.id);
+    const p2 = await addPasskey(s.id);
+    const { rows } = await deps.db.query<{ h: Buffer }>('select webauthn_user_id as h from accounts where id = $1', [s.id]);
+    const userHandle = rows[0]!.h.toString('base64url');
+    const b = new StaffBrowser(app);
+    const start = (await b.post('/staff/v1/login/security-key/start', {})).json();
+    expect(start.options.allowCredentials).toEqual([]);
+    expect(start.loginNonce).toMatch(/^[0-9a-f]{64}$/);
+    expect(start.options.challenge).toBe(Buffer.from(staffLoginChallenge(start.loginNonce)).toString('base64url'));
+    const first = await b.post('/staff/v1/login/security-key/finish', {
+      challengeId: start.challengeId, response: p1.authenticate(start.options, STAFF_ORIGIN, { userHandle }), deviceLabel: 'Desk',
+    });
+    expect(first.json()).toEqual({ status: 'second-factor', pendingId: expect.any(String), needs: ['pgp', 'security-key', 'passkey'] });
+    expect(b.cookies[STAFF_SESSION_COOKIE]).toBeUndefined();
+    const pendingId = first.json().pendingId as string;
+    const same = await keySecondStep(b, p1, pendingId);
+    expect(same.listed).toContain(p2.credentialId);
+    expect(same.listed).not.toContain(p1.credentialId);
+    expect(same.res.statusCode).toBe(401);
+    const ok = await keySecondStep(b, p2, pendingId);
+    expect(ok.res.json()).toEqual({ status: 'ok' });
+    expect(b.cookies[STAFF_SESSION_COOKIE]).toBeDefined();
+    expect(await sessions(s.id)).toBe(1);
+  });
+
+  it('a passkey first step still runs the hours check after the passkey verifies', async () => {
+    const s = await seedStaff(deps, { role: 'mod', hours: OFFICE });
+    const p1 = await addPasskey(s.id);
+    const { rows } = await deps.db.query<{ h: Buffer }>('select webauthn_user_id as h from accounts where id = $1', [s.id]);
+    setNow(MON_1701);
+    const b = new StaffBrowser(app);
+    const start = (await b.post('/staff/v1/login/security-key/start', {})).json();
+    const res = await b.post('/staff/v1/login/security-key/finish', {
+      challengeId: start.challengeId, response: p1.authenticate(start.options, STAFF_ORIGIN, { userHandle: rows[0]!.h.toString('base64url') }), deviceLabel: 'Desk',
+    });
+    expect([res.statusCode, errorOf(res)]).toEqual([403, 'outside-login-hours']);
   });
 });
 

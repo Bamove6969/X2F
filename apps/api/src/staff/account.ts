@@ -84,7 +84,8 @@ export function staffAccountRoutes(app: FastifyInstance): void {
       }
       // Owner G3 (7 Nov), as D-070 changed it: a moderator or senior keeps a PGP key and a passkey;
       // one of a kind may go only while another of that kind stays. The last security key stays for
-      // lead review I-2 above (taps), not for the login rule.
+      // lead review I-2 above (taps), not for the login rule. (The login rule itself, any two
+      // credentials, two of one kind included since owner Jess 2 Dec 2026, is `applyRemoval`'s.)
       if (THREE_METHOD_ROLES.includes(req.staff.role)) {
         const sameKind = methodType === 'pgp'
           ? (await c.query<{ n: number }>('select count(*)::int as n from pgp_keys where account_id = $1', [me])).rows[0]!.n

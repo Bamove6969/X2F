@@ -57,8 +57,9 @@ interface Added {
 
 /**
  * What the API's `finish` needs: D-070 (owner p11-19, changing G3's all three), a moderator or
- * senior moderator holds a passkey and a PGP key, a security key optional (two PGP keys are not a
- * pair for them); anyone else two factors (Task 7: PGP + a key, or two PGP keys).
+ * senior moderator holds a passkey and a PGP key, a security key optional; anyone else two factors
+ * (Task 7: PGP + a key, or two PGP keys). What they hold to finish is not the login rule: once in,
+ * any two of their keys log them in, two of one kind included (owner Jess, 2 Dec 2026).
  */
 export function canFinish(role: InviteView['role'], a: Added): boolean {
   if (role === 'mod' || role === 'senior') return a.passkeys >= 1 && a.pgp >= 1;
