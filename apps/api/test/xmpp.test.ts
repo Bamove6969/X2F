@@ -40,6 +40,18 @@ function ca() {
   return { root: pem(rootCert), leaf };
 }
 
+/** A self-signed certificate for `host` (what X2F's onion server uses, tools/jabber-onion) and its SHA-256 pin. */
+function selfSigned(host: string, o: { notBefore?: Date; notAfter?: Date } = {}): { key: KeyObject; cert: string; pin: string } {
+  const k = p256();
+  const name = { C: 'XX', O: 'X2F Test', CN: host };
+  const now = Date.now();
+  const der = certificate({
+    serial: 3, issuer: name, subject: name, publicKey: k.publicKey, signingKey: k.privateKey, ca: false, dnsNames: [host],
+    notBefore: o.notBefore ?? new Date(now - YEAR), notAfter: o.notAfter ?? new Date(now + YEAR),
+  });
+  return { key: k.privateKey, cert: pem(der), pin: createHash('sha256').update(der).digest('hex') };
+}
+
 // ---------------------------------------------------------------------------------------------
 // OMEMO test keys: an Ed25519 key signs as XEdDSA does once its point is written in Montgomery form
 // (u = (1 + y) / (1 - y)) and its sign bit carried in the signature's top bit (libsignal's verify).
@@ -114,6 +126,10 @@ interface Answering {
 
 interface FakeOptions {
   host?: string;
+  /** Serve a self-signed certificate for `host` instead of one from the test CA. */
+  selfSigned?: { notBefore?: Date; notAfter?: Date };
+  /** The server's own domain, which answers the ping (default `xmpp.test`). */
+  serverDomain?: string;
   mechanisms?: string[];
   acceptPassword?: string;
   /** SCRAM: answer with a wrong server signature. */
@@ -135,7 +151,8 @@ const pubsub = (node: string, inner: string) =>
 
 async function fakeServer(o: FakeOptions = {}) {
   const pki = ca();
-  const { key, cert } = pki.leaf(o.host ?? 'xmpp.test');
+  const own = o.selfSigned ? selfSigned(o.host ?? 'xmpp.test', o.selfSigned) : null;
+  const { key, cert } = own ?? pki.leaf(o.host ?? 'xmpp.test');
   const transcript: string[] = [];
   /** What the sender published to its own PEP nodes, in order. */
   const published: Array<{ node: string; id: string; item: string; options: string }> = [];
@@ -225,7 +242,7 @@ async function fakeServer(o: FakeOptions = {}) {
           if (/<bind /.test(inner!)) {
             answer({ kind: 'bind', id: id! }, `<iq type='result' id='${id}'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>x2f-alerts@xmpp.test/x2f-alerts</jid></bind></iq>`);
           } else if (/<ping /.test(inner!)) {
-            answer({ kind: 'ping', id: id! }, `<iq type='result' id='${id}' from='xmpp.test'/>`);
+            answer({ kind: 'ping', id: id! }, `<iq type='result' id='${id}' from='${o.serverDomain ?? 'xmpp.test'}'/>`);
           } else if (/<publish /.test(inner!)) {
             const pub = /<publish node='([^']+)'><item id='([^']+)'>([\s\S]*?)<\/item><\/publish>(?:<publish-options>([\s\S]*?)<\/publish-options>)?/.exec(inner!);
             if (!pub || o.rejectPublish) {
@@ -255,7 +272,7 @@ async function fakeServer(o: FakeOptions = {}) {
   servers.push(server);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as AddressInfo).port;
-  return { port, root: pki.root, transcript, published, all: () => transcript.join('') };
+  return { port, root: pki.root, pin: own?.pin, transcript, published, all: () => transcript.join('') };
 }
 
 /**
@@ -716,6 +733,74 @@ describe('xmppSender: review M1, a stanza from anyone but the party asked is ign
   });
 });
 
+/** A well-formed v3 onion name (56 base32 characters ending in the version, `d`): X2F's own server. */
+const ONION_V3_HOST = `${'x2fonion'.padEnd(55, 'a')}d.onion`;
+const ONION_V3_OTHER = `${'other'.padEnd(55, 'b')}d.onion`;
+
+describe('xmppSender: X2F_XMPP_TLS_PIN, a self-signed certificate on X2F\'s own onion server (owner, 2 Dec)', () => {
+  async function pinned(o: { pin?: (served: string) => string; selfSigned?: FakeOptions['selfSigned']; certHost?: string; ca?: string } = {}) {
+    const s = await fakeServer({ host: o.certHost ?? ONION_V3_HOST, selfSigned: o.selfSigned ?? {}, serverDomain: ONION_V3_HOST });
+    const socks = await fakeSocks(s.port);
+    const sender = xmppSender(
+      { jid: `x2f-alerts@${ONION_V3_HOST}`, password: PASSWORD, host: ONION_V3_HOST, port: 5223, socks: { host: '127.0.0.1', port: socks.port }, tlsPin: o.pin ? o.pin(s.pin!) : s.pin! },
+      { encrypt: fakeEncrypt, bounceWaitMs: 100, ...(o.ca ? { ca: o.ca } : {}) },
+    );
+    return { ...s, socks, sender };
+  }
+
+  it('sends through the onion when the server shows exactly the pinned certificate', async () => {
+    const s = await pinned();
+    await s.sender.send('mira@xmpp.example.org', { kind: 'account-change' });
+    expect(s.socks.requests).toEqual([{ atyp: 3, host: ONION_V3_HOST, port: 5223 }]);
+    expect(messagesIn(s.all())).toHaveLength(1);
+  });
+
+  it('fails closed on any other certificate: nothing is written, not even the stream header', async () => {
+    const other = await pinned({ pin: (served) => (served[0] === '0' ? '1' : '0') + served.slice(1) });
+    await expect(other.sender.send('mira@xmpp.example.org', { kind: 'account-change' })).rejects.toThrow(/^xmpp: tls failed$/);
+    expect(other.all()).toBe('');
+    // A certificate from a CA the sender is given is no substitute for the pin.
+    const caSigned = await fakeServer({ host: ONION_V3_HOST, serverDomain: ONION_V3_HOST });
+    const socks = await fakeSocks(caSigned.port);
+    const sender = xmppSender(
+      { jid: `x2f-alerts@${ONION_V3_HOST}`, password: PASSWORD, host: ONION_V3_HOST, port: 5223, socks: { host: '127.0.0.1', port: socks.port }, tlsPin: 'ab'.repeat(32) },
+      { encrypt: fakeEncrypt, ca: caSigned.root },
+    );
+    await expect(sender.send('mira@xmpp.example.org', { kind: 'account-change' })).rejects.toThrow(/^xmpp: tls failed$/);
+    expect(caSigned.all()).toBe('');
+  });
+
+  it('the pinned certificate must still name the domain and be in date', async () => {
+    const otherName = await pinned({ certHost: ONION_V3_OTHER });
+    await expect(otherName.sender.send('mira@xmpp.example.org', { kind: 'account-change' })).rejects.toThrow(/^xmpp: tls failed$/);
+    expect(otherName.all()).toBe('');
+    const expired = await pinned({ selfSigned: { notBefore: new Date(Date.now() - 2 * YEAR), notAfter: new Date(Date.now() - 86_400_000) } });
+    await expect(expired.sender.send('mira@xmpp.example.org', { kind: 'account-change' })).rejects.toThrow(/^xmpp: tls failed$/);
+    expect(expired.all()).toBe('');
+    const early = await pinned({ selfSigned: { notBefore: new Date(Date.now() + 86_400_000) } });
+    await expect(early.sender.send('mira@xmpp.example.org', { kind: 'account-change' })).rejects.toThrow(/^xmpp: tls failed$/);
+  });
+
+  it('without a pin, the self-signed onion certificate is refused as before', async () => {
+    const s = await fakeServer({ host: ONION_V3_HOST, selfSigned: {}, serverDomain: ONION_V3_HOST });
+    const socks = await fakeSocks(s.port);
+    const sender = xmppSender(
+      { jid: `x2f-alerts@${ONION_V3_HOST}`, password: PASSWORD, host: ONION_V3_HOST, port: 5223, socks: { host: '127.0.0.1', port: socks.port } },
+      { encrypt: fakeEncrypt },
+    );
+    await expect(sender.send('mira@xmpp.example.org', { kind: 'account-change' })).rejects.toThrow(/^xmpp: tls failed$/);
+    expect(s.all()).toBe('');
+  });
+
+  it('refuses to be built with a pin for anything but a .onion domain and host, or a malformed pin', () => {
+    const base = { password: PASSWORD, port: 5223, socks: { host: '127.0.0.1', port: 9050 }, tlsPin: 'ab'.repeat(32) };
+    expect(() => xmppSender({ ...base, jid: 'x2f-alerts@xmpp.example.org', host: ONION_V3_HOST })).toThrow(/X2F_XMPP_TLS_PIN/);
+    expect(() => xmppSender({ ...base, jid: `x2f-alerts@${ONION_V3_HOST}`, host: 'xmpp.example.org' })).toThrow(/X2F_XMPP_TLS_PIN/);
+    expect(() => xmppSender({ ...base, jid: `x2f-alerts@${ONION_V3_HOST}`, host: ONION_V3_HOST, tlsPin: 'AB'.repeat(32) })).toThrow(/X2F_XMPP_TLS_PIN/);
+    expect(() => xmppSender({ ...base, jid: `x2f-alerts@${ONION_V3_HOST}`, host: ONION_V3_HOST })).not.toThrow();
+  });
+});
+
 describe('config: X2F_JABBER_KEYS and X2F_XMPP_* (both optional; the production account is a GAP)', () => {
   const k = (fill: number) => `1:${Buffer.alloc(32, fill).toString('base64')}`;
   const BASE = {
@@ -739,6 +824,25 @@ describe('config: X2F_JABBER_KEYS and X2F_XMPP_* (both optional; the production 
     expect(loadConfig({ ...BASE, ...ON, X2F_XMPP_SOCKS: 'socks5h://[::1]:9150', X2F_XMPP_HOST: ONION }).xmpp).toMatchObject({ host: ONION, socks: { host: '::1', port: 9150 } });
   });
 
+  it('X2F_XMPP_TLS_PIN: read for a .onion address and host only, as a lower-case hex SHA-256 fingerprint', () => {
+    const onion = { ...ON, X2F_XMPP_JID: `x2f-alerts@${ONION_V3_HOST}` };
+    const colons = Array.from({ length: 32 }, (_, i) => (i * 7).toString(16).padStart(2, '0').toUpperCase()).join(':');
+    const hex = colons.replace(/:/g, '').toLowerCase();
+    expect(loadConfig({ ...BASE, ...onion, X2F_XMPP_TLS_PIN: colons }).xmpp).toMatchObject({ host: ONION_V3_HOST, tlsPin: hex });
+    expect(loadConfig({ ...BASE, ...onion, X2F_XMPP_TLS_PIN: `sha256:${hex}` }).xmpp?.tlsPin).toBe(hex);
+    expect(loadConfig({ ...BASE, ...onion }).xmpp?.tlsPin).toBeUndefined();
+    const bad: Array<Record<string, string>> = [
+      { ...ON, X2F_XMPP_TLS_PIN: hex }, // a public name: the CA decides, never a pin
+      { ...ON, X2F_XMPP_HOST: ONION_V3_HOST, X2F_XMPP_TLS_PIN: hex }, // the certificate is checked against the domain, which is public
+      { ...onion, X2F_XMPP_HOST: 'xmpp.example.org', X2F_XMPP_TLS_PIN: hex },
+      { ...ON, X2F_XMPP_JID: 'x2f-alerts@short.onion', X2F_XMPP_TLS_PIN: hex }, // not a v3 onion name
+      { ...onion, X2F_XMPP_TLS_PIN: hex.slice(2) },
+      { ...onion, X2F_XMPP_TLS_PIN: `${hex}00` },
+      { ...onion, X2F_XMPP_TLS_PIN: `sha1:${hex}` },
+    ];
+    for (const over of bad) expect(() => loadConfig({ ...BASE, ...over }), JSON.stringify(over)).toThrow(/X2F_XMPP_TLS_PIN is malformed/);
+  });
+
   it('refuses half a set-up, no proxy or a proxy by name, a bad address or port, and a ring that shares a key; errors never quote values', () => {
     const bad: Array<[Record<string, string | undefined>, RegExp]> = [
       [{ ...ON, X2F_JABBER_KEYS: undefined }, /X2F_JABBER_KEYS is missing/],
@@ -752,6 +856,7 @@ describe('config: X2F_JABBER_KEYS and X2F_XMPP_* (both optional; the production 
       [{ ...ON, X2F_XMPP_JID: 'X2F@Example' }, /X2F_XMPP_JID is malformed/],
       [{ ...ON, X2F_XMPP_PORT: '0' }, /X2F_XMPP_PORT/],
       [{ X2F_JABBER_KEYS: k(4) }, /X2F_JABBER_KEYS .*separate/],
+      [{ X2F_JABBER_KEYS: k(9), X2F_XMPP_TLS_PIN: 'ab'.repeat(32) }, /X2F_XMPP_TLS_PIN .*X2F_XMPP_JID/],
     ];
     for (const [over, re] of bad) {
       let message = '';

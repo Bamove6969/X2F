@@ -325,7 +325,7 @@ function settingsApi(extra: Record<string, Parameters<typeof fakeApi>[0][string]
 }
 
 describe('StaffSettings (board StaffSettings)', () => {
-  it('shows the three Rulings fields with the board\'s help text, and pay amounts not set as "Not set"', async () => {
+  it('shows the three Rulings fields with the board\'s help text, and Staff pay as a link to its own page', async () => {
     settingsApi();
     await open('/settings');
     const page = document.querySelector('[data-screen="staff-settings"]')!;
@@ -337,10 +337,9 @@ describe('StaffSettings (board StaffSettings)', () => {
     expect(page.textContent).toContain('A moderator can rule alone on trades below this. At or above it, a senior moderator or you must approve too.');
     expect(page.textContent).toContain('How soon a moderator must reply after a dispute opens. Traders see this deadline and their place in the queue.');
     expect(page.textContent).toContain('How long either trader has to appeal a ruling. Appeals go to a senior moderator or you, never the moderator who ruled.');
-    const mod = field('Moderator, minimum per dispute', page) as HTMLInputElement;
-    expect(mod.value).toBe('');
-    expect(mod.placeholder).toBe('Not set');
-    expect((field('Senior moderator, minimum per dispute', page) as HTMLInputElement).value).toBe('25.00');
+    // Board StaffPaySetup: the pay fields are on their own page, opened from here.
+    expect(page.querySelector('section[aria-label="Staff pay"] a')?.getAttribute('href')).toBe('/settings/pay');
+    expect(page.querySelector('[data-field="modFeeBp"]')).toBeNull();
     expect(page.querySelectorAll('[data-primary]')).toHaveLength(1);
     expect(button('Save settings')!.disabled).toBe(true);
   });
@@ -367,36 +366,6 @@ describe('StaffSettings (board StaffSettings)', () => {
     await click(button('Tap security key'));
     expect(tapIntents(api.calls)).toEqual([{ kind: 'settings', largeTradeLimitUsd: 2500, firstResponseH: 4, appealWindowH: 72 }]);
     expect(api.calls.find((c) => c.method === 'PUT')).toMatchObject({ path: '/staff/v1/settings', body: { largeTradeLimitUsd: 2500, appealWindowH: 72, tapId: 'tap-1' } });
-  });
-
-  it('a pay amount changed: a pay-settings tap of all eight, then the PUT', async () => {
-    const api = settingsApi();
-    await open('/settings');
-    typeInto(field('Moderator, minimum per dispute'), '12.50');
-    typeInto(field('Senior moderator, minimum per dispute'), '');
-    typeInto(field('Senior moderator, share of large-trade fees'), '2.5');
-    typeInto(field('Large trade from'), '5000');
-    typeInto(field('Moderator, share of the fee'), '40');
-    await settle();
-    await click(button('Save settings'));
-    await click(button('Tap security key'));
-    const next = { modDisputeUsdCents: 1250, seniorDisputeUsdCents: null, seniorLargeTradeBp: 250, largeTradeThresholdUsd: 5000, modFeeBp: 4000, seniorFeeBp: null, modFlatUsdCents: null, seniorFlatUsdCents: null };
-    expect(tapIntents(api.calls)).toEqual([{ kind: 'pay-settings', ...next }]);
-    expect(api.calls.find((c) => c.method === 'PUT')).toMatchObject({ path: '/staff/v1/pay/settings', body: { ...next, tapId: 'tap-1' } });
-    expect(api.calls.some((c) => c.path === '/staff/v1/settings' && c.method === 'PUT')).toBe(false);
-  });
-
-  it('both changed: the rulings tap and save first, then the pay tap and save', async () => {
-    const api = settingsApi();
-    await open('/settings');
-    typeInto(field('Large-trade limit'), '900');
-    typeInto(field('Moderator, minimum per dispute'), '10');
-    await settle();
-    await click(button('Save settings'));
-    await click(button('Tap security key'));
-    await click(button('Tap security key'));
-    expect(tapIntents(api.calls).map((i) => (i as { kind: string }).kind)).toEqual(['settings', 'pay-settings']);
-    expect(api.calls.filter((c) => c.method === 'PUT').map((c) => c.path)).toEqual(['/staff/v1/settings', '/staff/v1/pay/settings']);
   });
 
   it('a value out of bounds is not sent: the field says what it takes', async () => {

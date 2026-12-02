@@ -1,8 +1,10 @@
 // TRIPWIRES for the parts of the dispute screens (Task 27) that other tasks build. Each fails once
 // the real part lands on the main line: then wire it in where the comment says, check the shapes
 // the dispute screens assume against it, and delete that tripwire. (NEEDS_TASK_20 is retired
-// 2026-10-30: DisputeRoom shows Task 20's TradeChatPanel under the system cards.)
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+// 2026-10-30: DisputeRoom shows Task 20's TradeChatPanel under the system cards. NEEDS_REFUND_REASON
+// is retired 2026-12-02: API migration 990 records `refund_reason`, the trade view returns
+// `refundReason`, and rules.ts refundReasonOf reads it, inferring only for older trades.)
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -96,17 +98,6 @@ describe('Task 27 seams still stand in for parts other tasks build', () => {
     expect(/<input/.test(seams), 'EvidenceUpload has a file input: check it goes through the picture pipeline, then delete this').toBe(false);
   });
 
-  it('NEEDS_REFUND_REASON: the refunded view infers the reason until trades record refund_reason', () => {
-    // rules.ts refundReason reads `settling` and `dispute`, and calls any refund on a disputed trade
-    // a dispute decision (wrong for a released trade's refunded late deposit, or a pre-signed refund
-    // landing after a dispute opened). Plan 3 Revision 2026-10-29: each refund path records
-    // `refund_reason` ('no-show' | 'buyer-cancel' | 'mutual-cancel' | 'ruling' | 'lapse') and
-    // toTradeView returns it. When it does: switch refundReason to view.refundReason (TradeView in
-    // api/trade.ts), one line per reason, and delete this check.
-    const migrations = readdirSync(ROOT + 'apps/api/migrations').map((f) => readFileSync(ROOT + 'apps/api/migrations/' + f, 'utf8')).join('\n');
-    const view = readFileSync(ROOT + 'apps/api/src/trades/view.ts', 'utf8');
-    expect(/refund_reason/.test(migrations) || /refundReason/.test(view), 'refund_reason landed: switch rules.ts refundReason to view.refundReason').toBe(false);
-  });
   it('NEEDS_TASK_12_FEES_OWED: the ruling page shows the owed-fee line only when the dispute view carries feeOwedAtomic', () => {
     // Revision 2026-10-29c "Fees on settled disputes": Task 12's publish writes fees_owed and the
     // trader view tells the debtor. Task 10's view has no such field yet, so DisputeRuling (via

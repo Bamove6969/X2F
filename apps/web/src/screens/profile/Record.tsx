@@ -7,8 +7,7 @@
  *   through a `data:` link, and "Show on my profile" (private by default).
  * - `/u/:name/record`: a trader's public record, as X2F signed it, to check in a PGP app.
  *
- * VerifyRecord (`/verify`: checking a pasted record in the browser against the pinned X2F key) is
- * not built here; see the branch report.
+ * - `/verify` (VerifyRecord.tsx): checking a pasted record in the browser against the pinned X2F key.
  */
 import { useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -132,6 +131,9 @@ export function PublicRecord() {
           <pre className="x2f-pre x2f-record__text" data-part="record-text">
             {text}
           </pre>
+          <Link className="x2f-link" to="/verify" data-part="verify-link">
+            {C.checkLink}
+          </Link>
         </section>
       ) : null}
       <Link className="x2f-link x2f-profile__link" to={`/u/${encodeURIComponent(name)}`}>

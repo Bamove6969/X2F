@@ -1,5 +1,6 @@
 import { catalogMethodName } from '../methods/catalogNames.js';
 import { api } from './client.js';
+import type { RefundReason } from '@x2f/trade';
 
 /** The trade's state (packages/trade `TradeState`; listed here so the web build needs no server code). */
 export type TradeState =
@@ -95,6 +96,13 @@ export interface TradeView {
   cancelProposedBy: Party | null;
   settling: 'release' | 'mutual-cancel' | 'buyer-cancel' | 'auto-refund' | 'lapse-refund' | null;
   dispute: { by: 'buyer' | 'seller' | 'system'; at: string } | null;
+  /**
+   * Why the trade was refunded, recorded when the refund closed it (API migration 990): 'no-show',
+   * 'buyer-cancel', 'mutual-cancel', 'ruling' or 'lapse'. Null when not refunded or refunded before
+   * it was recorded; absent from an older API or a live-event view. Read through rules.ts
+   * `refundReasonOf`, which falls back to inferring it from `settling` and `dispute`.
+   */
+  refundReason?: RefundReason | null;
   /**
    * D-005 (Plan 4 Task 24): until when this viewer may still file an appeal against the dispute's
    * ruling; null otherwise (and for a team member without the File an appeal box). Missing from an

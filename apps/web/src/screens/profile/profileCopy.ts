@@ -91,9 +91,11 @@ export const RECORD_COPY = {
   failed: "The record couldn't be made. Try again.",
   show: 'Show on my profile',
   showNote: 'Anyone signed in to X2F can then read it from your profile. The copy on your profile never lists a PGP fingerprint.',
-  pgpHint: 'Using PGP? Add your own signature to the downloaded file with your PGP app (for example gpg --clearsign), so others can check it came from your key too.',
+  pgpHint:
+    'Using PGP? Add your own signature as a separate file with your PGP app (for example gpg --armor --detach-sign), so others can check it came from your key too. Leave the downloaded file as it is, so it can still be checked on X2F.',
   publicTitle: (name: string) => `${name}’s signed record`,
   publicNote: 'Signed by X2F. Check the signature with X2F’s public key in your PGP app.',
   publicMissing: "This trader hasn't shared a signed record.",
   fileName: (isoDate: string) => `x2f-reputation-${isoDate}.txt`,
+  checkLink: 'Check a signed record',
 } as const;

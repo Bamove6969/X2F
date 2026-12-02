@@ -1252,12 +1252,28 @@ export interface MyShift {
   endedAt: string | null;
   ended: 'clock-out' | 'auto-logout' | 'ended' | null | (string & {});
 }
-/** One's own pay page (`GET /staff/v1/pay`, perm self): unpaid items, the last 50 payouts and shifts, live addresses. */
+/**
+ * One's own pay rate (apps/api/src/staff/pay.ts `myPayRate`): the share of X2F's 1% fee in basis
+ * points (their own when `ownFeeBp`, else their role's), the flat amount and the minimum per case in
+ * US cents, and a senior moderator's large-trade share and threshold (null for a moderator). Each
+ * null while the owner has not set it.
+ */
+export interface MyPayRate {
+  feeBp: number | null;
+  ownFeeBp: boolean;
+  flatUsdCents: number | null;
+  minUsdCents: number | null;
+  largeTradeBp: number | null;
+  largeTradeThresholdUsd: number | null;
+}
+/** One's own pay page (`GET /staff/v1/pay`, perm self): unpaid items, the last 50 payouts and shifts, live addresses, the rate. */
 export interface MyPay {
   unpaid: { items: MyPayItem[]; usdCents: string; atomic: string };
   payouts: MyPayout[];
   shifts: MyShift[];
   addresses: PayoutAddress[];
+  /** Null for a role that earns no dispute pay; absent from an older API. */
+  rate?: MyPayRate | null;
 }
 export const myPay = () => staffApi<MyPay>('/staff/v1/pay');
 // The owner's notifications (O-040, owner Q35; perm self, the owner only)

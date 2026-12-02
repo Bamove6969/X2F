@@ -6,7 +6,7 @@
  * past the front door without signing the agreement, a team member included; owner 9 Nov 2026,
  * p11-14: the signature too, sent with the first factor's finish), then picks a private
  * login name and proves a PGP key, then adds a second factor: a security key, a passkey or a second PGP key (the staff rule, lead default). The second
- * step starts their first session, and the page goes to the app.
+ * step starts their first session, and the page says they are in (board MemberApproval, MemberWelcome.tsx) before going to the app.
  *
  * No Claude Design board yet (NEEDS_DESIGN_TEAM in test/team-tripwires.test.ts): kit parts and
  * existing classes only.
@@ -19,7 +19,9 @@ import { HelpLinks } from '../../ui/HelpLinks.js';
 import { Button } from '../../ui/Button.js';
 import { JOIN_COPY as C } from '../settings/teamCopy.js';
 import { TermsScreen } from '../setup/Terms.js';
-import { refreshSession } from '../../session/useSession.js';
+import { refreshSession, useSession } from '../../session/useSession.js';
+import { InviteInvalid } from './InviteInvalid.js';
+import { MemberWelcome } from './MemberWelcome.js';
 import { authApi, deviceLabel } from './authApi.js';
 import { isExpired, refusalText } from './refusals.js';
 import '../screens.css';
@@ -145,6 +147,7 @@ type Second = 'choose' | 'pgp';
 
 export function MemberInvite() {
   const navigate = useNavigate();
+  const session = useSession();
   const [code] = useState(() => (typeof window === 'undefined' ? null : inviteFromHash(window.location.hash)));
   const [invite, setInvite] = useState<TeamInviteView | null | 'gone'>(null);
   const [loginName, setLoginName] = useState('');
@@ -155,6 +158,7 @@ export function MemberInvite() {
   const [second, setSecond] = useState<Second>('choose');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [joined, setJoined] = useState(false);
 
   useEffect(() => {
     // The code leaves the address bar (and so the history) at once.
@@ -175,9 +179,10 @@ export function MemberInvite() {
 
   // Signed in as the member now: drop the signed-out session answer read while the invite was open,
   // or the screens behind the front door (session/frontDoor.tsx) would send them to the login.
+  // Board MemberApproval (state `in`): the join ends on "You're in"; Continue goes to the app.
   const done = () => {
     refreshSession();
-    void navigate('/');
+    setJoined(true);
   };
 
   const webauthn = async (kind: 'security-key' | 'passkey') => {
@@ -196,8 +201,13 @@ export function MemberInvite() {
     }
   };
 
+  if (joined) return <MemberWelcome onContinue={() => void navigate('/')} />;
+
+  // Board InviteInvalid: a link that does not work, logged out (one message for every reason) or in.
+  if (invite === 'gone') return <InviteInvalid signedIn={session.status === 'signed-in'} reason={code === null ? 'incomplete' : 'refused'} />;
+
   // A live invite: the Terms come first, before any name or key.
-  if (invite !== null && invite !== 'gone' && code !== null && terms === null) {
+  if (invite !== null && code !== null && terms === null) {
     return (
       <TermsScreen
         screen="team-join-terms"
@@ -216,12 +226,7 @@ export function MemberInvite() {
     <main className="x2f-screen" data-screen="team-join">
       <h1 className="x2f-screen__title">{C.title}</h1>
       {invite === null ? <p className="x2f-note">{C.loading}</p> : null}
-      {invite === 'gone' ? (
-        <p className="x2f-note" data-part="invite-gone">
-          {C.gone}
-        </p>
-      ) : null}
-      {invite !== null && invite !== 'gone' && code !== null ? (
+      {invite !== null && code !== null ? (
         <>
           <section className="x2f-card" data-part="invite">
             <p className="x2f-sheet__body" data-part="invite-who">

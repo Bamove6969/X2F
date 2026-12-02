@@ -17,6 +17,7 @@ import { BadgeSettings } from './screens/profile/BadgeSettings.js';
 import { MyProfile, TraderProfileRoute } from './screens/profile/Profile.js';
 import { DisputeReview } from './screens/review/DisputeReview.js';
 import { PublicRecord, RecordExport } from './screens/profile/Record.js';
+import { VerifyRecord } from './screens/profile/VerifyRecord.js';
 import { Trades, appealRowAction } from './screens/Trades.js';
 import { News } from './screens/News.js';
 import { Feedback } from './screens/Feedback.js';
@@ -356,6 +357,8 @@ export function App() {
             <Route path="/profile/reviews/:id/dispute" element={<DisputeReview />} />
             <Route path="/settings/record" element={<RecordExport />} />
             <Route path="/u/:name/record" element={<PublicRecord />} />
+            {/* Plan 5 Task 12: checking a pasted signed record against the pinned key (behind the door, owner 8 Nov). */}
+            <Route path="/verify" element={<VerifyRecord />} />
             <Route path="/news" element={<News />} />
             <Route path="/feedback" element={<Feedback />} />
             {/* Plan 4 Task 31: support tickets, from Help, Support (the account owner's). */}

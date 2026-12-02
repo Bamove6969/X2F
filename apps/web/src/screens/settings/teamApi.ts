@@ -179,3 +179,19 @@ export async function addNote(about: string, text: string): Promise<TraderNote> 
 export async function deleteNote(id: string): Promise<void> {
   await api(`/v1/account/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+// ---------------------------------------------------------------------------------------------
+// What a new member starts with (board MemberApproval: "Starting set (10 of 33 allowed)")
+
+/** How many boxes a lead can tick at all (the catalogue's tickable ones: never owner-only or always-on). */
+export function tickableCount(c: Catalogue): number {
+  return allAbilities(c).filter(isTickable).length;
+}
+
+/**
+ * The set a member holds, as the board counts it: the preset their boxes match (`start`, another
+ * preset, or null for a custom set), how many boxes they hold, and how many a lead could tick.
+ */
+export function startsWith(c: Catalogue, abilities: readonly string[]): { preset: CataloguePreset | null; held: number; of: number } {
+  return { preset: presetMatching(c, abilities), held: sendable(c, abilities).length, of: tickableCount(c) };
+}

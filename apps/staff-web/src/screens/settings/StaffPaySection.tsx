@@ -13,16 +13,20 @@ import { SettingsCard } from './sectionKit.js';
  * Plan 4 Task 33 (D-041..D-045, clawback option A): what each staff member has earned and not yet
  * been paid (`GET /staff/v1/pay/staff`, earnings.read: the owner). Read only: pay moves only at a
  * correct clock-out. A member whose clawbacks are bigger than what they earned since owes X2F, and
- * the row says so. Board StaffPaySetup ("Who is owed", backlog 12 Nov section 4) draws this list;
- * it is not restyled to the board yet (DESIGNER-REVIEW). Words: COPY-UNSIGNED (all of C).
+ * the row says so. Board StaffPaySetup ("Who is owed", backlog 12 Nov section 4) draws this list,
+ * on the owner's Staff pay page (screens/StaffPaySetup.tsx, /settings/pay): its title, lead and
+ * "Owes" footnote follow the board (the footnote reworded: the API counts a debt whether or not
+ * they left); the board's On shift / Off shift is not in the API, so Status
+ * stays Active / Switched off (DESIGNER-REVIEW). Words: COPY-UNSIGNED (all of C).
  *
  * Owner 26 Nov 2026: each moderator's and senior moderator's share of X2F's 1% fee is shown and set
  * here per person ("Share of the fee"), with a tap bound to the person and the value (`staff-pay`).
  * Empty means their role's default from the pay settings above.
  */
 const C = {
-  title: 'Staff pay owed',
-  lead: 'Unpaid pay since each person last clocked out correctly. Dispute pay is in US dollars, paid in XMR at the clock-out price; large-trade shares and clawbacks are in XMR.',
+  title: 'Who is owed',
+  lead: "Unpaid pay waits for each person's next clock-out. Dollar pay is paid in XMR at the clock-out price; shares of the fee and clawbacks are in XMR.",
+  owesNote: '"Owes X2F": a ruling of theirs was overturned on appeal, and what was taken back is more than they have earned since. It is recorded as owed.',
   label: 'Pay owed per person',
   cols: { name: 'Name', role: 'Role', status: 'Status', share: 'Share of the fee', usd: 'Unpaid, USD', xmr: 'Unpaid, XMR', owes: 'Balance', work: 'Audit' },
   work: 'Work and hours',
@@ -169,6 +173,11 @@ export function StaffPaySection() {
         <div className="x2f-staff-scroll">
           <Table label={C.label} columns={COLUMNS} rows={rows} rowKey={(r) => r.staffId} empty={C.empty} />
         </div>
+      ) : null}
+      {rows !== null && rows.some((r) => r.owed) ? (
+        <p className="x2f-staff-hint" data-part="owes-note">
+          {C.owesNote}
+        </p>
       ) : null}
       {rows !== null
         ? rows.filter((r) => paidRole(r) && !r.switchedOff).map((r) => <ShareEditor key={r.staffId} row={r} onSaved={() => void load()} />)

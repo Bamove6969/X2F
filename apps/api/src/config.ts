@@ -107,6 +107,14 @@ export interface XmppConfig {
    * to it unresolved.
    */
   socks: { host: string; port: number };
+  /**
+   * `X2F_XMPP_TLS_PIN`: the SHA-256 fingerprint of the server's own certificate (64 lower-case hex
+   * digits), for X2F's server as a Tor onion service, where no public CA vouches for the name. Only
+   * accepted when both the address's domain and `host` are v3 `.onion` names; then that exact
+   * certificate is the only one accepted, and it must still name the domain and be in date (xmpp.ts).
+   * Absent: the certificate must be valid for the domain under the system's CAs.
+   */
+  tlsPin?: string;
 }
 
 /**
@@ -340,6 +348,9 @@ export function loadConfig(env: Env): Config {
 /** A bare Jabber address: `local@domain`, lower-case ASCII, no resource. Also used for users' addresses (jabber/address.ts). */
 export const BARE_JID = /^[a-z0-9._%+!#$*=?^`{|}~-]{1,64}@(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
+/** A v3 Tor onion service name: 56 base32 characters, the last one the version (`d`), then `.onion`. */
+export const ONION_V3 = /^[a-z2-7]{55}d\.onion$/;
+
 /**
  * `X2F_XMPP_SOCKS`: `[socks5h://]<IPv4>:<port>` or `[socks5h://][<IPv6>]:<port>`. Only an IP
  * address, so the proxy is reached with no DNS lookup; `socks5h` because the proxy resolves the
@@ -357,13 +368,15 @@ function parseSocks(raw: string): { host: string; port: number } | null {
 /**
  * `X2F_XMPP_JID` turns sending on; then `X2F_XMPP_PASSWORD` (or `_FILE`) and `X2F_XMPP_SOCKS` (the
  * Tor SOCKS5 proxy; owner ruling p11-31) are required and `X2F_XMPP_HOST` / `X2F_XMPP_PORT` are
- * optional. Without a proxy the API refuses to start. GAP (owner p5-7 build): X2F's production
- * Jabber account and server are not set up; nothing here has a default account or credential.
+ * optional. `X2F_XMPP_TLS_PIN` is optional and only for a `.onion` domain and host (X2F's own
+ * onion server, tools/jabber-onion). Without a proxy the API refuses to start. GAP (owner p5-7
+ * build): X2F's production Jabber account and server are not set up; nothing here has a default
+ * account or credential.
  */
 function parseXmpp(env: Env): XmppConfig | null {
   const jid = env.X2F_XMPP_JID;
   if (jid === undefined || jid === '') {
-    for (const n of ['X2F_XMPP_PASSWORD', 'X2F_XMPP_PASSWORD_FILE', 'X2F_XMPP_HOST', 'X2F_XMPP_PORT', 'X2F_XMPP_SOCKS']) {
+    for (const n of ['X2F_XMPP_PASSWORD', 'X2F_XMPP_PASSWORD_FILE', 'X2F_XMPP_HOST', 'X2F_XMPP_PORT', 'X2F_XMPP_SOCKS', 'X2F_XMPP_TLS_PIN']) {
       if (env[n]) throw malformed(n, 'set X2F_XMPP_JID too, or none of the X2F_XMPP_ settings');
     }
     return null;
@@ -379,7 +392,14 @@ function parseXmpp(env: Env): XmppConfig | null {
   if (!env.X2F_XMPP_SOCKS) throw missing('X2F_XMPP_SOCKS');
   const socks = parseSocks(env.X2F_XMPP_SOCKS);
   if (socks === null) throw malformed('X2F_XMPP_SOCKS', 'the Tor SOCKS5 proxy as an IP address and port, e.g. 127.0.0.1:9050');
-  return { jid, password, host, port, socks };
+  if (!env.X2F_XMPP_TLS_PIN) return { jid, password, host, port, socks };
+  // A pinned certificate only for X2F's own onion server, never in place of a CA for a public name.
+  if (!ONION_V3.test(jid.slice(jid.indexOf('@') + 1)) || !ONION_V3.test(host)) {
+    throw malformed('X2F_XMPP_TLS_PIN', 'only for a .onion X2F_XMPP_JID domain and X2F_XMPP_HOST');
+  }
+  const pin = /^(?:sha256:)?([0-9a-fA-F]{2}(?::?[0-9a-fA-F]{2}){31})$/.exec(env.X2F_XMPP_TLS_PIN.trim());
+  if (!pin) throw malformed('X2F_XMPP_TLS_PIN', 'the SHA-256 fingerprint of the server certificate (64 hex digits, colons allowed)');
+  return { jid, password, host, port, socks, tlsPin: pin[1]!.replace(/:/g, '').toLowerCase() };
 }
 
 /**

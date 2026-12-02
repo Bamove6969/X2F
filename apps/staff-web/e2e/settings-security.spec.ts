@@ -175,11 +175,14 @@ test('Settings: links save without a tap; the fee sweep is turned on with a tap;
   await expect(fee.locator('[data-part="fee-sweep-state"]')).toHaveText('Moving the extra to the fee wallet is on.');
   expect(s.taps).toEqual([{ kind: 'fee-sweep', thresholdAtomic: '10000000000000', floatAtomic: '1250000000000', coldAddress: COLD }]);
 
+  // The page keeps its one primary action, "Save settings".
+  await expect(page.locator('[data-screen="staff-settings"] [data-primary]')).toHaveCount(1);
+  // Board StaffPaySetup: who is owed is on the Staff pay page, opened from Settings.
+  await page.getByRole('region', { name: 'Staff pay' }).getByRole('link', { name: 'Set staff pay' }).click();
+  await expect(page).toHaveURL(/\/settings\/pay$/);
   const pay = page.getByRole('table', { name: 'Pay owed per person' });
   await expect(pay.locator('tbody tr')).toHaveCount(1);
   await expect(pay.locator('tbody tr').first()).toContainText('$45.00');
-  // The page keeps its one primary action, "Save settings".
-  await expect(page.locator('[data-screen="staff-settings"] [data-primary]')).toHaveCount(1);
 });
 
 test('My security: a moderator removes a key with a tap, logs another session out and marks an alert seen', async ({ page }) => {

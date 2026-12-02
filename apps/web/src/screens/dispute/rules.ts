@@ -2,7 +2,7 @@
 // "now" here is the server's clock (useServerClock), never the device's alone (Review Focus 3).
 // Copy is from the DisputeOpen, DisputeRoom and DisputeRuling boards; lines marked COPY-UNSIGNED
 // have no board yet (spec wording or Plan 4 A8) and wait for the owner's sign-off.
-import { TIMERS, escrowPlan, formatXmr, formatXmrExact } from '@x2f/trade';
+import { REFUND_REASONS, TIMERS, escrowPlan, formatXmr, formatXmrExact, type RefundReason } from '@x2f/trade';
 import { formatRemaining, type DurationPart } from '../../ui/Countdown.js';
 import { formatDateTime, formatUtcTime } from '../../ui/dates.js';
 import type { DisputeReason, DisputeTrade, DisputeView, Party, Reason, RulingView } from './api.js';
@@ -149,24 +149,45 @@ export function disputeEntry(t: DisputeTrade, now: Date): Entry {
 export type SettleKind = 'release' | 'mutual-cancel' | 'buyer-cancel' | 'auto-refund' | 'lapse-refund';
 
 /**
+ * Why a refunded trade was refunded. The API records it when the refund closes the trade
+ * (`TradeView.refundReason`, API migration 990) and that record wins. A trade refunded before it
+ * was recorded (null, or absent from an older API or a live-event view) falls back to the old
+ * inference: a trade that had a dispute was refunded by its decision (a moderator's refund to the
+ * seller is the `dispute-seller` set, Plan 4 Task 15), otherwise `settling` names the refund.
+ */
+export function refundReasonOf(t: { refundReason?: unknown; settling?: SettleKind | null; dispute: DisputeTrade['dispute'] }): RefundReason | null {
+  if (REFUND_REASONS.includes(t.refundReason as RefundReason)) return t.refundReason as RefundReason;
+  if (t.dispute !== null) return 'ruling';
+  switch (t.settling ?? null) {
+    case 'buyer-cancel':
+      return 'buyer-cancel';
+    case 'mutual-cancel':
+      return 'mutual-cancel';
+    case 'auto-refund':
+      return 'no-show';
+    case 'lapse-refund':
+      return 'lapse';
+    default:
+      return null;
+  }
+}
+
+/**
  * The buyer's refunded view says why the XMR went back to the seller, for every kind of refund
  * (owner 2026-10-29; the seller is "the seller", never named): the buyer cancelled; the payment
  * time ran out and the seller cancelled; a dispute decision; both agreed to cancel; the funding
- * time ran out. Until trades record `refund_reason` (NEEDS_REFUND_REASON) the reason is inferred. A trade that had a dispute was
- * refunded by its decision (a moderator's refund to the seller is the `dispute-seller` set, Plan 4
- * Task 15, so the dispute decides the reason, not the kind). COPY-UNSIGNED (no board).
+ * time ran out. One line per `refundReasonOf` reason. COPY-UNSIGNED (no board).
  */
-export function refundReason(settling: SettleKind | null, dispute: DisputeTrade['dispute']): { title: string; text: string } {
-  if (dispute !== null) {
-    return {
-      title: 'Refunded by the dispute decision',
-      text: 'A moderator decided this trade\'s dispute and the XMR went back to the seller. The ruling and its reasons are on the dispute page.',
-    };
-  }
-  switch (settling) {
+export function refundReason(reason: RefundReason | null): { title: string; text: string } {
+  switch (reason) {
+    case 'ruling':
+      return {
+        title: 'Refunded by the dispute decision',
+        text: 'A moderator decided this trade\'s dispute and the XMR went back to the seller. The ruling and its reasons are on the dispute page.',
+      };
     case 'buyer-cancel':
       return { title: 'You cancelled this trade', text: `You cancelled, so all the XMR went back to the seller.` };
-    case 'auto-refund':
+    case 'no-show':
       return {
         title: 'The payment time ran out',
         // The owner's wording (Plan 3 Revision 2026-10-29, Decision 7). COPY-UNSIGNED
@@ -174,7 +195,7 @@ export function refundReason(settling: SettleKind | null, dispute: DisputeTrade[
       };
     case 'mutual-cancel':
       return { title: 'You both cancelled this trade', text: `You and the seller agreed to cancel, so all the XMR went back to the seller.` };
-    case 'lapse-refund':
+    case 'lapse':
       return { title: 'The funding time ran out', text: `The escrow wasn't fully funded in time, so all the XMR went back to the seller.` }; // COPY-UNSIGNED
     default:
       return { title: 'Refunded', text: `The XMR went back to the seller.` };

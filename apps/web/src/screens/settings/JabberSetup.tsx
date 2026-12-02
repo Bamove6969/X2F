@@ -22,6 +22,7 @@ export function jabberErrorText(e: unknown): string {
   if (e instanceof AuthApiError) {
     if (e.code === 'jabber-unavailable') return C.unavailable;
     if (e.code === 'jabber-address-invalid') return C.badAddress;
+    if (e.code === 'jabber-address-unavailable') return C.addressUnavailable;
     if (e.code === 'code-invalid') return C.wrongCode;
     if (e.code === 'challenge-expired') return C.codeEnded;
     if (e.code === 'slow-down' && typeof e.retryAfterSeconds === 'number' && e.retryAfterSeconds <= 120) return C.waitSeconds(e.retryAfterSeconds);
@@ -84,7 +85,19 @@ export function JabberSetup() {
 
   const turnOn = () =>
     run(async () => {
-      setStatus(await authApi.verifyJabber({ code }));
+      try {
+        setStatus(await authApi.verifyJabber({ code }));
+      } catch (e) {
+        // The address is refused and its code spent. An address proven before stays on: show it as
+        // done; with none, back to typing another one.
+        if (e instanceof AuthApiError && e.code === 'jabber-address-unavailable') {
+          setCode('');
+          const s = await authApi.getJabber().catch(() => null);
+          if (s !== null) setStatus(s);
+          setStep(s !== null && (s.state === 'on' || s.state === 'paused') ? 'done' : 'address');
+        }
+        throw e;
+      }
       setStep('done');
     });
 

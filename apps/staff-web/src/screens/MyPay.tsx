@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { addPayoutAddress, codeOf, myPay, removePayoutAddress, type MyPay as MyPayView, type MyPayItem, type MyPayout, type MyShift, type PayoutAddress } from '../api.js';
+import { addPayoutAddress, codeOf, myPay, removePayoutAddress, type MyPay as MyPayView, type MyPayItem, type MyPayout, type MyPayRate, type MyShift, type PayoutAddress } from '../api.js';
 import { faultText } from '../refusals.js';
 import { usdText, xmrText } from '../ui/ClockOut.js';
 import { FaultLine } from '../ui/FaultLine.js';
@@ -18,9 +18,11 @@ import '../ui/staff.css';
  *
  * Lead calls on the board's questions (12 Nov): adding an address is the security-key tap the API
  * already requires (`payout-address`, KeyTapDialog); no passkey path is invented, so the words say
- * "security key" where the board drew "passkey or security key". The board's "Your rate" tile is
- * left out: the pay rates are the owner's (`GET /staff/v1/pay/settings`, settings.write) and this
- * page's answer does not carry them, and only fields the API returns are shown.
+ * "security key" where the board drew "passkey or security key". The board's "Your rate" tile shows
+ * the page's `rate` (one's own rate only, `myPayRate` in apps/api/src/staff/pay.ts): since owner
+ * 26 Nov 2026 pay is a share of X2F's 1% fee, so the figure is that share when set, with any flat
+ * amount and the minimum per case on its note; with no share it is the dollars a case pays, in the
+ * board's words. A role with no dispute pay (null) or an older API (absent) shows no rate tile.
  *
  * Words: board StaffMyPay where it gives them; the rest is draft copy. COPY-UNSIGNED (all of C)
  */
@@ -33,6 +35,14 @@ const C = {
   cases: (n: number) => `${n} ${n === 1 ? 'case' : 'cases'}`,
   lessTaken: (n: number) => `, less ${n} taken back`,
   paidIn: (month: string) => `Paid in ${month}`,
+  rateTile: 'Your rate',
+  rateNotSet: 'Not set',
+  rateNotSetNote: "The owner hasn't set your rate yet.",
+  rateShare: (plus: string) => `of X2F's 1% fee on each case you rule${plus}`,
+  ratePlus: (usd: string) => `, plus ${usd}`,
+  rateMin: (usd: string) => `At least ${usd} a case.`,
+  ratePerCase: 'in XMR for each case you complete',
+  rateLarge: (pct: string, usd: string) => `Plus ${pct} of the fee on trades from ${usd}.`,
   xmrAbout: (usd: string) => `XMR, about ${usd}`,
   unpaidTitle: 'Not paid yet',
   unpaidLead: "Everything since your last paid clock-out. It's all paid at your next one.",
@@ -153,6 +163,37 @@ export function shiftHow(s: MyShift, paidAt: ReadonlySet<number>): string {
   return C.how[s.ended] ?? s.ended;
 }
 
+/** Basis points as a percent ("40%", "12.5%"). */
+const pctText = (bp: number) => `${String(bp / 100)}%`;
+/** Whole US cents as dollars ("$4.00"). */
+const centsUsd = (cents: number) => usdText(String(cents));
+
+/**
+ * The "Your rate" tile: the share of the fee when set (its note adds the flat amount, then the
+ * minimum per case on a line of its own), else what a case pays in dollars (the flat amount, or the
+ * minimum when that is more, as the accrual pays it), else "Not set". A senior's large-trade share
+ * is one more line. Null with no rate to show.
+ */
+export function rateTile(r: MyPayRate | null | undefined): { figure: string; note: string; more: string[] } | null {
+  if (r === null || r === undefined) return null;
+  const more: string[] = [];
+  let figure: string;
+  let note: string;
+  if (r.feeBp !== null) {
+    figure = pctText(r.feeBp);
+    note = C.rateShare(r.flatUsdCents !== null && r.flatUsdCents > 0 ? C.ratePlus(centsUsd(r.flatUsdCents)) : '');
+    if (r.minUsdCents !== null && r.minUsdCents > 0) more.push(C.rateMin(centsUsd(r.minUsdCents)));
+  } else if (r.flatUsdCents !== null || r.minUsdCents !== null) {
+    figure = centsUsd(Math.max(r.flatUsdCents ?? 0, r.minUsdCents ?? 0));
+    note = C.ratePerCase;
+  } else {
+    figure = C.rateNotSet;
+    note = C.rateNotSetNote;
+  }
+  if (r.largeTradeBp !== null && r.largeTradeBp > 0 && r.largeTradeThresholdUsd !== null) more.push(C.rateLarge(pctText(r.largeTradeBp), `$${r.largeTradeThresholdUsd.toLocaleString('en-US')}`));
+  return { figure, note, more };
+}
+
 /** The XMR without its unit, for the tile's big figure ("0.144600"). */
 const xmrFigure = (atomic: string) => xmrText(atomic).replace(/ XMR$/, '');
 
@@ -193,6 +234,7 @@ export function MyPay() {
 
   const tile = data ? unpaidTile(data) : null;
   const paid = data ? paidThisMonth(data.payouts, new Date()) : null;
+  const rate = rateTile(data?.rate);
   // The newest payout that was actually sent (payouts come newest first).
   const lastUsed = data?.payouts.find((p) => p.status === 'sent')?.addressId ?? null;
   const addressOf = new Map((data?.addresses ?? []).map((a) => [a.id, a.address]));
@@ -254,6 +296,16 @@ export function MyPay() {
               <span className="x2f-staff-earn__xmr">{xmrFigure(paid.atomic)}</span>
               <span className="x2f-staff-hint">{paid.usdCents !== '0' ? C.xmrAbout(usdText(paid.usdCents)) : 'XMR'}</span>
             </li>
+            {rate !== null ? (
+              <li className="x2f-staff-earn" data-part="tile-rate">
+                <span className="x2f-staff-hint">{C.rateTile}</span>
+                <span className="x2f-staff-earn__xmr" data-part="rate-figure">{rate.figure}</span>
+                <span className="x2f-staff-hint" data-part="rate-note">{rate.note}</span>
+                {rate.more.map((line) => (
+                  <span key={line} className="x2f-staff-hint" data-part="rate-more">{line}</span>
+                ))}
+              </li>
+            ) : null}
           </ul>
 
           <section className="x2f-staff-card x2f-stack" aria-label={C.unpaidTitle} data-part="unpaid">

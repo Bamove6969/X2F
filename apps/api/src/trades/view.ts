@@ -1,4 +1,4 @@
-import { moneroUri, nextDeadline, releasableEta, type Party, type Trade } from '@x2f/trade';
+import { moneroUri, nextDeadline, releasableEta, type Party, type RefundReason, type Trade } from '@x2f/trade';
 import type { TradeViewProfile } from '../methods/profiles.js';
 import type { TraderSummary } from '../traders/summary.js';
 
@@ -89,6 +89,12 @@ export interface TradeView {
    * trade attested after a pinned time, so this can only add to what it expects.
    */
   settledStatementExpected: boolean;
+  /**
+   * Why the trade was refunded (migration 990, @x2f/trade refundReasonFor), recorded when the refund
+   * closed it; to both traders. Null when it was not refunded, or was refunded before 990: the apps
+   * then infer the reason from `settling` and `dispute` as before.
+   */
+  refundReason: RefundReason | null;
   takenAt: string;
   setupBy: string | null;
   fundBy: string | null;
@@ -209,6 +215,7 @@ export function toTradeView(t: Trade, viewerId: string, serverNow: Date, ctx: Vi
     ...(role === 'seller' && (t.sellerLienRecoveryAtomic ?? 0n) > 0n ? { sellerLienRecoveryAtomic: t.sellerLienRecoveryAtomic!.toString() } : {}),
     txHash: t.txHash,
     settledStatementExpected: t.settledStatementExpected === true,
+    refundReason: t.refundReason ?? null,
     takenAt: t.takenAt.toISOString(),
     setupBy: iso(t.setupBy),
     fundBy: iso(t.fundBy),

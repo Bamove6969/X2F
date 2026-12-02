@@ -5,7 +5,7 @@
  * TradeRuleError. It does no I/O and never reads the device clock.
  */
 import { amountForFunds, escrowPlan, fiatCents as fiatFor, type Price } from './money.js';
-import { SETTLE_KINDS, isRulingKind, type RulingKind, type SettleKind } from './payouts.js';
+import { SETTLE_KINDS, isRulingKind, refundReasonFor, type RefundReason, type RulingKind, type SettleKind } from './payouts.js';
 import { SELLER_CONFIRM_CANCEL_TIMEOUT_H, TIMERS, UNLOCK_CONFIRMATIONS, addMin } from './timers.js';
 
 export type TradeState =
@@ -131,6 +131,12 @@ export interface Trade {
    * read only for the trade view. Absent: false.
    */
   settledStatementExpected?: boolean;
+  /**
+   * Why the trade was refunded (API migration 990), set by `settled` when it closes the trade as
+   * `refunded`, from the settlement's kind (`refundReasonFor`). A record only. Absent: not refunded,
+   * or refunded before 990 (the apps then infer it from `settling` and `dispute`).
+   */
+  refundReason?: RefundReason;
 }
 
 export type TradeEvent =
@@ -379,6 +385,12 @@ function startSettling(t: Trade, kind: SettleKind, now: Date): Trade {
   };
 }
 
+/** A trade the `settled` event closes as `refunded` records why (`refundReasonFor`); any other is returned as it is. */
+function withRefundReason(t: Trade, kind: SettleKind | RulingKind): Trade {
+  const reason = t.state === 'refunded' ? refundReasonFor(kind) : null;
+  return reason === null ? t : { ...t, refundReason: reason };
+}
+
 function close(t: Trade, state: 'cancelled' | 'released' | 'refunded', now: Date): Trade {
   return { ...t, state, closedAt: now };
 }
@@ -593,7 +605,7 @@ export function apply(t: Trade, e: TradeEvent, by: By, now: Date): Trade {
       // the API books the fee by the ruling's kind (staff/revenue.ts) and records the dispute's execution.
       if (isRulingKind(e.kind)) {
         if (s !== 'disputed' || t.txHash !== null) return fail('wrong-state');
-        return { ...t, state: e.kind === 'dispute-buyer' ? 'released' : 'refunded', settling: null, settleBy: null, txHash: e.txHash, closedAt: now };
+        return withRefundReason({ ...t, state: e.kind === 'dispute-buyer' ? 'released' : 'refunded', settling: null, settleBy: null, txHash: e.txHash, closedAt: now }, e.kind);
       }
       if (!SETTLE_KINDS.includes(e.kind)) throw new RangeError('unknown settle kind');
       // The seller's cancel refund that lands after a dispute was opened on it (review I1, 8 Nov):
@@ -611,7 +623,7 @@ export function apply(t: Trade, e: TradeEvent, by: By, now: Date): Trade {
         return fail('wrong-state');
       }
       const state = e.kind === 'release' ? 'released' : 'refunded';
-      return { ...t, state, settling: e.kind, settleBy: null, txHash: e.txHash, closedAt: now };
+      return withRefundReason({ ...t, state, settling: e.kind, settleBy: null, txHash: e.txHash, closedAt: now }, e.kind);
     }
 
     case 'escalate': {

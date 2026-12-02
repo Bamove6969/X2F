@@ -47,6 +47,35 @@ export type RulingKind = 'dispute-buyer' | 'dispute-seller';
 export const RULING_KINDS: readonly RulingKind[] = ['dispute-buyer', 'dispute-seller'];
 export const isRulingKind = (k: unknown): k is RulingKind => k === 'dispute-buyer' || k === 'dispute-seller';
 
+/**
+ * Why a trade ended `refunded`, recorded on the trade when the refund is seen on chain (Plan 3
+ * Revision 2026-10-29; API migration 990 `trades.refund_reason`): 'no-show' the seller's cancel
+ * after the time to pay (`auto-refund`), 'buyer-cancel' and 'mutual-cancel' the cancels, 'lapse'
+ * the funding time running out (`lapse-refund`), 'ruling' a dispute decision's refund to the seller
+ * (`dispute-seller`). A record only: it never changes what is paid or to whom.
+ */
+export type RefundReason = 'no-show' | 'buyer-cancel' | 'mutual-cancel' | 'ruling' | 'lapse';
+
+export const REFUND_REASONS: readonly RefundReason[] = ['no-show', 'buyer-cancel', 'mutual-cancel', 'ruling', 'lapse'];
+
+/** The refund reason a settlement of `kind` records, or null for one that is not a refund (a release, the buyer's ruling). */
+export function refundReasonFor(kind: SettleKind | RulingKind): RefundReason | null {
+  switch (kind) {
+    case 'auto-refund':
+      return 'no-show';
+    case 'buyer-cancel':
+      return 'buyer-cancel';
+    case 'mutual-cancel':
+      return 'mutual-cancel';
+    case 'lapse-refund':
+      return 'lapse';
+    case 'dispute-seller':
+      return 'ruling';
+    default:
+      return null;
+  }
+}
+
 export interface PayoutFacts {
   kind: SettleKind | RulingKind;
   amountAtomic: bigint;

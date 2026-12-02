@@ -7,7 +7,9 @@
  *   reaches a DNS resolver and nothing is looked up before connecting (socks.ts).
  * - **TLS only.** Direct TLS (XEP-0368, RFC 7590) from the first byte inside that stream, TLS 1.2 or
  *   newer, the server certificate checked against the account's domain. There is no plaintext stream
- *   and no STARTTLS, so there is nothing to downgrade.
+ *   and no STARTTLS, so there is nothing to downgrade. For X2F's own server as a Tor onion service
+ *   (`cfg.tlsPin`, only for a `.onion` domain and host; tools/jabber-onion), the certificate is not
+ *   checked against a CA but must be exactly the pinned one, name the domain and be in date.
  * - SASL SCRAM-SHA-256, else SCRAM-SHA-1, else PLAIN (review L1; scram.ts), only ever inside that
  *   TLS session, then resource binding (RFC 6120).
  * - **OMEMO only** (owner ruling p11-31; omemo.ts, @x2f/omemo; docs/jabber/omemo-plan.md). After
@@ -30,11 +32,11 @@
  * so `X2F_XMPP_*` are unset and the set-up answers `jabber-unavailable`. Not built yet: SCRAM's
  * -PLUS channel binding, ALPN, interop tests against real clients (plan, section 4).
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { connect, type ConnectionOptions, type TLSSocket } from 'node:tls';
 import type { XmppConfig } from '../config.js';
-import { BARE_JID } from '../config.js';
+import { BARE_JID, ONION_V3 } from '../config.js';
 import {
   DEVICELIST_NODE, OMEMO_NS, bundleNode, isEncryptedElement, isResultIq, itemsRequest, parseBundle, parseDeviceList, publishRequest, type OmemoAnnounce,
   type OmemoAnnouncement, type OmemoBundle, type OmemoEncrypt,
@@ -75,6 +77,19 @@ const fromOf = (stanza: string): string | undefined => /^<[a-z:]+\b[^>]*?\sfrom=
 const newId = () => randomBytes(8).toString('hex');
 
 type Accept = (m: RegExpExecArray) => boolean;
+
+/**
+ * `X2F_XMPP_TLS_PIN` (owner, 2 Dec: X2F's server as an onion service): the server showed exactly the
+ * pinned certificate (SHA-256 of its DER), that certificate names `domain` in its subjectAltName,
+ * and it is in date. A pin replaces only the CA; it never loosens the name or the dates.
+ */
+export function pinnedCertificateOk(socket: TLSSocket, domain: string, pin: string, now = Date.now()): boolean {
+  const peer = socket.getPeerX509Certificate();
+  if (!peer) return false;
+  if (createHash('sha256').update(peer.raw).digest('hex') !== pin) return false;
+  if (peer.checkHost(domain, { subject: 'never', wildcards: false }) !== domain) return false;
+  return now >= Date.parse(peer.validFrom) && now <= Date.parse(peer.validTo);
+}
 
 /** Reads the TLS stream until a pattern shows up, refusing stream errors and oversize input. */
 class Reader {
@@ -156,7 +171,7 @@ const openStream = (domain: string) =>
 const SASL_NS = 'urn:ietf:params:xml:ns:xmpp-sasl';
 
 export interface XmppSenderOptions {
-  /** Extra trust anchors (tests use their own CA); production uses the system's. */
+  /** Extra trust anchors (tests use their own CA); production uses the system's. Not used with `cfg.tlsPin`. */
   ca?: ConnectionOptions['ca'];
   /** Encrypts the message to the recipient's OMEMO devices (omemo.ts `omemoEncryptor`). Without one, every send fails at that step. */
   encrypt?: OmemoEncrypt;
@@ -176,6 +191,10 @@ export function xmppSender(cfg: XmppConfig, opts: XmppSenderOptions = {}): Jabbe
   const at = cfg.jid.indexOf('@');
   const local = cfg.jid.slice(0, at);
   const domain = cfg.jid.slice(at + 1);
+  const pin = cfg.tlsPin;
+  if (pin !== undefined && !(/^[0-9a-f]{64}$/.test(pin) && ONION_V3.test(domain) && ONION_V3.test(cfg.host))) {
+    throw new Error('config: X2F_XMPP_TLS_PIN is only for a .onion X2F_XMPP_JID domain and X2F_XMPP_HOST');
+  }
   const encrypt: OmemoEncrypt = opts.encrypt ?? (async () => {
     throw new XmppError('omemo');
   });
@@ -196,10 +215,12 @@ export function xmppSender(cfg: XmppConfig, opts: XmppSenderOptions = {}): Jabbe
       const recipientDomain = to.slice(to.indexOf('@') + 1);
       const fromRecipient = (from: string | undefined) => from === to || from === recipientDomain || (from !== undefined && from.startsWith(`${to}/`));
       const tunnel = await socksConnect(cfg.socks, cfg.host, cfg.port, STEP_TIMEOUT_MS);
-      const socket = connect({
-        socket: tunnel, servername: domain, minVersion: 'TLSv1.2', rejectUnauthorized: true,
-        ...(opts.ca ? { ca: opts.ca } : {}),
-      });
+      // With a pin there is no CA to check against, so the handshake goes on and the pin decides below, before a byte is written.
+      const trust: ConnectionOptions = pin === undefined
+        ? { rejectUnauthorized: true, ...(opts.ca ? { ca: opts.ca } : {}) }
+        // nosemgrep -- X2F_XMPP_TLS_PIN (.onion only): pinnedCertificateOk below fails the send unless the certificate is exactly the pinned one, names the domain and is in date
+        : { rejectUnauthorized: false };
+      const socket = connect({ socket: tunnel, servername: domain, minVersion: 'TLSv1.2', ...trust });
       try {
         await new Promise<void>((resolve, reject) => {
           const t = setTimeout(() => reject(new XmppError('tls')), STEP_TIMEOUT_MS);
@@ -213,7 +234,7 @@ export function xmppSender(cfg: XmppConfig, opts: XmppSenderOptions = {}): Jabbe
           });
         });
         // `rejectUnauthorized` already refused a bad certificate; checked again so no option can loosen it.
-        if (!socket.authorized) throw new XmppError('tls');
+        if (pin === undefined ? !socket.authorized : !pinnedCertificateOk(socket, domain, pin)) throw new XmppError('tls');
         const read = new Reader(socket);
         const write = (s: string) => socket.write(s);
 

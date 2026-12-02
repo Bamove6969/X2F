@@ -354,7 +354,9 @@ for (const [second, viewport] of [['security-key', '390x844'], ['passkey', '360x
         await authenticator(page, second === 'passkey' ? 'internal' : 'usb');
         await page.locator(second === 'passkey' ? '[data-part="second-passkey"]' : '[data-part="second-security-key"]').click();
       }
-      // Signed in as the member: the app's home, never the welcome screen (lead, 12 Nov 2026).
+      // #192 (board MemberApproval, state `in`): "You're in" first, then Continue to the app's home,
+      // never the welcome screen (lead, 12 Nov 2026).
+      await page.locator('[data-part="member-in-continue"]').click();
       await expect(page).toHaveURL(/\/sell$/);
       await expect(page.locator('[data-screen="welcome"]')).toHaveCount(0);
       expect(seen.bodies['/v1/team/invite']).toEqual([{ invite: CODE }]);
@@ -383,7 +385,9 @@ test('a used or expired link, and a garbled one, all say the invite is gone (the
     try {
       const seen = await joinApi(page, answer ? { invite: answer } : {});
       await page.goto(`/team/join${hash}`);
-      await expect(page.locator('[data-part="invite-gone"]')).toHaveText('This invite link has been used, has run out or is not complete. Ask for a new one.');
+      // #192 InviteInvalid, signed out: one message for every reason (owner 8 Nov, comment #9).
+      await expect(page.locator('[data-part="invite-gone"]')).toContainText("This invite link doesn't work");
+      await expect(page.locator('[data-part="invite-gone"]')).toContainText('This invite link has expired or was already used. Ask the person who sent it for a new one.');
       expect(page.url()).not.toContain('#');
       expect(seen.bodies['/v1/team/invite']?.length ?? 0).toBe(answer ? 1 : 0);
       await expect(page.locator('[data-part="join-first"]')).toHaveCount(0);

@@ -13,6 +13,7 @@ import { httpEscrowApi } from './adapters.js';
 import { installMoneroWorker } from './moneroWorker.js';
 import { createEscrowRuntime, type ConfirmedTrade, type EscrowAction, type EscrowRuntime, type EscrowStatus, type RuntimeDeps } from './runtime.js';
 import { httpKeySyncApi, restoreTrades, withKeySync } from './keySync.js';
+import { openPayoutPins } from './payoutPins.js';
 import { openEscrowStore } from './store.js';
 import { storeHolds } from './memberKey.js';
 import { forgetMemberTrades, openMemberCopies } from './memberCopies.js';
@@ -60,7 +61,7 @@ export interface Port {
   addEventListener(type: 'message', cb: (e: { data: unknown }) => void): void;
 }
 
-const ACTIONS = new Set(['release', 'build-refund', 'buyer-cancel', 'propose-cancel-sign', 'paid', 'signal']);
+const ACTIONS = new Set(['release', 'build-refund', 'buyer-cancel', 'propose-cancel-sign', 'paid', 'signal', 'confirm-payout']);
 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -268,6 +269,8 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
     return createEscrowRuntime({
       api: httpEscrowApi(),
       store,
+      // Plan 6 Task 17: the buyer's payout is co-signed only to an address pinned on this device.
+      pins: openPayoutPins(),
       config,
       engine: new MoneroMultisigEngine({ network }),
       newIdentity: generateIdentity,

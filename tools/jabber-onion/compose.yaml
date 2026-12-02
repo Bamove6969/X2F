@@ -1,0 +1,41 @@
+# X2F's XMPP server as a Tor v3 onion service. Start it with ./setup.sh (docs/dev-setup.md, Jabber).
+name: x2f-jabber-onion
+
+x-hardening: &hardening
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp"]
+
+services:
+  tor:
+    <<: *hardening
+    build: .
+    image: x2f-jabber-onion:local
+    user: debian-tor
+    command: ["tor", "-f", "/etc/x2f/torrc"]
+    volumes:
+      - ./torrc:/etc/x2f/torrc:ro
+      - tor-data:/var/lib/tor
+    # No ports published: the onion service is the only way in.
+
+  prosody:
+    <<: *hardening
+    image: x2f-jabber-onion:local
+    user: prosody
+    # Tor's network namespace: Prosody on 127.0.0.1 is reachable only through the onion service.
+    network_mode: "service:tor"
+    depends_on: [tor]
+    environment:
+      X2F_ONION_DOMAIN: ${X2F_ONION_DOMAIN:-}  # written to .env by ./setup.sh; Prosody refuses to start without it
+    command: ["prosody", "-F", "--config", "/etc/x2f/prosody.cfg.lua"]
+    volumes:
+      - ./prosody.cfg.lua:/etc/x2f/prosody.cfg.lua:ro
+      - prosody-data:/var/lib/prosody
+      - prosody-tls:/var/lib/x2f-onion-tls
+
+volumes:
+  tor-data:
+  prosody-data:
+  prosody-tls:

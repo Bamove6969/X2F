@@ -8,7 +8,7 @@ import '../../ui/staff.css';
  * What the owner Settings sections added for spec 6.6 "Settings" share (links, starter limits, fee
  * wallet): one card with its own heading, fields in the Rulings section's layout, an input-check
  * notice, a saved notice and its own Save button. Save is the outlined button: the page's one
- * primary action stays "Save settings" (Rulings and Staff pay, board StaffSettings parity), and is
+ * primary action stays "Save settings" (Rulings, board StaffSettings parity), and is
  * disabled until the section's fields read as an allowed value that differs from what is saved.
  * No board draws these sections (DESIGNER-REVIEW). Words: COPY-UNSIGNED
  */

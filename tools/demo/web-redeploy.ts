@@ -58,7 +58,10 @@ async function main(): Promise<void> {
   const swaps = redeployFolders(apiEnv, WEB_DIST, STAFF_WEB_DIST);
   const [web, staff] = swaps as [Swap, Swap | undefined];
   step('building apps/web');
-  buildWeb(web.next, { ...secrets, payrollWallet: secrets.payrollWallet });
+  // /verify's pinned key: the one the running demo API signs with.
+  const pgpFingerprint = apiEnv.X2F_PGP_SIGNING_FINGERPRINT;
+  if (typeof pgpFingerprint !== 'string') throw new Error('the demo API has no X2F_PGP_SIGNING_FINGERPRINT (npm run demo first)');
+  buildWeb(web.next, { ...secrets, payrollWallet: secrets.payrollWallet, pgpFingerprint });
   const oldAssets = join(WEB_DIST, 'assets');
   const newAssets = join(web.next, 'assets');
   const carried = existsSync(oldAssets) ? carriedAssets(readdirSync(oldAssets), readdirSync(newAssets)) : [];
