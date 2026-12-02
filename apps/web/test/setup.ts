@@ -1,6 +1,18 @@
 import { afterAll, afterEach } from 'vitest';
 
 const unmockedFetchHits: string[] = [];
+let unmockedFetchAllowed = false;
+
+/**
+ * Guard passthrough: lets the current test hit the no-network stub on purpose (for example
+ * a wrapper that delegates to the previous `fetch` and expects the rejection). The fetch still
+ * rejects; only the afterEach failure is skipped, and the flag resets after the test.
+ * Tests that install their own `fetch` (vi.stubGlobal or direct assignment) never reach the
+ * stub, so they need nothing.
+ */
+export function allowUnmockedFetch(): void {
+  unmockedFetchAllowed = true;
+}
 
 /**
  * Returns and clears any unmocked fetch URLs recorded since the last drain.
@@ -44,6 +56,12 @@ if (typeof window !== 'undefined') {
   window.fetch = noNetworkFetch;
 
   afterEach(() => {
+    const allowed = unmockedFetchAllowed;
+    unmockedFetchAllowed = false;
+    if (allowed) {
+      drainUnmockedFetchHits();
+      return;
+    }
     assertNoUnmockedFetchHits();
   });
 
