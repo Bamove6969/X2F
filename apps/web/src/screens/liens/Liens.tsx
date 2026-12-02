@@ -59,7 +59,9 @@ export function Liens() {
       {data?.owes.map((l) => (
         <section key={l.id} aria-label={C.title} data-lien={l.id}>
           {/* Owner 26 Nov 2026: 7 days to pay the agreed way (the deadline, the method, who confirms). */}
-          {l.paidOffPlatform === true || l.grace?.paidOffPlatform === true ? (
+          {l.status === 'uncollectible' ? (
+            <p data-part="status">{C.writtenOff}</p>
+          ) : l.paidOffPlatform === true || l.grace?.paidOffPlatform === true ? (
             <p data-part="grace">{C.gracePaidDebtor}</p>
           ) : l.grace?.mode === 'grace' ? (
             <p data-part="grace">{l.grace.lapsed ? C.graceOwesLapsed(l.grace.method) : C.graceOwes(l.grace.method, deadlineText(l.grace.graceUntil))}</p>
@@ -74,17 +76,21 @@ export function Liens() {
             <dd>{xmr(l.recoveredAtomic)}</dd>
             <dt>{C.remaining}</dt>
             <dd>{xmr(l.remainingAtomic)}</dd>
-            <dt>{C.rate}</dt>
-            <dd>{pctOf(l.rateBps)}</dd>
+            {l.status !== 'uncollectible' && (
+              <>
+                <dt>{C.rate}</dt>
+                <dd>{pctOf(l.rateBps)}</dd>
+              </>
+            )}
           </dl>
-          <p>{C.sellNote(pctOf(l.rateBps))}</p>
+          {l.status !== 'uncollectible' && <p>{C.sellNote(pctOf(l.rateBps))}</p>}
           <p>{C.fromTrade(l.fromCode)}</p>
         </section>
       ))}
       {data !== null && data.owedTo.length > 0 && (
         <section aria-label={C.owedToTitle}>
           <h2>{C.owedToTitle}</h2>
-          <p>{C.owedToIntro}</p>
+          {data.owedTo.some((l) => l.status === 'active' || l.status === 'suspended') && <p>{C.owedToIntro}</p>}
           {data.owedTo.map((l) => (
             <div key={l.id} data-lien={l.id}>
               <dl>
@@ -95,7 +101,9 @@ export function Liens() {
                 <dt>{C.remaining}</dt>
                 <dd>{xmr(l.remainingAtomic)}</dd>
               </dl>
-              {l.paidOffPlatform === true || l.grace?.paidOffPlatform === true ? (
+              {l.status === 'uncollectible' ? (
+                <p data-part="status">{C.writtenOff}</p>
+              ) : l.paidOffPlatform === true || l.grace?.paidOffPlatform === true ? (
                 <p data-part="grace">{C.gracePaid}</p>
               ) : l.status === 'repaid' ? (
                 <p>{C.repaid}</p>
