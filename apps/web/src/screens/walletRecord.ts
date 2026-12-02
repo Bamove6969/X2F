@@ -17,6 +17,8 @@
  * with memory as the fallback when the store throws (private mode). Never sent to the API: nothing here
  * is read by api() or put in a request; only a comparison against the API's own list leaves this file.
  */
+import { pinTypedPayout } from '../escrow/payoutPins.js';
+
 const PREFIX = 'x2f.wallet-typed.';
 /** Addresses typed here with no id (a staged add), keyed by the address itself. */
 const STAGED_PREFIX = 'x2f.wallet-typed-staged.';
@@ -36,6 +38,8 @@ function store(): Storage | null {
 /** Records that `address` (trimmed, as sent) was typed on this device for the wallet `id`. */
 export function recordTypedAddress(id: string, address: string): void {
   memory.set(id, address);
+  // Plan 6 Task 17: an address typed on this device is the user's own: pinned for the escrow worker.
+  void pinTypedPayout(address);
   try {
     store()?.setItem(PREFIX + id, address);
   } catch {
@@ -49,6 +53,7 @@ export function recordTypedAddress(id: string, address: string): void {
  */
 export function recordStagedAddress(address: string): void {
   memoryStaged.add(address);
+  void pinTypedPayout(address);
   try {
     store()?.setItem(STAGED_PREFIX + address, '1');
   } catch {

@@ -342,7 +342,8 @@ describe('cosignPolicy refuses', () => {
     // p3 follow-up 4: the own address is bound by the run's attestation check, not compared here.
     expect(cosignPolicy({ ...c, signedTerms: { ...c.signedTerms, payout: '' } }, rel)).toBe(false);
     expect(cosignPolicy(c, rel)).toBe(true);
-    expect(cosignPolicy({ ...c, own: {} }, rel)).toBe(true); // `own` carries no address check any more
+    // Plan 6 Task 17: a buyer's own payout is set only from a device-pinned address; without it no release (cosignPolicy.test.ts).
+    expect(cosignPolicy({ ...c, own: {} }, rel)).toBe(false);
     expect(cosignPolicy({ ...c, balance: 0n }, rel)).toBe(false);
     expect(cosignPolicy(c, out(expected('release', c), 'seller', 'mod'))).toBe(false);
     expect(cosignPolicy({ ...c, role: 'mod' as never }, rel)).toBe(false);
