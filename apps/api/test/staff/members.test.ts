@@ -289,6 +289,18 @@ describe('invites', () => {
     );
     expect(regs).toHaveLength(2);
 
+    // Reviewer nit (round 3): the API's "pinned" is the gate's. A passkey that answers with a
+    // self-attested `packed` statement (no certificate chain) is a login passkey, but the gate
+    // refuses its registration, so it gets no registration row and no key check code.
+    const sp = await createInvite('mod');
+    const c = invitee();
+    expect((await pickNames(c, sp.token)).res.statusCode).toBe(201);
+    const selfAtt = createSoftAuthenticator({ backedUp: true, userVerified: true, attestation: { aaguid: '9a9a9a9a-1111-4222-8333-444455556666', self: true } });
+    const sa = await addInviteKey(c, sp.token, selfAtt, 'passkey');
+    expect([sa.statusCode, sa.json()]).toEqual([201, { kind: 'passkey', keyCheckCode: null }]);
+    expect((await t.deps.db.query('select 1 from staff_key_registrations r join staff_invites i on i.id = r.invite_id where i.id = $1', [sp.inviteId])).rows).toHaveLength(0);
+    expect((await invitee().get(acceptUrl(sp.token))).json().resume).toMatchObject({ passkeys: 1, keyCheckCode: null });
+
     // One PGP key alone: not enough, whatever the role.
     const helper = await createInvite('helper');
     const h = invitee();

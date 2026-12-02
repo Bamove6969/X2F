@@ -72,6 +72,17 @@ const FIRST_PINNED_KEY = `select w.public_key from webauthn_credentials w
       or (w.kind = 'passkey' and exists (select 1 from staff_key_registrations r where r.credential_id = w.credential_id)))
   order by w.created_at, w.kind = 'passkey', w.id limit 1`;
 
+/**
+ * Whether the moderation gate pins this registration: the API's copy of the gate's rule
+ * (`verifiedRegistration` in apps/moderation/src/gate/registry.ts, which keep in step). The gate
+ * pins attestation `none` (a passkey; lead call, 2 Dec 2026) and `packed` with a certificate chain
+ * from an AAGUID on the staff allowlist, which is the API's `attested`; anything else (a self-attested
+ * `packed` passkey, another format) it refuses, so it must not count as pinned here.
+ */
+export function gatePins(cred: { fmt: string; attested: boolean }): boolean {
+  return cred.fmt === 'none' || cred.attested;
+}
+
 /** An invite link works for 24 hours (spec 6.6). */
 export const INVITE_TTL_MS = 24 * 3_600_000;
 /** How far the owner's browser clock may run ahead when it sets the expiry. */
@@ -376,6 +387,9 @@ export function staffInviteRoutes(app: FastifyInstance): void {
       kind, ...(label !== undefined ? { label } : {}),
     });
     const attestedKey = cred.kind === 'security-key' && cred.attested;
+    // A key the moderation gate will pin (`gatePins`, the gate's own rule); only these get a
+    // registration row and a key check code, so the API's "pinned" is the gate's.
+    const pinned = attestedKey || (cred.kind === 'passkey' && gatePins(cred));
     await withTx(deps.db, async (c) => {
       const locked = await lockInvite(c, req, accountId);
       await cred.store(c);
@@ -383,7 +397,7 @@ export function staffInviteRoutes(app: FastifyInstance): void {
       // owner's `create-invite` tap for this token hash; an attested key with its attestation), so
       // the fields verification read are kept with the key (migration 211). A passkey's too since
       // owner Jess, 2 Dec 2026 (lead call): staff taps, rulings included, take a passkey.
-      if (attestedKey || cred.kind === 'passkey') {
+      if (pinned) {
         await c.query(
           `insert into staff_key_registrations (credential_id, invite_id, response, created_at) values ($1, $2, $3, $4)`,
           [Buffer.from(cred.credentialId, 'base64url'), locked.id, JSON.stringify(registrationFields(b.response)), deps.clock()],
@@ -391,9 +405,10 @@ export function staffInviteRoutes(app: FastifyInstance): void {
       }
     });
     // Owner Jess, 2 Dec 2026 (lead call): a passkey has a check code too, from its public key in
-    // the security key's format, so the owner has something to compare. Null only for a security
-    // key X2F could not attest (the page says so; it is never one the gate accepts).
-    return reply.code(201).send({ kind: cred.kind, keyCheckCode: attestedKey || cred.kind === 'passkey' ? keyCheckCode(cred.publicKey) : null });
+    // the security key's format, so the owner has something to compare. Null for a key the gate
+    // will not pin: a security key X2F could not attest (the page says so), or a passkey whose
+    // attestation the gate refuses.
+    return reply.code(201).send({ kind: cred.kind, keyCheckCode: pinned ? keyCheckCode(cred.publicKey) : null });
   });
 
   app.post('/staff/v1/invites/accept/:token/pgp/start', { ...pub, bodyLimit: PGP_BODY_LIMIT }, async (req, reply) => {

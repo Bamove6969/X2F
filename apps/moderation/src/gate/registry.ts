@@ -77,6 +77,8 @@ const refused = (ctx: GateContext, what: string): void => ctx.log({ reason: `gat
  * mitigations are the passkey's key check code, read to the owner at the end of the invite or reset
  * (from the credential public key, as a security key's), and, later, an owner confirm tap on a new
  * staff key (B1). Until then a passkey registered through an owner-tapped link is pinned here.
+ * The API mirrors this rule (`gatePins` in apps/api/src/staff/invites.ts) to decide which keys get
+ * a registration row; keep the two in step.
  */
 async function verifiedRegistration(response: unknown, tokenHash: string, ctx: GateContext): Promise<PinnedCred | null> {
   try {

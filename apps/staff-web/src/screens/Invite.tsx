@@ -75,8 +75,9 @@ export function canFinish(_role: InviteView['role'], a: Added): boolean {
  * `termsSignature`); a 400 `terms-not-accepted` there (the Terms changed meanwhile) shows the Terms
  * again, empty, with the names kept. A return visit (the account is made, so the Terms are signed)
  * carries on at the keys. Every role adds at least two keys of any kinds (owner Jess, 2 Dec 2026,
- * replacing D-070's passkey + PGP key for moderators; `canFinish`). The result shows the first
- * security key's check code to read to the owner (A8), when there is one.
+ * replacing D-070's passkey + PGP key for moderators; `canFinish`). The result shows the check code
+ * of the first key the moderation gate pins (an attested security key or a passkey) to read to the
+ * owner (A8), when there is one.
  */
 export function Invite() {
   const token = useParams().token ?? '';

@@ -228,6 +228,8 @@ interface NewCredential {
   deviceType: string;
   attested: boolean;
   aaguid: string | null;
+  /** The attestation statement format the registration carried (`none`, `packed`, ...). */
+  fmt: string;
 }
 
 /** How many security keys the account holds; 409 `security-key-limit` when another would exceed `MAX_SECURITY_KEYS`. */
@@ -384,6 +386,7 @@ async function verifyRegistration(
     deviceType: info.credentialDeviceType,
     attested,
     aaguid: info.aaguid === ZERO_AAGUID ? null : info.aaguid,
+    fmt: info.fmt,
   };
 }
 
@@ -523,6 +526,8 @@ export async function verifyWebAuthnRegistrationOnly(
   kind: CredentialKind;
   attested: boolean;
   aaguid: string | null;
+  /** The attestation statement format (`none`, `packed`, ...): what the moderation gate pins by. */
+  fmt: string;
   /** The verified COSE public key (Plan 4: `keyCheckCode`, the `add-owner-key` tap's hash). */
   publicKey: Uint8Array;
   /** Inserts the credential through `q`; returns its row id. */
@@ -534,7 +539,7 @@ export async function verifyWebAuthnRegistrationOnly(
   });
   const label = cleanLabel(o.label);
   return {
-    credentialId: cred.credentialId, kind: cred.kind, attested: cred.attested, aaguid: cred.aaguid, publicKey: cred.publicKey,
+    credentialId: cred.credentialId, kind: cred.kind, attested: cred.attested, aaguid: cred.aaguid, fmt: cred.fmt, publicKey: cred.publicKey,
     store: (q) => insertCredential(q, accountId, cred, label, deps.clock()),
   };
 }
