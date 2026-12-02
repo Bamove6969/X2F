@@ -367,7 +367,7 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'comment-too-long': 'an input check on the blur-check comment',
   'comment-bad-character': 'an input check on the blur-check comment',
   // Plan 5 Task 14: proof storage (proofs/routes.ts).
-  'proof-exists': 'a double submit: that proof id was already stored (shown as PROOF_SEND_UNCERTAIN when the first send got no answer)',
+  'proof-exists': 'a double submit; the web never maps it (an unanswered first send is PROOF_SEND_UNCERTAIN)',
   'not-requested': "a stale screen: the moderator's request for an unblurred copy was answered or the dispute closed (its state)",
   // Plan 5 Task 5: @x2f/reputation BadgeError codes (badgeRoutes.ts). The BadgeSettings screen offers neither.
   'new-is-fixed': "an input check the app never sends: the New badge's row has no controls",

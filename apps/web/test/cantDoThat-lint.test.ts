@@ -228,7 +228,7 @@ describe('review I3: every error code the web knows is classified', () => {
   // The union's string literals, read with a real TypeScript parser (oxc, through rolldown), not a
   // regex: until 2 Dec 2026 a slice up to the first `;` stopped at a comment's semicolon inside
   // ApiErrorCode and saw 42 of its codes. A named union in it is read too; any other member fails.
-  const union = (src: string, name: string): string[] => {
+  const union = (src: string, name: string, sources: Readonly<Record<string, string>> = SOURCES): string[] => {
     const ast = parseAst(src, { lang: 'ts' }) as unknown as { body: AstNode[] };
     const decl = ast.body
       .map((s) => (s.type === 'ExportNamedDeclaration' ? s.declaration : s))
@@ -238,7 +238,7 @@ describe('review I3: every error code the web knows is classified', () => {
     const walk = (t: AstNode) => {
       if (t.type === 'TSUnionType') for (const m of t.types!) walk(m);
       else if (t.type === 'TSLiteralType' && typeof t.literal?.value === 'string') out.push(t.literal.value);
-      else if (t.type === 'TSTypeReference' && t.typeName?.name !== undefined && Object.hasOwn(SOURCES, t.typeName.name)) out.push(...union(SOURCES[t.typeName.name]!, t.typeName.name));
+      else if (t.type === 'TSTypeReference' && t.typeName?.name !== undefined && Object.hasOwn(sources, t.typeName.name)) out.push(...union(sources[t.typeName.name]!, t.typeName.name, sources));
       else expect.fail(`${name}: a member the lint cannot read (${t.type} ${t.typeName?.name ?? ''})`);
     };
     walk(decl!.typeAnnotation!);
@@ -277,12 +277,7 @@ describe('review I3: every error code the web knows is classified', () => {
 
   it('reads the whole ApiErrorCode union: a semicolon in a comment does not end it', () => {
     const fixture = "export type C =\n  | 'a'\n  // stops here; or not\n  | 'b' /* nor; here */\n  | K\n  | 'a';\nexport type K = 'k';\n";
-    SOURCES.K = fixture;
-    try {
-      expect(union(fixture, 'C')).toEqual(['a', 'b', 'k']);
-    } finally {
-      delete SOURCES.K;
-    }
+    expect(union(fixture, 'C', { K: fixture })).toEqual(['a', 'b', 'k']);
     const codes = union(API, 'ApiErrorCode');
     expect(codes).toContain('bad-request');
     expect(codes).toContain('account-locked');
@@ -307,9 +302,11 @@ describe('review I3: every error code the web knows is classified', () => {
       );
       writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ extends: join(ROOT, 'tsconfig.base.json'), compilerOptions: { types: [] }, files: ['check.mts'] }));
       const tsc = join(ROOT, 'node_modules/typescript/bin/tsc');
+      expect(existsSync(tsc), tsc).toBe(true);
       const r = await run(process.execPath, [tsc, '-p', join(dir, 'tsconfig.json')]).then(
         () => '',
-        (e: { stdout?: string }) => e.stdout ?? String(e),
+        // Any rejection fails, a missing or crashed tsc with empty output included.
+        (e: { stdout?: string; stderr?: string }) => [e.stdout, e.stderr, String(e)].filter((x) => x !== undefined && x !== '').join('\n') || 'tsc failed',
       );
       expect(r, 'the parsed ApiErrorCode list differs from the real union').toBe('');
     } finally {
