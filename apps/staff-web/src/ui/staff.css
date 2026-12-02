@@ -1380,3 +1380,43 @@
   max-height: 60vh;
   border-radius: 8px;
 }
+
+/* My pay (board StaffMyPay, backlog 12 Nov section 4): the card head with Clock out beside its
+   title, the payout status chips (Waiting to send in caution, Sent in escrow, Not sent in danger),
+   and the payout addresses in mono, each with Remove. */
+.x2f-staff-mono {
+  font-family: var(--x2f-font-mono);
+}
+.x2f-mypay__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--x2f-space-3);
+}
+.x2f-staff-status[data-status='waiting-send'] {
+  color: var(--x2f-caution);
+}
+.x2f-staff-status[data-status='failed'] {
+  color: var(--x2f-danger);
+}
+.x2f-mypay__addresses {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.x2f-mypay__address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--x2f-space-3);
+  min-height: 56px;
+  border-bottom: 1px solid var(--x2f-line);
+}
+.x2f-mypay .x2f-staff-earnings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

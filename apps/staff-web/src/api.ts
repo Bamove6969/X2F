@@ -1192,6 +1192,43 @@ export const clockOut = (quote: string, addressId: string | null) =>
 /** Adds a payout address; `tapId` is a tap of intent `payout-address` for exactly this address. */
 export const addPayoutAddress = (address: string, tapId: string) =>
   staffApi<PayoutAddress>('/staff/v1/pay/addresses', { method: 'POST', body: { address, tapId } });
+/** Removes one of one's own payout addresses (404 `address-unknown`: not one of theirs, or already removed). */
+export const removePayoutAddress = (id: string) =>
+  staffApi<{ ok: true }>(`/staff/v1/pay/addresses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** One unpaid pay item: dollar items carry `usdCents`, XMR items `atomic` (decimal strings; a clawback is negative). */
+export interface MyPayItem {
+  kind: 'dispute' | 'large-trade' | 'fee-share' | 'clawback' | (string & {});
+  code: string | null;
+  seq: number | null;
+  usdCents: string | null;
+  atomic: string | null;
+  earnedAt: string;
+}
+export interface MyPayout {
+  id: string;
+  at: string;
+  amountAtomic: string;
+  usdCents: string;
+  atomic: string;
+  usdCentsPerXmr: string | null;
+  status: 'waiting-send' | 'sent' | 'failed' | (string & {});
+  addressId: string;
+}
+/** One shift: `ended` is null while it runs, else `clock-out`, `auto-logout` or `ended` (logged out). */
+export interface MyShift {
+  clockedInAt: string;
+  endedAt: string | null;
+  ended: 'clock-out' | 'auto-logout' | 'ended' | null | (string & {});
+}
+/** One's own pay page (`GET /staff/v1/pay`, perm self): unpaid items, the last 50 payouts and shifts, live addresses. */
+export interface MyPay {
+  unpaid: { items: MyPayItem[]; usdCents: string; atomic: string };
+  payouts: MyPayout[];
+  shifts: MyShift[];
+  addresses: PayoutAddress[];
+}
+export const myPay = () => staffApi<MyPay>('/staff/v1/pay');
 // The owner's notifications (O-040, owner Q35; perm self, the owner only)
 
 export interface OwnerAlert {

@@ -32,8 +32,11 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-6)}`;
  * not a clock-out. A clawback debt or a missing price pays nothing now and waits for the next
  * clock-out.
  *
- * NEEDS_DESIGN_CLOCK_OUT: no board yet (D-041 NOT DRAWN); built from the kit's Sheet.
- * DESIGNER-REVIEW. Every sentence here is draft copy. COPY-UNSIGNED
+ * Board StaffMyPay, sheet tweak (docs/design-12nov/backlog.md section 4): its words are used here
+ * ("rulings overturned", the two-sentence thank-you, the owed and no-price lines, the foot line);
+ * the layout is still the kit's Sheet (DESIGNER-REVIEW: the board's total box, radio cards and
+ * motion). Adding an address is the security-key tap the API requires (lead call on the board's
+ * question 1: no passkey path is invented). Every sentence here is draft copy. COPY-UNSIGNED
  */
 export function ClockOut({ onDone, onCancel }: { onDone: (r: ClockOutResult) => void; onCancel: () => void }) {
   const textId = useId();
@@ -162,6 +165,10 @@ export function ClockOut({ onDone, onCancel }: { onDone: (r: ClockOutResult) => 
         <Button variant="quiet" onClick={onCancel}>
           Not yet
         </Button>
+        {/* Board StaffMyPay (sheet foot). COPY-UNSIGNED */}
+        <p className="x2f-staff-hint" data-part="clock-out-foot">
+          Clocking out logs you out. The total holds for 5 minutes; after that it's worked out again.
+        </p>
       </div>
     </Sheet>
   );
@@ -171,18 +178,18 @@ function ClockOutTotal({ sheet, id }: { sheet: ClockOutSheet; id: string }) {
   const lines = [
     `${sheet.disputes} ${sheet.disputes === 1 ? 'dispute' : 'disputes'} completed since your last paid clock-out`,
     ...(sheet.largeTrades > 0 ? [`${sheet.largeTrades} large-trade ${sheet.largeTrades === 1 ? 'share' : 'shares'}`] : []),
-    ...(sheet.clawbacks > 0 ? [`${sheet.clawbacks} taken back after a decision was overruled on appeal`] : []),
+    ...(sheet.clawbacks > 0 ? [`${sheet.clawbacks} taken back after a ruling was overturned on appeal`] : []),
   ];
   let text: string;
   if (sheet.due === 'pay') {
     const parts = sheet.usdCents !== '0' ? ` (${usdText(sheet.usdCents)} at today's price${sheet.atomic !== '0' ? `, plus ${xmrText(sheet.atomic)}` : ''})` : '';
     // not-a-refusal: the owner's thank-you ("we couldn't do it without you", lead calls q5), not a rule.
-    text = `You've earned ${xmrText(sheet.amountAtomic!)}${parts}. Thank you: we couldn't do it without you.`;
+    text = `You've earned ${xmrText(sheet.amountAtomic!)}${parts}. Thank you. We couldn't do it without you.`;
   } else if (sheet.due === 'owed') {
-    text = `Nothing is paid this time: decisions overruled on appeal took back more than you earned since. The rest, ${xmrText((-BigInt(sheet.amountAtomic ?? '0')).toString())}, comes off your next pay.`;
+    text = `Nothing is paid this time. Rulings overturned on appeal took back more than you earned since. The rest, ${xmrText((-BigInt(sheet.amountAtomic ?? '0')).toString())}, comes off your next pay. Thank you for your time today.`;
   } else if (sheet.due === 'no-price') {
     // not-a-refusal: a fault (the price feed is down), and the pay waits; nothing is refused.
-    text = 'The XMR price is not available just now, so your pay waits for your next clock-out. Nothing is lost.';
+    text = "Your pay waits for your next clock-out. The XMR price isn't available just now. Nothing is lost: everything here is paid next time. Thank you for your time today.";
   } else {
     text = 'Nothing to pay since your last paid clock-out. Thank you for your time.';
   }
