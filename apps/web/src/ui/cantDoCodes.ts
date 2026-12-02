@@ -113,6 +113,13 @@ export const CANT_DO_CODES = [
   'too-many-tickets',
   // Owner 30 Nov 2026 (review N3): a side's evidence allowance in a dispute (and its video cap inside it).
   'too-many-proofs',
+  // Plan 7 Task 18 (owner Q7; P7-A12): Delete my account waits for open trades, disputes, appeal
+  // windows, the window to dispute a refund, and a team (deleteAccountCantDoText; `lien` is above).
+  'trade-open',
+  'dispute-open',
+  'appeal-window',
+  'refund-dispute-window',
+  'team-not-empty',
 ] as const;
 export type CantDoCode = (typeof CANT_DO_CODES)[number];
 
@@ -413,6 +420,10 @@ export const CANT_DO_TITLE = {
   chat: "This chat can't open",
   team: "This can't be done on the team",
   accountType: "You can't switch to a vendor account",
+  // Plan 7 Task 18 (board DeleteAccount, blocked state). COPY-UNSIGNED
+  deleteAccount: "You can't delete your account yet",
+  // Board DeleteAccount, blocked state, word for word. COPY-UNSIGNED
+  deleteAccountOpen: "You can't delete your account while a trade or dispute is open",
   // Design build review 7 Nov: a title that says why (CantDoThat titles). COPY-UNSIGNED
   teamOwnerOnly: 'Only the owner can do this',
   // COPY-UNSIGNED: 'forbidden' is a role issue, not an owner-only one (lead's review, 7 Nov).
@@ -986,6 +997,66 @@ export function accountTypeCantDoText(code: CantDoCode): string {
       return teamCantDoText(code);
     default:
       return "Your account can't switch to a vendor account right now.";
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Delete my account (Plan 7 Task 18; owner Q7; P7-A12 lead defaults; board DeleteAccount).
+
+/** Every code that can refuse a delete (the API's DELETE_REFUSALS). */
+export const DELETE_ACCOUNT_REFUSALS = ['trade-open', 'appeal-window', 'dispute-open', 'lien', 'refund-dispute-window', 'team-not-empty'] as const satisfies readonly CantDoCode[];
+
+/** The title for a delete refusal: the board's for an open trade or dispute, else the general one. COPY-UNSIGNED */
+export function deleteAccountCantDoTitle(code: CantDoCode): string {
+  return code === 'trade-open' || code === 'dispute-open' ? CANT_DO_TITLE.deleteAccountOpen : CANT_DO_TITLE.deleteAccount;
+}
+
+/**
+ * The blocked card's one way out per refusal (lead review 59395550): where each is settled. The
+ * paths are the routes' own (LIENS_PATH in screens/liens/Liens.tsx, TEAM_PATH in teamCopy.ts; the
+ * web test pins them to those). Any other code, a refusal the web does not know among them, takes
+ * `trade-open`'s.
+ */
+export const DELETE_ACCOUNT_WAY: Record<(typeof DELETE_ACCOUNT_REFUSALS)[number], { to: string; label: string; part: string }> = {
+  'trade-open': { to: '/trades', label: 'See my open trades', part: 'see-trades' },
+  'dispute-open': { to: '/trades', label: 'See my open trades', part: 'see-trades' },
+  // COPY-UNSIGNED: an appeal or refund window (the trade itself is closed).
+  'appeal-window': { to: '/trades', label: 'See my trades', part: 'see-trades' },
+  'refund-dispute-window': { to: '/trades', label: 'See my trades', part: 'see-trades' },
+  // COPY-UNSIGNED: a lien, an unpaid fee or a freeze (Settings > What you owe).
+  lien: { to: '/settings/liens', label: 'See what you owe', part: 'see-liens' },
+  // COPY-UNSIGNED: team members or an open invite (Settings > Team).
+  'team-not-empty': { to: '/settings/team', label: 'Go to Team', part: 'see-team' },
+};
+
+/** The way out for a delete refusal (`trade-open`'s for any code outside DELETE_ACCOUNT_REFUSALS). */
+export function deleteAccountWay(code: CantDoCode): { to: string; label: string; part: string } {
+  return (DELETE_ACCOUNT_REFUSALS as readonly CantDoCode[]).includes(code)
+    ? DELETE_ACCOUNT_WAY[code as (typeof DELETE_ACCOUNT_REFUSALS)[number]]
+    : DELETE_ACCOUNT_WAY['trade-open'];
+}
+
+/** Why the account can't be deleted yet, and what to do. COPY-UNSIGNED (board DeleteAccount for the first two). */
+export function deleteAccountCantDoText(code: CantDoCode): string {
+  switch (code) {
+    case 'trade-open':
+      return 'You have an open trade. The other trader still needs to reach you, and the XMR in escrow has to be released or returned first. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.';
+    case 'dispute-open':
+      return 'You have an open dispute. The other trader and the moderator still need to reach you. Once it is finished, come back here and you can delete your account. Nothing changes in the meantime.';
+    case 'appeal-window':
+      return 'A ruling in one of your trades can still be appealed. Once the 48 hours to appeal are over, you can delete your account.';
+    case 'lien':
+      return 'Your account still has a lien, an unpaid fee or a freeze from a dispute, owed by you or to you. Once it is settled, you can delete your account.';
+    case 'refund-dispute-window':
+      return 'A refunded trade of yours can still be disputed by the buyer. Once that window is over, you can delete your account.';
+    case 'team-not-empty':
+      return 'Your account still has team members or an open invite. Remove them in Settings, Team, then you can delete your account.';
+    case 'weak-session':
+      return 'Deleting your account needs a Strong login. Log in with your passkey, security key or PGP key, then try again.';
+    case 'owner-only':
+      return teamCantDoText(code);
+    default:
+      return "Your account can't be deleted right now.";
   }
 }
 

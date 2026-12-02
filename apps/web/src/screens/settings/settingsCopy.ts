@@ -51,7 +51,7 @@ export const SETTINGS_TABS: readonly { id: SettingsTab; to: string }[] = [
 const OWNED: readonly [RegExp, SettingsTab][] = [
   [/^\/settings\/(?:security|changes|devices|idle-reminder)\/?$/, 'security'],
   [/^\/settings\/(?:alerts|jabber|jabber\/events)\/?$/, 'alerts'],
-  [/^\/settings\/(?:account|account-type|team|team\/log|blocked)\/?$/, 'account'],
+  [/^\/settings\/(?:account|account-type|team|team\/log|blocked|delete-account)\/?$/, 'account'],
   [/^\/settings\/preferences\/?$/, 'preferences'],
   [/^\/settings\/(?:help|privacy)\/?$/, 'help'],
 ];

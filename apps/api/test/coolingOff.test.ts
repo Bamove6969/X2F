@@ -1815,6 +1815,13 @@ describe('review round 2', () => {
         return { b: o.b, accountId: o.id, fire: () => o.b.put('/v1/account/type', { type: 'vendor', confirmToken }) };
       };
 
+      // Plan 7 Task 18: Delete my account (account/delete.ts), re-checked under the account lock.
+      ROWS['POST /v1/account/delete'] = async () => {
+        const o = await passkeyWithPassword();
+        const confirmToken = await issueConfirmToken(deps, { sessionId: await sessionOf(o.b), accountId: o.id, action: { kind: 'delete-account' }, method: 'passkey' });
+        return { b: o.b, accountId: o.id, fire: () => o.b.post('/v1/account/delete', { confirmToken }) };
+      };
+
       it('the table covers exactly LIVE_SESSION_ROUTES (the trading ones in take.test.ts)', () => {
         expect(Object.keys(ROWS).sort()).toEqual(LIVE_SESSION_ROUTES.filter((r) => !LIVE_SESSION_TRADING_ROUTES.includes(r)).sort());
       });

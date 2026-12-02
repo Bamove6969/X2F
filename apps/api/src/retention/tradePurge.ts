@@ -255,7 +255,12 @@ async function purgeOne(db: pg.Pool, code: string, now: Date): Promise<boolean> 
       // Back to the API's role for the running totals (x2f_purge deletes; it never writes a total).
       await client.query(`select set_config('role', $1, true)`, [role[0]!.r]);
 
+      // Plan 7 Task 18: a deleted account's running totals went with it; nothing is added back.
+      const deleted = new Set(
+        (await client.query<{ id: string }>(`select id::text as id from accounts where id = any($1::uuid[]) and closed_reason = 'deleted'`, [ids])).rows.map((r) => r.id),
+      );
       for (const id of ids) {
+        if (deleted.has(id)) continue;
         const b = share.get(id);
         if (!b) throw new Error('trade purge: account missing');
         const d = (k: keyof Omit<Counts, 'id'>): number => {

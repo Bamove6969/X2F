@@ -914,6 +914,18 @@ export interface AuthApi {
    */
   becomeVendor(b: Token): Promise<{ accountType: 'vendor' }>;
 
+  /**
+   * Plan 7 Task 18: what would refuse Delete my account right now (an API refusal code), or null.
+   * Advice only: the delete checks again.
+   */
+  deleteAccountCheck(): Promise<{ refusal: string | null }>;
+  /**
+   * Plan 7 Task 18: delete the account for good. Confirm `delete-account` (`deleteAccountAction`).
+   * 409 `trade-open`, `dispute-open`, `appeal-window`, `lien`, `refund-dispute-window` or
+   * `team-not-empty`; 403 `recovery-hold`, `weak-session`, `owner-only`. The session ends with it.
+   */
+  deleteAccount(b: Token): Promise<{ deleted: true }>;
+
   // Team members (Plan 2 Task 18). The account owner's side: a member gets 403 `owner-only`.
   getTeam(): Promise<{ members: TeamMember[]; max: number }>;
   /**
@@ -1150,6 +1162,8 @@ export function createAuthApi(o: { baseUrl?: string; fetch?: typeof fetch } = {}
     setAway: (b) => call('PUT', '/v1/account/away', b),
 
     becomeVendor: (b) => call('PUT', '/v1/account/type', { type: 'vendor', ...b }),
+    deleteAccountCheck: () => get('/v1/account/delete'),
+    deleteAccount: (b) => post('/v1/account/delete', b),
 
     getTeam: () => get('/v1/team'),
     inviteMember: (b) => post('/v1/team/invites', b),

@@ -124,9 +124,12 @@ export type AlertKind =
  * token or full wallet address. `now` is the server clock (`deps.clock()`), never the database's.
  */
 export async function addAlert(db: Queryable, accountId: string, kind: AlertKind, detail: object, now: Date): Promise<void> {
-  await db.query(`insert into alerts (account_id, kind, detail, created_at) values ($1, $2, $3, $4)`, [
-    accountId, kind, JSON.stringify(detail), now,
-  ]);
+  // Plan 7 Task 18: a deleted account (its tombstone, account/delete.ts) gets no alerts.
+  await db.query(
+    `insert into alerts (account_id, kind, detail, created_at)
+     select $1, $2, $3, $4 where not exists (select 1 from accounts where id = $1 and closed_reason = 'deleted')`,
+    [accountId, kind, JSON.stringify(detail), now],
+  );
 }
 
 /**

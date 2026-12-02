@@ -159,6 +159,14 @@ export function staffNameKey(name: string): string {
   return lookAlikeKey(name).replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
+/**
+ * Plan 7 Task 18 (owner Q7): what every reader shows in place of a deleted account's display name
+ * (its tombstone row holds exactly this, migration 950). Reserved as a whole name (with
+ * look-alikes, spaces and punctuation ignored) so no live account can pass for a deleted one.
+ * COPY-UNSIGNED
+ */
+export const DELETED_USER_NAME = 'Deleted user';
+
 const RESERVED_TOKENS = new Set(
   ['admin', 'administrator', 'moderator', 'mod', 'support', 'staff', 'owner', 'system', 'root', 'help', 'x2f', 'official'].map(lookAlikeKey),
 );
@@ -167,7 +175,7 @@ const RESERVED_TOKENS = new Set(
  * pretend traders), so no real account can be shown as the model counterparty. Compared with
  * look-alikes folded and every non-letter and non-digit dropped (as `isReserved` flattens).
  */
-const RESERVED_NAMES = new Set(['example_seller', 'example_buyer'].map((n) => lookAlikeKey(n).replace(/[^\p{L}\p{N}]+/gu, '')));
+const RESERVED_NAMES = new Set(['example_seller', 'example_buyer', DELETED_USER_NAME].map((n) => lookAlikeKey(n).replace(/[^\p{L}\p{N}]+/gu, '')));
 const F = { admin: lookAlikeKey('admin'), x2f: lookAlikeKey('x2f'), staff: lookAlikeKey('staff'), moderator: lookAlikeKey('moderator'), support: lookAlikeKey('support') };
 
 /** Reserved words and their look-alikes, as whole tokens or by the prefix and suffix rules. */
