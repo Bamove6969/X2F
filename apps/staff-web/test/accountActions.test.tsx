@@ -418,6 +418,15 @@ describe('StaffList: Reset this member\'s security (owner, D-032)', () => {
     expect(body.tapId).toBe('tap-1');
     expect(Date.parse(body.expiresAt) - Date.now()).toBeLessThanOrEqual(24 * H);
     expect((document.querySelector('input[aria-label="Security reset link"]') as HTMLInputElement).value).toBe('https://staff.x2f.test/invite/TOKEN');
+    // Board StaffList: the reset link panel's title, line and "See the reset page" (a new tab, so the link stays shown).
+    const panel = document.querySelector('[data-part="reset-link"]')!;
+    expect(panel.classList.contains('x2f-staff-reset-panel')).toBe(true);
+    expect(panel.querySelector('h2')?.textContent).toBe('Reset link for dmitri_k');
+    expect(panel.querySelector('p')?.textContent).toBe('Their old keys are gone. Send them this link privately. It works once and ends in 24 h. They add new keys, then log in as before.');
+    const see = [...panel.querySelectorAll('a')].find((a) => a.textContent === 'See the reset page')!;
+    expect(see.getAttribute('href')).toBe('https://staff.x2f.test/invite/TOKEN');
+    expect(see.getAttribute('target')).toBe('_blank');
+    expect(button('Copy link', panel)).toBeDefined();
   });
 
   it('a non-owner never sees the button (the page is the owner\'s; the API refuses anyone else)', async () => {

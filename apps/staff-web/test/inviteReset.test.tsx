@@ -18,7 +18,7 @@ const empty = { keys: 0, passkeys: 0, pgp: 0, keyCheckCode: null };
 const resetView = (resume: typeof empty | { keys: number; passkeys: number; pgp: number; keyCheckCode: string | null } | null = empty) => ({
   role: 'mod',
   hours: 'any',
-  expiresAt: new Date().toISOString(),
+  expiresAt: '2026-11-13T14:05:00.000Z',
   resume,
   reset: true,
 });
@@ -48,6 +48,10 @@ describe('Invite page for a security-reset link (D-032)', () => {
     const api = fakeApi({ 'GET /staff/v1/invites/accept/:token': { body: resetView() } });
     await open();
     expect(document.querySelector('[data-screen]')?.getAttribute('data-screen')).toBe('invite-reset');
+    // The screen name beside the logo, and the link's end from the API's expiresAt (mono, UTC).
+    expect(part('screen-name')?.textContent).toBe('Reset your login');
+    expect(part('reset-link-line')?.textContent).toBe('This reset link works once. It ends on 13 Nov 2026, 14:05 UTC.');
+    expect(part('reset-link-line')?.querySelector('.x2f-staff-mono')?.textContent).toBe('13 Nov 2026, 14:05 UTC');
     expect(h1()).toBe('Set up your login again');
     expect(part('reset-sub')?.textContent).toBe(
       'The owner reset your login. Add new keys to get back in. Your names, role, login hours and signed Terms stay as they were.',
@@ -99,6 +103,13 @@ describe('Invite page for a security-reset link (D-032)', () => {
     expect(part('reset-caution')).toBeNull();
   });
 
+  it('leaves the link line out when the API sends no usable expiry', async () => {
+    fakeApi({ 'GET /staff/v1/invites/accept/:token': { body: { ...resetView(), expiresAt: undefined } } });
+    await open();
+    expect(h1()).toBe(RESET_COPY.title);
+    expect(part('reset-link-line')).toBeNull();
+  });
+
   it('goes to the keys even without a resume (the reset link always has the account)', async () => {
     fakeApi({ 'GET /staff/v1/invites/accept/:token': { body: resetView(null) } });
     await open();
@@ -116,6 +127,8 @@ describe('Invite page for a security-reset link (D-032)', () => {
     expect(h1()).toBe('Join the X2F staff');
     expect(part('invite-role')?.textContent).toBe("You're invited as Moderator. You can log in at any time.");
     expect(part('reset-caution')).toBeNull();
+    expect(part('screen-name')).toBeNull();
+    expect(part('reset-link-line')).toBeNull();
     expect(document.body.textContent).not.toContain(RESET_COPY.title);
   });
 });

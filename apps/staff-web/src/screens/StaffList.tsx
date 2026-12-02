@@ -15,7 +15,7 @@ import {
   type Member,
 } from '../api.js';
 import { faultText, refusalOf, type StaffRefusal } from '../refusals.js';
-import { Button, CantDoThat, Notice, Sheet } from '../ui/kit.js';
+import { Button, CantDoThat, ExternalLink, Notice, Sheet } from '../ui/kit.js';
 import { KeyTapDialog } from '../ui/KeyTapDialog.js';
 import { ROLE_LABELS } from '../ui/RoleChip.js';
 import { PageTitle, useMe } from '../ui/StaffShell.js';
@@ -479,14 +479,18 @@ export function StaffList() {
       ) : null}
 
       {resetLink !== null ? (
-        <section className="x2f-stack" aria-label="Security reset" data-part="reset-link">
-          <span className="x2f-staff-hint">{`${resetLink.name}'s security is reset. Send them this set-up link privately: it works once and expires in 24 hours. It is shown only now.`}</span>
+        // Board StaffList (docs/design-12nov/backlog.md section 3): the reset link panel. COPY-UNSIGNED
+        <section className="x2f-stack x2f-staff-reset-panel" aria-labelledby="staff-reset-link-h" data-part="reset-link">
+          <h2 id="staff-reset-link-h" className="x2f-h2">{`Reset link for ${resetLink.name}`}</h2>
+          <p className="x2f-staff-hint">Their old keys are gone. Send them this link privately. It works once and ends in 24 h. They add new keys, then log in as before.</p>
           <div className="x2f-staff-hours-row">
             <input aria-label="Security reset link" type="text" readOnly className="x2f-input x2f-staff-link" value={resetLink.link} data-mask="" />
             <Button variant="secondary" onClick={() => void copyReset()}>
               Copy link
             </Button>
           </div>
+          {/* A new tab, so the link (shown only now) stays on this page. */}
+          <ExternalLink href={resetLink.link}>See the reset page</ExternalLink>
           {resetCopied ? (
             <span className="x2f-staff-hint" role="status">
               Copied.

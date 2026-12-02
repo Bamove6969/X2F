@@ -11,6 +11,7 @@ import { PgpProof } from '../ui/PgpProof.js';
 import { ROLE_LABELS } from '../ui/RoleChip.js';
 import { TermsStep } from '../ui/TermsStep.js';
 import { DISPLAY_NAME_SPACES, hasSpace } from '../ui/noSpaces.js';
+import { dayMinuteUtc } from './staffFormat.js';
 import '../ui/staff.css';
 
 // Every sentence on this screen is draft copy (no board: DESIGNER-REVIEW). COPY-UNSIGNED
@@ -29,6 +30,10 @@ export const RESET_COPY = {
   // not-a-refusal: says what the owner's reset already did, before the keys are added.
   cautionTitle: 'Your old keys no longer work',
   cautionBody: 'Your passkeys, security keys and PGP keys were removed and you were logged out everywhere. Your open cases went back to the queue.',
+  /** The screen name beside the logo. */
+  screen: 'Reset your login',
+  /** Before the expiry (mono, UTC): "This reset link works once. It ends on 13 Nov 2026, 14:05 UTC." */
+  linkLine: 'This reset link works once. It ends on',
   keysTitle: 'Your login keys',
   done: 'Your login is set up again',
 } as const;
@@ -202,6 +207,8 @@ export function Invite() {
 
   const role = invite?.role ?? 'helper';
   const reset = invite?.reset === true;
+  /** The link's end, from the API's `expiresAt`; the line is left out when it is missing or not a date. */
+  const resetEnds = reset && typeof invite?.expiresAt === 'string' ? dayMinuteUtc(invite.expiresAt) : null;
   const moderator = role === 'mod' || role === 'senior';
 
   return (
@@ -209,6 +216,11 @@ export function Invite() {
       <p className="x2f-staff-eyebrow">
         <Icon name="shield" size={16} />
         X2F Staff
+        {reset ? (
+          <span className="x2f-staff-eyebrow__screen" data-part="screen-name">
+            {RESET_COPY.screen}
+          </span>
+        ) : null}
       </p>
       {step === 'loading' ? <div aria-busy="true" /> : null}
       {step === 'gone' ? (
@@ -229,6 +241,12 @@ export function Invite() {
           <Notice tone="caution" title={RESET_COPY.cautionTitle} live="off" data-part="reset-caution">
             {RESET_COPY.cautionBody}
           </Notice>
+          {resetEnds !== null ? (
+            <p className="x2f-staff-step__text" data-part="reset-link-line">
+              {`${RESET_COPY.linkLine} `}
+              <span className="x2f-staff-mono">{resetEnds}</span>.
+            </p>
+          ) : null}
         </>
       ) : null}
       {invite !== null && !reset && (step === 'terms' || step === 'name' || step === 'keys') ? (
