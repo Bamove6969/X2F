@@ -143,12 +143,6 @@ describe('GET /v1/account/liens (rules 1-3: what the debtor owes and the credito
       `update liens set grace_method = 'Bank transfer', grace_until = $2 where id = $1`,
       [l.id, new Date(T0.getTime() + 7 * 86_400_000)],
     );
-    const ownerId = (await deps.db.query<{ id: string }>("select id::text from accounts where kind = 'owner'")).rows[0]?.id ?? (await seedStaff(deps, { role: 'owner' })).id;
-    const ob = new StaffBrowser(app).withSession((await insertSession(deps, ownerId, 'staff')).token);
-    const tapId = await seedTap(deps, ownerId, { kind: 'lien-uncollectible', lienId: l.id });
-    const wo = await ob.post(`/staff/v1/liens/${l.id}/uncollectible`, { tapId });
-    expect(wo.statusCode, wo.body).toBe(200);
-
     const asTrader = async (id: string) => {
       const token = (await insertSession(deps, id, 'trader')).token;
       const headers = { cookie: `${SESSION_COOKIE}=${token}`, origin: TRADER_ORIGIN };
@@ -159,6 +153,15 @@ describe('GET /v1/account/liens (rules 1-3: what the debtor owes and the credito
     };
 
     const debtorClient = await asTrader(l.debtor);
+    const before = (await debtorClient.get('/v1/account/liens')).json() as { owes: Array<{ grace?: { mode?: string } }> };
+    expect(before.owes[0]?.grace?.mode).toBe('grace');
+
+    const ownerId = (await deps.db.query<{ id: string }>("select id::text from accounts where kind = 'owner'")).rows[0]?.id ?? (await seedStaff(deps, { role: 'owner' })).id;
+    const ob = new StaffBrowser(app).withSession((await insertSession(deps, ownerId, 'staff')).token);
+    const tapId = await seedTap(deps, ownerId, { kind: 'lien-uncollectible', lienId: l.id });
+    const wo = await ob.post(`/staff/v1/liens/${l.id}/uncollectible`, { tapId });
+    expect(wo.statusCode, wo.body).toBe(200);
+
     const dRes = await debtorClient.get('/v1/account/liens');
     expect(dRes.statusCode, dRes.body).toBe(200);
     const d = dRes.json() as { owes: Record<string, unknown>[]; owedTo: Record<string, unknown>[] };

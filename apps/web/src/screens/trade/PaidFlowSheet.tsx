@@ -65,6 +65,9 @@ export function refusalText(r: TradeEscrow['refusal']): string | null {
       return "The trade's details on the server don't match what you agreed to. Don't send any money. Open a dispute if this doesn't clear.";
     case 'attempts-exhausted':
       return "Your device couldn't settle this trade. Open a dispute.";
+    case 'release-unbuildable':
+      // Item 29 (UNBUILDABLE: an output is below its network fee share). COPY-UNSIGNED
+      return 'This trade is too small to pay out after network fees. Contact support.';
     case 'payout-not-confirmed':
       // Plan 6 Task 17. COPY-UNSIGNED
       return "Confirm your payout wallet on this device first. Don't send any money until you have.";

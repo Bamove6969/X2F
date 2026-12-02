@@ -17,9 +17,10 @@ import { expect, test, type Locator, type Page, type Request, type Route } from 
 import { startFixtures } from './fixtures-serve.js';
 import { boardTexts, boardViewport, missingTexts, reportPixels } from './parity.js';
 import { PHONE_VIEWPORTS, expectPhoneLayout } from './phone.js';
+import { webPortFor } from './ports.js';
 
 const CODE = 'K7M2-9QXA-4FTR-8WPN';
-const PORT = 4322;
+const PORT = webPortFor('release');
 const BASE = `http://127.0.0.1:${PORT}`;
 
 let server: FastifyInstance;

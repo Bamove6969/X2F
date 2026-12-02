@@ -94,7 +94,10 @@ export interface ConfirmedTrade {
  * field, or a paid state it never tapped); no release is signed. Refunds are never refused for
  * an amount (they pay the whole balance to the seller's signed address whatever the amount).
  * `attempts-exhausted`: the party used up its settlement attempts for the current outcome; it is
- * not retried (the trade needs a dispute or another outcome). `view-mismatch`: the API's trade
+ * not retried (the trade needs a dispute or another outcome). `release-unbuildable`: the wallet
+ * refused to build this release for good (an output is below its network fee share,
+ * `PartyError('unbuildable')`); it is not retried, and the party stays alive for another outcome.
+ * `view-mismatch`: the API's trade
  * view disagrees with the deal this device signed (role, poster, currency, rate or maximum);
  * nothing is settled while it does, and the trade goes on once the view is right again (a lying
  * or drifting API never stops the device's key share for good). It is also `view-mismatch` when the
@@ -104,7 +107,7 @@ export interface ConfirmedTrade {
  * device (payoutPins.ts), so nothing that pays the buyer is co-signed until the user confirms it
  * (`EscrowStatus.payoutToConfirm`, the `confirm-payout` action). Refunds and cancels are unaffected.
  */
-export type EscrowRefusal = 'amount-out-of-range' | 'amount-changed' | 'paid-amount-refused' | 'paid-amount-waiting' | 'amount-unknown' | 'attempts-exhausted' | 'view-mismatch' | 'payout-not-confirmed';
+export type EscrowRefusal = 'amount-out-of-range' | 'amount-changed' | 'paid-amount-refused' | 'paid-amount-waiting' | 'amount-unknown' | 'attempts-exhausted' | 'release-unbuildable' | 'view-mismatch' | 'payout-not-confirmed';
 
 export interface EscrowStatus {
   phase: EscrowPhase;
@@ -507,6 +510,8 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     private refusal: EscrowRefusal | null = null;
     /** The party gave up on these outcomes (attempts used up); shown, never retried silently. */
     private exhausted = new Set<string>();
+    /** Outcomes the wallet cannot build (output below its network fee share); shown, never retried. */
+    private unbuildable = new Set<string>();
     private phase: EscrowPhase = 'idle';
     private last = '';
     /** The settle() call in flight, by outcome key. */
@@ -1306,7 +1311,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     /** The one place the app calls settle(): cosignPolicy over exactly what the party will pay. */
     private settle(o: Outcome, approvedPrior = false): void {
       const k = key(o);
-      if (this.error || !this.party || this.inflight === k || this.refused.has(k) || this.exhausted.has(k)) return;
+      if (this.error || !this.party || this.inflight === k || this.refused.has(k) || this.exhausted.has(k) || this.unbuildable.has(k)) return;
       // The party pays only when the balance equals the payouts' sum, so that is the balance the policy checks.
       // `approvedPrior` only from resumePrior (review M2): an outcome the policy passed when it was first handed over.
       if (!approvedPrior) {
@@ -1333,6 +1338,12 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         },
         (e: unknown) => {
           if (this.inflight === k) this.inflight = null;
+          if (e instanceof PartyError && e.code === 'unbuildable') {
+            this.unbuildable.add(k);
+            this.refusal = 'release-unbuildable';
+            this.emit();
+            return;
+          }
           if (e instanceof PartyError && e.code === 'bad-outcome') {
             if (/already signed/.test(e.message)) {
               this.refused.add(k);
@@ -1561,7 +1572,15 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       this.resumePrior();
       // An amount this device does not accept is refused visibly (never silently) until it fits.
       // Plan 6 Task 17: the buyer's payout must be pinned on this device before anything pays it.
-      this.refusal = this.refusalFor(v) ?? (this.payoutUnconfirmed() ? 'payout-not-confirmed' : null) ?? (r.intent?.outcome && this.exhausted.has(key(r.intent.outcome)) ? 'attempts-exhausted' : null);
+      const outcomeKey = r.intent?.outcome ? key(r.intent.outcome) : null;
+      this.refusal =
+        this.refusalFor(v) ??
+        (this.payoutUnconfirmed() ? 'payout-not-confirmed' : null) ??
+        (outcomeKey && this.unbuildable.has(outcomeKey)
+          ? 'release-unbuildable'
+          : outcomeKey && this.exhausted.has(outcomeKey)
+            ? 'attempts-exhausted'
+            : null);
       // Plan 4 rulings: while disputed, a verified ruling for this side is the one outcome this
       // device works toward; once saved as the `ruling` intent nothing else replaces it.
       if (v.state === 'disputed' && (await this.rulingTick(f, changed))) return this.refresh();

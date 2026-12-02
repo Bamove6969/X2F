@@ -10,9 +10,10 @@ import { PAY_NOW, PAY_SECURED, PAY_SECURING } from '../src/fixtures/payBoard.js'
 import type { TradeView } from '../src/screens/trade/payTypes.js';
 import { startFixtures } from './fixtures-serve.js';
 import { expectParity } from './parity.js';
+import { webPortFor } from './ports.js';
 import { INSIDE } from './session.js';
 
-const PORT = 4320;
+const PORT = webPortFor('pay');
 const CODE = PAY_SECURING.code;
 const ROOM = `http://127.0.0.1:${PORT}/trade/${CODE}`;
 

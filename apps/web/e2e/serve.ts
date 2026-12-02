@@ -3,9 +3,10 @@
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import { clientErrorHandler, frameworkErrors, serveWeb } from '../../api/src/static/serve.js';
+import { webBasePort } from './ports.js';
 
 const app = Fastify({ logger: false, frameworkErrors, clientErrorHandler });
-const PORT = Number(process.env.X2F_E2E_PORT ?? 4317);
+const PORT = webBasePort();
 await serveWeb(app, {
   root: fileURLToPath(new URL('../dist', import.meta.url)),
   relayOrigin: 'wss://relay.x2f.invalid',

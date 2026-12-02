@@ -13,10 +13,11 @@ import type { TradeView } from '../src/screens/trade/payTypes.js';
 import { stubBrowseApi } from './browse-stub.js';
 import { startFixtures } from './fixtures-serve.js';
 import { FOLD_VIEWPORTS, expectPhoneLayout, setPhone } from './phone.js';
+import { webPortFor } from './ports.js';
 import { sellerView } from './refundViews.js';
 import { INSIDE } from './session.js';
 
-const PORT = 4326;
+const PORT = webPortFor('fold');
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const ROOM = `${ORIGIN}/trade/${PAY_SECURED.code}`;
 /** The emulated book fold: an 840 px inner screen with a 16 px hinge from 412 to 428 px. */
