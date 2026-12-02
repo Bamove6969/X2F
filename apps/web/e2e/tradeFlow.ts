@@ -222,12 +222,8 @@ export async function untilState(t: Trader, code: string, states: string[], time
   return v;
 }
 
-/** What `w` received in transaction `txHash` (atomic). */
-export async function receivedIn(w: MoneroWalletFull, txHash: string): Promise<bigint> {
-  await w.sync();
-  const ts = (await w.getIncomingTransfers({} as never)).filter((t) => t.getTx().getHash() === txHash);
-  return ts.reduce((s, t) => s + t.getAmount(), 0n);
-}
+/** What `w` received in transaction `txHash` (atomic); lives in regtestKit.ts beside `releasePayoutsLanded`. */
+export { receivedIn } from './regtestKit.js';
 
 /** The hashes of every transaction `w` has received. */
 export async function incomingTxs(w: MoneroWalletFull): Promise<Set<string>> {

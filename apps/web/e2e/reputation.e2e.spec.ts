@@ -14,8 +14,8 @@
  * 20th graduates it.
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { contextFor, DESKTOP, feeWallet, mine, PHONE, signUp, sql, tradeView, txFee, type Size, type Trader } from './regtestKit.js';
-import { AMOUNT, FEE, fund, holdToRelease, inRooms, LONG, markPaid, offer, openTrade, receivedIn, shows, untilState, type Open, type TradeView } from './tradeFlow.js';
+import { contextFor, DESKTOP, mine, PHONE, releasePayoutsLanded, signUp, sql, tradeView, type Size, type Trader } from './regtestKit.js';
+import { AMOUNT, FEE, fund, holdToRelease, inRooms, LONG, markPaid, offer, openTrade, shows, untilState, type Open, type TradeView } from './tradeFlow.js';
 
 const SIZES: Array<[string, Size]> = [['phone 390×844', PHONE], ['desktop 1280×800', DESKTOP]];
 
@@ -43,21 +43,15 @@ async function receipt(browser: Browser, o: { amount: string; code: string }): P
 }
 
 /**
- * The release paid out exactly (as trade.e2e.spec.ts checks it): the buyer gets the amount less the
- * 1% fee and the whole network fee, the fee wallet exactly 1% (a buy ad: the poster pays the fee).
+ * The release paid out exactly (as trade.e2e.spec.ts checks it, `releasePayoutsLanded`): a buy ad,
+ * so the poster (buyer) pays the 1% fee and gets the amount less it; the buyer, fee wallet and
+ * payroll wallet each bear their equal share of the network fee, and the 1% is split between the
+ * fee and payroll wallets.
  */
 async function payoutLanded(o: Open, v: TradeView): Promise<void> {
   expect(v.txHash).toMatch(/^[0-9a-f]{64}$/);
   await mine(12);
-  const network = await txFee(v.txHash!);
-  expect(network).toBeGreaterThan(0n);
-  expect(await receivedIn(o.buyer.wallet, v.txHash!)).toBe(AMOUNT - FEE - network);
-  const fw = await feeWallet();
-  try {
-    expect(await receivedIn(fw, v.txHash!)).toBe(FEE);
-  } finally {
-    await fw.close();
-  }
+  await releasePayoutsLanded(o.buyer.wallet, v.txHash!, AMOUNT - FEE, FEE);
 }
 
 /** `cents` as the app writes a USD total ("$40.00"). */

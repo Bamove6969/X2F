@@ -6,11 +6,10 @@
  * receiving wallet itself.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { feeFor, networkFeeShares } from '@x2f/core';
-import { feeSplit } from '@x2f/trade';
+import { feeFor } from '@x2f/core';
 import { foreignIdentityRegistration } from '../../../tools/regtest/e2e/foreignIdentity.js';
 import { modHoldsSellerSet } from '../../../tools/regtest/e2e/modState.js';
-import { contextFor, DESKTOP, feeWallet, mine, pay, payrollWallet, PHONE, sql, stack, tradeView, txFee, type Size } from './regtestKit.js';
+import { contextFor, DESKTOP, feeWallet, mine, pay, PHONE, releasePayoutsLanded, sql, stack, tradeView, txFee, type Size } from './regtestKit.js';
 import { AMOUNT, buyerCancels, copiedFunding, dismissTips, FEE, fund, holdToRelease, inRooms, incomingTxs, LONG, markPaid, openTrade, receivedIn, shows, untilState, XMR, type TradeView } from './tradeFlow.js';
 
 const SIZES: Array<[string, Size]> = [['phone 390×844', PHONE], ['desktop 1280×800', DESKTOP]];
@@ -68,36 +67,6 @@ async function refundLanded(o: { buyer: Parameters<typeof untilState>[0]; seller
     expect(await receivedIn(fw, v.txHash!)).toBe(0n);
   } finally {
     await fw.close();
-  }
-}
-
-/**
- * A completed release pays three receiving outputs: the buyer, X2F's fee wallet (half of 1%, odd
- * unit included), and X2F's payroll wallet (the other half; owner 26 Nov 2026, `feeSplit`). All
- * three bear their equal wallet2 share of the network fee (`networkFeeShares`; owner 16 Nov 2026).
- */
-async function releasePayoutsLanded(
-  buyerWallet: Parameters<typeof receivedIn>[0],
-  txHash: string,
-  buyerGross: bigint,
-  fee: bigint,
-): Promise<void> {
-  const network = await txFee(txHash);
-  expect(network).toBeGreaterThan(0n);
-  const [buyerShare, feeShare, payrollShare] = networkFeeShares(network, [true, true, true]);
-  const { feeWalletAtomic, payrollAtomic } = feeSplit(fee);
-  expect(await receivedIn(buyerWallet, txHash)).toBe(buyerGross - buyerShare!);
-  const fw = await feeWallet();
-  try {
-    expect(await receivedIn(fw, txHash)).toBe(feeWalletAtomic - feeShare!);
-  } finally {
-    await fw.close();
-  }
-  const pw = await payrollWallet();
-  try {
-    expect(await receivedIn(pw, txHash)).toBe(payrollAtomic - payrollShare!);
-  } finally {
-    await pw.close();
   }
 }
 
