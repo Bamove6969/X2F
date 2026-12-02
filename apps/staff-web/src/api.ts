@@ -757,6 +757,36 @@ export interface RevenueReport {
   treasuryNetworkFeesRecorded: boolean;
   owedOutstandingAtomic: string | null;
 }
+/**
+ * Mirrors apps/api `StatsReport` (Plan 7 Task 14, `GET /staff/v1/stats`, stats.read: the owner's
+ * alone): the daily aggregate figures for UTC days `from` to `to`. `currency` and `method` are null
+ * for the site-wide figure (new accounts); `value` is a whole number as a decimal string (the XMR
+ * volume in atomic units).
+ */
+export type StatsMetric =
+  | 'offers_live'
+  | 'trades_started'
+  | 'trades_completed'
+  | 'trades_refunded_or_cancelled'
+  | 'disputes_opened'
+  | 'disputes_closed'
+  | 'xmr_volume_atomic'
+  | 'accounts_new';
+export interface StatsRow {
+  day: string;
+  metric: StatsMetric;
+  currency: string | null;
+  method: string | null;
+  value: string;
+}
+export interface StatsReport {
+  from: string;
+  to: string;
+  rows: StatsRow[];
+}
+/** Without a range, the API's default: the 30 days up to yesterday. */
+export const stats = (q?: { from: string; to: string }) => staffApi<StatsReport>(q === undefined ? '/staff/v1/stats' : `/staff/v1/stats?from=${q.from}&to=${q.to}`);
+
 /** Without a range, by month over the API's default range (the twelve months to today). */
 export const revenue = (q?: { by: 'day' | 'month'; from: string; to: string }) =>
   staffApi<RevenueReport>(q === undefined ? '/staff/v1/revenue?by=month' : `/staff/v1/revenue?by=${q.by}&from=${q.from}&to=${q.to}`);
