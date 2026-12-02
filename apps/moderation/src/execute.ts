@@ -1,4 +1,4 @@
-import { releaseTag, type Outcome, type PartyHandle, type Payout } from '@x2f/escrow';
+import { PartyError, releaseTag, type Outcome, type PartyHandle, type Payout } from '@x2f/escrow';
 import { ESCROW_OUTCOMES, type RulingRefusal } from '@x2f/staff';
 import { signRulingStatement, type RulingKind, type RulingStatement } from '@x2f/trade';
 import { gateCheck, type GateContext, type GateRefusal, type GateRuling, type GateSource, type GateStore, type RecordedTerms, type RulingExecution, type StoredRulings } from './gate/index.js';
@@ -79,8 +79,8 @@ export type RulingSource = GateSource & { storedRulings(code: string): Promise<S
 /** The refund this trade's desk armed (`DeskRecord.armed`), or null (security review 2026-11-12 M5). */
 export type DeskArmed = { kind: 'auto-refund' | 'buyer-cancel'; blocked?: string | null } | null;
 
-/** Why a handed ruling payout waits on its winner (see above), or null once the winner took part. */
-export type RulingWait = 'winner-committed' | 'winner-offline';
+/** Why a handed ruling payout waits on its winner (see above), or cannot be built (`unbuildable`, Item 34), or null once the winner took part. */
+export type RulingWait = 'winner-committed' | 'winner-offline' | 'unbuildable';
 
 /** How long after the payout was recorded a winner that has not taken part is named (lead default, owner question). */
 export const RULING_WINNER_WAIT_MS = 60 * 60_000;
@@ -124,7 +124,7 @@ export interface RulingStepInput {
   reportRefusal?(r: { rulingId: string; reason: RulingRefusal | null }): Promise<boolean>;
 }
 
-export type RulingStepResult = 'none' | 'settled' | 'paused' | 'no-terms' | 'waiting-funds' | 'desk-armed' | 'no-escrow' | 'announce-failed' | `refused-${string}` | 'mismatch' | 'handed' | 'in-flight';
+export type RulingStepResult = 'none' | 'settled' | 'paused' | 'no-terms' | 'waiting-funds' | 'desk-armed' | 'no-escrow' | 'announce-failed' | `refused-${string}` | 'mismatch' | 'handed' | 'in-flight' | 'unbuildable';
 
 export interface RulingExecutor {
   step(s: RulingStepInput): Promise<RulingStepResult>;
@@ -157,10 +157,14 @@ const keyOf = (rulingId: string, winner: string, p: RulingExecution['payouts']):
 export function rulingExecutor(o: RulingExecutorOptions): RulingExecutor {
   /** The payout handed to the party in this process, per trade code (its key). */
   const inFlight = new Map<string, string>();
+  /** Item 34 (UNBUILDABLE): `${code}|${key}` payouts that party.settle() refused as unbuildable in this process (not retried). */
+  const unbuildable = new Set<string>();
   /** The statement the API accepted in this process, per trade code (its payout key). */
   const announced = new Map<string, string>();
   /** The wait reason the API took in this process, per trade code (absent: none reported yet). */
   const waitReported = new Map<string, RulingWait | null>();
+  /** In-flight reportWait calls per trade code, so a rejection handler and an immediate step() never double-send. */
+  const waitInFlight = new Map<string, { why: RulingWait | null; done: Promise<void> }>();
   /** Review p4t22 M1 (d): the gate refusal the API took in this process, per trade code (`rulingId:reason`, or `rulingId:` for a clear). */
   const refusalReported = new Map<string, string>();
   const waitMs = o.winnerWaitMs ?? RULING_WINNER_WAIT_MS;
@@ -186,22 +190,41 @@ export function rulingExecutor(o: RulingExecutorOptions): RulingExecutor {
     return view.elsewhere?.txSet === true ? 'winner-committed' : 'winner-offline';
   };
 
+  /** Sends one wait-reason change to the API (bounded, deduplicated while in flight); a refused report is tried again. */
+  const sendWait = async (s: RulingStepInput, why: RulingWait | null, logChange: boolean): Promise<void> => {
+    if (!s.reportWait) return;
+    const was = waitReported.get(s.code);
+    if (was === why) return;
+    const active = waitInFlight.get(s.code);
+    if (active?.why === why) {
+      await active.done;
+      return;
+    }
+    const done = (async () => {
+      if (was === undefined && why === null) {
+        // Nothing was said in this process: one clear, in case an earlier process reported a reason.
+        const took = await bounded(() => s.reportWait!(null));
+        if (took) waitReported.set(s.code, null);
+        return;
+      }
+      const took = await bounded(() => s.reportWait!(why));
+      if (!took) return;
+      waitReported.set(s.code, why);
+      if (logChange) o.log({ reason: why === null ? 'ruling-winner-joined' : `ruling-${why}` });
+    })();
+    waitInFlight.set(s.code, { why, done });
+    try {
+      await done;
+    } finally {
+      if (waitInFlight.get(s.code)?.done === done) waitInFlight.delete(s.code);
+    }
+  };
+
   /** Logs and reports a change of the wait reason (never anything else); a refused report is tried again. */
   const waitPass = async (s: RulingStepInput, ex: RulingExecution, cosigner: 'buyer' | 'seller'): Promise<void> => {
     const why = waitOf(s, ex, cosigner);
-    if (why === undefined || !s.reportWait) return;
-    const was = waitReported.get(s.code);
-    if (was === why) return;
-    if (was === undefined && why === null) {
-      // Nothing was said in this process: one clear, in case an earlier process reported a reason.
-      const took = await bounded(() => s.reportWait!(null));
-      if (took) waitReported.set(s.code, null);
-      return;
-    }
-    const took = await bounded(() => s.reportWait!(why));
-    if (!took) return;
-    waitReported.set(s.code, why);
-    o.log({ reason: why === null ? 'ruling-winner-joined' : `ruling-${why}` });
+    if (why === undefined) return;
+    await sendWait(s, why, true);
   };
 
   /**
@@ -308,6 +331,11 @@ export function rulingExecutor(o: RulingExecutorOptions): RulingExecutor {
       }
       announced.set(s.code, key);
     }
+    const unbuildableKey = `${s.code}|${key}`;
+    if (unbuildable.has(unbuildableKey)) {
+      await sendWait(s, 'unbuildable', false);
+      return 'unbuildable';
+    }
     const other = winner === 'buyer' ? 'seller' : 'buyer';
     const outcomeWith = (cosigner: 'buyer' | 'seller'): Outcome => ({ kind: 'release', to: auth.settle!.payouts, builder: 'mod', cosigner });
     const current = s.handle.currentRelease?.() ?? null;
@@ -360,10 +388,18 @@ export function rulingExecutor(o: RulingExecutorOptions): RulingExecutor {
               o.log({ reason: 'ruling-settled-unsaved' });
             },
           ),
-      () => {
+      (err) => {
         // Replaced by the same payouts with the other co-signer: nothing failed.
         if (inFlight.get(s.code) !== flightKey) return;
-        inFlight.delete(s.code); // the next pass asks again
+        inFlight.delete(s.code);
+        if (err instanceof PartyError && err.code === 'unbuildable') {
+          if (!unbuildable.has(unbuildableKey)) {
+            unbuildable.add(unbuildableKey);
+            o.log({ reason: 'ruling-unbuildable' });
+          }
+          void sendWait(s, 'unbuildable', false);
+          return;
+        }
         o.log({ reason: 'ruling-settle-failed' });
       },
     );

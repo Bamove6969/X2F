@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { releaseTag, type Outcome, type PartyHandle } from '@x2f/escrow';
+import { PartyError, releaseTag, type Outcome, type PartyHandle } from '@x2f/escrow';
 import { escrowPlan, verifyRulingStatement, type RulingStatement } from '@x2f/trade';
 import sodium from 'libsodium-wrappers';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -874,3 +874,91 @@ describe('either trader co-signs the ruling payout', () => {
     expect(p.settles.at(-1)!.to).toEqual(p.settles[0]!.to);
   });
 });
+
+describe('Item 34: unbuildable ruling payouts stop retrying, log once, and report to staff', () => {
+  function rejectableParty() {
+    const settles: Outcome[] = [];
+    const waiters: Array<{ resolve: (tx: string | null) => void; reject: (e: Error) => void }> = [];
+    const handle: Pick<PartyHandle, 'settle'> = {
+      settle: (o) => {
+        settles.push(structuredClone(o));
+        return new Promise<string | null>((resolve, reject) => waiters.push({ resolve, reject }));
+      },
+    };
+    return {
+      handle,
+      settles,
+      reject: (e: Error) => waiters.shift()?.reject(e),
+      answer: (tx: string | null) => waiters.shift()?.resolve(tx),
+    };
+  }
+
+  it('first PartyError(unbuildable) logs ruling-unbuildable once (no ruling-settle-failed), reports unbuildable once, and subsequent passes do not retry or re-log', async () => {
+    const s = await setup();
+    const p = rejectableParty();
+    const logs: string[] = [];
+    const waits: Array<'winner-committed' | 'winner-offline' | 'unbuildable' | null> = [];
+    const reportWait = async (r: 'winner-committed' | 'winner-offline' | 'unbuildable' | null) => (waits.push(r), true);
+    const exec = executor(s, s.store, logs);
+
+    expect(await exec.step(step(s, p.handle, { reportWait }))).toBe('handed');
+    expect(p.settles).toHaveLength(1);
+
+    p.reject(new PartyError('unbuildable', 'could not build: destination amount is zero'));
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(logs.filter((x) => x === 'ruling-unbuildable')).toHaveLength(1);
+    expect(logs).not.toContain('ruling-settle-failed');
+    expect(waits).toEqual(['unbuildable']);
+
+    // Subsequent passes with the same payout set return 'unbuildable' without re-calling settle(), re-logging, or re-reporting.
+    expect(await exec.step(step(s, p.handle, { reportWait }))).toBe('unbuildable');
+    expect(await exec.step(step(s, p.handle, { reportWait }))).toBe('unbuildable');
+    expect(p.settles).toHaveLength(1);
+    expect(logs.filter((x) => x === 'ruling-signing')).toHaveLength(1);
+    expect(logs.filter((x) => x === 'ruling-unbuildable')).toHaveLength(1);
+    expect(logs).not.toContain('ruling-settle-failed');
+    expect(waits).toEqual(['unbuildable']);
+  });
+
+  it('retries reportWait(unbuildable) on the next pass if the API refused the first report, without re-calling settle() or re-logging', async () => {
+    const s = await setup();
+    const p = rejectableParty();
+    const logs: string[] = [];
+    const waits: Array<'winner-committed' | 'winner-offline' | 'unbuildable' | null> = [];
+    let ok = false;
+    const reportWait = async (r: 'winner-committed' | 'winner-offline' | 'unbuildable' | null) => (waits.push(r), ok);
+    const exec = executor(s, s.store, logs);
+
+    expect(await exec.step(step(s, p.handle, { reportWait }))).toBe('handed');
+    p.reject(new PartyError('unbuildable', 'destination amount is zero'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(waits).toEqual(['unbuildable']);
+    expect(logs.filter((x) => x === 'ruling-unbuildable')).toHaveLength(1);
+
+    // API comes back: next pass delivers the report once and stops.
+    ok = true;
+    expect(await exec.step(step(s, p.handle, { reportWait }))).toBe('unbuildable');
+    expect(await exec.step(step(s, p.handle, { reportWait }))).toBe('unbuildable');
+    expect(waits).toEqual(['unbuildable', 'unbuildable']);
+    expect(p.settles).toHaveLength(1);
+    expect(logs.filter((x) => x === 'ruling-unbuildable')).toHaveLength(1);
+  });
+
+  it('a non-unbuildable settle failure still logs ruling-settle-failed and retries on the next pass', async () => {
+    const s = await setup();
+    const p = rejectableParty();
+    const logs: string[] = [];
+    const exec = executor(s, s.store, logs);
+
+    expect(await exec.step(step(s, p.handle))).toBe('handed');
+    p.reject(new Error('transient wallet error'));
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(logs).toContain('ruling-settle-failed');
+    expect(logs).not.toContain('ruling-unbuildable');
+    expect(await exec.step(step(s, p.handle))).toBe('handed');
+    expect(p.settles).toHaveLength(2);
+  });
+});
+

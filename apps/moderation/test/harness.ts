@@ -145,6 +145,8 @@ export interface FakeParty {
   committed: boolean;
   /** Runs inside every funds() call, after the watch list was read (review 7 Nov, finding 1: the pass is slow). */
   onFunds: (() => void | Promise<void>) | null;
+  /** Optional override for settle(o); returning a promise settles with it, undefined falls through to default. */
+  onSettle?: ((o: Outcome) => Promise<string | null> | undefined) | null;
   handle: PartyHandle;
 }
 
@@ -169,6 +171,8 @@ function fakeParty(): FakeParty {
       settle: (o: Outcome) => {
         const first = p.settles[0];
         p.settles.push(structuredClone(o));
+        const custom = p.onSettle?.(o);
+        if (custom !== undefined) return custom;
         if (p.committed && first !== undefined && outcomeJson(first) !== outcomeJson(o)) {
           return Promise.reject(new Error('bad-outcome: committed to an earlier outcome'));
         }

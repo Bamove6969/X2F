@@ -729,6 +729,12 @@ describe('ModCase (board ModCase)', () => {
     expect(text('payout-waiting')).toBe(
       `Since ${hhmm(since)}, the payout has been waiting: the winner's app has not taken part. Either it has not been opened, or it is committed to an earlier payout the moderator takes no part in.`,
     );
+    document.body.innerHTML = '';
+    fakeApi({ 'GET /staff/v1/me': { body: SENIOR }, 'GET /staff/v1/disputes/:code': { body: published({ reason: 'unbuildable', since }) } });
+    await open(`/disputes/${CODE}`);
+    expect(text('payout-waiting')).toBe(
+      `Since ${hhmm(since)}, the payout could not be built: one of the payout amounts is too small to cover its share of the network fee. The moderation service has stopped retrying this payout.`,
+    );
     // None (or an older API without the field): no line.
     for (const payoutWait of [null, undefined]) {
       document.body.innerHTML = '';

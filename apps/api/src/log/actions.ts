@@ -103,8 +103,9 @@ export const LOG_ACTIONS = {
   'appeal.waiting': {},
   'ruling.final': { rulingId: 'id', round: 'number', overturned: 'bool' },
   'ruling.executed': { rulingId: 'id', txHash: 'hex64' },
-  // Ruling-winner reasons (lead 22 Nov): why the moderation process's ruling payout waits on its
-  // winner (`winner-committed`, `winner-offline`), or `none` once the winner took part (system).
+  // Ruling-winner reasons (lead 22 Nov) and unbuildable payout sets (Item 34): why the moderation
+  // process's ruling payout waits (`winner-committed`, `winner-offline`, `unbuildable`), or `none`
+  // once the winner took part (system).
   'ruling.payout-waiting': { reason: 'id' },
   // Review p4t22 M1 (d): the moderation ruling gate refused a ruling (its refusal code, `none` once
   // it no longer does), from the moderation process; and (e) a second approval added to a ruling

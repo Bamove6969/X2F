@@ -159,10 +159,11 @@ function sentence(
     case 'appeal.waiting': return 'The appeal is waiting for a reviewer who was not involved';
     case 'ruling.final': return d.overturned === true ? 'Appeal decided: decision overruled' : 'Decision final';
     case 'ruling.executed': return 'The ruling was carried out';
-    // Ruling-winner reasons (lead 22 Nov), from the moderation process. COPY-UNSIGNED
+    // Ruling-winner reasons (lead 22 Nov) and unbuildable payouts (Item 34), from the moderation process. COPY-UNSIGNED
     case 'ruling.payout-waiting':
       return d.reason === 'winner-committed' ? "The ruling's payout waits: the winner's app reports it is committed to an earlier payout"
         : d.reason === 'winner-offline' ? "The ruling's payout waits: the winner's app has not taken part"
+        : d.reason === 'unbuildable' ? "The ruling's payout could not be built: one of the payout amounts is too small to cover its network fee share"
         : "The winner's app is taking part in the ruling's payout";
     // Review p4t22 M1 (d, e), from the moderation process and the rescue. COPY-UNSIGNED
     case 'ruling.gate-refused':

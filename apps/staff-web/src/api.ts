@@ -920,7 +920,7 @@ export interface CaseRuling {
    * Ruling-winner reasons (lead 22 Nov): why the moderation process's payout of this ruling waits on
    * its winner, since when, while the trade is disputed; null when it does not. Absent from an older API.
    */
-  payoutWait?: { reason: 'winner-committed' | 'winner-offline'; since: string } | null;
+  payoutWait?: { reason: 'winner-committed' | 'winner-offline' | 'unbuildable'; since: string } | null;
   /**
    * Review p4t22 M1 (d, e): the moderation ruling gate's latest refusal of a ruling of this dispute
    * (`reason`: its refusal code), since when; null when it does not refuse one. `secondApproval`: for

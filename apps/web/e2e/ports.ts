@@ -1,8 +1,8 @@
 /**
  * Central port registry for apps/web e2e servers.
  *
- * Every e2e server port is derived from `X2F_E2E_PORT` (default 4317) + a unique offset, so
- * parallel runs with different `X2F_E2E_PORT` values never collide.
+ * Every e2e server port is derived from `X2F_E2E_PORT` (default 4317) + a unique offset (0..15), so
+ * parallel runs with `X2F_E2E_PORT` values at least 16 apart never collide.
  *
  * Offset 1 is reserved for apps/staff-web's default port (4318 = 4317 + 1), so web and staff-web
  * runs with default (4317 / 4318) or consecutive (N / N + 1) base ports have zero overlap.

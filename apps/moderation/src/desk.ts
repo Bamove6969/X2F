@@ -1,4 +1,4 @@
-import type { Outcome, PartyHandle, Payout, Transport } from '@x2f/escrow';
+import { PartyError, type Outcome, type PartyHandle, type Payout, type Transport } from '@x2f/escrow';
 import { ReplayGuard, type Envelope, type ReplayGuardJSON } from '@x2f/protocol';
 import { CLOSED_STATES, attestedSellerRecovery, isClosed, channelFor, payoutsFor, settleKindFor, type ChainFacts, type ModPartyArgs, type SettleKind, type Trade, type TradeEvent, type WatchReport } from '@x2f/trade';
 import type pg from 'pg';
@@ -381,6 +381,8 @@ export async function openDesk(o: DeskOptions): Promise<Desk> {
 
   /** The refund in flight in this process: re-sent to the party when its payouts change. */
   let inFlight: string | null = null;
+  /** Item 34 (UNBUILDABLE): outcome keys party.settle() refused as unbuildable in this process (not retried; a different payout set still tries). */
+  const unbuildable = new Set<string>();
   const lastLogged = new Map<string, string>();
   const logOnce = (topic: string, reason: string): void => {
     if (lastLogged.get(topic) === reason) return;
@@ -410,13 +412,20 @@ export async function openDesk(o: DeskOptions): Promise<Desk> {
   const settle = (handle: PartyHandle, kind: 'auto-refund' | 'buyer-cancel', proposed: Payout[]): void => {
     const outcome: Outcome = { kind: 'release', to: proposed, builder: ROUTE[kind].builder, cosigner: 'mod' };
     const key = outcomeKey(outcome);
-    if (inFlight === key) return;
+    if (inFlight === key || unbuildable.has(key)) return;
     inFlight = key;
     o.log({ reason: `${kind}-signing` });
     handle.settle(outcome).then(
       () => o.log({ reason: `${kind}-cosigned` }),
-      () => {
-        if (inFlight === key) inFlight = null; // the next pass asks again
+      (err) => {
+        if (inFlight === key) inFlight = null;
+        if (err instanceof PartyError && err.code === 'unbuildable') {
+          if (!unbuildable.has(key)) {
+            unbuildable.add(key);
+            o.log({ reason: `${kind}-unbuildable` });
+          }
+          return;
+        }
         o.log({ reason: `${kind}-settle-failed` });
       },
     );
