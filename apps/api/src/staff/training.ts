@@ -358,7 +358,9 @@ export function staffTrainingRoutes(app: FastifyInstance): void {
     // A case whose curation no longer fits is left out until it is curated again, and the page is
     // filled past it, so `next` is always a listed (readable) case, never a hidden one. At most
     // TRAINING_SCAN_CAP rows are read per request: past it the page is short, and `next` is its last
-    // case (null when it has none, so a run of hidden cases longer than the cap ends the list).
+    // case (null when it has none, so a run of hidden cases longer than the cap ends the list). The
+    // next request starts after that case, so it re-reads the hidden tail this one already read past
+    // it (up to another TRAINING_SCAN_CAP rows).
     const items: Array<ReturnType<typeof listItem>> = [];
     let scanned = 0;
     let capped = false;
