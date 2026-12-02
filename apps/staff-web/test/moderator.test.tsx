@@ -302,7 +302,7 @@ describe('ModCase (board ModCase)', () => {
     await settle();
     expect(send.disabled).toBe(false);
     await click(send);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     const start = api.calls.find((c) => c.path === '/staff/v1/taps/start')!;
     const post = api.calls.find((c) => c.method === 'POST' && c.path === `/staff/v1/disputes/${CODE}/rulings`)!;
     expect(start.body).toEqual({
@@ -359,7 +359,7 @@ describe('ModCase (board ModCase)', () => {
     await click(panel.querySelector('input[value="photos-only"]'));
     expect(send.disabled).toBe(false);
     await click(send);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     const post = api.calls.find((c) => c.method === 'POST' && c.path === `/staff/v1/disputes/${CODE}/rulings`)!;
     expect(Object.keys(post.body as object).sort()).toEqual(['accountAction', 'evidence', 'outcome', 'reason', 'rulingId', 'tapId']);
   });
@@ -666,7 +666,7 @@ describe('ModCase (board ModCase)', () => {
       typeInto(field('Reason (required, both traders see it)', panel), REASON);
       await settle();
       await click(button('Send ruling for approval', panel));
-      await click(button('Tap security key'));
+      await click(button('Tap security key or passkey'));
       expect(panel.textContent, code).toContain(words);
     }
   });
@@ -780,7 +780,7 @@ describe('ModCase (board ModCase)', () => {
     expect(part('photos-only-warning')).toBeNull();
     expect(add.disabled).toBe(false);
     await click(add);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     // Exactly the approve tap of the published ruling: nothing a normal approval would not sign.
     expect(api.calls.find((c) => c.path === '/staff/v1/taps/start')!.body).toEqual({
       kind: 'ruling', step: 'approve', rulingId: 'r1', code: CODE, round: 1, outcome: 'release-to-buyer', accountAction: { kind: 'none' },
@@ -834,7 +834,7 @@ describe('ModCase (board ModCase)', () => {
     typeInto(field('Evidence'), 'One line');
     await settle();
     await click(button('Send new ruling', panel));
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     // A normal round-1 proposal tap for a new ruling id: nothing a proposal would not sign.
     const intent = api.calls.find((c) => c.path === '/staff/v1/taps/start')!.body as { rulingId: string };
     expect(intent).toEqual({

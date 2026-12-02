@@ -77,7 +77,9 @@ describe('appealOpen and FileAppeal (D-005)', () => {
 describe('the trade page offers File appeal while the window is open (D-005)', () => {
   let tradeView: TradeView;
   let me: unknown;
+  let mountedRooms: Set<() => void>;
   beforeEach(() => {
+    mountedRooms = new Set();
     setEscrowClient({ start: vi.fn(), act: vi.fn(async () => {}), retry: vi.fn(), subscribe: () => () => undefined } as unknown as EscrowClient);
     vi.stubGlobal(
       'fetch',
@@ -90,6 +92,7 @@ describe('the trade page offers File appeal while the window is open (D-005)', (
     );
   });
   afterEach(() => {
+    for (const u of [...mountedRooms]) u();
     vi.unstubAllGlobals();
     setEscrowClient(null);
     refreshSession();
@@ -105,10 +108,15 @@ describe('the trade page offers File appeal while the window is open (D-005)', (
         </Routes>
       </MemoryRouter>,
     );
+    const unmount = () => {
+      if (!mountedRooms.delete(unmount)) return;
+      r.unmount();
+    };
+    mountedRooms.add(unmount);
     await act(async () => {
       for (let i = 0; i < 8; i++) await new Promise((res) => setTimeout(res, 0));
     });
-    return r;
+    return { ...r, unmount };
   }
 
   const released = (over: Partial<TradeView> = {}): TradeView =>
@@ -161,6 +169,25 @@ describe('an appeal waiting for an independent reviewer (D-011)', () => {
     serverNow: SERVER_NOW,
   });
   const clock = () => new Date(NOW);
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/review')) {
+          return new Response(JSON.stringify({ reviewable: false, mine: null, theirs: null, skipped: false, held: false }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`unexpected fetch in appeals.test.tsx: ${url}`);
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   it('parses appealWaiting: absent from an older API reads as false; anything but a boolean is refused', () => {
     const base = { ...appealed(true) } as Record<string, unknown>;

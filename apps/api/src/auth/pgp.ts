@@ -29,7 +29,7 @@ import { parseConfirmAction } from './actionInput.js';
 import { consumeChallenge, takeStartBudgetUnlessOpen, type ChallengeRow } from './challenges.js';
 import { confirmerOf, issueConfirmToken, onlyIfNew, passedOnWindow, recheckWindowInTx, requireConfirm, staleTermsOnlyToExtend } from './confirm.js';
 import { deviceHash, ensureDeviceCookie } from './device.js';
-import { completeLogin, type LoginResult } from './login.js';
+import { completeLogin, type LoginResult, type OneFactorRule } from './login.js';
 import { methodAllowed } from './methods.js';
 import { requestOrigin } from './origin.js';
 import { lockAccount, requireLiveSessionInTx, withTx } from './liveSession.js';
@@ -251,6 +251,16 @@ async function storedKeys(deps: Deps, accountId: string): Promise<StoredKey[]> {
     [accountId],
   );
   return rows.map((r) => ({ fingerprint: r.fingerprint, armored: openKey(deps.config, r.armored_enc, r.fingerprint) }));
+}
+
+/**
+ * Plan 6 Task 18: the account's stored keys `inspectPublicKey` accepts now, oldest first, for the
+ * trader's device to encrypt its escrow-key backup to (public keys only; none: empty).
+ */
+export async function escrowBackupKeys(deps: Deps, accountId: string, now: Date): Promise<StoredKey[]> {
+  const keys = await storedKeys(deps, accountId);
+  const checked = await Promise.all(keys.map(async (k) => ({ k, ok: (await inspectPublicKey(k.armored, now)).ok })));
+  return checked.filter((c) => c.ok).map((c) => c.k);
 }
 
 /**
@@ -608,9 +618,7 @@ export interface PgpLoginOptions {
   requireLoginName?: boolean;
   afterAuthenticate?: (accountId: string) => Promise<void>;
   /** Owner G3: one factor is enough on a known device for this account (the staff app decides). */
-  oneFactorOnKnownDevice?: (accountId: string, device: Buffer) => Promise<boolean>;
-  /** Owner G3: two PGP keys are no pair for this staff account (the staff app decides: moderators). */
-  pgpPairRefused?: (accountId: string) => Promise<boolean>;
+  oneFactorOnKnownDevice?: OneFactorRule;
   /** Route `config` for both routes (Plan 4's staff app marks them `{ perm: 'public-login' }`). */
   routeConfig?: Record<string, unknown>;
 }
@@ -704,7 +712,6 @@ export function pgpLoginRoutes(app: FastifyInstance, opts: PgpLoginOptions): voi
       ...(boundPending !== undefined ? { pendingId: boundPending } : {}),
       ...(opts.afterAuthenticate ? { afterAuthenticate: opts.afterAuthenticate } : {}),
       ...(opts.oneFactorOnKnownDevice ? { oneFactorOnKnownDevice: opts.oneFactorOnKnownDevice } : {}),
-      ...(opts.pgpPairRefused ? { pgpPairRefused: opts.pgpPairRefused } : {}),
     });
     return result;
   });

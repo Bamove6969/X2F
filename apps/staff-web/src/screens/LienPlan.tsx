@@ -167,7 +167,7 @@ function LienRow({ l, role, setTap, reload }: { l: CaseLien; role: StaffRole; se
     setTap({
       intent: { kind: 'lien-collect', lienId: l.id, rateBps: rate.rateBps },
       title: PLAN_COPY.collect,
-      body: `Tap your security key to start collecting this lien from their later trades at ${rate.rateBps / 100}%.`,
+      body: `Tap your security key or passkey to start collecting this lien from their later trades at ${rate.rateBps / 100}%.`,
       labels: { lienId: 'this lien', rateBps: `${rate.rateBps / 100}% of each later trade` },
       onDone: async (tapId) => {
         try {
@@ -194,7 +194,7 @@ function LienRow({ l, role, setTap, reload }: { l: CaseLien; role: StaffRole; se
     setTap({
       intent: { kind: 'lien-paid-off-platform', lienId: l.id },
       title: 'Mark as paid outside X2F',
-      body: 'Tap your security key to end this lien: the person owed was paid outside X2F, so nothing more is collected.',
+      body: 'Tap your security key or passkey to end this lien: the person owed was paid outside X2F, so nothing more is collected.',
       labels: { lienId: 'this lien' },
       onDone: async (tapId) => {
         try {

@@ -202,7 +202,7 @@ interface PendingInvite {
   expiresAt: string;
 }
 
-/** COPY-UNSIGNED: the methods G3 lists, as the Status cell names them. */
+/** COPY-UNSIGNED: the kinds a staff member short of two keys holds none of, as the Status cell names them. */
 const METHOD_NAMES = { 'security-key': 'security key', pgp: 'PGP key', passkey: 'passkey' } as const;
 function missingText(m: Member['missingMethods']): string | null {
   if (m.length === 0) return null;
@@ -214,13 +214,12 @@ function missingText(m: Member['missingMethods']): string | null {
 type Tap = { intent: KeyTapIntent; title: string; body: string; tapLabel?: string; labels?: Record<string, string>; run: (tapId: string) => Promise<void> };
 
 /**
- * D-070 (board StaffList, docs/design-12nov/backlog.md section 3): how the invited person logs in,
- * under "Create invite link". The old "a new device asks for two of their three" is dropped. COPY-UNSIGNED
+ * How the invited person logs in, under "Create invite link" (board StaffList, docs/design-12nov/
+ * backlog.md section 3), as owner Jess changed it on 2 Dec 2026 (lead call replacing D-070): every
+ * role sets up any two keys. `role` stays for the callers. COPY-UNSIGNED
  */
-export function inviteKeysLine(role: InviteRole): string {
-  return role === 'helper'
-    ? 'They set up two keys: a security key or passkey and a PGP key, or two PGP keys.'
-    : 'They set up a PGP key and a passkey. A security key, such as a YubiKey, is optional.';
+export function inviteKeysLine(_role: InviteRole): string {
+  return 'They set up any two keys: security keys, passkeys or PGP keys, two of one kind included.';
 }
 
 /** Board StaffList's reset confirm body (D-032), shown with the reset-staff-security tap. COPY-UNSIGNED */

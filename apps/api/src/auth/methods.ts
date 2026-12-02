@@ -5,12 +5,15 @@
  *   keys and passkeys; the owner PGP and security keys. Staff and the owner never get an authenticator app,
  *   or recovery codes (R2), so they have no reset and no backup login.
  * - Staff and the owner log in with two factors (R1): `pairAllowed` says which two make a login,
- *   `needsAfter` what a first factor still needs; `completeLogin` (login.ts) applies both. The one
- *   exception is owner G3's known device: a moderator holding all three methods logs in with one
- *   of them on a device they logged in on before (`knownDeviceRule`, staff/login.ts).
+ *   `needsAfter` what a first factor still needs; `completeLogin` (login.ts) applies both. Staff:
+ *   any two different credentials of PGP keys, security keys and passkeys, two of one kind
+ *   included (owner Jess, 2 Dec 2026). The one exception is owner G3's known device: a moderator
+ *   holding all three methods logs in with one of them on a device they logged in on before
+ *   (`knownDeviceRule`, staff/login.ts).
  * - Removing a method never leaves an account unable to log in: at least one primary method, for a trader two kinds
  *   (owner, 26 Nov 2026, restated 2 Dec 2026: `enoughMethods`),
- *   for the owner two attested security keys and a PGP key, for staff a valid pair (`removeMethod`);
+ *   for the owner two attested security keys and a PGP key, for staff two credentials (any two are
+ *   a pair), for a member a valid member pair (`removeMethod`);
  *   for staff and the owner only PGP keys usable now count (a revoked or expired key logs in no one).
  */
 import { MIN_METHOD_KINDS, enoughMethods, inspectPublicKey, type AccountKind, type MethodType } from '@x2f/accounts';
@@ -73,49 +76,62 @@ const isPgp = (f: LoginFactor): boolean => f.method === 'pgp' && pgpSet(f).size 
 const isAttestedKey = (f: LoginFactor): boolean => f.method === 'security-key' && f.attested === true;
 const isPasskey = (f: LoginFactor): boolean => f.method === 'passkey';
 
+/** The WebAuthn credential a factor proved; '' for any other factor (never equal to a real one). */
+const credentialOf = (f: LoginFactor): string => (f.method === 'passkey' || f.method === 'security-key' ? f.credentialId : '');
+
 /**
- * Whether two factors make a staff or owner login (order does not matter). Owner: PGP and an
- * attested security key. Staff: PGP and an attested security key, PGP and a passkey, an attested
- * security key and a passkey (owner G3), or two PGP factors whose key sets have nothing in common
- * (a PGP code proves only "one of the keys it was encrypted to", so the sets must be disjoint).
- * `o.pgpPair: false` (a moderator or senior moderator, owner G3: "two of the three" means two
- * different methods, and two PGP keys are one method, usually on one keyring) refuses the two-PGP
- * pair. Two security keys, two passkeys and any trader pair are never a pair.
+ * Two PGP factors are a pair only when their key sets have nothing in common (a PGP code proves
+ * only "one of the keys it was encrypted to", so the sets must be disjoint).
  */
-export function pairAllowed(kind: AccountKind, a: LoginFactor, b: LoginFactor, o: PairOptions = {}): boolean {
+function disjointPgp(a: LoginFactor, b: LoginFactor): boolean {
+  if (!isPgp(a) || !isPgp(b)) return false;
+  const first = pgpSet(a);
+  for (const fp of pgpSet(b)) if (first.has(fp)) return false;
+  return true;
+}
+
+/** Two WebAuthn factors of the same check (`is`) that proved two different credentials. */
+const twoCredentials = (is: (f: LoginFactor) => boolean, a: LoginFactor, b: LoginFactor): boolean =>
+  is(a) && is(b) && credentialOf(a) !== '' && credentialOf(b) !== '' && credentialOf(a) !== credentialOf(b);
+
+/**
+ * Whether two factors make a staff, member or owner login (order does not matter).
+ * - Owner: PGP and an attested security key (unchanged by owner Jess, 2 Dec 2026).
+ * - Staff (moderators, senior moderators and helpers): any two different credentials from a PGP
+ *   key, an attested security key and a passkey, two of the same kind included (owner Jess,
+ *   2 Dec 2026: "they just choose between two items of either pgp, security key, or passkey, or
+ *   multiple of one of them"; this replaces owner G3's "never two PGP keys" for moderators). Two
+ *   PGP factors must have disjoint key sets (`disjointPgp`); two security keys or two passkeys
+ *   must be different credentials. The same credential twice is never a pair.
+ * - Member (a trader team's member, Plan 2 Task 18): PGP and an attested security key, PGP and a
+ *   passkey, or two PGP factors with disjoint key sets.
+ * - A trader: never (traders have their own login rules).
+ */
+export function pairAllowed(kind: AccountKind, a: LoginFactor, b: LoginFactor): boolean {
   const pgpWith = (other: (f: LoginFactor) => boolean) => (isPgp(a) && other(b)) || (other(a) && isPgp(b));
   if (kind === 'owner') return pgpWith(isAttestedKey);
-  if (kind === 'staff' || kind === 'member') {
-    if (pgpWith(isAttestedKey) || pgpWith(isPasskey)) return true;
-    // Owner G3 (7 Nov): a moderator holds a security key, a PGP key and a passkey; any two of them
-    // log in on a new device, so a security key and a passkey together are a pair too (staff only).
-    if (kind === 'staff' && ((isAttestedKey(a) && isPasskey(b)) || (isPasskey(a) && isAttestedKey(b)))) return true;
-    if (!isPgp(a) || !isPgp(b)) return false;
-    if (kind === 'staff' && o.pgpPair === false) return false;
-    const first = pgpSet(a);
-    for (const fp of pgpSet(b)) if (first.has(fp)) return false;
-    return true;
+  if (kind === 'member') return pgpWith(isAttestedKey) || pgpWith(isPasskey) || disjointPgp(a, b);
+  if (kind === 'staff') {
+    if (pgpWith(isAttestedKey) || pgpWith(isPasskey) || disjointPgp(a, b)) return true;
+    if ((isAttestedKey(a) && isPasskey(b)) || (isPasskey(a) && isAttestedKey(b))) return true;
+    return twoCredentials(isAttestedKey, a, b) || twoCredentials(isPasskey, a, b);
   }
   return false;
 }
 
-/** Options of `pairAllowed` and `needsAfter`. */
-export interface PairOptions {
-  /** False: two PGP factors are no pair (staff only; the staff app sets it for moderators, owner G3). */
-  pgpPair?: boolean;
-}
-
-/** What a staff or owner login still needs after `first`; empty when `first` can be in no pair. */
-export function needsAfter(kind: AccountKind, first: LoginFactor, o: PairOptions = {}): MethodType[] {
+/**
+ * What a staff, member or owner login still needs after `first`; empty when `first` can be in no
+ * pair. Staff: any of the three after any of them, the same kind included (owner Jess, 2 Dec 2026;
+ * `pairAllowed` then refuses the same credential twice).
+ */
+export function needsAfter(kind: AccountKind, first: LoginFactor): MethodType[] {
   if (kind === 'owner') {
     if (isPgp(first)) return ['security-key'];
     if (isAttestedKey(first)) return ['pgp'];
     return [];
   }
   if (kind === 'staff') {
-    if (isPgp(first)) return o.pgpPair === false ? ['security-key', 'passkey'] : ['pgp', 'security-key', 'passkey'];
-    if (isAttestedKey(first)) return ['pgp', 'passkey'];
-    if (isPasskey(first)) return ['pgp', 'security-key'];
+    if (isPgp(first) || isAttestedKey(first) || isPasskey(first)) return ['pgp', 'security-key', 'passkey'];
     return [];
   }
   if (kind === 'member') {
@@ -293,7 +309,9 @@ function leavesLogin(kind: AccountKind, c: Counts): boolean {
   const primary = c.pgp + c.keys + c.passkeys;
   if (primary === 0) return false;
   if (kind === 'owner') return c.attestedKeys >= 2 && c.usablePgp >= 1;
-  if (kind === 'staff' || kind === 'member') return c.usablePgp >= 1 && (c.usablePgp >= 2 || c.attestedKeys >= 1 || c.passkeys >= 1);
+  // Staff: any two of their credentials are a pair (owner Jess, 2 Dec 2026), so two must be left.
+  if (kind === 'staff') return c.usablePgp + c.attestedKeys + c.passkeys >= 2;
+  if (kind === 'member') return c.usablePgp >= 1 && (c.usablePgp >= 2 || c.attestedKeys >= 1 || c.passkeys >= 1);
   return true;
 }
 

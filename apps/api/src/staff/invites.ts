@@ -15,7 +15,7 @@ import type { RetentionJob } from '../retention.js';
 import { SIGNED_BODY_LIMIT, eraseTermsSignature } from '../termsSignature.js';
 import type { StaffDeps } from './app.js';
 import { requireStaff } from './guard.js';
-import { THREE_METHOD_ROLES, holdsModeratorMethods } from './login.js';
+import { usableCredentials } from './login.js';
 import { consumeKeyTap } from './keyTap.js';
 import { attestedKeyCount, body, hoursOf, idParam, lockTarget, log, roleOf, tapIdOf, unassignOpenCases, type InvitableRole } from './members.js';
 import { endAllSessions } from '../auth/sessions.js';
@@ -49,15 +49,40 @@ import { pushOwnerAlert } from '../push/ownerAlert.js';
 //   `assertTermsAccepted`'s 400s, first). The account is created disabled: it cannot log in until
 //   `finish`;
 // - `POST …/:token/key/start { kind? }` → `{ options }`, challenge `inviteRegistrationChallenge(tokenHash)`
-//   (default kind `security-key`, which must be attested; or `passkey`, PGP's partner for staff);
+//   (default kind `security-key`, which must be attested; or `passkey`);
 // - `POST …/:token/key/finish { kind?, response, label? }` → 201 `{ kind, keyCheckCode }`;
 // - `POST …/:token/pgp/start { publicKey }` and `…/pgp/finish { challengeId, code }` → 201, from the
 //   same browser (device cookie);
-// - `POST …/:token/finish` → 201 `{ keyCheckCode }` (the first attested security key's, or null):
-//   409 `two-factors-required` unless the account holds a staff login pair (PGP and a key or passkey,
-//   or two PGP keys; spec 6.6), 409 `moderator-methods-required` for a senior or mod without a PGP
-//   key and a passkey (D-070: the security key is optional); then the invite is used, the account enabled, the staff row
+// - `POST …/:token/finish` → 201 `{ keyCheckCode }` (the first gate-pinned key's: an attested
+//   security key or a passkey registered here; or null):
+//   409 `two-factors-required` unless the account holds two usable credentials of any kinds (PGP keys,
+//   attested security keys, passkeys; owner Jess, 2 Dec 2026, replacing D-070's PGP key + passkey for
+//   moderators, every role alike); then the invite is used, the account enabled, the staff row
 //   inserted and `staff.joined` logged, in one transaction.
+
+/**
+ * The public key behind the invitee's key check code: their first credential the moderation gate
+ * pins, an attested security key or (owner Jess, 2 Dec 2026) a passkey, each registered through
+ * this kind of link (a `staff_key_registrations` row); the earliest. Ties (one transaction's clock)
+ * go to a security key, then the lower credential ID, so the answer never changes between calls
+ * (never the random row id). `$1` is the account.
+ */
+const FIRST_PINNED_KEY = `select w.public_key from webauthn_credentials w
+  where w.account_id = $1
+    and ((w.kind = 'security-key' and w.attested)
+      or (w.kind = 'passkey' and exists (select 1 from staff_key_registrations r where r.credential_id = w.credential_id)))
+  order by w.created_at, w.kind = 'passkey', w.credential_id limit 1`;
+
+/**
+ * Whether the moderation gate pins this registration: the API's copy of the gate's rule
+ * (`verifiedRegistration` in apps/moderation/src/gate/registry.ts, which keep in step). The gate
+ * pins attestation `none` (a passkey; lead call, 2 Dec 2026) and `packed` with a certificate chain
+ * from an AAGUID on the staff allowlist, which is the API's `attested`; anything else (a self-attested
+ * `packed` passkey, another format) it refuses, so it must not count as pinned here.
+ */
+export function gatePins(cred: { fmt: string; attested: boolean }): boolean {
+  return cred.fmt === 'none' || cred.attested;
+}
 
 /** An invite link works for 24 hours (spec 6.6). */
 export const INVITE_TTL_MS = 24 * 3_600_000;
@@ -301,8 +326,7 @@ export function staffInviteRoutes(app: FastifyInstance): void {
       const { rows } = await db.query<{ passkeys: number; pgp: number; first: Buffer | null }>(
         `select (select count(*)::int from webauthn_credentials w where w.account_id = $1 and w.kind = 'passkey') as passkeys,
                 (select count(*)::int from pgp_keys p where p.account_id = $1) as pgp,
-                (select w.public_key from webauthn_credentials w where w.account_id = $1 and w.kind = 'security-key' and w.attested
-                  order by w.created_at, w.id limit 1) as first`,
+                (${FIRST_PINNED_KEY}) as first`,
         [i.account_id],
       );
       const r = rows[0]!;
@@ -364,20 +388,28 @@ export function staffInviteRoutes(app: FastifyInstance): void {
       kind, ...(label !== undefined ? { label } : {}),
     });
     const attestedKey = cred.kind === 'security-key' && cred.attested;
+    // A key the moderation gate will pin (`gatePins`, the gate's own rule); only these get a
+    // registration row and a key check code, so the API's "pinned" is the gate's.
+    const pinned = attestedKey || (cred.kind === 'passkey' && gatePins(cred));
     await withTx(deps.db, async (c) => {
       const locked = await lockInvite(c, req, accountId);
       await cred.store(c);
-      // Plan 4 Task 13: the moderation gate verifies this registration again itself (with its
-      // attestation, against the owner's `create-invite` tap for this token hash), so the fields
-      // verification read are kept with the key (migration 211).
-      if (attestedKey) {
+      // Plan 4 Task 13: the moderation gate verifies this registration again itself (against the
+      // owner's `create-invite` tap for this token hash; an attested key with its attestation), so
+      // the fields verification read are kept with the key (migration 211). A passkey's too since
+      // owner Jess, 2 Dec 2026 (lead call): staff taps, rulings included, take a passkey.
+      if (pinned) {
         await c.query(
           `insert into staff_key_registrations (credential_id, invite_id, response, created_at) values ($1, $2, $3, $4)`,
           [Buffer.from(cred.credentialId, 'base64url'), locked.id, JSON.stringify(registrationFields(b.response)), deps.clock()],
         );
       }
     });
-    return reply.code(201).send({ kind: cred.kind, keyCheckCode: attestedKey ? keyCheckCode(cred.publicKey) : null });
+    // Owner Jess, 2 Dec 2026 (lead call): a passkey has a check code too, from its public key in
+    // the security key's format, so the owner has something to compare. Null for a key the gate
+    // will not pin: a security key X2F could not attest (the page says so), or a passkey whose
+    // attestation the gate refuses.
+    return reply.code(201).send({ kind: cred.kind, keyCheckCode: pinned ? keyCheckCode(cred.publicKey) : null });
   });
 
   app.post('/staff/v1/invites/accept/:token/pgp/start', { ...pub, bodyLimit: PGP_BODY_LIMIT }, async (req, reply) => {
@@ -418,16 +450,10 @@ export function staffInviteRoutes(app: FastifyInstance): void {
     const code = await withTx(deps.db, async (c) => {
       const i = await lockInvite(c, req, accountId);
       const keys = await attestedKeyCount(c, accountId);
-      const { rows } = await c.query<{ webauthn: number; pgp: number }>(
-        `select (select count(*)::int from webauthn_credentials w
-                  where w.account_id = $1 and ((w.kind = 'security-key' and w.attested) or w.kind = 'passkey')) as webauthn,
-                (select count(*)::int from pgp_keys p where p.account_id = $1) as pgp`,
-        [accountId],
-      );
-      const { webauthn, pgp } = rows[0]!;
-      if (!((pgp >= 1 && webauthn >= 1) || pgp >= 2)) throw new ApiError(409, 'two-factors-required');
-      // D-070 (owner p11-19, changing G3): a moderator holds a PGP key and a passkey; a security key is optional.
-      if (THREE_METHOD_ROLES.includes(i.role) && !(await holdsModeratorMethods(c, accountId))) throw new ApiError(409, 'moderator-methods-required');
+      // Owner Jess, 2 Dec 2026 (lead call, replacing D-070 for moderators): every role finishes with
+      // at least two usable credentials of any kinds (PGP keys, attested security keys, passkeys),
+      // two of one kind included: any two of them are a login pair.
+      if ((await usableCredentials(deps, c, accountId, now)).total < 2) throw new ApiError(409, 'two-factors-required');
       await c.query('update staff_invites set used_at = $2 where id = $1', [i.id, now]);
       if (i.kind === 'reset') {
         // D-032: the same staff member, set up again. A member switched off meanwhile stays off;
@@ -446,10 +472,7 @@ export function staffInviteRoutes(app: FastifyInstance): void {
           [accountId, i.role, JSON.stringify(i.hours), keys > 0, now],
         );
       }
-      const { rows: k } = await c.query<{ public_key: Buffer }>(
-        `select public_key from webauthn_credentials where account_id = $1 and kind = 'security-key' and attested order by created_at, id limit 1`,
-        [accountId],
-      );
+      const { rows: k } = await c.query<{ public_key: Buffer }>(FIRST_PINNED_KEY, [accountId]);
       await appendLog(c, {
         at: now, actor: { kind: 'staff', id: accountId, role: i.role }, tradeCode: null,
         ...(i.kind === 'reset'

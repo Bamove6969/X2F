@@ -150,11 +150,11 @@ describe('KeyTapDialog', () => {
     const onDone = vi.fn();
     render(
       <MemoryRouter>
-        <KeyTapDialog intent={intent} title="Pause all new trades" body="Tap your security key to pause." onDone={onDone} onCancel={() => undefined} />
+        <KeyTapDialog intent={intent} title="Pause all new trades" body="Tap your security key or passkey to pause." onDone={onDone} onCancel={() => undefined} />
       </MemoryRouter>,
     );
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe('Pause all new trades');
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /staff/v1/taps/start', 'POST /staff/v1/taps/t1/finish']);
     expect(api.calls[0]!.body).toEqual(intent);
     expect(webauthn.startAuthentication).toHaveBeenCalledWith({ optionsJSON: { challenge: body.options.challenge } });
@@ -171,10 +171,10 @@ describe('KeyTapDialog', () => {
         <KeyTapDialog intent={{ kind: 'emergency-stop' }} title="Pause all new trades" body="Tap your key." onDone={onDone} onCancel={() => undefined} />
       </MemoryRouter>,
     );
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(onDone).not.toHaveBeenCalled();
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The key tap did not finish. Try again.');
-    expect(button('Tap security key')).toBeDefined();
+    expect(button('Tap security key or passkey')).toBeDefined();
   });
 
   // Re-verify X1 (lead call, 12 Nov): the key shows nothing of what it signs, so the staff site
@@ -196,7 +196,7 @@ describe('KeyTapDialog', () => {
   it('refuses to ask the key when the server\'s challenge is for another intent', async () => {
     fakeApi({ 'POST /staff/v1/taps/start': { body: started(SETTINGS, { signs: { ...SETTINGS, largeTradeLimitUsd: 1_000_000, issuedAt: new Date().toISOString() } as KeyTapIntent }) } });
     dialog(SETTINGS);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(webauthn.startAuthentication).not.toHaveBeenCalled();
     expect(document.querySelector('[data-part="key-tap-fault"]')?.textContent).toContain('Nothing was signed');
   });
@@ -218,7 +218,7 @@ describe('KeyTapDialog', () => {
     // And the dialog never asks the key when the check fails.
     fakeApi({ 'POST /staff/v1/taps/start': { body: started(SETTINGS, { issuedAt: new Date(now + 3 * 60_000).toISOString() }) } });
     dialog(SETTINGS);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(webauthn.startAuthentication).not.toHaveBeenCalled();
   });
 
@@ -229,7 +229,7 @@ describe('KeyTapDialog', () => {
         <KeyTapDialog intent={{ kind: 'emergency-stop' }} title="Pause all new trades" body="Tap your key." onDone={() => undefined} onCancel={() => undefined} />
       </MemoryRouter>,
     );
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(document.querySelector('[data-part="cant-do-that"]')?.getAttribute('data-from')).toBe('method-not-allowed');
   });
 });

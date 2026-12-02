@@ -211,6 +211,12 @@ export interface EscrowRecord {
    * written before 2026-10-26 and is dropped on load (a deal mismatch is checked again on every start).
    */
   failed?: 'participants-mismatch' | 'deal-mismatch' | 'escrow-failed' | null;
+  /**
+   * Plan 6 Task 18: this record came from a backup (escrow/backup.ts `readBackup`) and has not run
+   * on this device yet. The runtime's first start makes it safe to resume (`restoredForRun`: a fresh
+   * export/import round before any build or co-sign, R26) and stores it with this cleared.
+   */
+  restored?: boolean;
 }
 
 export interface EscrowStore {
@@ -228,6 +234,11 @@ export interface EscrowStore {
   importPassword(code: string, password: string): Promise<void>;
   /** Deletes the trade's record and its wallet password together. */
   delete(code: string): Promise<void>;
+  /**
+   * Plan 6 Task 18: stores a record and its wallet password restored from a backup, together. A
+   * trade this device already holds a record or a password for is never replaced: false.
+   */
+  restore(rec: EscrowRecord, password: string): Promise<boolean>;
   close(): void;
 }
 
@@ -253,6 +264,18 @@ function unhex(s: string): Uint8Array {
   return out;
 }
 
+/**
+ * The record with its wallet's cache left out: the keys only. Every copy that leaves this device
+ * (the PGP backup, escrow/backup.ts; the escrow-key sync copy, keySync.ts) carries this, never the
+ * cache: a cache can hold multisig nonces this device already used (R26). A wallet opened from its
+ * keys scans the chain again (@x2f/escrow SavedSession) and holds no nonce from before; its key
+ * images come back with the fresh export/import round `restored` asks for (runtime.ts).
+ */
+export function withoutWalletCache(rec: EscrowRecord): EscrowRecord {
+  if (rec.partyState === null) return rec;
+  return { ...rec, partyState: { ...rec.partyState, session: { ...rec.partyState.session, cache: '' } } };
+}
+
 /** The store's encoding (tagged bigint and bytes); escrow-key sync (keySync.ts) encrypts the same bytes. */
 export function encode(v: unknown): Uint8Array<ArrayBuffer> {
   const json = JSON.stringify(v, function (this: Record<string, unknown>, k: string, val: unknown) {
@@ -264,7 +287,8 @@ export function encode(v: unknown): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(json);
 }
 
-export function decode(bytes: ArrayBuffer): unknown {
+/** The store's decoding; also reads a backup's plaintext (escrow/backup.ts). Throws on bytes that are not its JSON. */
+export function decode(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): unknown {
   return JSON.parse(new TextDecoder().decode(bytes), (_k, val: unknown) => {
     if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
       const keys = Object.keys(val);
@@ -475,6 +499,28 @@ export async function openEscrowStore(o: { indexedDB?: IDBFactory; crypto?: Cryp
         e.preventDefault();
       };
       await done(tx).catch(() => undefined);
+    },
+    async restore(rec, password) {
+      if (!/^[0-9a-f]{64}$/.test(password)) throw new EscrowStoreError('bad-record');
+      const wr = await wrap(TRADES, rec.code, rec);
+      const wp = await wrap(SECRETS, rec.code, { password });
+      const { db } = await conn();
+      const tx = db.transaction([TRADES, SECRETS], 'readwrite');
+      // add() refuses an existing key: an aborted transaction writes neither, so a live record and
+      // its password are never replaced by a backup.
+      let refused = false;
+      for (const [name, w] of [[TRADES, wr], [SECRETS, wp]] as const) {
+        const added = tx.objectStore(name).add(w, rec.code);
+        added.onerror = (e) => {
+          e.preventDefault();
+          refused = true;
+          tx.abort();
+        };
+      }
+      const ok = await done(tx).then(() => true, () => false);
+      if (!ok || refused) return false;
+      o.onChange?.(rec.code, 'added');
+      return true;
     },
     async delete(code) {
       const { db } = await conn();

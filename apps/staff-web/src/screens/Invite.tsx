@@ -38,6 +38,14 @@ export const RESET_COPY = {
   done: 'Your login is set up again',
 } as const;
 
+/**
+ * A passkey the moderation gate will not pin (no key check code: its device answered with an
+ * attestation the gate refuses). It still logs in, but a ruling tap with it is refused. COPY-UNSIGNED
+ */
+export const PASSKEY_NOT_FOR_RULINGS =
+  // not-a-refusal: the passkey was added; a note on what it can be used for, not a rule stopping the person
+  'That passkey was added, and you can log in with it, but X2F cannot check it for rulings. Add a hardware security key, or a passkey on another device, to rule.';
+
 /** The plan's result line (A8). */
 export const keyCheckLine = (code: string) => `Your key check code: ${code}. Read it to the owner.`;
 
@@ -49,20 +57,22 @@ export function hoursText(h: LoginHours): string {
 
 type Step = 'loading' | 'gone' | 'terms' | 'name' | 'keys' | 'done';
 interface Added {
-  /** Attested security keys (the ones a ruling and a moderator's login can use). */
+  /** Attested security keys (a passkey logs in and taps too, owner Jess 2 Dec 2026). */
   keys: number;
   passkeys: number;
   pgp: number;
 }
 
+/** How every invitee logs in (owner Jess, 2 Dec 2026). COPY-UNSIGNED */
+export const STAFF_KEYS_LINE = 'Staff log in with any two keys: security keys, passkeys or PGP keys, two of one kind included. Add at least two.';
+
 /**
- * What the API's `finish` needs: D-070 (owner p11-19, changing G3's all three), a moderator or
- * senior moderator holds a passkey and a PGP key, a security key optional (two PGP keys are not a
- * pair for them); anyone else two factors (Task 7: PGP + a key, or two PGP keys).
+ * What the API's `finish` needs (owner Jess, 2 Dec 2026, lead call replacing D-070): every role
+ * holds at least two keys of any kinds (security keys, passkeys, PGP keys), two of one kind
+ * included; any two of them log in. `role` stays for the callers: it no longer changes the rule.
  */
-export function canFinish(role: InviteView['role'], a: Added): boolean {
-  if (role === 'mod' || role === 'senior') return a.passkeys >= 1 && a.pgp >= 1;
-  return (a.pgp >= 1 && a.keys + a.passkeys >= 1) || a.pgp >= 2;
+export function canFinish(_role: InviteView['role'], a: Added): boolean {
+  return a.keys + a.passkeys + a.pgp >= 2;
 }
 
 /**
@@ -72,11 +82,10 @@ export function canFinish(role: InviteView['role'], a: Added): boolean {
  * finish. The accepted Terms version and the signature go with the names (`acceptedTerms`,
  * `termsSignature`); a 400 `terms-not-accepted` there (the Terms changed meanwhile) shows the Terms
  * again, empty, with the names kept. A return visit (the account is made, so the Terms are signed)
- * carries on at the keys. Moderators
- * and senior moderators hold a passkey and a PGP key (D-070, owner p11-19); a hardware security key
- * is optional (design redraws this card, register D-070). Everyone else logs in with two factors (R1): a PGP key
- * and a key, or two PGP keys. The passkey row is shown for every role. The result shows the first security key's check code
- * to read to the owner (A8).
+ * carries on at the keys. Every role adds at least two keys of any kinds (owner Jess, 2 Dec 2026,
+ * replacing D-070's passkey + PGP key for moderators; `canFinish`). The result shows the check code
+ * of the first key the moderation gate pins (an attested security key or a passkey) to read to the
+ * owner (A8), when there is one.
  */
 export function Invite() {
   const token = useParams().token ?? '';
@@ -92,6 +101,7 @@ export function Invite() {
   const [termsChanged, setTermsChanged] = useState(false);
   const [added, setAdded] = useState<Added>({ keys: 0, passkeys: 0, pgp: 0 });
   const [checkCode, setCheckCode] = useState<string | null>(null);
+  const [passkeyNotPinned, setPasskeyNotPinned] = useState(false);
   const [addingPgp, setAddingPgp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState<string | null>(null);
@@ -190,8 +200,11 @@ export function Invite() {
       // Re-verify X2: the key signs inviteRegistrationChallenge(the token in this link's hash), never the server's challenge.
       const response = await startRegistration({ optionsJSON: inviteOptions(options, token) });
       const r = await inviteKeyFinish(token, { kind, response });
-      if (kind === 'passkey') setAdded((a) => ({ ...a, passkeys: a.passkeys + 1 }));
-      else if (r.keyCheckCode === null) setFault('X2F could not check who made that key, so it cannot be used for staff work. Use a hardware security key such as a YubiKey.');
+      if (kind === 'passkey') {
+        setAdded((a) => ({ ...a, passkeys: a.passkeys + 1 }));
+        if (r.keyCheckCode === null) setPasskeyNotPinned(true);
+        else setCheckCode((c) => c ?? r.keyCheckCode);
+      } else if (r.keyCheckCode === null) setFault('X2F could not check who made that key, so it cannot be used for staff work. Use a hardware security key such as a YubiKey.');
       else {
         setAdded((a) => ({ ...a, keys: a.keys + 1 }));
         setCheckCode((c) => c ?? r.keyCheckCode);
@@ -209,7 +222,6 @@ export function Invite() {
   const reset = invite?.reset === true;
   /** The link's end, from the API's `expiresAt`; the line is left out when it is missing or not a date. */
   const resetEnds = reset && typeof invite?.expiresAt === 'string' ? dayMinuteUtc(invite.expiresAt) : null;
-  const moderator = role === 'mod' || role === 'senior';
 
   return (
     <main className="x2f-staff-solo" data-screen={reset ? 'invite-reset' : 'invite'}>
@@ -313,10 +325,8 @@ export function Invite() {
             {reset ? RESET_COPY.keysTitle : '3. Your login keys'}
           </h2>
           <p className="x2f-staff-step__text">
-            {moderator
-              ? // COPY-UNSIGNED (D-070; design redraws the staff invite card)
-                'Moderators log in with a passkey and a PGP key. A hardware security key, such as a YubiKey, is optional.'
-              : 'Staff log in with two keys: a security key or passkey and a PGP key, or two PGP keys.'}
+            {/* COPY-UNSIGNED (owner Jess, 2 Dec 2026: any two keys, every role; design redraws the staff invite card) */}
+            {STAFF_KEYS_LINE}
           </p>
           <KeyRow name="Security key" done={added.keys} onAdd={() => void addKey('security-key')} busy={busy} />
           <KeyRow name="Passkey" done={added.passkeys} onAdd={() => void addKey('passkey')} busy={busy} />
@@ -342,6 +352,11 @@ export function Invite() {
                 setAddingPgp(false);
               }}
             />
+          ) : null}
+          {passkeyNotPinned ? (
+            <Notice tone="caution" data-part="passkey-not-pinned">
+              {PASSKEY_NOT_FOR_RULINGS}
+            </Notice>
           ) : null}
           {checkCode !== null ? (
             <p className="x2f-staff-hint" data-part="key-check">

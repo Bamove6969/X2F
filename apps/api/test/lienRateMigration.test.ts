@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { LIEN_DEFAULT_RATE_BPS, LIEN_RECOVERY_MAX_BPS } from '@x2f/trade';
-import { MIGRATIONS_DIR, migrate } from '../src/db/migrate.js';
+import { MIGRATIONS_DIR, migrate, migrationBefore } from '../src/db/migrate.js';
 import { emptyDb } from './helpers/db.js';
 
 const MIGRATION = '890_lien_rate_full.sql';
@@ -19,7 +19,7 @@ async function migratedBefore(before: string, run: (db: pg.Pool) => Promise<void
   const db = await emptyDb();
   const dir = await mkdtemp(join(tmpdir(), 'x2f-mig-'));
   try {
-    for (const f of (await readdir(MIGRATIONS_DIR)).filter((f) => f < before)) await copyFile(join(MIGRATIONS_DIR, f), join(dir, f));
+    for (const f of (await readdir(MIGRATIONS_DIR)).filter((f) => migrationBefore(f, before))) await copyFile(join(MIGRATIONS_DIR, f), join(dir, f));
     await migrate(db, dir);
     await run(db);
   } finally {

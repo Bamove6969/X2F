@@ -134,6 +134,9 @@ export type ApiErrorCode =
   | 'own-offer'
   | 'chat-not-ready'
   | 'stale-seq'
+  // Plan 6 Task 18: an escrow-key backup over 64 KiB, or not newer than the stored one.
+  | 'backup-too-large'
+  | 'backup-version-stale'
   | 'wrong-channel'
   | 'wrong-sender'
   // Private moderator lanes (private-mod-chat-2026-11-27): a v3 envelope for another lane, a lane
@@ -233,6 +236,9 @@ export type ApiErrorCode =
   | 'two-factors-required'
   | 'owner-protected'
   | 'owner-needs-two-keys'
+  // Lead call, 2 Dec 2026 (round 3): a staff member removing the last key the moderation gate pins
+  // (registered through an invite or reset link); only a security reset registers new ones.
+  | 'last-ruling-key'
   // Owner G3 (7 Nov): a moderator holds a security key, a PGP key and a passkey. Not answered since
   // D-070 (owner p11-19, 9 Nov), which made the security key optional: see the next code.
   | 'all-three-methods-required'

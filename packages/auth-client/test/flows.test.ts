@@ -63,6 +63,7 @@ const NOT_AUTH_CLIENT = [
   // Plan 4 Task 27: the ban notice's own read, apps/web/src/screens/account/AccountBanned.tsx.
   'GET /v1/account/ban',
   'GET /v1/account/blocks',
+  'GET /v1/account/escrow-backup-key', // escrow-key backup to PGP (owner, 2 Dec 2026): apps/web/src/escrow/backup.ts
   'GET /v1/account/freeze',
   'GET /v1/account/liens/preview',
   'GET /v1/account/notes/:tradeTag|:id',
@@ -105,6 +106,7 @@ const NOT_AUTH_CLIENT = [
   'GET /v1/trades/:code/blur-checks',
   'GET /v1/trades/:code/confirmations',
   'GET /v1/trades/:code/dispute',
+  'GET /v1/trades/:code/escrow-backup', // escrow-key backup to PGP (owner, 2 Dec 2026): apps/web/src/escrow/backup.ts
   'GET /v1/trades/:code/proofs/:id|:proofId',
   'GET /v1/trades/:code/review',
   'GET /v1/trades/:code/ruling-statement',
@@ -153,6 +155,7 @@ const NOT_AUTH_CLIENT = [
   'PUT /v1/account/record/public',
   'PUT /v1/escrow-keys/reader', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
   'PUT /v1/escrow-keys/trades/:code', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
+  'PUT /v1/trades/:code/escrow-backup', // escrow-key backup to PGP (owner, 2 Dec 2026): apps/web/src/escrow/backup.ts
   'PUT /v1/trades/:code/proofs/:id|:proofId',
   // POST /v1/trades/:code/final-alert-seen is gone with the final alert (owner 8 Nov, p6-1; design-results).
 ] as const;

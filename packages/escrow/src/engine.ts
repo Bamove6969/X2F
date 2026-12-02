@@ -81,7 +81,11 @@ export class EscrowError extends Error {
   }
 }
 
-/** A session's wallet as saved bytes: base64 keys (encrypted by the password) and cache. */
+/**
+ * A session's wallet as saved bytes: base64 keys (encrypted by the password) and cache. An empty
+ * `cache` (Plan 6 Task 18: a backup carries the keys only) opens the wallet from its keys, which
+ * scans the chain again from the wallet's own refresh height and holds no multisig nonce at all.
+ */
 export interface SavedSession {
   v: 1;
   keys: string;

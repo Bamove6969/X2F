@@ -10,7 +10,9 @@
  * switch needs a passkey or PGP key and a strong confirm), as the demo seed does.
  */
 import { randomBytes } from 'node:crypto';
-import type { Browser, BrowserContext, Page } from '@playwright/test';
+import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { networkFeeShares } from '@x2f/core';
+import { feeSplit } from '@x2f/trade';
 import { MoneroNetworkType, MoneroWalletConfig, MoneroWalletFull, type MoneroWalletFull as Wallet } from 'monero-ts';
 import pg from 'pg';
 import { TERMS_TEXT_VERSION } from '../src/screens/setup/termsText.js';
@@ -186,6 +188,18 @@ export async function feeWallet(): Promise<Wallet> {
   }));
 }
 
+/** The payroll wallet (wallet 2), restored from its seed as a view-and-spend wallet on the stack's node. */
+export async function payrollWallet(): Promise<Wallet> {
+  const s = stack();
+  return MoneroWalletFull.createWallet(new MoneroWalletConfig({
+    networkType: MoneroNetworkType.MAINNET,
+    regtest: true,
+    server: { uri: s.monerod },
+    seed: s.payrollWallet.seed,
+    restoreHeight: 0,
+  }));
+}
+
 /** The network fee a transaction paid, from the node itself (atomic). */
 export async function txFee(txHash: string): Promise<bigint> {
   const res = await fetch(`${stack().monerod}/get_transactions`, {
@@ -197,6 +211,40 @@ export async function txFee(txHash: string): Promise<bigint> {
   const tx = body.txs?.[0];
   if (!tx) throw new Error(`the node does not have tx ${txHash}`);
   return BigInt((JSON.parse(tx.as_json) as { rct_signatures: { txnFee: number } }).rct_signatures.txnFee);
+}
+
+/** What `w` received in transaction `txHash` (atomic). */
+export async function receivedIn(w: Wallet, txHash: string): Promise<bigint> {
+  await w.sync();
+  const ts = (await w.getIncomingTransfers({} as never)).filter((t) => t.getTx().getHash() === txHash);
+  return ts.reduce((s, t) => s + t.getAmount(), 0n);
+}
+
+/**
+ * A completed release pays three receiving outputs: the buyer, X2F's fee wallet (half of 1%, odd
+ * unit included), and X2F's payroll wallet (the other half; owner 26 Nov 2026, `feeSplit`). All
+ * three bear their equal wallet2 share of the network fee (`networkFeeShares`; owner 16 Nov 2026).
+ * `buyerGross` is what the buyer gets before their share: the amount, less `fee` when the buyer
+ * pays it. Shared by trade.e2e.spec.ts and reputation.e2e.spec.ts.
+ */
+export async function releasePayoutsLanded(buyerWallet: Wallet, txHash: string, buyerGross: bigint, fee: bigint): Promise<void> {
+  const network = await txFee(txHash);
+  expect(network).toBeGreaterThan(0n);
+  const [buyerShare, feeShare, payrollShare] = networkFeeShares(network, [true, true, true]);
+  const { feeWalletAtomic, payrollAtomic } = feeSplit(fee);
+  expect(await receivedIn(buyerWallet, txHash)).toBe(buyerGross - buyerShare!);
+  const fw = await feeWallet();
+  try {
+    expect(await receivedIn(fw, txHash)).toBe(feeWalletAtomic - feeShare!);
+  } finally {
+    await fw.close();
+  }
+  const pw = await payrollWallet();
+  try {
+    expect(await receivedIn(pw, txHash)).toBe(payrollAtomic - payrollShare!);
+  } finally {
+    await pw.close();
+  }
 }
 
 /** The trade's current view as `t` sees it. */

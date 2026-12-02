@@ -38,7 +38,7 @@
  * device then deletes its copies, memberKey.ts `dropMemberTrades`), and rotates the keys as above.
  */
 import { generateBoxKeyPair, openSealed, sealTo, type BoxKeyPair } from '@x2f/protocol';
-import { decode, encode, type EscrowRecord, type EscrowStore } from './store.js';
+import { decode, encode, withoutWalletCache, type EscrowRecord, type EscrowStore } from './store.js';
 
 export const SYNC_VERSION_TAG = 'x2f-escrow-sync/v1';
 const CONTENT_KEY_BYTES = 32;
@@ -218,7 +218,10 @@ const tradeAad = (code: string, version: number): Uint8Array<ArrayBuffer> => utf
 export async function sealTrade(code: string, version: number, record: EscrowRecord, password: string | null, readers: readonly Reader[]): Promise<TradeCopy> {
   if (readers.length === 0) throw new KeySyncError('locked');
   const contentKey = random(CONTENT_KEY_BYTES);
-  const payload: Payload = { v: 1, code, record, password };
+  // R26: the wallet's keys only, never its cache (store.ts withoutWalletCache), and never this
+  // device's own `restored` mark: whoever opens the copy marks it restored itself (restoreTrades).
+  const { restored: _restored, ...own } = withoutWalletCache(record);
+  const payload: Payload = { v: 1, code, record: own, password };
   const ciphertext = await gcmSeal(contentKey, encode(payload), tradeAad(code, version));
   const wraps = [];
   for (const r of readers) wraps.push({ readerId: r.id, wrapped: toB64(await sealTo(r.publicKey, contentKey)) });
@@ -351,6 +354,12 @@ export function withKeySync(inner: EscrowStore, api: KeySyncApi, o: { now?: () =
     load: (code) => inner.load(code),
     password: (code) => inner.password(code),
     importPassword: (code, pw) => inner.importPassword(code, pw),
+    // Plan 6 Task 18: a trade restored from its PGP backup is sealed for the readers like any write.
+    async restore(rec, password) {
+      const ok = await inner.restore(rec, password);
+      if (ok) enqueue(rec.code, () => push(rec.code));
+      return ok;
+    },
     async save(rec) {
       await inner.save(rec);
       enqueue(rec.code, () => push(rec.code));
@@ -412,7 +421,10 @@ export async function restoreTrades(store: EscrowStore, api: KeySyncApi, reader:
       throw e;
     }
     if (opened.password !== null) await store.importPassword(t.code, opened.password);
-    await store.save(opened.record);
+    // R26: a copy runs as a restored trade (runtime.ts restoredForRun): a fresh export/import round
+    // before any co-sign, seqs past anything the other device sent, and the wallet from its keys only
+    // (a copy sealed before the cache was left out still carries one; it is dropped here).
+    await store.save({ ...withoutWalletCache(opened.record), restored: true });
     restored.push(t.code);
   }
   return restored;

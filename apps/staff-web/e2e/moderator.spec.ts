@@ -209,6 +209,11 @@ async function stub(page: Page, o: { key?: SoftKey; certified?: boolean } = {}):
     if (path === '/staff/v1/me') return json(ME)(route);
     if (path === '/staff/v1/disputes') return json(QUEUE)(route);
     if (path === `/staff/v1/disputes/${CASE.code}`) return json(CASE)(route);
+    // The rail foot's shift start (StaffShell, since #156): a paid role reads its own pay page
+    // (apps/api/src/staff/pay.ts). Nothing earned, no shift running, no rates set.
+    if (path === '/staff/v1/pay' && method === 'GET') {
+      return json({ unpaid: { items: [], usdCents: '0', atomic: '0' }, payouts: [], shifts: [], addresses: [], rate: { feeBp: null, ownFeeBp: false, flatUsdCents: null, minUsdCents: null, largeTradeBp: null, largeTradeThresholdUsd: null } })(route);
+    }
 
     // Chat membership task 8: one's own device keys (apps/api/src/staff/devices.ts).
     if (path === '/staff/v1/devices' && method === 'GET') {

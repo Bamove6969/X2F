@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App.js';
 import { StaffApiError } from '../src/api.js';
 import { STAFF_REFUSALS, refusalOf } from '../src/refusals.js';
-import { canFinish, INVITE_GONE, keyCheckLine } from '../src/screens/Invite.js';
+import { canFinish, INVITE_GONE, keyCheckLine, PASSKEY_NOT_FOR_RULINGS, STAFF_KEYS_LINE } from '../src/screens/Invite.js';
 import { LOCKED_TITLE } from '../src/screens/OwnerSetup.js';
 import { TERMS_TEXT_VERSION } from '../src/ui/kit.js';
 import { button, cleanup, click, fakeApi, field, honestTapStart, refused, render, settle, tick, typeInto } from './helpers.js';
@@ -42,12 +42,53 @@ beforeEach(() => {
 });
 
 describe('Login', () => {
-  it('offers a security key or PGP', async () => {
+  it('offers a security key, a passkey or PGP first', async () => {
     fakeApi({});
     await open('/login');
     const labels = [...document.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent);
-    expect(labels).toEqual(['Security key', 'PGP key']);
+    expect(labels).toEqual(['Security key', 'Passkey', 'PGP key']);
     expect(document.querySelectorAll('[data-primary]')).toHaveLength(1);
+  });
+
+  it('owner Jess, 2 Dec 2026: a passkey first (no login name), then a second passkey the API asks for', async () => {
+    const api = fakeApi({
+      'POST /staff/v1/login/security-key/start': { body: { challengeId: 'c1', options: { challenge: TAP_LOOKALIKE }, loginNonce: NONCE } },
+      'POST /staff/v1/login/security-key/finish': { body: { status: 'second-factor', pendingId: 'p5', needs: ['pgp', 'security-key', 'passkey'] } },
+      'GET /staff/v1/me': { body: ME },
+    });
+    await open('/login');
+    await click(document.querySelector('input[type="radio"][value="passkey"]'));
+    expect(document.querySelector('input[autocomplete="username"]')).toBeNull();
+    await click(button('Use passkey'));
+    // No login name: the browser offers the person's passkeys (a discoverable request).
+    expect(api.calls[0]!.body).toEqual({});
+    expect(webauthn.startAuthentication).toHaveBeenCalledWith({ optionsJSON: { challenge: LOGIN_CHALLENGE } });
+    // The second step offers a key again (the same kind is allowed) or PGP; a key is preselected.
+    expect(document.querySelector('h1')?.textContent).toBe('Now your second key');
+    const labels = [...document.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent);
+    expect(labels).toEqual(['Security key or passkey', 'PGP key']);
+    api.set('POST /staff/v1/login/security-key/start', { body: { challengeId: 'c2', options: { challenge: 'y' }, loginNonce: NONCE } });
+    api.set('POST /staff/v1/login/security-key/finish', { body: { status: 'ok' } });
+    // The second step's button names both kinds the API takes (lead call 2 Dec 2026). COPY-UNSIGNED
+    await click(button('Tap your security key or use your passkey'));
+    expect(api.calls[2]!.body).toEqual({ pendingId: 'p5' });
+    expect(api.calls[3]!.body).toMatchObject({ challengeId: 'c2', pendingId: 'p5' });
+    expect(document.querySelector('nav[aria-label="Staff"]')).not.toBeNull();
+  });
+
+  it('owner Jess, 2 Dec 2026: after PGP the API may ask for PGP again, and the second PGP step is offered', async () => {
+    fakeApi({
+      'POST /staff/v1/login/pgp/start': { body: { challengeId: 'c1', encryptedMessage: 'msg', expiresAt: new Date().toISOString() } },
+      'POST /staff/v1/login/pgp/finish': { body: { status: 'second-factor', pendingId: 'p7', needs: ['pgp', 'security-key', 'passkey'] } },
+    });
+    await open('/login');
+    await click(document.querySelector('input[type="radio"][value="pgp"]'));
+    typeInto(field('Your PGP public key'), PGP_KEY);
+    await click(button('Send message'));
+    typeInto(field('Code from the message'), '1234');
+    await click(button('Log in'));
+    const labels = [...document.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent);
+    expect(labels).toEqual(['Security key or passkey', 'PGP key']);
   });
 
   it('security key first, then the PGP key the API asks for, bound to its pendingId, then the shell', async () => {
@@ -181,7 +222,7 @@ describe('Invite', () => {
   /** The key row named `name` (Security key, Passkey). */
   const row = (name: string) => [...document.querySelectorAll('.x2f-staff-key-row')].find((r) => r.querySelector('.x2f-staff-key-row__name')?.textContent === name)!;
 
-  it('username, then all three of a security key, a PGP key and a passkey (owner G3), then finish shows the key check code', async () => {
+  it('username, then a security key, a PGP key and a passkey, then finish shows the key check code', async () => {
     const api = fakeApi({
       ...TERMS_ROUTE,
       'GET /staff/v1/invites/accept/:token': { body: view },
@@ -203,9 +244,8 @@ describe('Invite', () => {
     expect(api.calls.find((c) => c.path.endsWith('/account'))?.body).toEqual({
       tradeTag: 'dmitri_k', loginName: 'dk-login', acceptedTerms: TERMS_TEXT_VERSION, termsSignature: { kind: 'typed', name: 'Dmitri K' },
     });
-    // D-070 (owner p11-19, changing G3): a moderator holds a passkey and a PGP key; the security key
-    // is optional, so the passkey row is shown and finish waits for the passkey and the PGP key.
-    expect(document.body.textContent).toContain('Moderators log in with a passkey and a PGP key. A hardware security key, such as a YubiKey, is optional.');
+    // Owner Jess, 2 Dec 2026 (lead call replacing D-070): every role adds any two keys.
+    expect(document.body.textContent).toContain(STAFF_KEYS_LINE);
     expect(row('Passkey')).toBeDefined();
     const finish = () => button('Finish')!;
     expect(finish().disabled).toBe(true);
@@ -220,8 +260,8 @@ describe('Invite', () => {
     expect(api.calls.find((c) => c.path.endsWith('/pgp/start'))?.body).toEqual({ publicKey: PGP_KEY });
     typeInto(field('Code from the message'), '9999');
     await click(button('Check code'));
-    // A security key and a PGP key are two factors, but a moderator also needs the passkey (D-070).
-    expect(finish().disabled).toBe(true);
+    // A security key and a PGP key are two keys: enough for a moderator now (owner Jess, 2 Dec 2026).
+    expect(finish().disabled).toBe(false);
     await click(button('Tap key to register', row('Passkey')));
     expect(api.calls.filter((c) => c.path.endsWith('/key/start')).map((c) => c.body)).toEqual([{ kind: 'security-key' }, { kind: 'passkey' }]);
     expect(finish().disabled).toBe(false);
@@ -249,7 +289,42 @@ describe('Invite', () => {
     fakeApi({ 'GET /staff/v1/invites/accept/:token': { body: { ...view, role: 'helper', resume: { keys: 0, passkeys: 0, pgp: 0, keyCheckCode: null } } } });
     await open('/invite/tok_4');
     expect(row('Passkey')).toBeDefined();
-    expect(document.body.textContent).toContain('Staff log in with two keys');
+    expect(document.body.textContent).toContain(STAFF_KEYS_LINE);
+  });
+
+  it('a passkey the gate will not pin (no key check code) is added for login, with a note that it cannot be used for rulings', async () => {
+    fakeApi({
+      'GET /staff/v1/invites/accept/:token': { body: { ...view, resume: { keys: 0, passkeys: 0, pgp: 0, keyCheckCode: null } } },
+      'POST /staff/v1/invites/accept/:token/key/start': { body: { options: { challenge: 'r' } } },
+      'POST /staff/v1/invites/accept/:token/key/finish': { status: 201, body: { kind: 'passkey', keyCheckCode: null } },
+    });
+    await open('/invite/tok_7');
+    expect(document.querySelector('[data-part="passkey-not-pinned"]')).toBeNull();
+    await click(button('Tap key to register', row('Passkey')));
+    expect(document.querySelector('[data-part="passkey-not-pinned"]')?.textContent).toBe(PASSKEY_NOT_FOR_RULINGS);
+    expect(document.querySelector('[data-part="key-check"]')).toBeNull();
+    await click(button('Tap key to register', row('Passkey')));
+    expect(button('Finish')!.disabled).toBe(false);
+  });
+
+  it('owner Jess, 2 Dec 2026: a moderator may finish with two passkeys and nothing else', async () => {
+    const api = fakeApi({
+      'GET /staff/v1/invites/accept/:token': { body: { ...view, resume: { keys: 0, passkeys: 0, pgp: 0, keyCheckCode: null } } },
+      'POST /staff/v1/invites/accept/:token/key/start': { body: { options: { challenge: 'r' } } },
+      'POST /staff/v1/invites/accept/:token/key/finish': { status: 201, body: { kind: 'passkey', keyCheckCode: 'PK12-CD34-EF56-GH78' } },
+      'POST /staff/v1/invites/accept/:token/finish': { status: 201, body: { keyCheckCode: 'PK12-CD34-EF56-GH78' } },
+    });
+    await open('/invite/tok_6');
+    const finish = () => button('Finish')!;
+    await click(button('Tap key to register', row('Passkey')));
+    expect(finish().disabled).toBe(true);
+    // Lead call, round 3: a passkey's key check code shows as a security key's does.
+    expect(document.querySelector('[data-part="key-check"]')?.textContent).toBe(keyCheckLine('PK12-CD34-EF56-GH78'));
+    await click(button('Tap key to register', row('Passkey')));
+    expect(finish().disabled).toBe(false);
+    await click(finish());
+    expect(api.calls.filter((c) => c.path.endsWith('/key/start')).map((c) => c.body)).toEqual([{ kind: 'passkey' }, { kind: 'passkey' }]);
+    expect(document.querySelector('h1')?.textContent).toBe("You're on the staff");
   });
 
   it('a refused finish or passkey is a CantDoThat with the staff words (owner-page3 codes)', async () => {
@@ -271,20 +346,15 @@ describe('Invite', () => {
     }
   });
 
-  it('finish follows the API: a moderator or senior needs a passkey and a PGP key, a security key optional (D-070); everyone needs two factors', () => {
-    expect(canFinish('mod', { keys: 0, passkeys: 0, pgp: 2 })).toBe(false);
-    expect(canFinish('mod', { keys: 0, passkeys: 1, pgp: 2 })).toBe(true);
-    expect(canFinish('senior', { keys: 0, passkeys: 1, pgp: 1 })).toBe(true);
-    expect(canFinish('mod', { keys: 0, passkeys: 1, pgp: 0 })).toBe(false);
-    expect(canFinish('senior', { keys: 1, passkeys: 0, pgp: 0 })).toBe(false);
-    expect(canFinish('senior', { keys: 1, passkeys: 0, pgp: 1 })).toBe(false);
-    expect(canFinish('senior', { keys: 1, passkeys: 0, pgp: 2 })).toBe(false);
-    expect(canFinish('senior', { keys: 1, passkeys: 1, pgp: 0 })).toBe(false);
-    expect(canFinish('senior', { keys: 1, passkeys: 1, pgp: 1 })).toBe(true);
-    expect(canFinish('mod', { keys: 2, passkeys: 1, pgp: 1 })).toBe(true);
-    expect(canFinish('helper', { keys: 0, passkeys: 0, pgp: 2 })).toBe(true);
-    expect(canFinish('helper', { keys: 0, passkeys: 1, pgp: 1 })).toBe(true);
-    expect(canFinish('helper', { keys: 0, passkeys: 2, pgp: 0 })).toBe(false);
+  it('finish follows the API: every role needs two keys of any kinds, two of one kind included (owner Jess, 2 Dec 2026)', () => {
+    for (const role of ['mod', 'senior', 'helper'] as const) {
+      for (const a of [{ keys: 0, passkeys: 0, pgp: 2 }, { keys: 0, passkeys: 2, pgp: 0 }, { keys: 2, passkeys: 0, pgp: 0 }, { keys: 1, passkeys: 1, pgp: 0 }, { keys: 0, passkeys: 1, pgp: 1 }, { keys: 1, passkeys: 0, pgp: 1 }]) {
+        expect(canFinish(role, a), `${role} ${JSON.stringify(a)}`).toBe(true);
+      }
+      for (const a of [{ keys: 0, passkeys: 0, pgp: 0 }, { keys: 1, passkeys: 0, pgp: 0 }, { keys: 0, passkeys: 1, pgp: 0 }, { keys: 0, passkeys: 0, pgp: 1 }]) {
+        expect(canFinish(role, a), `${role} ${JSON.stringify(a)}`).toBe(false);
+      }
+    }
   });
 });
 

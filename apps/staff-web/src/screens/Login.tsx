@@ -12,12 +12,14 @@ import '../ui/staff.css';
 /** Login's words when the shell ended the session at the end of the login window. */
 export const HOURS_ENDED = 'Your login hours have ended.';
 
-type Way = 'security-key' | 'pgp';
+type Way = 'security-key' | 'passkey' | 'pgp';
 
 /**
  * Staff login (Plan 4 Task 16; the API is Task 4's). Staff and the owner always log in with two
- * factors (R1): a security key (by login name) or a PGP key first, then what the API's `needs`
- * names, bound to its `pendingId`. Staff accounts log in only here, on the staff site (owner Q19);
+ * factors (R1): a security key (by login name), a passkey (staff only; the browser picks it, no
+ * name) or a PGP key first, then what the API's `needs` names, bound to its `pendingId`. Staff may
+ * use any two different keys, two of one kind included (owner Jess, 2 Dec 2026), so the second
+ * step offers every kind `needs` names, the first step's kind too. Staff accounts log in only here, on the staff site (owner Q19);
  * a new device is approved as on the trader site (Plan 2), not here.
  *
  * Refusals (switched off, outside login hours, a key the staff site does not take) are the kit's
@@ -41,7 +43,7 @@ export function Login() {
       return;
     }
     setSecond({ pendingId: r.pendingId, needs: r.needs });
-    // After a PGP key the usual second is a key; after a key it can only be PGP.
+    // A key (a security key or a passkey: one tap lists both) when the API takes one, else PGP.
     setWay(r.needs.some((n) => n !== 'pgp') ? 'security-key' : 'pgp');
   };
 
@@ -58,8 +60,8 @@ export function Login() {
     setFault(faultText(e, 'That did not work. Check your login name and key, then try again.'));
   };
 
-  const tapKey = async () => {
-    if (second === null && loginName.trim() === '') {
+  const tapKey = async (passkey = false) => {
+    if (second === null && !passkey && loginName.trim() === '') {
       setFault('Type your login name first.');
       return;
     }
@@ -67,7 +69,8 @@ export function Login() {
     setFault(null);
     setEnded(false);
     try {
-      const start = await keyLoginStart(second === null ? { loginName: loginName.trim() } : { pendingId: second.pendingId });
+      // A passkey first step names no account: the browser offers the person's passkeys for this site.
+      const start = await keyLoginStart(second !== null ? { pendingId: second.pendingId } : passkey ? {} : { loginName: loginName.trim() });
       // Re-verify X2: the key signs staffLoginChallenge(loginNonce), never the server's challenge.
       const response = await startAuthentication({ optionsJSON: loginOptions(start.options, start.loginNonce) });
       after(await keyLoginFinish({ challengeId: start.challengeId, response, ...(second !== null ? { pendingId: second.pendingId } : {}) }));
@@ -80,8 +83,13 @@ export function Login() {
     }
   };
 
-  const ways: Way[] = second === null ? ['security-key', 'pgp'] : (['security-key', 'pgp'] as const).filter((w) => (w === 'pgp' ? second.needs.includes('pgp') : second.needs.some((n) => n !== 'pgp')));
-  const keyWord = second !== null && second.needs.includes('passkey') ? 'Security key or passkey' : 'Security key';
+  // The second step's key tap lists security keys and passkeys together, so it is one way there.
+  const ways: Way[] =
+    second === null
+      ? ['security-key', 'passkey', 'pgp']
+      : (['security-key', 'pgp'] as const).filter((w) => (w === 'pgp' ? second.needs.includes('pgp') : second.needs.some((n) => n !== 'pgp')));
+  const keyWord = second !== null && second.needs.includes('passkey') ? (second.needs.includes('security-key') ? 'Security key or passkey' : 'Passkey') : 'Security key';
+  const wayLabel = (w: Way) => (w === 'pgp' ? 'PGP key' : w === 'passkey' ? 'Passkey' : keyWord);
 
   return (
     <main className="x2f-staff-solo" data-screen="login">
@@ -97,14 +105,14 @@ export function Login() {
       ) : null}
       <p className="x2f-staff-step__text">
         {second === null
-          ? 'Staff log in with two keys: a security key or your PGP key first, then the other.'
-          : 'That key is checked. Use your other key to finish logging in.'}
+          ? 'Staff log in with two keys: any two of your security keys, passkeys and PGP keys. Use one now, then another.'
+          : 'That key is checked. Use another key to finish logging in. It can be the same kind, but not the same key.'}
       </p>
       {ways.length > 1 ? (
         <ChoiceGroup
           look="card"
           label="How do you want to log in?"
-          options={ways.map((w) => ({ value: w, label: w === 'pgp' ? 'PGP key' : keyWord }))}
+          options={ways.map((w) => ({ value: w, label: wayLabel(w) }))}
           value={way}
           onChange={(w) => {
             setWay(w);
@@ -123,9 +131,17 @@ export function Login() {
             </div>
           ) : null}
           <Button variant="primary" disabled={busy} onClick={() => void tapKey()}>
-            Tap security key
+            {second !== null && second.needs.includes('passkey')
+              ? second.needs.includes('security-key')
+                ? 'Tap your security key or use your passkey'
+                : 'Use your passkey'
+              : 'Tap security key'}
           </Button>
         </div>
+      ) : way === 'passkey' ? (
+        <Button variant="primary" disabled={busy} onClick={() => void tapKey(true)}>
+          Use passkey
+        </Button>
       ) : (
         <PgpProof
           key={second?.pendingId ?? 'first'}

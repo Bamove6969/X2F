@@ -623,7 +623,8 @@ function BanSheet({ account, bans, kinds, onCancel, onReview }: {
         <Button variant="danger-outline" disabled={!ready} onClick={review}>
           Review the ban
         </Button>
-        <p className="x2f-staff-hint">{ready ? 'Next you see exactly what happens, then tap your security key.' : 'Pick the kind, the reason and the length.'}</p>
+        {/* COPY-UNSIGNED (owner Jess, 2 Dec 2026: a passkey taps too) */}
+        <p className="x2f-staff-hint">{ready ? 'Next you see exactly what happens, then tap your security key or passkey.' : 'Pick the kind, the reason and the length.'}</p>
         <Button variant="quiet" onClick={onCancel}>
           Cancel
         </Button>

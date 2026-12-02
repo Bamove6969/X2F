@@ -158,6 +158,7 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   'case-changed': 'a training case that changed after the curator opened it: reload and review again (staff app only)',
   'both-owner-keys-required': "a change to the owner's keys is tapped with both owner keys (staff app only)",
   'passkey-is-security-key': 'a staff passkey must be another device than the security key (staff app only)',
+  'last-ruling-key': "a staff member's last gate-pinned key cannot be removed (staff app only)",
   // Plan 5 Task 11 (P5-A23): the moderator's fingerprint tick box on the past-reputation page.
   'confirm-fingerprint': 'an input check: the moderator must tick that the archive shows the fingerprint (staff app only)',
   'confirm-profile': "an input check: the moderator must tick that the archive is the trader's profile on the site (staff app only)",
@@ -304,6 +305,12 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   // Plan 3 Task 20 (encrypted chat): the chat's own protocol and state, never a rule about the user.
   'chat-not-ready': 'the chat is still being secured (wait)',
   'stale-seq': 'a device step out of order (the engine re-syncs; a fault)',
+  // Plan 6 Task 18: the escrow worker's backup upload, never shown (the next save tries again).
+  'backup-too-large': 'a device check on its own escrow backup (never shown)',
+  'backup-version-stale': 'a device step out of order (a newer backup is stored; never shown)',
+  // The escrow worker's own backup checks (escrow/backup.ts BackupError): never an API refusal.
+  'bad-key': 'the PGP key served for a backup will not encrypt; the worker skips the upload until the next save (never shown)',
+  'bad-backup': 'a pasted backup that is not a whole decrypted X2F backup; the backup card says so inline (an input check)',
   // Private moderator lanes (owner 27 Nov): the lane's own state, never a rule about the user.
   'wrong-lane': 'a device check on a private moderator message (a fault)',
   'no-lane': 'the moderator has no private line to this trader yet (the engine waits)',

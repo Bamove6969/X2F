@@ -23,13 +23,16 @@ import { verifyWebAuthnAssertion, webauthnAssertionOptions } from '../auth/webau
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
 
-// Plan 4, Task 5: security-key taps bound to one intent (migration 203_key_taps.sql).
+// Plan 4, Task 5: key taps bound to one intent (migration 203_key_taps.sql). A tap is answered by an
+// attested security key still on the allowlist or, for a staff member (not the owner) and an intent
+// that is not the owner role's own, by a passkey (owner Jess, 2 Dec 2026, lead call:
+// `tapCredentialAllowed`).
 //
 // A staff action that needs a tap (emergency stop, invites, switch-on, role changes, owner keys,
 // settings, rulings) works in three steps:
 // 1. `startKeyTap` stores the intent the person is about to authorise with a fresh nonce and answers
 //    WebAuthn options whose challenge is `tapChallenge(intent, nonce)`, offering only the account's
-//    attested security keys;
+//    credentials `tapCredentialAllowed` takes for it;
 // 2. `finishKeyTap` verifies the key's assertion against that challenge and stores it;
 // 3. the action route re-derives the intent from its own input (never from the client's tap) and
 //    calls `consumeKeyTap` inside the transaction that performs the action, so the tap is used
@@ -73,7 +76,7 @@ const INVITABLE = ['senior', 'mod', 'helper'] as const;
 export interface StoredTap {
   id: string;
   accountId: string;
-  /** base64url credential ID of the attested security key that answered. */
+  /** base64url credential ID of the attested security key (or a staff member's passkey) that answered. */
   credentialId: string;
   /** `canonicalJson` of the (normalised) intent, exactly as hashed into the challenge. */
   intent: string;
@@ -99,10 +102,28 @@ function listFor(accountKind: string): 'owner' | 'staff' {
 }
 
 /**
+ * Owner Jess, 2 Dec 2026 (lead call: a moderator may hold no security key, and must still be able
+ * to rule, certify a device or set a payout address): which of the account's credentials may answer
+ * a tap for `intent`.
+ * - An attested security key whose AAGUID is still on the account kind's allowlist: always.
+ * - A passkey: only a staff account's (the owner holds none, R1), and never for an intent that is
+ *   the owner role's own (`tapPermOf` 'owner': owner G4 key changes, a lien written off, a staff
+ *   security reset). The owner's taps, his large-ruling approvals included, stay security-key only.
+ */
+export function tapCredentialAllowed(
+  deps: Pick<Deps, 'attestation'>,
+  accountKind: string,
+  intent: KeyTapIntent,
+  c: { kind: string; attested: boolean; aaguid: string | null },
+): boolean {
+  if (c.kind === 'security-key') return c.attested && c.aaguid !== null && deps.attestation.isAllowed(c.aaguid, 'packed', listFor(accountKind));
+  return c.kind === 'passkey' && accountKind === 'staff' && tapPermOf(intent) !== 'owner';
+}
+
+/**
  * Starts a tap for `intent`: a fresh 16-byte nonce, challenge `tapChallenge(intent, nonce)`, and
- * `allowCredentials` = the account's attested security keys whose AAGUID is still on the account
- * kind's allowlist (no passkeys). None → 403 `method-not-allowed`. The tap expires 2 minutes after
- * it starts.
+ * `allowCredentials` = the account's credentials `tapCredentialAllowed` takes for the intent. None →
+ * 403 `method-not-allowed`. The tap expires 2 minutes after it starts.
  */
 export async function startKeyTap(
   deps: Deps,
@@ -125,8 +146,7 @@ export async function startKeyTap(
     throw badRequest();
   }
   const options = await webauthnAssertionOptions(deps, accountId, challenge, {
-    only: (c) =>
-      c.kind === 'security-key' && c.attested && c.aaguid !== null && deps.attestation.isAllowed(c.aaguid, 'packed', listFor(c.accountKind)),
+    only: (c) => tapCredentialAllowed(deps, c.accountKind, norm, c),
   });
   // RV5 m12: one statement counts the account's open taps and inserts only under the cap, so a
   // burst of parallel starts can pass it by at most the requests already in flight, never grow
@@ -178,9 +198,9 @@ const storedOf = (r: TapRow): StoredTap => ({
 /**
  * Verifies the assertion for an open tap of this account against the tap's own challenge and
  * stores it. Refusals: a tap that is unknown, another account's, already finished or 2 minutes old
- * → 403 `tap-invalid`; an assertion that does not verify, or one by a credential that is not an
- * attested security key still on the allowlist → 401 `webauthn-failed` (the tap stays open until
- * it expires, so the person can tap again).
+ * → 403 `tap-invalid`; an assertion that does not verify, or one by a credential
+ * `tapCredentialAllowed` does not take for the tap's intent → 401 `webauthn-failed` (the tap stays
+ * open until it expires, so the person can tap again).
  */
 export async function finishKeyTap(deps: Deps, accountId: string, tapId: string, response: unknown): Promise<StoredTap> {
   if (!UUID.test(tapId)) throw tapInvalid();
@@ -195,16 +215,16 @@ export async function finishKeyTap(deps: Deps, accountId: string, tapId: string,
   );
   const open = rows[0];
   if (!open) throw tapInvalid();
-  const challenge = tapChallenge(JSON.parse(open.intent) as KeyTapIntent, open.nonce);
+  const intent = JSON.parse(open.intent) as KeyTapIntent;
+  const challenge = tapChallenge(intent, open.nonce);
   const verified = await verifyWebAuthnAssertion(deps, accountId, response, challenge);
-  if (verified.kind !== 'security-key' || !verified.attested) throw webauthnFailed();
   const { rows: cred } = await deps.db.query<{ aaguid: string | null; account_kind: string }>(
     `select c.aaguid, a.kind as account_kind from webauthn_credentials c join accounts a on a.id = c.account_id
       where c.credential_id = $1 and c.account_id = $2`,
     [Buffer.from(verified.credentialId, 'base64url'), accountId],
   );
   const c = cred[0];
-  if (!c || c.aaguid === null || !deps.attestation.isAllowed(c.aaguid, 'packed', listFor(c.account_kind))) throw webauthnFailed();
+  if (!c || !tapCredentialAllowed(deps, c.account_kind, intent, { kind: verified.kind, attested: verified.attested, aaguid: c.aaguid })) throw webauthnFailed();
   const { rows: done } = await deps.db.query<TapRow>(
     `update key_taps set credential_id = $3, response = $4, finished_at = $5
       where id = $1 and account_id = $2 and finished_at is null and started_at > $6
@@ -279,7 +299,7 @@ export async function consumeKeyTap(
         and (t.session_id is null or t.session_id = $6::uuid)
         and exists (
           select 1 from webauthn_credentials c
-           where c.account_id = t.account_id and c.kind = 'security-key'
+           where c.account_id = t.account_id and c.kind in ('security-key', 'passkey')
              and c.credential_id = decode(rpad(translate(t.credential_id, '-_', '+/'), ((char_length(t.credential_id) + 3) / 4) * 4, '='), 'base64'))
       returning t.id, t.account_id, t.credential_id, t.intent, t.nonce, t.response`,
     [tapId, accountId, now, new Date(now.getTime() - KEY_TAP_TTL_MS), canonical, o.sessionId && UUID.test(o.sessionId) ? o.sessionId : null, stamped],

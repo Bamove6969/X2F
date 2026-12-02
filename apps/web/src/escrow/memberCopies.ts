@@ -14,6 +14,8 @@
  * key (keySync.ts `reseal`), so an old key opens no later version of the record.
  */
 import { normalizeTradeCode } from '@x2f/core';
+import type { BoxKeyPair } from '@x2f/protocol';
+import { restoreTrades, type KeySyncApi } from './keySync.js';
 import type { EscrowStore } from './store.js';
 
 export const MEMBER_COPIES_DB = 'x2f-member-copies';
@@ -84,4 +86,33 @@ export async function forgetMemberTrades(store: Pick<EscrowStore, 'codes' | 'del
   }
   await copies.remove(await copies.list());
   return gone;
+}
+
+/**
+ * The worker's escrow-key sync restore (worker.ts `restore-trades`), for the holder's new device and
+ * a team member's device alike: every copy sealed to `reader` that this device lacks is stored as a
+ * restored trade (keySync.ts restoreTrades: keys only, `restored`, so its first run takes a fresh
+ * export/import round before any co-sign, R26). A member's codes are listed, to delete them the
+ * moment their trade access ends. `openStore` is the plain store: a restored trade is not pushed back.
+ */
+export async function restoreSyncedTrades(
+  deps: { openStore: () => Promise<EscrowStore>; api: KeySyncApi; openCopies: () => Promise<Pick<MemberCopies, 'add' | 'close'>> },
+  reader: BoxKeyPair,
+  o: { member: boolean },
+): Promise<string[]> {
+  const store = await deps.openStore();
+  try {
+    const codes = await restoreTrades(store, deps.api, reader);
+    if (o.member && codes.length > 0) {
+      const copies = await deps.openCopies();
+      try {
+        await copies.add(codes);
+      } finally {
+        copies.close();
+      }
+    }
+    return codes;
+  } finally {
+    store.close();
+  }
 }

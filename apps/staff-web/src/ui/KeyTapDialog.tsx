@@ -4,14 +4,16 @@ import { useId, useState } from 'react';
 import { codeOf, tapFinish, tapStart } from '../api.js';
 import { faultText, refusalOf, type StaffRefusal } from '../refusals.js';
 import { Button, CantDoThat, Notice, Sheet } from './kit.js';
+import { useMe } from './StaffShell.js';
 
 /**
  * The one key-tap dialog (Plan 4 Task 16), used by every tapped action (Tasks 7, 8, 12, 17, 18):
- * "Tap security key" calls `POST /staff/v1/taps/start` with the intent, runs the browser's
+ * "Tap security key or passkey" calls `POST /staff/v1/taps/start` with the intent, runs the browser's
  * `startAuthentication` on the options, then `POST /staff/v1/taps/:id/finish`, and hands the
  * `tapId` to `onDone`; the action's own request then carries it. A cancelled or failed tap keeps
- * the dialog open to try again; a refusal (no security key on this account) is the kit's
- * CantDoThat.
+ * the dialog open to try again; a refusal (no key this tap takes on this account) is the kit's
+ * CantDoThat. Owner Jess, 2 Dec 2026 (lead call): a staff member's passkey answers a tap too, so the
+ * button names both; the owner's taps take only his security keys, so his says "Tap security key".
  *
  * No board of its own: built from the kit's Sheet (centred on the wide layout). DESIGNER-REVIEW
  *
@@ -50,6 +52,10 @@ export function checkTapChallenge(intent: KeyTapIntent, got: { options: { challe
   return got.options?.challenge === b64url;
 }
 
+/** The tap button's default words: the owner taps only with a security key; staff with either (owner Jess, 2 Dec 2026). COPY-UNSIGNED */
+export const TAP_KEY_OWNER = 'Tap security key';
+export const TAP_KEY_STAFF = 'Tap security key or passkey';
+
 /** The intent as name/value lines, every field (nested values as JSON). */
 function intentLines(intent: KeyTapIntent): Array<[string, string]> {
   return Object.entries(intent).map(([k, v]) => [k, typeof v === 'string' ? v : canonicalJson(v)]);
@@ -60,7 +66,7 @@ export function KeyTapDialog({
   body,
   onDone,
   onCancel,
-  tapLabel = 'Tap security key',
+  tapLabel,
   labels = {},
 }: {
   intent: KeyTapIntent;
@@ -77,6 +83,8 @@ export function KeyTapDialog({
   labels?: Readonly<Partial<Record<string, string>>>;
 }) {
   const bodyId = useId();
+  const me = useMe();
+  const label = tapLabel ?? (me?.role === 'owner' ? TAP_KEY_OWNER : TAP_KEY_STAFF);
   const [busy, setBusy] = useState(false);
   const [fault, setFault] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<{ code: StaffRefusal; text: string } | null>(null);
@@ -130,7 +138,7 @@ export function KeyTapDialog({
           </Notice>
         ) : null}
         <Button variant="primary" disabled={busy} onClick={() => void tap()}>
-          {tapLabel}
+          {label}
         </Button>
         <Button variant="quiet" onClick={onCancel}>
           Cancel

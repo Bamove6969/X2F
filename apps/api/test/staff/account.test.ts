@@ -2,14 +2,15 @@
 // sessions, read alerts and subscribe to Web Push on the staff site (they are refused on the trader
 // site: owner Q19, Q13). Method changes need a security-key tap bound to the exact change.
 import { createECDH, randomBytes, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import type { PushCall, PushTransport } from '../../src/push/send.js';
 import { addAlert } from '../../src/alerts.js';
 import { SESSION_COOKIE } from '../../src/auth/sessions.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { codeOf, decrypt, genKey } from '../helpers/pgpKeys.js';
-import { StaffBrowser, errorOf, insertSession, logEntries, uniqueName } from '../helpers/staffApp.js';
-import { addPgpKey, attestedStaffApps, staffWithKeys, tap, type AttestedStaffApps } from '../helpers/staffKeys.js';
+import { fakeAddress } from '../helpers/trades.js';
+import { StaffBrowser, errorOf, insertSession, logEntries, seedTap, uniqueName } from '../helpers/staffApp.js';
+import { addPgpKey, attestedStaffApps, registerKey, staffWithKeys, tap, type AttestedStaffApps } from '../helpers/staffKeys.js';
 
 const MON_NOON = new Date('2026-11-02T12:00:00Z');
 const calls: PushCall[] = [];
@@ -70,9 +71,9 @@ describe('one\'s own PGP keys on the staff site', () => {
     expect(live).toEqual([]);
     expect((await mod.browser.get('/staff/v1/me')).statusCode).toBe(200);
     expect(await logEntries(t.deps, 'staff.method-removed')).toContainEqual({ actor_kind: 'staff', detail: JSON.stringify({ method: 'pgp' }) });
-    // The last PGP key: a moderator keeps a PGP key and a passkey (owner G3, D-070).
+    // The last PGP key would leave one security key alone: two credentials stay (owner Jess, 2 Dec 2026).
     const last = await del(b, await tap(mod, { kind: 'remove-method', methodType: 'pgp', methodId: b }));
-    expect([last.statusCode, errorOf(last)]).toEqual([409, 'moderator-methods-required']);
+    expect([last.statusCode, errorOf(last)]).toEqual([409, 'last-login-method']);
   });
 
   it('the owner keeps two security keys (409 owner-needs-two-keys)', async () => {
@@ -123,21 +124,97 @@ describe('one\'s own PGP keys on the staff site', () => {
     expect((await t.deps.db.query('select 1 from pgp_keys where id = $1', [id])).rows).toEqual([]);
   });
 
-  it('lead review I-2: a moderator keeps one security key (409 security-key-required); a second may go', async () => {
+  it('owner Jess, 2 Dec 2026: a moderator may go down to two security keys and nothing else; never below two credentials', async () => {
     const mod = await staffWithKeys(t, { role: 'mod', keys: 2 });
     await addPgpKey(t.deps, mod.id);
-    const ids = (await t.deps.db.query<{ id: string; credential_id: Buffer }>("select id, credential_id from webauthn_credentials where account_id = $1 and kind = 'security-key'", [mod.id])).rows;
-    // Remove the key that is not keys[0], tapping with keys[0].
-    const k0 = Buffer.from(mod.keys[0]!.credentialId, 'base64url');
-    const other = ids.find((r) => !r.credential_id.equals(k0))!.id;
-    const last = ids.find((r) => r.credential_id.equals(k0))!.id;
-    const del = async (id: string) =>
-      mod.browser.send('DELETE', `/staff/v1/account/methods/security-key/${id}`, { tapId: await tap(mod, { kind: 'remove-method', methodType: 'security-key', methodId: id }) });
-    expect((await del(other)).statusCode).toBe(204);
-    const res = await del(last);
-    expect([res.statusCode, errorOf(res)]).toEqual([409, 'security-key-required']);
+    const pgpId = (await t.deps.db.query<{ id: string }>('select id from pgp_keys where account_id = $1', [mod.id])).rows[0]!.id;
+    const gone = await mod.browser.send('DELETE', `/staff/v1/account/methods/pgp/${pgpId}`, { tapId: await tap(mod, { kind: 'remove-method', methodType: 'pgp', methodId: pgpId }) });
+    expect(gone.statusCode, gone.body).toBe(204);
+    const ids = (await t.deps.db.query<{ id: string }>("select id from webauthn_credentials where account_id = $1 and kind = 'security-key'", [mod.id])).rows;
+    expect(ids).toHaveLength(2);
+    const res = await mod.browser.send('DELETE', `/staff/v1/account/methods/security-key/${ids[0]!.id}`, {
+      tapId: await tap(mod, { kind: 'remove-method', methodType: 'security-key', methodId: ids[0]!.id }),
+    });
+    expect([res.statusCode, errorOf(res)]).toEqual([409, 'last-login-method']);
+  });
+
+  it('owner Jess, 2 Dec 2026: a moderator removes their last security key with a passkey tap (security-key-required is retired)', async () => {
+    const mod = await staffWithKeys(t, { role: 'mod', keys: 1 });
+    const p1 = t.newKey({ passkey: true });
+    const p2 = t.newKey({ passkey: true });
+    await registerKey(t.app, mod.id, p1, { passkey: true });
+    await registerKey(t.app, mod.id, p2, { passkey: true });
+    const keyId = (await t.deps.db.query<{ id: string }>("select id from webauthn_credentials where account_id = $1 and kind = 'security-key'", [mod.id])).rows[0]!.id;
+    const res = await mod.browser.send('DELETE', `/staff/v1/account/methods/security-key/${keyId}`, {
+      tapId: await tap(mod, { kind: 'remove-method', methodType: 'security-key', methodId: keyId }, p1),
+    });
+    expect(res.statusCode, res.body).toBe(204);
     const { rows } = await t.deps.db.query<{ has_security_key: boolean }>('select has_security_key from staff_members where account_id = $1', [mod.id]);
-    expect(rows[0]!.has_security_key).toBe(true);
+    expect(rows[0]!.has_security_key).toBe(false);
+    // Two passkeys and nothing else: one may not go.
+    const pkId = (await t.deps.db.query<{ id: string }>("select id from webauthn_credentials where account_id = $1 and kind = 'passkey' order by id limit 1", [mod.id])).rows[0]!.id;
+    const one = await mod.browser.send('DELETE', `/staff/v1/account/methods/passkey/${pkId}`, {
+      tapId: await tap(mod, { kind: 'remove-method', methodType: 'passkey', methodId: pkId }, p2),
+    });
+    expect([one.statusCode, errorOf(one)]).toEqual([409, 'last-login-method']);
+  });
+
+  it('lead call, 2 Dec 2026 (round 3): a moderator keeps their last gate-pinned key (409 last-ruling-key); unpinned keys go as before', async () => {
+    const mod = await staffWithKeys(t, { role: 'mod', keys: 2 });
+    const pk = t.newKey({ passkey: true });
+    await registerKey(t.app, mod.id, pk, { passkey: true });
+    await addPgpKey(t.deps, mod.id);
+    // As the invite pages leave them: the first security key and the passkey registered through an
+    // owner-tapped invite (a staff_key_registrations row each); the second key added some other way.
+    const owner = await theOwner();
+    const invite = { id: randomUUID(), tokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(MON_NOON.getTime() + 3_600_000) };
+    const inviteTap = await seedTap(t.deps, owner.id, { kind: 'create-invite', inviteId: invite.id, role: 'mod', tokenHash: invite.tokenHash, expiresAt: invite.expiresAt.toISOString() });
+    const { rows: inv } = await t.deps.db.query<{ id: string }>(
+      `insert into staff_invites (id, token_hash, role, hours, created_by, created_at, expires_at, used_at, tap_id, account_id)
+       values ($1, $2, 'mod', '"any"', $3, $4, $5, $4, $6, $7) returning id`,
+      [invite.id, invite.tokenHash, owner.id, MON_NOON, invite.expiresAt, inviteTap, mod.id],
+    );
+    const cred = async (kind: string, credentialId: string) =>
+      (await t.deps.db.query<{ id: string; credential_id: Buffer }>('select id, credential_id from webauthn_credentials where account_id = $1 and kind = $2 and credential_id = $3', [mod.id, kind, Buffer.from(credentialId, 'base64url')])).rows[0]!;
+    const k1 = await cred('security-key', mod.keys[0]!.credentialId);
+    const k2 = await cred('security-key', mod.keys[1]!.credentialId);
+    const p = await cred('passkey', pk.credentialId);
+    for (const c of [k1, p]) {
+      await t.deps.db.query('insert into staff_key_registrations (credential_id, invite_id, response, created_at) values ($1, $2, $3, $4)', [c.credential_id, inv[0]!.id, '{}', MON_NOON]);
+    }
+    const remove = async (type: 'security-key' | 'passkey', id: string, by = mod.keys[1]!) =>
+      mod.browser.send('DELETE', `/staff/v1/account/methods/${type}/${id}`, { tapId: await tap(mod, { kind: 'remove-method', methodType: type, methodId: id }, by) });
+    // A pinned key while another pinned one stays: removed.
+    expect((await remove('security-key', k1.id)).statusCode).toBe(204);
+    // The last pinned key: refused, though the login rule would still hold (a key, a PGP key).
+    const last = await remove('passkey', p.id);
+    expect([last.statusCode, errorOf(last)]).toEqual([409, 'last-ruling-key']);
+    expect((await t.deps.db.query('select 1 from webauthn_credentials where id = $1', [p.id])).rows).toHaveLength(1);
+    // A key with no registration row goes as before (the passkey and the PGP key stay).
+    expect((await remove('security-key', k2.id, pk)).statusCode).toBe(204);
+  });
+
+  it('owner Jess, 2 Dec 2026: a moderator with passkeys only adds a payout address with a passkey tap', async () => {
+    const mod = await staffWithKeys(t, { role: 'mod', keys: 0 });
+    const p1 = t.newKey({ passkey: true });
+    await registerKey(t.app, mod.id, p1, { passkey: true });
+    await registerKey(t.app, mod.id, t.newKey({ passkey: true }), { passkey: true });
+    const address = fakeAddress();
+    // The address validator is the wallet's (Task 12); this app has none, so a stand-in says ok.
+    const appDeps = t.app.deps as { addresses: unknown };
+    const validator = appDeps.addresses;
+    appDeps.addresses = { check: async () => 'ok' };
+    onTestFinished(() => {
+      appDeps.addresses = validator;
+    });
+    const start = await mod.browser.post('/staff/v1/taps/start', { kind: 'payout-address', address });
+    expect(start.statusCode, start.body).toBe(200);
+    expect(start.json().options.allowCredentials.map((c: { id: string }) => c.id)).toContain(p1.credentialId);
+    const tapId = await tap(mod, { kind: 'payout-address', address }, p1);
+    const res = await mod.browser.post('/staff/v1/pay/addresses', { address, tapId });
+    expect(res.statusCode, res.body).toBe(200);
+    const { rows } = await t.deps.db.query<{ credential_id: string }>('select credential_id from key_taps where id = $1 and used_at is not null', [tapId]);
+    expect(rows).toEqual([{ credential_id: p1.credentialId }]);
   });
 
   it('an unknown type or id is 404; a malformed tap intent is 400', async () => {

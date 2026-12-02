@@ -28,6 +28,9 @@ export type LoginFactor =
    */
   | { method: 'totp' };
 
+/** Owner G3's known-device rule: may this account log in with this one factor on this device? */
+export type OneFactorRule = (accountId: string, device: Buffer, factor: LoginFactor) => Promise<boolean>;
+
 /**
  * `approve-on-device` (Task 16): a trader's login from a new browser while the account is logged in
  * elsewhere waits for a logged-in device to approve it (`POST /v1/login/approval/:id/poll`).
@@ -42,7 +45,7 @@ export const PAIR_TTL_MS = 5 * 60_000;
  * `ApiError` before anything is created), refuses a disabled account, then:
  * - a trader: a full session (a `pendingId` → 400 `challenge-expired`: traders have no pending login);
  * - staff and the owner need two factors (R1; the one exception is owner G3's known device, through
- *   `oneFactorOnKnownDevice`, and `pgpPairRefused` takes two PGP keys out of a moderator's pairs). Without `pendingId`: a `challenges` row
+ *   `oneFactorOnKnownDevice`). Without `pendingId`: a `challenges` row
  *   (purpose `second-factor`, method `pair`, the account, this device, `payload.first` = the
  *   factor, 5 minutes) and `{ status: 'second-factor', pendingId, needs }`, no session (a first
  *   factor that can be in no pair → 403 `method-not-allowed`). With `pendingId`: that row is used up
@@ -64,14 +67,9 @@ export async function completeLogin(
     /**
      * Owner G3 (7 Nov): whether this account may log in with one factor on this device (the staff
      * app: a moderator on a device they have logged in on before). Asked only for a first factor
-     * that is one of their pair methods, before any pending login is made.
+     * that is one of their pair methods, before any pending login is made; it is given that factor.
      */
-    oneFactorOnKnownDevice?: (accountId: string, device: Buffer) => Promise<boolean>;
-    /**
-     * Owner G3: whether two PGP keys are refused as this staff account's pair (the staff app: a
-     * moderator or senior moderator). `needs` then never offers PGP after PGP, and the pair is refused.
-     */
-    pgpPairRefused?: (accountId: string) => Promise<boolean>;
+    oneFactorOnKnownDevice?: OneFactorRule;
   },
 ): Promise<LoginResult> {
   if (a.afterAuthenticate) await a.afterAuthenticate(a.account.id);
@@ -83,12 +81,11 @@ export async function completeLogin(
     // Task 16: a session now, or an approval from a logged-in device first.
     return traderLogin(deps, req, reply, { accountId: a.account.id, method: a.factor.method, deviceLabel: a.deviceLabel });
   }
-  const pairOptions = a.account.kind === 'staff' && a.pgpPairRefused && (await a.pgpPairRefused(a.account.id)) ? { pgpPair: false } : {};
   if (a.pendingId === undefined) {
-    const needs = needsAfter(a.account.kind, a.factor, pairOptions);
+    const needs = needsAfter(a.account.kind, a.factor);
     if (needs.length === 0) throw new ApiError(403, 'method-not-allowed');
     if (device === null) throw new ApiError(400, 'challenge-expired'); // never: every login route sets the device cookie
-    if (a.oneFactorOnKnownDevice && (await a.oneFactorOnKnownDevice(a.account.id, device))) {
+    if (a.oneFactorOnKnownDevice && (await a.oneFactorOnKnownDevice(a.account.id, device, a.factor))) {
       await startSession(deps, req, reply, { accountId: a.account.id, level: 'full', deviceLabel: a.deviceLabel, method: a.factor.method, firstSession: false });
       return { status: 'ok' };
     }
@@ -112,7 +109,7 @@ export async function completeLogin(
     const pending = rows[0];
     if (!pending) throw new ApiError(400, 'challenge-expired');
     const first = parseFactor(pending.payload.first);
-    if (first === null || !pairAllowed(a.account.kind, first, a.factor, pairOptions)) throw new ApiError(403, 'method-not-allowed');
+    if (first === null || !pairAllowed(a.account.kind, first, a.factor)) throw new ApiError(403, 'method-not-allowed');
   }
   await startSession(deps, req, reply, {
     accountId: a.account.id, level: 'full', deviceLabel: a.deviceLabel, method: a.factor.method, firstSession: false,

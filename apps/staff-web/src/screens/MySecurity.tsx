@@ -48,7 +48,7 @@ import '../ui/staff.css';
  */
 const C = {
   title: 'My security',
-  lead: 'Your own login methods, where you are logged in, and security alerts. Changes to your login methods need a tap of your security key.',
+  lead: 'Your own login methods, where you are logged in, and security alerts. Changes to your login methods need a tap of your security key or passkey.',
   methods: {
     title: 'Login methods',
     type: {
@@ -63,7 +63,7 @@ const C = {
     remove: 'Remove',
     removeLabel: (what: string) => `Remove ${what}`,
     removeTitle: 'Remove a login method',
-    removeBody: 'Tap your security key to remove this login method. Your other sessions are logged out.',
+    removeBody: 'Tap your security key or passkey to remove this login method. Your other sessions are logged out.',
     removed: 'Removed. Your other sessions were logged out.',
     addKeysNote: 'To add a security key or a passkey, ask the owner for a security reset link.',
     none: 'No login methods.',
@@ -81,7 +81,7 @@ const C = {
     tapAndAdd: 'Tap key and add',
     cancel: 'Cancel',
     tapTitle: 'Add this PGP key',
-    tapBody: 'Tap your security key to add the PGP key with this fingerprint.',
+    tapBody: 'Tap your security key or passkey to add the PGP key with this fingerprint.',
     added: 'PGP key added.',
     keyFault: 'X2F could not read that key. Check that you pasted the public key, then try again.',
     codeFault: 'That code did not work. It may have expired: send a new message and try again.',

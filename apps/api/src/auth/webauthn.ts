@@ -26,7 +26,7 @@ import { hasCertificateChain, isUnknownAuthenticator, withoutAttestation } from 
 import { consumeChallenge, takeStartBudgetUnlessOpen, type ChallengeRow } from './challenges.js';
 import { confirmerOf, issueConfirmToken, onlyIfNew, passedOnWindow, recheckWindowInTx, requireConfirm, staleTermsOnlyToExtend } from './confirm.js';
 import { deviceHash, ensureDeviceCookie } from './device.js';
-import { completeLogin, type LoginResult } from './login.js';
+import { completeLogin, type LoginResult, type OneFactorRule } from './login.js';
 import { assertMethodAllowed } from './methods.js';
 import { realmOf, requireSession, startSession } from './sessions.js';
 import { requireLiveSessionInTx, withTx } from './liveSession.js';
@@ -129,8 +129,8 @@ async function keyLabelFor(db: Queryable, accountId: string, kind: CredentialKin
 
 /**
  * Which credentials an account kind may log in with (R1, P2-I5). Owner: only an attested security
- * key. Staff: an attested security key, or a passkey (unattested), which Task 10's `pairAllowed`
- * accepts only as the partner of PGP. Traders: any passkey or security key. The authenticator's
+ * key. Staff: an attested security key, or a passkey (unattested); Task 10's `pairAllowed` says
+ * which two make a login. Traders: any passkey or security key. The authenticator's
  * self-reported device type and backup flags are never trusted for this. Otherwise 403
  * `method-not-allowed`.
  */
@@ -228,6 +228,8 @@ interface NewCredential {
   deviceType: string;
   attested: boolean;
   aaguid: string | null;
+  /** The attestation statement format the registration carried (`none`, `packed`, ...). */
+  fmt: string;
 }
 
 /** How many security keys the account holds; 409 `security-key-limit` when another would exceed `MAX_SECURITY_KEYS`. */
@@ -384,6 +386,7 @@ async function verifyRegistration(
     deviceType: info.credentialDeviceType,
     attested,
     aaguid: info.aaguid === ZERO_AAGUID ? null : info.aaguid,
+    fmt: info.fmt,
   };
 }
 
@@ -523,6 +526,8 @@ export async function verifyWebAuthnRegistrationOnly(
   kind: CredentialKind;
   attested: boolean;
   aaguid: string | null;
+  /** The attestation statement format (`none`, `packed`, ...): what the moderation gate pins by. */
+  fmt: string;
   /** The verified COSE public key (Plan 4: `keyCheckCode`, the `add-owner-key` tap's hash). */
   publicKey: Uint8Array;
   /** Inserts the credential through `q`; returns its row id. */
@@ -534,7 +539,7 @@ export async function verifyWebAuthnRegistrationOnly(
   });
   const label = cleanLabel(o.label);
   return {
-    credentialId: cred.credentialId, kind: cred.kind, attested: cred.attested, aaguid: cred.aaguid, publicKey: cred.publicKey,
+    credentialId: cred.credentialId, kind: cred.kind, attested: cred.attested, aaguid: cred.aaguid, fmt: cred.fmt, publicKey: cred.publicKey,
     store: (q) => insertCredential(q, accountId, cred, label, deps.clock()),
   };
 }
@@ -662,39 +667,54 @@ export function decoyCredentialIds(
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * The first factor's method of this account's open pending login (purpose `second-factor`) that
- * `pendingId` names, started from this device on this site, when it was PGP or a security key; null
- * otherwise. Read without consuming it: `completeLogin` consumes it when the second factor finishes.
- */
-async function pendingFirstMethod(deps: Deps, req: FastifyRequest, accountId: string, pendingId: string | undefined): Promise<'pgp' | 'security-key' | null> {
-  const device = deviceHash(req);
-  if (pendingId === undefined || !UUID.test(pendingId) || device === null) return null;
-  const { rows } = await deps.db.query<{ m: string }>(
-    `select payload->'first'->>'method' as m from challenges
-      where id = $1 and account_id = $2 and device_hash = $3 and purpose = 'second-factor' and method = 'pair'
-        and used_at is null and expires_at > $4 and payload->'first'->>'method' in ('pgp', 'security-key') and payload->>'app' = $5`,
-    [pendingId, accountId, device, deps.clock(), realmOf(req).app],
-  );
-  const m = rows[0]?.m;
-  return m === 'pgp' || m === 'security-key' ? m : null;
+/** A pending login's first factor as the second step's start reads it. */
+interface PendingFirst {
+  method: 'pgp' | 'security-key' | 'passkey';
+  /** The WebAuthn credential (base64url) the first factor proved; null after PGP. */
+  credentialId: string | null;
+}
+
+function pendingFirstOf(row: { m: string; c: string | null } | undefined): PendingFirst | null {
+  if (row === undefined || (row.m !== 'pgp' && row.m !== 'security-key' && row.m !== 'passkey')) return null;
+  return { method: row.m, credentialId: row.m === 'pgp' ? null : row.c };
 }
 
 /**
- * The account of the open pending login `pendingId` names, when it was started from this device
- * after a PGP first factor (review I3: the second step needs no login name, so a pre-009 staff or
- * owner account can finish it). Null for anything else.
+ * The first factor of this account's open pending login (purpose `second-factor`) that `pendingId`
+ * names, started from this device on this site; null otherwise. Read without consuming it:
+ * `completeLogin` consumes it when the second factor finishes.
  */
-async function pendingPgpAccount(deps: Deps, req: FastifyRequest, pendingId: string): Promise<{ id: string; kind: AccountKind } | null> {
+async function pendingFirstMethod(deps: Deps, req: FastifyRequest, accountId: string, pendingId: string | undefined): Promise<PendingFirst | null> {
+  const device = deviceHash(req);
+  if (pendingId === undefined || !UUID.test(pendingId) || device === null) return null;
+  const { rows } = await deps.db.query<{ m: string; c: string | null }>(
+    `select payload->'first'->>'method' as m, payload->'first'->>'credentialId' as c from challenges
+      where id = $1 and account_id = $2 and device_hash = $3 and purpose = 'second-factor' and method = 'pair'
+        and used_at is null and expires_at > $4 and payload->'first'->>'method' in ('pgp', 'security-key', 'passkey') and payload->>'app' = $5`,
+    [pendingId, accountId, device, deps.clock(), realmOf(req).app],
+  );
+  return pendingFirstOf(rows[0]);
+}
+
+/**
+ * The account and first factor of the open pending login `pendingId` names, when it was started
+ * from this device on this site (review I3: the second step needs no login name, so a pre-009
+ * staff or owner account can finish it; owner Jess, 2 Dec 2026: after any first factor, since a
+ * staff member's second key may follow a security key or a passkey). Null for anything else.
+ */
+async function pendingAccount(deps: Deps, req: FastifyRequest, pendingId: string): Promise<{ id: string; kind: AccountKind; first: PendingFirst } | null> {
   const device = deviceHash(req);
   if (!UUID.test(pendingId) || device === null) return null;
-  const { rows } = await deps.db.query<{ id: string; kind: AccountKind }>(
-    `select a.id, a.kind from challenges c join accounts a on a.id = c.account_id
+  const { rows } = await deps.db.query<{ id: string; kind: AccountKind; m: string; c: string | null }>(
+    `select a.id, a.kind, c.payload->'first'->>'method' as m, c.payload->'first'->>'credentialId' as c
+       from challenges c join accounts a on a.id = c.account_id
       where c.id = $1 and c.device_hash = $2 and c.purpose = 'second-factor' and c.method = 'pair'
-        and c.used_at is null and c.expires_at > $3 and c.payload->'first'->>'method' = 'pgp' and c.payload->>'app' = $4`,
+        and c.used_at is null and c.expires_at > $3 and c.payload->'first'->>'method' in ('pgp', 'security-key', 'passkey') and c.payload->>'app' = $4`,
     [pendingId, device, deps.clock(), realmOf(req).app],
   );
-  return rows[0] ?? null;
+  const row = rows[0];
+  const first = pendingFirstOf(row);
+  return row !== undefined && first !== null ? { id: row.id, kind: row.kind, first } : null;
 }
 
 /** The decoy tag of a nameless second step: HMAC of the pendingId under the name subkey (deterministic, never the id itself). */
@@ -708,9 +728,13 @@ export type LoginRealm = 'trader' | 'staff';
 interface LoginRouteOptions {
   kinds: AccountKind[];
   /** Owner G3: one factor is enough on a known device for this account (the staff app decides). */
-  oneFactorOnKnownDevice?: (accountId: string, device: Buffer) => Promise<boolean>;
-  /** Owner G3: two PGP keys are no pair for this staff account (the staff app decides: moderators). */
-  pgpPairRefused?: (accountId: string) => Promise<boolean>;
+  oneFactorOnKnownDevice?: OneFactorRule;
+  /**
+   * Owner Jess, 2 Dec 2026 (the staff app): a staff member's passkey may be the first factor, by a
+   * discoverable request (`start {}`; no login name, so no credential list to give a name away).
+   * Only staff accounts answer it; the second step then lists their keys and passkeys.
+   */
+  staffPasskeyFirst?: boolean;
   /** The site these routes serve; 'trader' when absent. The staff app passes 'staff'. */
   realm?: LoginRealm;
   afterAuthenticate?: (accountId: string) => Promise<void>;
@@ -724,7 +748,11 @@ interface LoginRouteOptions {
   recheckAllowlist?: boolean;
 }
 
-function loginRoutes(app: FastifyInstance, opts: LoginRouteOptions & { discoverable: boolean }): void {
+/**
+ * `discoverable`: which account kind may log in with a passkey by a discoverable request (`start {}`):
+ * traders on the trader site, staff on the staff site (`staffPasskeyFirst`); false for none.
+ */
+function loginRoutes(app: FastifyInstance, opts: LoginRouteOptions & { discoverable: 'trader' | 'staff' | false }): void {
   const config = opts.routeConfig ?? {};
   app.post('/start', { config }, async (req: FastifyRequest, reply: FastifyReply) => {
     const deps = req.server.deps;
@@ -732,31 +760,34 @@ function loginRoutes(app: FastifyInstance, opts: LoginRouteOptions & { discovera
     req.server.budgets.start.take();
     const body = record(req.body);
 
-    if (body.loginName === undefined && body.pendingId === undefined && opts.discoverable) {
-      // Discoverable passkey login (traders): no name, the authenticator picks the credential.
+    if (body.loginName === undefined && body.pendingId === undefined && opts.discoverable !== false) {
+      // Discoverable passkey login (traders; staff on the staff site): no name, the authenticator
+      // picks the credential. On the staff site the challenge is still the nonce's (X2, below).
+      const nonce = opts.realm === 'staff' ? randomBytes(32).toString('hex') : undefined;
       const options = await generateAuthenticationOptions({
         rpID: deps.config.rpId, allowCredentials: [], userVerification: 'required', timeout: WEBAUTHN_TTL_MS,
+        ...(nonce !== undefined ? { challenge: new Uint8Array(staffLoginChallenge(nonce)) } : {}),
       });
       const challengeId = await storeChallenge(deps, req, {
-        accountId: null, sessionId: null, purpose: 'login', method: 'passkey', challenge: options.challenge, payload: { mode: 'discoverable' },
+        accountId: null, sessionId: null, purpose: 'login', method: 'passkey', challenge: options.challenge,
+        payload: { mode: 'discoverable', ...(nonce !== undefined ? { loginNonce: nonce } : {}) },
       });
-      return { challengeId, options };
+      return nonce !== undefined ? { challengeId, options, loginNonce: nonce } : { challengeId, options };
     }
 
     const pendingId = optStr(body, 'pendingId');
     let found: { id: string; kind: AccountKind; login_tag_key_id: number | null } | null;
-    let afterPgp: boolean;
-    // Owner G3: a staff member's security key then a passkey is a pair too.
-    let afterKey = false;
+    // The pending login's first factor, when this start is a second step.
+    let first: PendingFirst | null = null;
     let tag: string;
     // FU-D: a row under an older login-name key moves to the current key once a login by name succeeds.
     let retag: { from: number; tag: string } | undefined;
     if (body.loginName === undefined && pendingId !== undefined) {
       // The second step of a staff or owner login, no name (review I3): the pending login from this
       // device names the account. Anything else gets a decoy under the pendingId's tag.
-      const pending = await pendingPgpAccount(deps, req, pendingId);
-      found = pending !== null && opts.kinds.includes(pending.kind) ? { ...pending, login_tag_key_id: null } : null;
-      afterPgp = found !== null;
+      const pending = await pendingAccount(deps, req, pendingId);
+      found = pending !== null && opts.kinds.includes(pending.kind) ? { id: pending.id, kind: pending.kind, login_tag_key_id: null } : null;
+      first = found !== null ? pending!.first : null;
       tag = pendingTag(deps, pendingId);
     } else {
       // The private login name (owner, 2026-10-23), never the public Trade Tag.
@@ -776,28 +807,31 @@ function loginRoutes(app: FastifyInstance, opts: LoginRouteOptions & { discovera
       }
       // The pending-step lookup runs whenever a pendingId is given, whatever the account, so the
       // query count does not reveal a staff login name (second review).
-      const firstMethod = pendingId !== undefined ? await pendingFirstMethod(deps, req, found?.id ?? NIL_UUID, pendingId) : null;
-      afterPgp = firstMethod === 'pgp';
-      afterKey = firstMethod === 'security-key';
+      first = pendingId !== undefined ? await pendingFirstMethod(deps, req, found?.id ?? NIL_UUID, pendingId) : null;
     }
-    // A team member logs in by the staff rule (Plan 2 Task 18): PGP + a passkey is a pair for them too.
-    const withPasskeys = (afterPgp && (found?.kind === 'staff' || found?.kind === 'member')) || (afterKey && found?.kind === 'staff');
+    // A staff member's second step lists their passkeys after any first factor (owner Jess, 2 Dec
+    // 2026: any two of PGP, security keys and passkeys, two of one kind included). A team member
+    // logs in by the member rule (Plan 2 Task 18): PGP + a passkey is a pair for them too.
+    const withPasskeys = first !== null && (found?.kind === 'staff' || (found?.kind === 'member' && first.method === 'pgp'));
+    // The credential the first factor proved is never offered again (the same credential twice is no pair).
+    const firstCredential = first?.credentialId ?? null;
     let creds = (await credentialsOf(deps.db, found?.id ?? NIL_UUID)).filter(
       (c) =>
         found !== null &&
         (c.kind === 'security-key' || (withPasskeys && c.kind === 'passkey')) &&
+        b64url(c.credential_id) !== firstCredential &&
         allowed(found.kind, c) &&
         (opts.recheckAllowlist !== true || stillAllowlisted(deps, found.kind, c)),
     );
     let account: { id: string; kind: AccountKind } | null = null;
-    // Passkeys are in `creds` only after a staff member's PGP first factor (they may then be the only
-    // credential listed: PGP + passkey is a staff pair).
+    // Passkeys are in `creds` only in a staff member's (or after PGP, a member's) second step; they
+    // may then be the only credentials listed.
     if (found !== null && creds.length > 0) account = found;
     else creds = [];
     // Always exactly MAX_SECURITY_KEYS entries (review I2): real IDs padded with decoys whose lengths
     // follow the stored keys, ordered by their bytes so real and decoy entries interleave. Only a
-    // staff second step after a PGP first factor (passkeys listed too) can exceed that, and it
-    // already named the account.
+    // staff (or member) second step (passkeys listed too) can exceed that, and it already named the
+    // account.
     const lengths = await securityKeyIdLengths(deps.db);
     const decoys = decoyCredentialIds(deps, tag, Math.max(0, MAX_SECURITY_KEYS - creds.length), lengths, opts.realm ?? 'trader');
     creds = [...creds, ...decoys.map((id) => ({ credential_id: id, kind: 'security-key' as const, attested: false, aaguid: null }))].sort((x, y) =>
@@ -843,11 +877,11 @@ function loginRoutes(app: FastifyInstance, opts: LoginRouteOptions & { discovera
     if (pendingId !== undefined && pendingId !== boundPending) throw expired();
     let row: CredentialRow;
     if (ch.payload.mode === 'discoverable') {
-      if (!opts.discoverable) throw expired();
+      if (opts.discoverable === false) throw expired();
       row = await verifyAssertion(deps, { accountId: null, response: body.response, expectedChallenge: ch.webauthn_challenge, uvDetail: KEY_NEEDS_PIN });
       const handle = (body.response as { response?: { userHandle?: unknown } }).response?.userHandle;
       if (row.kind !== 'passkey' || handle !== b64url(row.webauthn_user_id)) throw failed();
-      if (row.account_kind !== 'trader' || !opts.kinds.includes(row.account_kind)) throw failed();
+      if (row.account_kind !== opts.discoverable || !opts.kinds.includes(row.account_kind)) throw failed();
     } else {
       // A decoy challenge has no account: nothing can match it.
       if (ch.account_id === null) throw failed();
@@ -865,7 +899,6 @@ function loginRoutes(app: FastifyInstance, opts: LoginRouteOptions & { discovera
       deviceLabel,
       ...(opts.afterAuthenticate ? { afterAuthenticate: opts.afterAuthenticate } : {}),
       ...(opts.oneFactorOnKnownDevice ? { oneFactorOnKnownDevice: opts.oneFactorOnKnownDevice } : {}),
-      ...(opts.pgpPairRefused ? { pgpPairRefused: opts.pgpPairRefused } : {}),
     });
     const retag = ch.payload.retag as { from?: unknown; tag?: unknown } | undefined;
     if (ch.payload.mode === 'login-name' && typeof retag?.from === 'number' && typeof retag.tag === 'string') {
@@ -883,12 +916,12 @@ function loginRoutes(app: FastifyInstance, opts: LoginRouteOptions & { discovera
  * runs in `completeLogin` after the credential check passes. Plan 4 mounts it on the staff app.
  */
 export async function securityKeyLoginRoutes(app: FastifyInstance, opts: LoginRouteOptions): Promise<void> {
-  loginRoutes(app, { ...opts, discoverable: false });
+  loginRoutes(app, { ...opts, discoverable: opts.staffPasskeyFirst === true ? 'staff' : false });
 }
 
 /** `buildApi`'s mount at `/v1/login/webauthn`: the login-name-based routes plus discoverable passkey login (`start {}`). */
 export async function webauthnLoginRoutes(app: FastifyInstance, opts: LoginRouteOptions): Promise<void> {
-  loginRoutes(app, { kinds: opts.kinds, ...(opts.afterAuthenticate ? { afterAuthenticate: opts.afterAuthenticate } : {}), discoverable: true });
+  loginRoutes(app, { kinds: opts.kinds, ...(opts.afterAuthenticate ? { afterAuthenticate: opts.afterAuthenticate } : {}), discoverable: 'trader' });
   // (The trader site never passes oneFactorOnKnownDevice: traders have their own login rules.)
 }
 

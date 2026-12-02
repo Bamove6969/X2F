@@ -108,7 +108,7 @@ export function LimitRecommendations({ role }: { role: StaffRole }) {
         <KeyTapDialog
           intent={intentOf(tap.r, tap.approve)}
           title={tap.approve ? 'Approve these limits' : 'Decline these limits'}
-          body={`Tap your security key to ${tap.approve ? 'approve' : 'decline'}: ${tap.r.tradeTag}, ${limitWhatText(tap.r).toLowerCase()}.`}
+          body={`Tap your security key or passkey to ${tap.approve ? 'approve' : 'decline'}: ${tap.r.tradeTag}, ${limitWhatText(tap.r).toLowerCase()}.`}
           labels={{ accountId: tap.r.tradeTag, recId: 'this recommendation' }}
           onCancel={() => setTap(null)}
           onDone={(tapId) => {

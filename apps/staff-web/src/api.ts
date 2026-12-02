@@ -111,7 +111,8 @@ export const logout = () => staffApi<unknown>('/staff/v1/logout', { method: 'POS
 
 // ---------------------------------------------------------------------------------------------
 // Staff login (Task 4): always two factors. The first step names the account (a login name for a
-// security key, the pasted public key for PGP); the second step is bound to its `pendingId`.
+// security key, the pasted public key for PGP, the passkey itself for a passkey); the second step is
+// bound to its `pendingId`.
 
 export type StaffMethod = 'pgp' | 'security-key' | 'passkey';
 export type LoginResult = { status: 'ok' } | { status: 'second-factor'; pendingId: string; needs: StaffMethod[] };
@@ -122,7 +123,8 @@ export interface PgpChallenge {
   expiresAt: string;
 }
 
-export const keyLoginStart = (b: { loginName: string } | { pendingId: string }) =>
+/** `{}`: a staff passkey as the first factor (a discoverable request; owner Jess, 2 Dec 2026). */
+export const keyLoginStart = (b: { loginName: string } | { pendingId: string } | Record<string, never>) =>
   staffApi<{ challengeId: string; options: PublicKeyCredentialRequestOptionsJSON; loginNonce?: string }>('/staff/v1/login/security-key/start', { method: 'POST', body: b });
 export const keyLoginFinish = (b: { challengeId: string; response: AuthenticationResponseJSON; pendingId?: string }) =>
   staffApi<LoginResult>('/staff/v1/login/security-key/finish', { method: 'POST', body: { ...b, deviceLabel: deviceLabel() } });

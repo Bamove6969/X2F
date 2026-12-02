@@ -19,6 +19,7 @@ import {
   parseKeyTapIntent,
   startKeyTap,
   tapPermOf,
+  tapCredentialAllowed,
   TAP_STARTS_PER_WINDOW,
   purgeKeyTaps,
   MAX_OPEN_TAPS,
@@ -43,6 +44,10 @@ let seq = 0;
 const uniqueName = (p: string) => `${p}${++seq}tap`;
 
 const STOP: KeyTapIntent = { kind: 'emergency-stop' };
+/** An intent that is the owner role's own (`tapPermOf` 'owner'): a passkey never answers it. */
+const OWNER_KEY: KeyTapIntent = { kind: 'add-owner-key', credentialId: 'A'.repeat(43), publicKeySha256: 'b'.repeat(64) };
+/** One's own payout address (Task 33): a moderator with no security key is still paid (owner Jess, 2 Dec 2026). */
+const PAYOUT: KeyTapIntent = { kind: 'payout-address', address: '4' + 'A'.repeat(94) };
 const RESUME: KeyTapIntent = { kind: 'resume-trading' };
 const RULING: KeyTapIntent = {
   kind: 'ruling',
@@ -116,12 +121,14 @@ async function consume(tapId: string, accountId: string, expect: KeyTapIntent, o
 const tapInvalid = { status: 403, code: 'tap-invalid' };
 
 describe('startKeyTap', () => {
-  it('binds the challenge to the intent and a fresh 16-byte nonce, offering only attested security keys', async () => {
+  it('binds the challenge to the intent and a fresh 16-byte nonce, offering attested security keys and a staff passkey (owner Jess, 2 Dec 2026)', async () => {
     const { id, key } = await staffWith();
     const passkey = await addKey(id, { passkey: true });
     const { tapId, options } = await startKeyTap(deps, id, STOP);
-    expect(options.allowCredentials?.map((c) => c.id)).toEqual([key.credentialId]);
-    expect(options.allowCredentials?.map((c) => c.id)).not.toContain(passkey.credentialId);
+    expect(options.allowCredentials?.map((c) => c.id).sort()).toEqual([key.credentialId, passkey.credentialId].sort());
+    // An intent that is the owner role's own: the security key only.
+    const own = await startKeyTap(deps, id, OWNER_KEY);
+    expect(own.options.allowCredentials?.map((c) => c.id)).toEqual([key.credentialId]);
     const { rows } = await deps.db.query<{ nonce: Buffer; intent: string; account_id: string }>(
       'select nonce, intent, account_id from key_taps where id = $1',
       [tapId],
@@ -177,10 +184,14 @@ describe('startKeyTap', () => {
     ).rejects.toMatchObject({ code: '23505' });
   });
 
-  it('refuses an account with no attested security key', async () => {
+  it('a staff member with passkeys only: offered for their taps, refused for an owner-role intent', async () => {
     const id = await seedAccount(deps, { loginName: uniqueName('p'), kind: 'staff' });
-    await addKey(id, { passkey: true });
-    await expect(startKeyTap(deps, id, STOP)).rejects.toMatchObject({ status: 403, code: 'method-not-allowed' });
+    const passkey = await addKey(id, { passkey: true });
+    expect((await startKeyTap(deps, id, PAYOUT)).options.allowCredentials?.map((c) => c.id)).toEqual([passkey.credentialId]);
+    await expect(startKeyTap(deps, id, OWNER_KEY)).rejects.toMatchObject({ status: 403, code: 'method-not-allowed' });
+    // An account with no credential at all is refused whatever the intent.
+    const none = await seedAccount(deps, { loginName: uniqueName('n'), kind: 'staff' });
+    await expect(startKeyTap(deps, none, STOP)).rejects.toMatchObject({ status: 403, code: 'method-not-allowed' });
   });
 
   it("does not offer a key whose AAGUID is no longer on the account kind's list", async () => {
@@ -308,14 +319,40 @@ describe('finishKeyTap and consumeKeyTap', () => {
     setNow(T0);
   });
 
-  it('a passkey (non-attested) credential is not offered and its assertion fails', async () => {
+  it('a staff passkey answers a payout-address tap and the tap is consumed (owner Jess, 2 Dec 2026)', async () => {
+    const id = await seedAccount(deps, { loginName: uniqueName('pk'), kind: 'staff' });
+    const passkey = await addKey(id, { passkey: true });
+    const tapId = await tapped(id, passkey, PAYOUT);
+    const tap = await consume(tapId, id, PAYOUT);
+    expect(tap.credentialId).toBe(passkey.credentialId);
+    // A passkey removed after the finish authorises nothing (RV5 m9), as a security key.
+    const again = await tapped(id, passkey, PAYOUT);
+    await deps.db.query('delete from webauthn_credentials where account_id = $1', [id]);
+    await expect(consume(again, id, PAYOUT)).rejects.toMatchObject(tapInvalid);
+  });
+
+  it('a passkey never answers an owner-role intent, even forced, and the owner never taps with one', async () => {
     const { id } = await staffWith();
     const passkey = await addKey(id, { passkey: true });
-    const { tapId, options } = await startKeyTap(deps, id, STOP);
+    const { tapId, options } = await startKeyTap(deps, id, OWNER_KEY);
     // Answer with the passkey anyway, as if the browser had offered it.
     const forged = passkey.authenticate({ ...options, allowCredentials: [{ id: passkey.credentialId, type: 'public-key' }] }, ORIGIN);
     await expect(finishKeyTap(deps, id, tapId, forged)).rejects.toMatchObject({ status: 401, code: 'webauthn-failed' });
-    await expect(consume(tapId, id, STOP)).rejects.toMatchObject(tapInvalid);
+    await expect(consume(tapId, id, OWNER_KEY)).rejects.toMatchObject(tapInvalid);
+    // The owner's taps take a security key only, whatever the intent (R1 lets him hold no passkey anyway).
+    const pk = { kind: 'passkey', attested: false, aaguid: null };
+    const sk = { kind: 'security-key', attested: true, aaguid: ALLOWED };
+    for (const i of [STOP, PAYOUT, RULING, OWNER_KEY]) {
+      expect(tapCredentialAllowed(deps, 'owner', i, pk), i.kind).toBe(false);
+      expect(tapCredentialAllowed(deps, 'owner', i, sk), i.kind).toBe(true);
+      expect(tapCredentialAllowed(deps, 'staff', i, pk), i.kind).toBe(i.kind !== 'add-owner-key');
+      expect(tapCredentialAllowed(deps, 'staff', i, { ...sk, attested: false }), i.kind).toBe(false);
+    }
+    for (const kind of ['reset-staff-security', 'lien-uncollectible', 'add-owner-key'] as const) {
+      expect(tapPermOf({ kind } as KeyTapIntent)).toBe('owner');
+      expect(tapCredentialAllowed(deps, 'staff', { kind } as KeyTapIntent, pk), kind).toBe(false);
+    }
+    expect(tapCredentialAllowed(deps, 'trader', STOP, pk)).toBe(false);
   });
 
   it('an unfinished tap cannot be consumed, a finished one cannot be finished again, and a bad id is tap-invalid', async () => {

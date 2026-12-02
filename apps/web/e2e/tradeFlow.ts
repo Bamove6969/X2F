@@ -175,6 +175,13 @@ export async function fund(o: Open, extra = 0n): Promise<bigint> {
 }
 
 export async function markPaid(page: Page): Promise<void> {
+  // Plan 6 Task 17: "I've paid" waits until the buyer confirms the payout wallet on this device.
+  const mine = page.getByRole('button', { name: "Yes, it's my wallet" });
+  await expect(mine.or(page.getByRole('button', { name: "I've paid", disabled: false })).first()).toBeVisible({ timeout: 60_000 });
+  if (await mine.isVisible()) {
+    await mine.click();
+    await expect(mine).toHaveCount(0, { timeout: 60_000 });
+  }
   await page.getByRole('button', { name: "I've paid" }).click();
   // With the proof screens on and no proof added, the no-proof sheet comes first.
   const withoutProof = page.getByRole('button', { name: 'Mark paid without proof' });
@@ -222,12 +229,8 @@ export async function untilState(t: Trader, code: string, states: string[], time
   return v;
 }
 
-/** What `w` received in transaction `txHash` (atomic). */
-export async function receivedIn(w: MoneroWalletFull, txHash: string): Promise<bigint> {
-  await w.sync();
-  const ts = (await w.getIncomingTransfers({} as never)).filter((t) => t.getTx().getHash() === txHash);
-  return ts.reduce((s, t) => s + t.getAmount(), 0n);
-}
+/** What `w` received in transaction `txHash` (atomic); lives in regtestKit.ts beside `releasePayoutsLanded`. */
+export { receivedIn } from './regtestKit.js';
 
 /** The hashes of every transaction `w` has received. */
 export async function incomingTxs(w: MoneroWalletFull): Promise<Set<string>> {

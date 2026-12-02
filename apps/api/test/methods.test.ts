@@ -67,7 +67,7 @@ beforeAll(async () => {
     });
   });
   // The staff API's login mounts (kinds staff and owner): staff log in only there (owner 2026-11-03).
-  await app.register(securityKeyLoginRoutes, { prefix: `${STAFF_LOGIN}/webauthn`, kinds: ['staff', 'owner'] });
+  await app.register(securityKeyLoginRoutes, { prefix: `${STAFF_LOGIN}/webauthn`, kinds: ['staff', 'owner'], staffPasskeyFirst: true });
   await app.register(async (sub) => pgpLoginRoutes(sub, { kinds: ['staff', 'owner'] }), { prefix: `${STAFF_LOGIN}/pgp` });
   keys = await Promise.all([genKey(), genKey(), genKey()]);
 });
@@ -220,59 +220,93 @@ describe('policy', () => {
   });
 
   const pgp = (...fps: string[]): LoginFactor => ({ method: 'pgp', fingerprint: fps[0]!, fingerprints: fps });
-  const sk = (attested = true): LoginFactor => ({ method: 'security-key', credentialId: 'k', attested });
+  const sk = (attested = true, credentialId = 'k'): LoginFactor => ({ method: 'security-key', credentialId, attested });
   const pk: LoginFactor = { method: 'passkey', credentialId: 'p', attested: false };
+  const pk2: LoginFactor = { method: 'passkey', credentialId: 'p2', attested: false };
 
-  it('pairAllowed: the owner needs PGP and an attested security key', () => {
+  it('pairAllowed: the owner needs PGP and an attested security key (unchanged by owner Jess, 2 Dec 2026)', () => {
     expect(pairAllowed('owner', pgp('a'), sk())).toBe(true);
     expect(pairAllowed('owner', sk(), pgp('a'))).toBe(true);
     expect(pairAllowed('owner', pgp('a'), sk(false))).toBe(false);
     expect(pairAllowed('owner', pgp('a'), pgp('b'))).toBe(false);
     expect(pairAllowed('owner', sk(), sk())).toBe(false);
+    expect(pairAllowed('owner', sk(true, 'k1'), sk(true, 'k2'))).toBe(false); // two different keys are still no owner pair
     expect(pairAllowed('owner', pgp('a'), pk)).toBe(false);
+    expect(pairAllowed('owner', sk(), pk)).toBe(false);
+    expect(pairAllowed('owner', pk, pk2)).toBe(false);
   });
 
-  it('pairAllowed: staff need two of PGP, an attested key and a passkey (owner G3); a helper may use two PGP keys with no fingerprint in common, a moderator never', () => {
+  it('pairAllowed: staff, any two different credentials of PGP, an attested key and a passkey, two of one kind included (owner Jess, 2 Dec 2026)', () => {
+    // Two different kinds (owner G3).
     expect(pairAllowed('staff', pgp('a'), sk())).toBe(true);
     expect(pairAllowed('staff', sk(), pgp('a'))).toBe(true);
     expect(pairAllowed('staff', pgp('a'), pk)).toBe(true);
     expect(pairAllowed('staff', pk, pgp('a'))).toBe(true);
-    // Owner G3 (review P-I2): two PGP keys are one method, never a moderator's pair; a helper keeps
-    // them until the owner says otherwise (the staff app sets `pgpPair: false` by role).
-    expect(pairAllowed('staff', pgp('a'), pgp('b'), { pgpPair: false })).toBe(false);
-    expect(pairAllowed('staff', pgp('a'), sk(), { pgpPair: false })).toBe(true);
-    expect(pairAllowed('staff', pgp('a'), pk, { pgpPair: false })).toBe(true);
-    expect(pairAllowed('staff', sk(), pk, { pgpPair: false })).toBe(true);
-    expect(pairAllowed('staff', pgp('a'), pgp('b'))).toBe(true); // a helper
-    expect(pairAllowed('member', pgp('a'), pgp('b'), { pgpPair: false })).toBe(true); // team members are not staff roles
+    expect(pairAllowed('staff', sk(), pk)).toBe(true);
+    expect(pairAllowed('staff', pk, sk())).toBe(true);
+    // Two of one kind, different credentials: "or multiple of one of them" (no `pgpPair: false` any more).
+    expect(pairAllowed('staff', pgp('a'), pgp('b'))).toBe(true);
+    expect(pairAllowed('staff', sk(true, 'k1'), sk(true, 'k2'))).toBe(true);
+    expect(pairAllowed('staff', pk, pk2)).toBe(true);
+    expect(pairAllowed('staff', pk2, pk)).toBe(true);
+    // The same credential twice is never a pair.
     expect(pairAllowed('staff', pgp('a'), pgp('a'))).toBe(false);
     expect(pairAllowed('staff', pgp('a', 'b'), pgp('b'))).toBe(false); // the first proved "a or b"
     expect(pairAllowed('staff', pgp('a'), pgp('c', 'a'))).toBe(false);
-    expect(pairAllowed('staff', pgp(), pgp('a'))).toBe(false); // no fingerprint proves nothing
-    expect(pairAllowed('staff', pgp('a'), sk(false))).toBe(false);
-    // Owner G3 (7 Nov): a security key and a passkey are a pair for staff (any two of the three).
-    expect(pairAllowed('staff', sk(), pk)).toBe(true);
-    expect(pairAllowed('staff', pk, sk())).toBe(true);
-    expect(pairAllowed('staff', sk(false), pk)).toBe(false);
-    expect(pairAllowed('member', sk(), pk)).toBe(false);
+    expect(pairAllowed('staff', sk(true, 'k1'), sk(true, 'k1'))).toBe(false);
     expect(pairAllowed('staff', pk, pk)).toBe(false);
-    expect(pairAllowed('staff', sk(), sk())).toBe(false);
+    expect(pairAllowed('staff', sk(true, ''), sk(true, 'k2'))).toBe(false); // no credential proves nothing
+    expect(pairAllowed('staff', pk2, { ...pk, credentialId: '' })).toBe(false);
+    expect(pairAllowed('staff', pgp(), pgp('a'))).toBe(false); // no fingerprint proves nothing
+    expect(pairAllowed('staff', pgp(), sk())).toBe(false);
+    // An unattested security key is in no staff pair.
+    expect(pairAllowed('staff', pgp('a'), sk(false))).toBe(false);
+    expect(pairAllowed('staff', sk(false), pk)).toBe(false);
+    expect(pairAllowed('staff', sk(true, 'k1'), sk(false, 'k2'))).toBe(false);
+    expect(pairAllowed('staff', sk(false, 'k1'), sk(false, 'k2'))).toBe(false);
+    // A key and a passkey never share a credential, so they are a pair whatever the ids say.
+    expect(pairAllowed('staff', sk(true, 'p'), pk)).toBe(true);
     expect(pairAllowed('trader', pgp('a'), sk())).toBe(false);
+    expect(pairAllowed('trader', pk, pk2)).toBe(false);
   });
 
-  it('needsAfter', () => {
+  it('pairAllowed: a team member keeps the member rule (PGP + a key or a passkey, or two PGP keys)', () => {
+    expect(pairAllowed('member', pgp('a'), sk())).toBe(true);
+    expect(pairAllowed('member', pk, pgp('a'))).toBe(true);
+    expect(pairAllowed('member', pgp('a'), pgp('b'))).toBe(true);
+    expect(pairAllowed('member', pgp('a'), pgp('a'))).toBe(false);
+    expect(pairAllowed('member', sk(), pk)).toBe(false);
+    expect(pairAllowed('member', sk(true, 'k1'), sk(true, 'k2'))).toBe(false);
+    expect(pairAllowed('member', pk, pk2)).toBe(false);
+  });
+
+  it('needsAfter: staff are offered every kind after every kind, the same one included', () => {
     expect(needsAfter('owner', pgp('a'))).toEqual(['security-key']);
     expect(needsAfter('owner', sk())).toEqual(['pgp']);
     expect(needsAfter('owner', sk(false))).toEqual([]);
     expect(needsAfter('owner', pk)).toEqual([]);
     expect(needsAfter('staff', pgp('a'))).toEqual(['pgp', 'security-key', 'passkey']);
-    // Owner G3 (review P-I2): a moderator is never offered a second PGP key.
-    expect(needsAfter('staff', pgp('a'), { pgpPair: false })).toEqual(['security-key', 'passkey']);
-    expect(needsAfter('staff', sk(), { pgpPair: false })).toEqual(['pgp', 'passkey']);
-    expect(needsAfter('staff', sk())).toEqual(['pgp', 'passkey']);
-    expect(needsAfter('staff', pk)).toEqual(['pgp', 'security-key']);
+    expect(needsAfter('staff', sk())).toEqual(['pgp', 'security-key', 'passkey']);
+    expect(needsAfter('staff', pk)).toEqual(['pgp', 'security-key', 'passkey']);
+    expect(needsAfter('staff', sk(false))).toEqual([]);
+    expect(needsAfter('staff', pgp())).toEqual([]);
+    expect(needsAfter('member', pgp('a'))).toEqual(['pgp', 'security-key', 'passkey']);
     expect(needsAfter('member', sk())).toEqual(['pgp']);
+    expect(needsAfter('member', pk)).toEqual(['pgp']);
     expect(needsAfter('trader', pgp('a'))).toEqual([]);
+  });
+
+  it('needsAfter agrees with pairAllowed: every offered kind has a partner, every refused kind none', () => {
+    const firsts = [pgp('a'), sk(true, 'k1'), sk(false, 'k1'), pk];
+    const seconds: Record<string, LoginFactor> = { pgp: pgp('b'), 'security-key': sk(true, 'k2'), passkey: pk2 };
+    for (const kind of ['staff', 'owner', 'member'] as const) {
+      for (const f of firsts) {
+        const offered = needsAfter(kind, f);
+        for (const [m, second] of Object.entries(seconds)) {
+          expect(pairAllowed(kind, f, second), `${kind} ${f.method} then ${m}`).toBe(offered.includes(m as LoginFactor['method']));
+        }
+      }
+    }
   });
 });
 
@@ -721,6 +755,49 @@ describe('removing a login method', () => {
     expect((await b.del(`/v1/account/methods/passkey/${passkey.id}`, { confirmToken: t })).statusCode).toBe(200);
   });
 
+  it('owner Jess, 2 Dec 2026: any two staff credentials are a pair, two of one kind included', async () => {
+    // Two security keys and nothing else: the PGP key may go.
+    const keys = await account('staff');
+    const pgpK = await addPgp(keys.id, await genKey());
+    const k1 = await addCredential(keys.id, 'security-key', true);
+    await addCredential(keys.id, 'security-key', true);
+    const bk = await loggedIn(keys.id);
+    const tk = await token(bk, keys.id, { kind: 'remove-method', method: 'pgp', id: pgpK });
+    expect((await bk.del(`/v1/account/methods/pgp/${pgpK}`, { confirmToken: tk })).statusCode).toBe(200);
+    // ...but then neither key: one left is no pair.
+    const tk1 = await token(bk, keys.id, { kind: 'remove-method', method: 'security-key', id: k1.id });
+    expect(errorOf(await bk.del(`/v1/account/methods/security-key/${k1.id}`, { confirmToken: tk1 }))).toBe('last-login-method');
+
+    // Two passkeys and nothing else, the same.
+    const pks = await account('staff');
+    const pgpP = await addPgp(pks.id, await genKey());
+    const p1 = await addCredential(pks.id, 'passkey', false);
+    await addCredential(pks.id, 'passkey', false);
+    const bp = await loggedIn(pks.id);
+    const tp = await token(bp, pks.id, { kind: 'remove-method', method: 'pgp', id: pgpP });
+    expect((await bp.del(`/v1/account/methods/pgp/${pgpP}`, { confirmToken: tp })).statusCode).toBe(200);
+    const tp1 = await token(bp, pks.id, { kind: 'remove-method', method: 'passkey', id: p1.id });
+    expect(errorOf(await bp.del(`/v1/account/methods/passkey/${p1.id}`, { confirmToken: tp1 }))).toBe('last-login-method');
+
+    // A security key and a passkey (owner G3's pair) no longer need a PGP key beside them.
+    const mixed = await account('staff');
+    const pgpM = await addPgp(mixed.id, await genKey());
+    await addCredential(mixed.id, 'security-key', true);
+    await addCredential(mixed.id, 'passkey', false);
+    const bm = await loggedIn(mixed.id);
+    const tm = await token(bm, mixed.id, { kind: 'remove-method', method: 'pgp', id: pgpM });
+    expect((await bm.del(`/v1/account/methods/pgp/${pgpM}`, { confirmToken: tm })).statusCode).toBe(200);
+
+    // An unattested key counts for nothing: a passkey beside it is alone.
+    const lone = await account('staff');
+    const pgpL = await addPgp(lone.id, await genKey());
+    await addCredential(lone.id, 'security-key', false);
+    await addCredential(lone.id, 'passkey', false);
+    const bl = await loggedIn(lone.id);
+    const tl = await token(bl, lone.id, { kind: 'remove-method', method: 'pgp', id: pgpL });
+    expect(errorOf(await bl.del(`/v1/account/methods/pgp/${pgpL}`, { confirmToken: tl }))).toBe('last-login-method');
+  });
+
   it('two parallel removals cannot both pass the minimum', async () => {
     const { id } = await account();
     const pgpId = await addPgp(id, await genKey());
@@ -922,7 +999,7 @@ describe('two factors for staff and the owner (R1)', () => {
     expect(await sessionCount(id)).toBe(0);
   });
 
-  it('staff: a security key then a passkey is a pair (owner G3); a second security key is not', async () => {
+  it('staff: a security key then a passkey, or a second security key, is a pair (owner Jess, 2 Dec 2026); the same key twice is not', async () => {
     const { id, username } = await account('staff');
     const k1 = await addCredential(id, 'security-key', true);
     const k2 = await addCredential(id, 'security-key', true);
@@ -930,19 +1007,105 @@ describe('two factors for staff and the owner (R1)', () => {
     await addPgp(id, keys[0]!);
     const b = new Browser();
     const first = await keyStep(b, username, k1.auth, undefined, STAFF_LOGIN);
-    expect(first.res.json()).toMatchObject({ status: 'second-factor', needs: ['pgp', 'passkey'] });
+    expect(first.res.json()).toMatchObject({ status: 'second-factor', needs: ['pgp', 'security-key', 'passkey'] });
     const pendingId = first.res.json().pendingId as string;
-    // After a security key, the passkey is offered and completes the pair.
+    // After a security key, the passkey and the other key are offered, never the key just used.
     const viaPasskey = await keyStep(b, username, pk.auth, pendingId, STAFF_LOGIN);
-    expect(viaPasskey.options.allowCredentials.map((c: { id: string }) => c.id)).toContain(pk.auth.credentialId);
+    const listed = viaPasskey.options.allowCredentials.map((c: { id: string }) => c.id);
+    expect(listed).toEqual(expect.arrayContaining([pk.auth.credentialId, k2.auth.credentialId]));
+    expect(listed).not.toContain(k1.auth.credentialId);
     expect(viaPasskey.res.json()).toEqual({ status: 'ok' });
     expect(await sessionCount(id)).toBe(1);
     await deps.db.query('update sessions set revoked_at = now() where account_id = $1', [id]);
 
+    // Two different security keys.
     const again = (await keyStep(b, username, k1.auth, undefined, STAFF_LOGIN)).res.json().pendingId as string;
     const second = await keyStep(b, username, k2.auth, again, STAFF_LOGIN);
-    expect(second.res.statusCode).toBe(403);
-    expect(errorOf(second.res)).toBe('method-not-allowed');
+    expect(second.res.json()).toEqual({ status: 'ok' });
+    expect(hasSessionCookie(second.res)).toBe(true);
+    await deps.db.query('update sessions set revoked_at = now() where account_id = $1', [id]);
+
+    // The same key twice: not offered (a tap answers no listed credential), and forced through
+    // completeLogin it is no pair.
+    const third = (await keyStep(b, username, k1.auth, undefined, STAFF_LOGIN)).res.json().pendingId as string;
+    const same = await keyStep(b, username, k1.auth, third, STAFF_LOGIN);
+    expect(same.res.statusCode).toBe(401);
+    expect(hasSessionCookie(same.res)).toBe(false);
+    const forced = await b.post('/t/complete', { accountId: id, factor: { method: 'security-key', credentialId: k1.auth.credentialId, attested: true }, pendingId: third });
+    expect(errorOf(forced)).toBe('method-not-allowed');
+    expect(await sessionCount(id)).toBe(2); // the two above, no third
+  });
+
+  it('staff: the second key step needs no login name after a security key either (the staff site sends only the pendingId)', async () => {
+    const { id, username } = await account('staff');
+    const k1 = await addCredential(id, 'security-key', true);
+    const k2 = await addCredential(id, 'security-key', true);
+    const b = new Browser();
+    const pendingId = (await keyStep(b, username, k1.auth, undefined, STAFF_LOGIN)).res.json().pendingId as string;
+    const s = await b.post(`${STAFF_LOGIN}/webauthn/start`, { pendingId });
+    const listed = s.json().options.allowCredentials.map((c: { id: string }) => c.id);
+    expect(listed).toContain(k2.auth.credentialId);
+    expect(listed).not.toContain(k1.auth.credentialId);
+    const res = await b.post(`${STAFF_LOGIN}/webauthn/finish`, {
+      challengeId: s.json().challengeId, response: k2.auth.authenticate(s.json().options, ORIGIN), deviceLabel: 'Desk', pendingId,
+    });
+    expect(res.json()).toEqual({ status: 'ok' });
+    expect(await sessionCount(id)).toBe(1);
+  });
+
+  /** A staff passkey as the first factor: a discoverable request on the staff mount (`start {}`). */
+  async function passkeyFirst(b: Browser, accountId: string, auth: SoftAuthenticator, mount = STAFF_LOGIN) {
+    const { rows } = await deps.db.query<{ h: Buffer }>('select webauthn_user_id as h from accounts where id = $1', [accountId]);
+    const s = await b.post(`${mount}/webauthn/start`, {});
+    expect(s.statusCode, s.body).toBe(200);
+    expect(s.json().options.allowCredentials).toEqual([]);
+    return b.post(`${mount}/webauthn/finish`, {
+      challengeId: s.json().challengeId, response: auth.authenticate(s.json().options, ORIGIN, { userHandle: rows[0]!.h.toString('base64url') }), deviceLabel: 'Desk',
+    });
+  }
+
+  it('staff: two different passkeys are a pair, the first by a discoverable request (owner Jess, 2 Dec 2026); the same passkey twice is not', async () => {
+    const { id } = await account('staff');
+    const p1 = await addCredential(id, 'passkey', false, createSoftAuthenticator({ backedUp: true, userVerified: true }));
+    const p2 = await addCredential(id, 'passkey', false, createSoftAuthenticator({ backedUp: true, userVerified: true }));
+    const b = new Browser();
+    const first = await passkeyFirst(b, id, p1.auth);
+    expect(first.json()).toEqual({ status: 'second-factor', pendingId: expect.any(String), needs: ['pgp', 'security-key', 'passkey'] });
+    expect(hasSessionCookie(first)).toBe(false);
+    const pendingId = first.json().pendingId as string;
+    const s = await b.post(`${STAFF_LOGIN}/webauthn/start`, { pendingId });
+    const listed = s.json().options.allowCredentials.map((c: { id: string }) => c.id);
+    expect(listed).toContain(p2.auth.credentialId);
+    expect(listed).not.toContain(p1.auth.credentialId);
+    // The same passkey for the second step answers no listed credential.
+    const same = await b.post(`${STAFF_LOGIN}/webauthn/finish`, {
+      challengeId: s.json().challengeId, response: p1.auth.authenticate(s.json().options, ORIGIN), deviceLabel: 'Desk', pendingId,
+    });
+    expect(same.statusCode).toBe(401);
+    expect(await sessionCount(id)).toBe(0);
+    const s2 = await b.post(`${STAFF_LOGIN}/webauthn/start`, { pendingId });
+    const ok = await b.post(`${STAFF_LOGIN}/webauthn/finish`, {
+      challengeId: s2.json().challengeId, response: p2.auth.authenticate(s2.json().options, ORIGIN), deviceLabel: 'Desk', pendingId,
+    });
+    expect(ok.json()).toEqual({ status: 'ok' });
+    expect(hasSessionCookie(ok)).toBe(true);
+    expect(await sessionCount(id)).toBe(1);
+  });
+
+  it('a discoverable passkey first step takes only staff passkeys, and only where the staff mount allows it', async () => {
+    // The owner holds no passkey; a trader's passkey on the staff mount is refused.
+    const trader = await account('trader');
+    const tp = await addCredential(trader.id, 'passkey', false, createSoftAuthenticator({ backedUp: true, userVerified: true }));
+    const refused = await passkeyFirst(new Browser(), trader.id, tp.auth);
+    expect(refused.statusCode).toBe(401);
+    expect(errorOf(refused)).toBe('webauthn-failed');
+    expect(await sessionCount(trader.id)).toBe(0);
+    // A staff passkey on the trader mount is refused too (traders only there).
+    const crew = await account('staff');
+    const cp = await addCredential(crew.id, 'passkey', false, createSoftAuthenticator({ backedUp: true, userVerified: true }));
+    const onTrader = await passkeyFirst(new Browser(), crew.id, cp.auth, TRADER_LOGIN);
+    expect(onTrader.statusCode).toBe(401);
+    expect(await sessionCount(crew.id)).toBe(0);
   });
 
   it('a pendingId from another device or another account, or at 5:00, → challenge-expired', async () => {

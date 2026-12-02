@@ -122,7 +122,7 @@ describe('Login methods', () => {
     await open();
     await click(ariaButton('Remove Security key YubiKey 5'));
     expect(c.calls.some((x) => x.method === 'DELETE')).toBe(false);
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(tapIntents(c.calls)).toEqual([{ kind: 'remove-method', methodType: 'security-key', methodId: KEY_ID }]);
     const del = c.calls.find((x) => x.method === 'DELETE')!;
     expect([del.path, del.body]).toEqual([`/staff/v1/account/methods/security-key/${KEY_ID}`, { tapId: 'tap-1' }]);
@@ -146,7 +146,7 @@ describe('Login methods', () => {
     api(MOD, { 'DELETE /staff/v1/account/methods/:type/:id': refused(409, 'moderator-methods-required') });
     await open();
     await click(ariaButton('Remove PGP key PGP key …ABCD 1234'));
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(document.body.textContent).toContain('Moderators need a passkey and a PGP key.');
   });
 
@@ -172,7 +172,7 @@ describe('Login methods', () => {
     expect(document.querySelector('[data-part="add-pgp-fault"]')?.textContent).toBe('Paste the code from the decrypted message first.');
     typeInto(field('Code from the message'), ' 123456 ');
     await click(button('Tap key and add'));
-    await click(button('Tap security key'));
+    await click(button('Tap security key or passkey'));
     expect(tapIntents(c.calls)).toEqual([{ kind: 'add-pgp-key', fingerprint: FP }]);
     expect(c.calls.find((x) => x.path === '/staff/v1/account/pgp/finish')!.body).toEqual({ challengeId: 'ch-1', code: '123456', tapId: 'tap-1' });
     expect(document.querySelector('[data-part="security-note"]')?.textContent).toBe('PGP key added.');

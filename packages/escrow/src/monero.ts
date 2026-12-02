@@ -673,7 +673,8 @@ export class MoneroMultisigEngine implements EscrowEngine {
     const config = walletConfig(this.opts.network, o.daemonUri, o.password);
     try {
       config.setKeysData(fromBase64(saved.keys));
-      config.setCacheData(fromBase64(saved.cache));
+      // Plan 6 Task 18: a restored backup carries no cache (SavedSession): keys only, scanned afresh.
+      if (saved.cache !== '') config.setCacheData(fromBase64(saved.cache));
     } catch {
       throw new EscrowError('bad-saved-session', 'not base64');
     }

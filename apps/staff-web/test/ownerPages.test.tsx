@@ -166,13 +166,14 @@ describe('StaffList (board StaffList)', () => {
     expect([...tz.options].map((o) => o.value)).toEqual(['UTC', 'America/Los_Angeles', 'America/New_York', 'Europe/Berlin', 'other']);
     expect(panel.textContent).toContain('They can only log in during these hours. When the window closes, any open session ends.');
     expect(panel.textContent).toContain('You can change these any time from their row. Your owner account has no time limit.');
-    // D-070 (board StaffList, docs/design-12nov/backlog.md section 3): how the invited person logs in, by role.
+    // Owner Jess, 2 Dec 2026 (lead call replacing D-070): every role sets up any two keys.
     const keysLine = () => document.querySelector('[data-part="invite-keys-line"]')?.textContent;
-    expect(keysLine()).toBe('They set up a PGP key and a passkey. A security key, such as a YubiKey, is optional.');
+    const ANY_TWO = 'They set up any two keys: security keys, passkeys or PGP keys, two of one kind included.';
+    expect(keysLine()).toBe(ANY_TWO);
     await click(cards[0]!);
-    expect(keysLine()).toBe('They set up a PGP key and a passkey. A security key, such as a YubiKey, is optional.');
+    expect(keysLine()).toBe(ANY_TWO);
     await click(cards[2]!);
-    expect(keysLine()).toBe('They set up two keys: a security key or passkey and a PGP key, or two PGP keys.');
+    expect(keysLine()).toBe(ANY_TWO);
     expect(document.body.textContent).not.toContain("Staff can't use passwords");
     expect(document.body.textContent).not.toContain('two of their three');
   });

@@ -12,12 +12,14 @@ import { generateBoxKeyPair, generateIdentity, type BoxKeyPair } from '@x2f/prot
 import { httpEscrowApi } from './adapters.js';
 import { installMoneroWorker } from './moneroWorker.js';
 import { createEscrowRuntime, type ConfirmedTrade, type EscrowAction, type EscrowRuntime, type EscrowStatus, type RuntimeDeps } from './runtime.js';
-import { httpKeySyncApi, restoreTrades, withKeySync } from './keySync.js';
+import { httpKeySyncApi, withKeySync } from './keySync.js';
 import { openPayoutPins } from './payoutPins.js';
-import { openEscrowStore } from './store.js';
+import { openEscrowStore, type EscrowStore } from './store.js';
 import { storeHolds } from './memberKey.js';
-import { forgetMemberTrades, openMemberCopies } from './memberCopies.js';
+import { forgetMemberTrades, openMemberCopies, restoreSyncedTrades } from './memberCopies.js';
 import { RUNTIME_FAILED } from './failed.js';
+import { backupLedger, backupPin } from './backupPin.js';
+import { backUpEvery, backupUploader, httpBackupApi, identityMatches, readBackup, withBackup, type BackupContent, type BackupUploader } from './backup.js';
 import type { RecoveryAddressStatement } from '@x2f/trade';
 import { createAckKeeper } from '../chat/ack.js';
 import { createChatEngine, type ChatEngine } from '../chat/engine.js';
@@ -42,7 +44,11 @@ export type ToWorker =
   // Team members' trade boxes (memberKey.ts): whether this device's store holds a trade's record.
   | { t: 'holds-trade'; id: number; code: string }
   // Owner Jess, 2 Dec 2026: the member's trade access ended; every trade they restored here goes.
-  | { t: 'forget-member-trades'; id: number };
+  | { t: 'forget-member-trades'; id: number }
+  // Plan 6 Task 18: a backup's decrypted text, pasted on this device after the old one was lost.
+  | { t: 'restore'; id: number; text: string }
+  // Security review B1: a backup key was just pinned; back up every stored trade now.
+  | { t: 'backup-all' };
 
 export type FromWorker =
   | { t: 'status'; code: string; status: EscrowStatus }
@@ -55,7 +61,14 @@ export type FromWorker =
   /** Whether the store holds the trade (false on any failure). Only a yes or no crosses back. */
   | { t: 'holds-trade'; id: number; held: boolean }
   /** The codes deleted (empty on a failure). */
-  | { t: 'forgot-member-trades'; id: number; codes: string[] };
+  | { t: 'forgot-member-trades'; id: number; codes: string[] }
+  | { t: 'restored'; id: number; result: RestoreResult };
+
+/**
+ * How a restore ended: the trade's code (stored, and started), `bad-backup` (not a backup X2F can
+ * read), `exists` (this device already holds that trade) or `failed` (the store did not take it).
+ */
+export type RestoreResult = { ok: true; code: string } | { ok: false; error: 'bad-backup' | 'exists' | 'failed' };
 
 export interface Port {
   postMessage(m: FromWorker): void;
@@ -77,7 +90,26 @@ export function serveEscrow(
   restore?: (reader: BoxKeyPair, o: { member: boolean }) => Promise<string[]>,
   holds?: (code: string) => Promise<boolean>,
   forget?: (stop: (code: string) => Promise<void>) => Promise<string[]>,
+  backup: {
+    /** Plan 6 Task 18: stores a restored record and its password (the runtime's own store). */
+    restoreInto?: (rec: BackupContent) => Promise<boolean>;
+    /** Security review B1: backs up every stored trade now (a key was just pinned). */
+    backupAll?: () => Promise<void>;
+  } = {},
 ): void {
+  const { restoreInto, backupAll } = backup;
+  /**
+   * A backup restore and an escrow-key sync restore never run at once: each checks which trades the
+   * store holds before writing one, and key sync's write is a put, so run together a synced copy
+   * could replace a trade just restored from its backup (and its fresh export/import round, R26).
+   * One after the other, the second sees the first's trade and leaves it (`exists`, or skipped).
+   */
+  let restoring: Promise<unknown> = Promise.resolve();
+  const oneRestoreAtATime = <T>(job: () => Promise<T>): Promise<T> => {
+    const run = restoring.then(job);
+    restoring = run.catch(() => undefined);
+    return run;
+  };
   const runtime = (async () =>
     makeRuntime(
       (code, status) => port.postMessage({ t: 'status', code, status }),
@@ -93,8 +125,16 @@ export function serveEscrow(
       const id = m.id;
       const ok = typeof m.boxPublic === 'string' && /^[0-9a-f]{64}$/.test(m.boxPublic) && m.boxSecret instanceof Uint8Array && m.boxSecret.length === 32;
       if (!ok || restore === undefined) return port.postMessage({ t: 'restored-trades', id, codes: null });
-      void restore({ boxPublic: m.boxPublic as string, boxSecret: m.boxSecret as Uint8Array }, { member: m.member === true }).then(
-        (codes) => port.postMessage({ t: 'restored-trades', id, codes }),
+      const reader = { boxPublic: m.boxPublic as string, boxSecret: m.boxSecret as Uint8Array };
+      const restoreTradesInto = restore;
+      const member = m.member === true;
+      void oneRestoreAtATime(() => restoreTradesInto(reader, { member })).then(
+        (codes) => {
+          port.postMessage({ t: 'restored-trades', id, codes });
+          // The trades key sync brought in get their PGP backup now, not at their next save (unchanged
+          // ones are skipped). A member's device does not: backups are the owner's (403 owner-only).
+          if (!member && codes.length > 0) void backupAll?.().catch(() => undefined);
+        },
         () => port.postMessage({ t: 'restored-trades', id, codes: null }),
       );
       return;
@@ -134,6 +174,8 @@ export function serveEscrow(
         if ((m.t === 'start' || m.t === 'retry') && typeof m.code === 'string') port.postMessage({ t: 'status', code: m.code, status: RUNTIME_FAILED });
         if (m.t === 'act' && typeof m.id === 'number') port.postMessage({ t: 'acted', id: m.id, ok: false });
         if (m.t === 'sign-recovery-address' && typeof m.id === 'number') port.postMessage({ t: 'signed-recovery-address', id: m.id, signed: null });
+        if (m.t === 'restore' && typeof m.id === 'number') port.postMessage({ t: 'restored', id: m.id, result: { ok: false, error: 'failed' } });
+        if (m.t === 'backup-all') await backupAll?.().catch(() => undefined);
         return;
       }
       switch (m.t) {
@@ -156,6 +198,26 @@ export function serveEscrow(
           port.postMessage({ t: 'signed-recovery-address', id: m.id, signed });
           return;
         }
+        case 'restore': {
+          if (typeof m.id !== 'number') return;
+          let content: BackupContent;
+          try {
+            content = readBackup(typeof m.text === 'string' ? m.text : '');
+            if (!(await identityMatches(content.record))) throw new Error('identity');
+          } catch {
+            return port.postMessage({ t: 'restored', id: m.id, result: { ok: false, error: 'bad-backup' } });
+          }
+          const into = restoreInto;
+          const stored = into ? await oneRestoreAtATime(() => into(content)).catch(() => null) : null;
+          if (stored !== true) return port.postMessage({ t: 'restored', id: m.id, result: { ok: false, error: stored === false ? 'exists' : 'failed' } });
+          const code = content.record.code;
+          port.postMessage({ t: 'restored', id: m.id, result: { ok: true, code } });
+          await rt.start(code).catch(() => undefined);
+          return;
+        }
+        case 'backup-all':
+          await backupAll?.().catch(() => undefined);
+          return;
         case 'act': {
           if (typeof m.id !== 'number') return;
           const a = m.action;
@@ -225,6 +287,26 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
   serveChatKeys(globalThis as unknown as ChatKeysPort, async () => createAckKeeper({ store: await sharedChatStore(), newBoxKeyPair: generateBoxKeyPair }));
   // Before any wallet exists: monero-ts's own wallet worker, served by this origin (moneroWorker.ts).
   installMoneroWorker();
+  // The runtime's store, one per worker (the backup restore writes to it too). Every save goes through
+  // both wrappers: escrow-key sync (migration 860) refreshes the end-to-end encrypted server copy, and
+  // the backup to the user's pinned PGP key goes up after it (Plan 6 Task 18). Added or deleted, the
+  // page re-reads the same way, so only the code crosses (store.ts EscrowChange).
+  // Security review B1: every stored trade is also backed up once when the worker starts (a backup
+  // that failed before a reload, a trade saved before any pin), and again when a key is pinned.
+  let escrowStore: Promise<EscrowStore> | null = null;
+  const uploader: BackupUploader = backupUploader({ api: httpBackupApi(), pin: backupPin(), ledger: backupLedger() });
+  const sharedEscrowStore = (onChange?: (code: string) => void): Promise<EscrowStore> => {
+    escrowStore ??= (async () => {
+      const backedUp = withBackup(await openEscrowStore(onChange ? { onChange } : {}), uploader);
+      const store = withKeySync(backedUp, httpKeySyncApi());
+      // Owner Jess, 2 Dec 2026: on the holder's app load, the trades a revoked member could still open
+      // are sealed again under new keys (keySync.ts `reseal`; a member's session is refused and skips it).
+      void store.reseal().catch(() => undefined);
+      void backUpEvery(backedUp, uploader).catch(() => undefined);
+      return store;
+    })();
+    return escrowStore;
+  };
   serveEscrow(globalThis as unknown as Port, async (onStatus, onChange) => {
     // Each key is named, so the build inlines only these five and never the whole env object
     // (which would carry VITE_FIXTURES and any other VITE_ variable into the production worker).
@@ -236,12 +318,7 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       VITE_RELAY_URL: import.meta.env.VITE_RELAY_URL as string | undefined,
       VITE_NODE_PROXY_URL: import.meta.env.VITE_NODE_PROXY_URL as string | undefined,
     });
-    // Escrow-key sync (migration 860): each write also refreshes the end-to-end encrypted server copy.
-    // Added or deleted, the page re-reads the same way, so only the code crosses (store.ts EscrowChange).
-    const store = withKeySync(await openEscrowStore({ onChange }), httpKeySyncApi());
-    // Owner Jess, 2 Dec 2026: on the holder's app load, the trades a revoked member could still open
-    // are sealed again under new keys (keySync.ts `reseal`; a member's session is refused and skips it).
-    void store.reseal().catch(() => undefined);
+    const store = await sharedEscrowStore(onChange);
     return createEscrowRuntime({
       api: httpEscrowApi(),
       store,
@@ -256,25 +333,9 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       prepareChat: tradeChatPreparer({ openTradeChat: httpOpenTradeChat(), engine: sharedChatEngine }),
       onStatus,
     });
-  }, async (reader, { member }) => {
+  }, async (reader, { member }) =>
     // Its own connection to the same store; the plain store, so a restored trade is not uploaded again.
-    const store = await openEscrowStore();
-    try {
-      const codes = await restoreTrades(store, httpKeySyncApi(), reader);
-      // A member's restored trades are listed, to delete them the moment their trade access ends.
-      if (member && codes.length > 0) {
-        const copies = await openMemberCopies();
-        try {
-          await copies.add(codes);
-        } finally {
-          copies.close();
-        }
-      }
-      return codes;
-    } finally {
-      store.close();
-    }
-  }, async (code) => {
+    restoreSyncedTrades({ openStore: () => openEscrowStore(), api: httpKeySyncApi(), openCopies: () => openMemberCopies() }, reader, { member }), async (code) => {
     const store = await openEscrowStore();
     try {
       return await storeHolds(store, code);
@@ -290,5 +351,8 @@ if (typeof scope.WorkerGlobalScope !== 'undefined' && typeof scope.postMessage =
       copies.close();
       store.close();
     }
+  }, {
+    restoreInto: async (c) => (await sharedEscrowStore()).restore(c.record, c.password),
+    backupAll: async () => backUpEvery(await sharedEscrowStore(), uploader),
   });
 }

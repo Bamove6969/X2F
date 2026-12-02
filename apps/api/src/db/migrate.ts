@@ -3,18 +3,20 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type pg from 'pg';
 import { createPool } from './pool.js';
+import { MIGRATION_NAME as NAME, compareMigrations } from './migrationOrder.js';
+
+export { MIGRATION_NAME, compareMigrations, migrationBefore, migrationNumber } from './migrationOrder.js';
 
 export const MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations/', import.meta.url));
-const NAME = /^\d{3}_[a-z0-9_]+\.sql$/;
 // Serialises concurrent migrators (two API instances starting together).
 const LOCK_KEY = 0x7832_6d69; // "x2mi"
 
 /**
- * Applies `migrations/NNN_*.sql` in name order, each in its own transaction, recorded in
+ * Applies `migrations/NNN_*.sql` in migration order (by number), each in its own transaction, recorded in
  * `schema_migrations`; returns the names applied this run.
  */
 export async function migrate(db: pg.Pool, dir = MIGRATIONS_DIR): Promise<string[]> {
-  const files = (await readdir(dir)).filter((f) => NAME.test(f)).sort();
+  const files = (await readdir(dir)).filter((f) => NAME.test(f)).sort(compareMigrations);
   const client = await db.connect();
   const applied: string[] = [];
   try {

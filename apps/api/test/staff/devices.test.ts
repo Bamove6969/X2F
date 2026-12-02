@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PUSHED_OWNER_ALERTS } from '../../src/push/ownerAlert.js';
 import { liveDevices, STAFF_DEVICE_LIFETIME_MS, STAFF_DEVICE_MAX } from '../../src/staff/devices.js';
 import { errorOf, insertSession, logEntries, StaffBrowser } from '../helpers/staffApp.js';
-import { attestedStaffApps, staffWithKeys, tap, type AttestedStaffApps } from '../helpers/staffKeys.js';
+import { addPgpKey, attestedStaffApps, staffWithKeys, tap, type AttestedStaffApps } from '../helpers/staffKeys.js';
 
 const NOW = new Date('2026-11-18T12:00:00Z');
 let t: AttestedStaffApps;
@@ -109,6 +109,8 @@ describe('staff device keys', () => {
     it('switched off and on again: nothing is live; the same key certifies again (201) and is listed', async () => {
       t.setNow(NOW);
       const helper = await staffWithKeys(t, { role: 'helper' });
+      // Switch-on needs two credentials (owner Jess, 2 Dec 2026): a PGP key beside the security key.
+      await addPgpKey(t.deps, helper.id);
       const k = keys();
       expect((await certify(helper, k)).statusCode).toBe(201);
       t.setNow(new Date(NOW.getTime() + MIN));
