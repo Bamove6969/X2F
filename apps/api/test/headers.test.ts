@@ -19,6 +19,10 @@ const CSP =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; " +
   `connect-src 'self' ${RELAY} ${NODE}; img-src 'self' data:; media-src blob:; style-src 'self'; font-src 'self'; ` +
   "manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+/** Plan 6 Task 13: the import map's hash, as the web build writes it to csp-hashes.json. */
+const HASH = 'sha256-LEXeR15d3q1/rh+rXPfyVnArkP3Ic0FASn7WVN3qvYs=';
+/** The CSP the app page is served with: CSP plus the build's script hash. */
+const PAGE_CSP = CSP.replace("script-src 'self' 'wasm-unsafe-eval'", `script-src 'self' '${HASH}' 'wasm-unsafe-eval'`);
 
 let app: FastifyInstance;
 let root: string;
@@ -27,6 +31,7 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'x2f-web-'));
   await mkdir(join(root, 'assets'));
   await writeFile(join(root, 'index.html'), '<!doctype html><html><body><div id="root"></div></body></html>');
+  await writeFile(join(root, 'csp-hashes.json'), JSON.stringify({ scriptHashes: [HASH] }));
   await writeFile(join(root, 'assets', 'app-abc123.js'), 'console.log(1)');
   await writeFile(join(root, 'assets', 'app-abc123.mjs'), 'console.log(1)');
   await writeFile(join(root, 'assets', 'app-abc123.css'), 'body{}');
@@ -77,6 +82,7 @@ function expectBaseHeaders(h: Record<string, unknown>): void {
   expect(h['cross-origin-opener-policy']).toBe('same-origin');
   expect(h['strict-transport-security']).toBe('max-age=63072000; includeSubDomains');
   expect(h['x-content-type-options']).toBe('nosniff');
+  expect(h['cross-origin-resource-policy']).toBe('same-origin');
 }
 
 describe('security headers', () => {
@@ -106,7 +112,7 @@ describe('security headers', () => {
       expect(res.headers['content-type']).toMatch(/^text\/html/);
       expect(res.body).toContain('<div id="root">');
       expectBaseHeaders(res.headers);
-      expect(res.headers['content-security-policy']).toBe(CSP);
+      expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
       expect(res.headers['cache-control']).toBe('no-cache');
     },
   );
@@ -391,6 +397,39 @@ describe('every worker script carries its own CSP (lead call 20 Nov: a worker ta
     }
   });
 
+  // Plan 6 Task 13: the page's CSP allows its integrity import map by the hash the build wrote.
+  it('the app page CSP carries the hash from csp-hashes.json, and only there', async () => {
+    const res = await app.inject({ method: 'GET', url: '/sell' });
+    expect(res.headers['content-security-policy']).toContain(`script-src 'self' '${HASH}' 'wasm-unsafe-eval';`);
+    expect(res.headers['content-security-policy']!.split('; ')).toHaveLength(12);
+    const worker = await app.inject({ method: 'GET', url: '/assets/escrow-worker-CzS2KofQ.js' });
+    expect(worker.headers['content-security-policy']).not.toContain(HASH);
+  });
+
+  it('Plan 6 Task 13: serveWeb refuses to start when the app page has no csp-hashes.json, or a bad one', async () => {
+    const opts = { relayOrigin: RELAY, nodeProxyOrigin: NODE, siteOrigins: [SITE] };
+    const cases: Array<[string, string | null, RegExp]> = [
+      ['missing', null, /index\.html but no csp-hashes\.json/],
+      ['empty list', JSON.stringify({ scriptHashes: [] }), /must be \{"scriptHashes"/],
+      ['not a hash', JSON.stringify({ scriptHashes: ["sha256-x' 'unsafe-inline"] }), /must be \{"scriptHashes"/],
+      ['sha384', JSON.stringify({ scriptHashes: [`sha384-${'A'.repeat(64)}`] }), /must be \{"scriptHashes"/],
+    ];
+    for (const [label, body, error] of cases) {
+      const dir = await mkdtemp(join(tmpdir(), 'x2f-web-sri-'));
+      const other = (await testApp()).app;
+      try {
+        await mkdir(join(dir, 'assets'));
+        await writeFile(join(dir, 'index.html'), '<!doctype html>');
+        await writeFile(join(dir, 'assets', 'escrow-worker-CzS2KofQ.js'), 'x');
+        if (body !== null) await writeFile(join(dir, 'csp-hashes.json'), body);
+        await expect(serveWeb(other, { root: dir, ...opts }), label).rejects.toThrow(error);
+      } finally {
+        await other.close();
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
   it('the service worker (push only, no request) may do nothing that CSP governs', async () => {
     expect(SERVICE_WORKER_CSP).toBe("default-src 'none'");
     const res = await app.inject({ method: 'GET', url: '/sw.js' });
@@ -424,7 +463,7 @@ describe('the file rule in the web catch-all', () => {
       const res = await app.inject({ method: 'GET', url });
       expect(res.statusCode).toBe(200);
       expect(res.body).toContain('<div id="root">');
-      expect(res.headers['content-security-policy']).toBe(CSP);
+      expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
     },
   );
 
@@ -576,19 +615,26 @@ describe('the /v1 check in the web catch-all', () => {
     const res = await app.inject({ method: 'GET', url });
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(res.statusCode).toBe(200);
-    expect(res.headers['content-security-policy']).toBe(CSP);
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
   });
 
   it('a path that only starts with the letters v1 is still the app page', async () => {
     const res = await app.inject({ method: 'GET', url: '/v1x' });
     expect(res.statusCode).toBe(200);
-    expect(res.headers['content-security-policy']).toBe(CSP);
+    expect(res.headers['content-security-policy']).toBe(PAGE_CSP);
   });
 });
 
 describe('cspFor', () => {
   it('builds the Global Constraints policy', () => {
     expect(cspFor({ relayOrigin: RELAY, nodeProxyOrigin: NODE })).toBe(CSP);
+  });
+
+  it('Plan 6 Task 13: adds each script hash to script-src, and refuses anything that is not a sha256 hash', () => {
+    expect(cspFor({ relayOrigin: RELAY, nodeProxyOrigin: NODE }, [HASH])).toBe(PAGE_CSP);
+    for (const bad of ["sha256-x' 'unsafe-inline", `${HASH} 'unsafe-inline'`, `'${HASH}'`, `${HASH}; script-src *`, 'unsafe-inline']) {
+      expect(() => cspFor({ relayOrigin: RELAY, nodeProxyOrigin: NODE }, [bad]), bad).toThrow(/script hash/);
+    }
   });
 
   it('review m-1: exactly 12 directives (media-src blob: since owner 30 Nov 2026), one policy (no comma)', () => {

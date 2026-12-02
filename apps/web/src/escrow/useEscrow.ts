@@ -10,6 +10,9 @@ import type { RecoveryAddressStatement, SettleKind } from '@x2f/trade';
 import type { FromWorker, ToWorker } from './worker.js';
 import type { BoxKeyPair } from '@x2f/protocol';
 import { announceEscrowChanged } from './changed.js';
+import { checkedWorker, importMapIntegrity, type WorkerPort } from './checkedWorker.js';
+// The escrow worker's built URL (assets/escrow-worker-<hash>.js): started by escrowWorker() below.
+import escrowWorkerUrl from './worker.ts?worker&url';
 
 export interface EscrowClient {
   start(code: string, confirmed?: ConfirmedTrade): void;
@@ -29,7 +32,7 @@ export interface EscrowClient {
 }
 
 /** An EscrowClient over a worker speaking the worker.ts protocol. Resumes every stored trade at once. */
-export function workerClient(w: Pick<Worker, 'postMessage' | 'addEventListener'>): EscrowClient {
+export function workerClient(w: WorkerPort): EscrowClient {
   const latest = new Map<string, EscrowStatus>();
   const subs = new Map<string, Set<(s: EscrowStatus) => void>>();
   const waiting = new Map<number, (ok: boolean) => void>();
@@ -115,11 +118,23 @@ export function setEscrowClient(c: EscrowClient | null): void {
   client = c;
 }
 
-let worker: Worker | null = null;
+let worker: WorkerPort | null = null;
 
-/** The one escrow worker of this page (the escrow and the chat engine share it, Task 20). */
-export function escrowWorker(): Worker {
-  worker ??= new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'x2f-escrow' });
+/**
+ * The one escrow worker of this page (the escrow and the chat engine share it, Task 20). Plan 6
+ * Task 13: in a build it starts only once its file matched the hash in the page's integrity import
+ * map (checkedWorker.ts); the dev server has no import map and starts it directly.
+ */
+export function escrowWorker(): WorkerPort {
+  const start = (): Worker => new Worker(escrowWorkerUrl, { type: 'module', name: 'x2f-escrow' });
+  if (import.meta.env.DEV) return (worker ??= start());
+  worker ??= checkedWorker({
+    url: escrowWorkerUrl,
+    integrity: importMapIntegrity(document.querySelectorAll('script[type="importmap"]'), escrowWorkerUrl, document.baseURI),
+    fetch: (url, init) => fetch(url, init),
+    start,
+    onFailed: (err) => console.error('escrow worker refused:', err),
+  });
   return worker;
 }
 

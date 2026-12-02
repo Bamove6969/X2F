@@ -17,6 +17,7 @@ import { openPayoutPins } from './payoutPins.js';
 import { openEscrowStore } from './store.js';
 import { storeHolds } from './memberKey.js';
 import { forgetMemberTrades, openMemberCopies } from './memberCopies.js';
+import { RUNTIME_FAILED } from './failed.js';
 import type { RecoveryAddressStatement } from '@x2f/trade';
 import { createAckKeeper } from '../chat/ack.js';
 import { createChatEngine, type ChatEngine } from '../chat/engine.js';
@@ -67,32 +68,7 @@ function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
 }
 
-/**
- * The status every trade gets when the runtime could not be made (a build without its config, a
- * store that will not open): a stopped escrow, not endless "Setting up escrow" (landing review
- * Minor 3). Not retryable: the same worker would fail the same way.
- */
-export const RUNTIME_FAILED: EscrowStatus = {
-  phase: 'error',
-  error: 'escrow-failed',
-  retryable: false,
-  refusal: null,
-  checkWords: null,
-  keepOpen: false,
-  role: null,
-  amountAtomic: null,
-  fiatCents: null,
-  escrowAddress: null,
-  deal: null,
-  methodId: null,
-  paymentInstructions: null,
-  instructionsMismatch: false,
-  receivedAtomic: null,
-  confirmedAtomic: null,
-  paidRecorded: false,
-  intentKind: null,
-  handedOff: false,
-};
+export { RUNTIME_FAILED } from './failed.js';
 
 /** Answers the page's messages with `runtime` (made once `makeRuntime` resolves). */
 export function serveEscrow(
