@@ -15,8 +15,7 @@ import { applyEvent, loadTradeRow, noPublish, rowToTrade, type TradePublisher, t
 import { actorOfBy, appendLog } from '../log/append.js';
 import { roleOf, toTradeView, traderSummary, type TradeView } from './view.js';
 import { tradeSelfDestruct } from '../retention/tradePurge.js';
-import { appealOpenUntil } from '../disputes/appeals.js';
-import { hasAbility } from '../team/abilities.js';
+import { appealOpenUntil, seesAppealDeadline } from '../disputes/appeals.js';
 import type { TradeViewProfile } from '../methods/profiles.js';
 
 /** The trade view's method profile (`tradeViewProfile`, wired in app.ts); the default knows none. */
@@ -118,8 +117,7 @@ export function tradeRoutes(app: FastifyInstance, opts: TradeRouteOptions = {}):
       // D-005: the File appeal button's deadline, only for the account owner or a member who can
       // both appeal and open the dispute page the button leads to (review S1, lead call 12 Nov:
       // File an appeal AND Answer the moderator).
-      appealUntil: t.dispute !== null
-        && (req.auth.memberId === null || (hasAbility(req.auth.memberAbilities, 'disputes-appeal') && hasAbility(req.auth.memberAbilities, 'disputes-answer')))
+      appealUntil: t.dispute !== null && seesAppealDeadline(req.auth)
         ? await appealOpenUntil(deps.db, t.code, now)
         : null,
       // Plan 7 Task 3: the self-destruct date, the same for both traders.

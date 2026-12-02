@@ -10,15 +10,13 @@
 // of its own CSS under `x2f-trades-`, for design to restyle. DESIGNER-REVIEW; the words are
 // COPY-UNSIGNED (trades/model.ts).
 //
-// NEEDS_APPEALS_MERGE: the completed-trades list is where wip/lead-appeals' File appeal button goes
-// (design spec "Appeals"; Plan 4: "File appeal button on the completed-trades list row"). `rowAction` is that
-// seam: once both branches are on the line, App.tsx passes a `rowAction` that renders FileAppeal on
-// a Completed row whose dispute is still within its 48 hours. FileAppeal needs the dispute's
-// `appealUntil`, which this list does not carry: either GET /v1/trades adds it for disputed trades,
-// or the row reads the trade's dispute view (test/tradesList.test.tsx names the seam).
+// D-005 (Plan 4: "File appeal button on the completed-trades list row"; MyTrades board): `rowAction`
+// draws under a row, outside its room link. App.tsx passes `appealRowAction`: FileAppeal on a closed
+// row whose dispute can still be appealed, from the row's `appealUntil` (GET /v1/trades), read on the
+// page's server clock (`serverNow`) and gone at the deadline.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { ApiCallError } from '../api/client.js';
+import { ApiCallError, serverClock } from '../api/client.js';
 import { publicName } from '../api/trade.js';
 import { Button } from '../ui/Button.js';
 import { CantDoThat } from '../ui/CantDoThat.js';
@@ -27,6 +25,7 @@ import { RetryButton } from '../ui/RetryButton.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { Notice } from '../ui/Notice.js';
 import { StatusChip } from '../ui/StatusChip.js';
+import { FileAppeal } from './dispute/FileAppeal.js';
 import { fetchTradeList, type TradeListItem, type TradeListStatus } from './trades/api.js';
 import { EMPTY, FIND_TRADE, LOAD_FAILED, RETRY, SHOW_MORE, STATE_LABEL, TAB_LABEL, TRADES_TITLE, fiatLine, lastActedLine, sideLine, whenLine } from './trades/model.js';
 import './browse/browse.css';
@@ -39,15 +38,27 @@ const TABS: readonly TradeListStatus[] = ['open', 'completed'];
 
 type Load =
   | { kind: 'loading' }
-  | { kind: 'ready'; trades: TradeListItem[]; next: string | null; more: 'idle' | 'busy' | 'failed' }
+  | { kind: 'ready'; trades: TradeListItem[]; next: string | null; more: 'idle' | 'busy' | 'failed'; clock: () => Date }
   | { kind: 'refused'; code: CantDoCode }
   | { kind: 'error' };
+
+/** The server's clock from a page's `serverNow`; the device clock when the API sent none. */
+function clockOf(serverNow: string | null): () => Date {
+  return serverNow === null ? () => new Date() : serverClock(serverNow);
+}
+
+/** A row's action: given the row and the list's server clock. */
+export type RowAction = (t: TradeListItem, serverClock: () => Date) => ReactNode;
+
+/** D-005: File appeal under a closed row while its dispute's ruling can still be appealed (MyTrades board). */
+export const appealRowAction: RowAction = (t, clock) =>
+  t.closedAt !== null ? <FileAppeal code={t.code} appealUntil={t.appealUntil} serverClock={clock} layout="row" /> : null;
 
 function tabOf(raw: string | null): TradeListStatus {
   return raw === 'completed' ? 'completed' : 'open';
 }
 
-export function Trades({ rowAction }: { rowAction?: (t: TradeListItem) => ReactNode }) {
+export function Trades({ rowAction }: { rowAction?: RowAction }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   // The tabs the API refused this session (a member without the box), so OK never loops.
@@ -64,7 +75,7 @@ export function Trades({ rowAction }: { rowAction?: (t: TradeListItem) => ReactN
     setLoad({ kind: 'loading' });
     fetchTradeList(tab, null, ac.signal).then(
       (p) => {
-        if (!ac.signal.aborted) setLoad({ kind: 'ready', trades: p.trades, next: p.next, more: 'idle' });
+        if (!ac.signal.aborted) setLoad({ kind: 'ready', trades: p.trades, next: p.next, more: 'idle', clock: clockOf(p.serverNow) });
       },
       (e: unknown) => {
         if (ac.signal.aborted) return;
@@ -86,7 +97,7 @@ export function Trades({ rowAction }: { rowAction?: (t: TradeListItem) => ReactN
     fetchTradeList(forTab, cursor).then(
       (p) => {
         if (shownTab.current !== forTab) return;
-        setLoad((cur) => (cur.kind === 'ready' && cur.next === cursor ? { kind: 'ready', trades: [...cur.trades, ...p.trades], next: p.next, more: 'idle' } : cur));
+        setLoad((cur) => (cur.kind === 'ready' && cur.next === cursor ? { kind: 'ready', trades: [...cur.trades, ...p.trades], next: p.next, more: 'idle', clock: clockOf(p.serverNow) } : cur));
       },
       () => {
         if (shownTab.current !== forTab) return;
@@ -155,7 +166,7 @@ export function Trades({ rowAction }: { rowAction?: (t: TradeListItem) => ReactN
           <>
             <ul className="x2f-trades__list">
               {load.trades.map((t) => (
-                <TradeRow key={t.code} trade={t} action={rowAction?.(t)} />
+                <TradeRow key={t.code} trade={t} action={rowAction?.(t, load.clock)} />
               ))}
             </ul>
             {load.next !== null ? (

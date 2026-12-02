@@ -4,13 +4,16 @@
 import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Trades, TRADES_PATH } from '../src/screens/Trades.js';
+import { App } from '../src/App.js';
+import { Trades, TRADES_PATH, appealRowAction, type RowAction } from '../src/screens/Trades.js';
 import { parseTradeList, type TradeListItem } from '../src/screens/trades/api.js';
 import { STATE_LABEL, lastActedLine, sideLine, whenLine } from '../src/screens/trades/model.js';
 import { TRADE_STATES } from '../src/api/trade.js';
 import { BottomNav } from '../src/ui/BottomNav.js';
 import { DesktopRail, railPageName } from '../src/ui/DesktopShell.js';
 import { teamCantDoText } from '../src/ui/cantDoCodes.js';
+import { refreshSession } from '../src/session/useSession.js';
+import { WELCOME_SEEN_KEY, resetWelcomeMemory } from '../src/tour/welcomeSeen.js';
 import { fire, render } from './render.js';
 
 const OPEN = {
@@ -59,7 +62,7 @@ async function settle(): Promise<void> {
   });
 }
 
-async function screen(path = TRADES_PATH, rowAction?: (t: TradeListItem) => React.ReactNode) {
+async function screen(path = TRADES_PATH, rowAction?: RowAction) {
   const r = render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -204,14 +207,99 @@ describe('My trades screen', () => {
     expect(rows(broken.host)).toHaveLength(1);
   });
 
-  it('NEEDS_APPEALS_MERGE: each row has the seam for the File appeal button', async () => {
-    // wip/lead-appeals' FileAppeal goes in `rowAction` on Completed rows once both branches are on
-    // the line (it needs the dispute's appealUntil, which this list does not carry yet).
+  it('each row has the seam for a row action, outside the room link', async () => {
     const { host } = await screen('/trades?tab=completed', (t) => <button type="button" data-part="appeal">Appeal {t.code}</button>);
     const row = rows(host)[0]!;
     expect(row.querySelector('[data-part="appeal"]')!.textContent).toBe('Appeal Z9Y8-X7W6-V5T4-S3R2');
     // Outside the room link, so pressing it never opens the trade.
     expect(row.querySelector('a [data-part="appeal"]')).toBeNull();
+  });
+});
+
+describe('File appeal on a Completed row (D-005, MyTrades board)', () => {
+  const H = 3_600_000;
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const DONE2 = { ...DONE, code: 'AB2C-3DEF-4GHJ-5KMP', counterparty: { displayName: 'harbor_lin' } };
+  const appealLinks = (el: Element) => [...el.querySelectorAll('a')].filter((a) => a.textContent === 'File appeal');
+
+  it('parseTradeList keeps appealUntil and serverNow in their own form', () => {
+    const until = '2026-11-08T14:05:00.000Z';
+    const p = parseTradeList({ trades: [{ ...DONE, appealUntil: until }, { ...DONE2, appealUntil: null }, OPEN], next: null, serverNow: '2026-11-07T10:00:00.000Z' });
+    expect(p.trades.map((t) => t.appealUntil)).toEqual([until, null, undefined]);
+    expect(p.trades[2]).not.toHaveProperty('appealUntil');
+    expect(p.serverNow).toBe('2026-11-07T10:00:00.000Z');
+    expect(parseTradeList({ trades: [], next: null }).serverNow).toBeNull();
+    for (const bad of [{ trades: [{ ...DONE, appealUntil: 'soon' }], next: null }, { trades: [{ ...DONE, appealUntil: 5 }], next: null }, { trades: [], next: null, serverNow: 'now' }]) {
+      expect(() => parseTradeList(bad), JSON.stringify(bad)).toThrow();
+    }
+  });
+
+  it('shows the deadline and File appeal (to the dispute page) only on a closed row whose window is open, on the server clock', async () => {
+    // The server's clock runs two hours behind this device: a deadline one hour in the device's
+    // past is still an hour away for the server, and one in the device's future is not yet passed either.
+    const until = at(-H);
+    answer = () => ({
+      status: 200,
+      json: {
+        trades: [{ ...DONE, appealUntil: until }, { ...DONE2, appealUntil: null }, { ...OPEN, appealUntil: at(H) }],
+        next: null,
+        serverNow: at(-2 * H),
+      },
+    });
+    const { host } = await screen('/trades?tab=completed', appealRowAction);
+    const [open, none, notClosed] = rows(host);
+    expect(appealLinks(open!).map((a) => a.getAttribute('href'))).toEqual([`/trade/${encodeURIComponent(DONE.code)}/dispute`]);
+    const line = open!.querySelector('[data-part="file-appeal"]')!;
+    expect(line.textContent).toMatch(/^You can appeal until \d{1,2} \w{3} \d{4}, \d{2}:\d{2} UTCFile appeal$/);
+    expect(line.querySelector('time')!.getAttribute('datetime')).toBe(until);
+    // Outside the room link.
+    expect(open!.querySelector('a [data-part="file-appeal"]')).toBeNull();
+    expect(none!.querySelector('[data-part="file-appeal"]')).toBeNull();
+    // An open row never carries the button, whatever it holds.
+    expect(notClosed!.querySelector('[data-part="file-appeal"]')).toBeNull();
+  });
+
+  it('is gone when the deadline has passed on the server clock, even if the device clock says otherwise', async () => {
+    // The server's clock runs two hours ahead: a deadline an hour ahead of this device has passed.
+    answer = () => ({ status: 200, json: { trades: [{ ...DONE, appealUntil: at(H) }], next: null, serverNow: at(2 * H) } });
+    const { host } = await screen('/trades?tab=completed', appealRowAction);
+    expect(rows(host)).toHaveLength(1);
+    expect(host.querySelector('[data-part="file-appeal"]')).toBeNull();
+  });
+
+  it('App passes the File appeal action to My trades', async () => {
+    window.localStorage.setItem(WELCOME_SEEN_KEY, '1');
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    const FULL = { displayName: 'viewer_1', kind: 'trader', level: 'full', termsCurrent: true, methods: ['password'], hasBackup: true, suggestions: [], holdUntil: null };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const u = new URL(String(input), 'https://x2f.test');
+        if (u.pathname === '/v1/account/me') return json({ status: 200, json: FULL });
+        if (u.pathname === '/v1/site') return json({ status: 200, json: { maintenance: null } });
+        if (u.pathname === '/v1/trades') return json({ status: 200, json: { trades: [{ ...DONE, appealUntil: at(H) }], next: null, serverNow: at(0) } });
+        return json({ status: 404, json: { error: 'not-found' } });
+      }),
+    );
+    refreshSession();
+    try {
+      const { host } = render(
+        <MemoryRouter initialEntries={['/trades?tab=completed']}>
+          <App />
+        </MemoryRouter>,
+      );
+      for (let i = 0; i < 8; i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      }
+      expect(rows(host)).toHaveLength(1);
+      expect(appealLinks(host)).toHaveLength(1);
+    } finally {
+      refreshSession();
+      window.localStorage.clear();
+      resetWelcomeMemory();
+    }
   });
 });
 

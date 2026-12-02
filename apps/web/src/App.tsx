@@ -17,7 +17,7 @@ import { BadgeSettings } from './screens/profile/BadgeSettings.js';
 import { MyProfile, TraderProfileRoute } from './screens/profile/Profile.js';
 import { DisputeReview } from './screens/review/DisputeReview.js';
 import { PublicRecord, RecordExport } from './screens/profile/Record.js';
-import { Trades } from './screens/Trades.js';
+import { Trades, appealRowAction } from './screens/Trades.js';
 import { News } from './screens/News.js';
 import { Feedback } from './screens/Feedback.js';
 import { TicketNew, Tickets } from './screens/support/Tickets.js';
@@ -315,7 +315,8 @@ export function App() {
             {/* My trades is a tab: the MyTrades board keeps the phone tab bar here ("Phone: /trades keeps
                 the bottom tab bar", design 12 Nov, D-005). It sat in the nav={false} group, so the screen
                 had no way out (owner note, Jess, 28 Nov). */}
-            <Route path="/trades" element={<Trades />} />
+            {/* D-005: File appeal on a Completed row while its ruling can still be appealed (MyTrades board). */}
+            <Route path="/trades" element={<Trades rowAction={appealRowAction} />} />
           </Route>
           <Route element={<Layout nav={false} banner={site.banner} planned={site.plannedMaintenance} />}>
             <Route path="/post" element={<PostOffer />} />
