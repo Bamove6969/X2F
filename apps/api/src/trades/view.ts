@@ -78,6 +78,14 @@ export interface TradeView {
    * confirms it (ConfirmedDeal.sellerLienRecoveryAtomic) and accepts only signed terms that carry it.
    */
   sellerLienRecoveryAtomic?: string;
+  /**
+   * Owed fees (disputes/feeOwed.ts): to the buyer only, the part of its proceeds this trade pays
+   * toward a 1% it owes from an earlier trade; to the seller only, the owed fee its escrow holds on
+   * top (part of `funding.sellerFundsAtomic`). Absent when none; never in the other party's view.
+   * The debtor's device confirms it (ConfirmedDeal) and accepts only signed terms that carry it.
+   */
+  buyerFeeOwedAtomic?: string;
+  sellerFeeOwedAtomic?: string;
   txHash: string | null;
   /**
    * Settled-without-device proof, phase 2 (migration 970): the trade's `settled` report was recorded
@@ -159,11 +167,13 @@ export interface ViewContext {
   deleteAt?: Date | null;
   /** See `TradeView.lienRecoveryAtomic`: the trade's reserved recovery, or null. */
   lienRecoveryAtomic?: bigint | null;
+  /** See `TradeView.buyerFeeOwedAtomic`: the trade's reserved buyer owed fee, or null. */
+  buyerFeeOwedAtomic?: bigint | null;
 }
 
-/** What the escrow received, as the buyer may see it: less the seller's lien extra, never below 0. */
+/** What the escrow received, as the buyer may see it: less the seller's lien extra and owed fee, never below 0. */
 function buyerSeesReceived(t: Trade): bigint {
-  const extra = t.sellerLienRecoveryAtomic ?? 0n;
+  const extra = (t.sellerLienRecoveryAtomic ?? 0n) + (t.sellerFeeOwedAtomic ?? 0n);
   return t.receivedAtomic > extra ? t.receivedAtomic - extra : 0n;
 }
 
@@ -213,6 +223,8 @@ export function toTradeView(t: Trade, viewerId: string, serverNow: Date, ctx: Vi
     appealUntil: ctx.appealUntil ? ctx.appealUntil.toISOString() : null,
     ...(role === 'buyer' && typeof ctx.lienRecoveryAtomic === 'bigint' ? { lienRecoveryAtomic: ctx.lienRecoveryAtomic.toString() } : {}),
     ...(role === 'seller' && (t.sellerLienRecoveryAtomic ?? 0n) > 0n ? { sellerLienRecoveryAtomic: t.sellerLienRecoveryAtomic!.toString() } : {}),
+    ...(role === 'buyer' && typeof ctx.buyerFeeOwedAtomic === 'bigint' ? { buyerFeeOwedAtomic: ctx.buyerFeeOwedAtomic.toString() } : {}),
+    ...(role === 'seller' && (t.sellerFeeOwedAtomic ?? 0n) > 0n ? { sellerFeeOwedAtomic: t.sellerFeeOwedAtomic!.toString() } : {}),
     txHash: t.txHash,
     settledStatementExpected: t.settledStatementExpected === true,
     refundReason: t.refundReason ?? null,

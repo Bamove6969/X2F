@@ -16,6 +16,7 @@ import { issueConfirmToken } from '../src/auth/confirm.js';
 import { addressEnd, addressHash } from '@x2f/accounts';
 import { insertBan } from './helpers/bans.js';
 import { pickRecovery, pickSellerRecovery } from '../src/disputes/recovery.js';
+import { releaseStaleFeeOwedHoldsRun } from '../src/disputes/feeOwed.js';
 import { FIRST_WALLET_TRIES_PER_DAY, insertWallets } from '../src/wallets/routes.js';
 import { flexBody, insertOffer, renameOfferMethod } from './helpers/offers.js';
 
@@ -2908,5 +2909,265 @@ describe('lien recovery at take', () => {
     await ins('AAAA-AAAA-AAAA-AAA2', 400n);
     await expect(deps.db.query('update lien_recoveries set amount_atomic = 1 where lien_id = $1', [lien])).rejects.toThrow(/add-only/);
     await expect(deps.db.query('delete from lien_recoveries where lien_id = $1', [lien])).rejects.toThrow(/add-only/);
+  });
+});
+
+// Owed fees (Revision 2026-10-29c, R41; disputes/feeOwed.ts; lead defaults 2 Dec 2026): a dispute loser
+// with nothing in the escrow owes the 1% (`fees_owed`) and pays it from their next completed trades. A
+// buyer pays the whole remaining debt out of its proceeds (within what the payout keeps, after a lien);
+// a seller funds min(amount, remaining) on top. The debtor accepts the figure first (409
+// `fee-owed-changed`); only a settled completed payout collects; a refund releases it.
+describe('owed fees collected from later trades', () => {
+  const OWED = 4_000_000_000n; // 0.004 XMR
+  let seq = 0;
+  async function owes(who: { id: string }, amount: bigint, over: { at?: Date } = {}): Promise<string> {
+    seq += 1;
+    const { rows } = await deps.db.query<{ id: string }>(
+      `insert into fees_owed (account_id, amount_atomic, from_code, dispute_seq, created_at) values ($1, $2, $3, 1, $4) returning id::text`,
+      [who.id, amount.toString(), `FEEOWED-SRC-${seq}-${Math.random().toString(36).slice(2, 8)}`, over.at ?? deps.clock()],
+    );
+    return rows[0]!.id;
+  }
+  const debt = async (id: string) =>
+    (await deps.db.query<{ collected: string; settled: boolean }>('select collected_atomic::text as collected, settled_at is not null as settled from fees_owed where id = $1', [id])).rows[0]!;
+  const feeHolds = async (code: string) =>
+    (await deps.db.query<{ debt: string; side: string; amount: string; status: string }>(
+      `select h.fee_owed_id::text as debt, h.debtor_side as side, h.amount_atomic::text as amount, h.status
+         from fee_owed_holds h join fees_owed f on f.id = h.fee_owed_id where h.trade_code = $1 order by f.created_at, f.id`, [code],
+    )).rows;
+  const preview = async (who: Who, offerId: string, b: Record<string, unknown>) => {
+    const res = await who.browser.get(`/v1/account/liens/preview?offerId=${offerId}&amountAtomic=${String(b.amountAtomic)}&walletId=${String(b.walletId)}`);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json() as { lienRecoveryAtomic: string; sellerLienRecoveryAtomic?: string; feeOwedAtomic: string };
+  };
+  const tradeOf = async (code: string) => rowToTrade((await loadTradeRow(deps.db, code))!);
+
+  it('a buying taker: the quote shows it, the take refuses any other figure, the view shows it to the buyer only; the settled release collects it and books it', async () => {
+    const seller = await person();
+    const debtor = await person();
+    const id = await owes(debtor, OWED);
+    const offer = await postOffer(seller);
+    const b = body(debtor, XMR);
+    expect((await preview(debtor, offer, b)).feeOwedAtomic).toBe(OWED.toString());
+    // The seller's quote (on its own ad it has none) and another taker see nothing of it.
+    expect((await preview(await person(), offer, body(await person(), XMR))).feeOwedAtomic).toBe('0');
+    for (const shown of [undefined, '0', (OWED - 1n).toString()]) {
+      const res = await take(debtor, offer, { ...b, ...(shown === undefined ? {} : { buyerFeeOwedAtomic: shown }) });
+      expect(refusal(res)).toMatchObject({ status: 409, error: 'fee-owed-changed' });
+    }
+    expect(refusal(await take(debtor, offer, { ...b, buyerFeeOwedAtomic: 'x' }))).toMatchObject({ status: 400 });
+    const res = await take(debtor, offer, { ...b, buyerFeeOwedAtomic: OWED.toString() });
+    expect(res.statusCode, res.body).toBe(200);
+    const out = res.json() as { code: string; buyerFeeOwedAtomic?: string };
+    expect(out.buyerFeeOwedAtomic).toBe(OWED.toString());
+    expect(await feeHolds(out.code)).toEqual([{ debt: id, side: 'buyer', amount: OWED.toString(), status: 'open' }]);
+    expect(((await debtor.browser.get(`/v1/trades/${out.code}`)).json() as { buyerFeeOwedAtomic?: string }).buyerFeeOwedAtomic).toBe(OWED.toString());
+    expect((await seller.browser.get(`/v1/trades/${out.code}`)).json()).not.toHaveProperty('buyerFeeOwedAtomic');
+    const log = await deps.db.query<{ action: string; detail: string }>(`select action, detail from activity_log where trade_code = $1 and action like 'fee.%'`, [out.code]);
+    expect(log.rows.map((r) => [r.action, JSON.parse(r.detail)])).toEqual([['fee.owed-reserved', { feeOwedId: id, amountAtomic: OWED.toString(), side: 'buyer' }]]);
+    // Nothing is collected before the chain-observed settled payout (rule 4).
+    await driveTo(deps, await tradeOf(out.code), 'settling');
+    expect(await debt(id)).toEqual({ collected: '0', settled: false });
+    await applyEvent(deps, out.code, { type: 'settled', kind: 'release', txHash: 'a1'.repeat(32) }, 'system');
+    expect(await debt(id)).toEqual({ collected: OWED.toString(), settled: true });
+    expect(await feeHolds(out.code)).toMatchObject([{ status: 'collected' }]);
+    const booked = await deps.db.query<{ kind: string; debt_id: string; fee_atomic: string }>(`select kind, debt_id, fee_atomic::text from revenue_booked where trade_code = $1 order by kind`, [out.code]);
+    expect(booked.rows).toContainEqual({ kind: 'owed', debt_id: id, fee_atomic: OWED.toString() });
+    // Paid: the next take owes nothing.
+    await seedReviews(deps, out.code);
+    expect((await preview(debtor, await postOffer(await person()), b)).feeOwedAtomic).toBe('0');
+  });
+
+  it('a posting seller: the owed fee is funded on top (part of what the escrow must hold), accepted with the wallet route, never shown to the buyer; a refund releases it and collects nothing', async () => {
+    const debtor = await person();
+    const buyer = await person();
+    const id = await owes(debtor, OWED);
+    const offer = await postOffer(debtor);
+    const code = await taken(buyer, offer, body(buyer, XMR));
+    expect(await feeHolds(code)).toEqual([{ debt: id, side: 'seller', amount: OWED.toString(), status: 'open' }]);
+    const t = await tradeOf(code);
+    expect(t.sellerFeeOwedAtomic).toBe(OWED);
+    expect(t.sellerFundsAtomic).toBe(escrowPlan({ amountAtomic: XMR, poster: 'seller' }).sellerFundsAtomic + OWED);
+    const sv = (await debtor.browser.get(`/v1/trades/${code}`)).json() as { sellerFeeOwedAtomic?: string };
+    expect(sv.sellerFeeOwedAtomic).toBe(OWED.toString());
+    const bv = (await buyer.browser.get(`/v1/trades/${code}`)).json() as Record<string, unknown>;
+    expect(bv).not.toHaveProperty('sellerFeeOwedAtomic');
+    expect(bv).not.toHaveProperty('buyerFeeOwedAtomic');
+    // The buyer's received figure leaves the owed fee out.
+    await deps.db.query(`update trades set received_atomic = $2 where code = $1`, [code, t.sellerFundsAtomic.toString()]);
+    expect(((await buyer.browser.get(`/v1/trades/${code}`)).json() as { receivedAtomic: string }).receivedAtomic).toBe((t.sellerFundsAtomic - OWED).toString());
+    await deps.db.query(`update trades set received_atomic = 0 where code = $1`, [code]);
+    for (const shown of [undefined, '0', '1']) {
+      const res = await debtor.browser.post(`/v1/trades/${code}/wallet`, { walletId: debtor.wallet, ...(shown === undefined ? {} : { sellerFeeOwedAtomic: shown }) });
+      expect(refusal(res)).toMatchObject({ status: 409, error: 'fee-owed-changed' });
+    }
+    const set = await debtor.browser.post(`/v1/trades/${code}/wallet`, { walletId: debtor.wallet, sellerFeeOwedAtomic: OWED.toString() });
+    expect(set.statusCode, set.body).toBe(204);
+    await expect(deps.db.query('update trades set seller_fee_owed_atomic = 0 where code = $1', [code])).rejects.toThrow(/never changes/);
+    // Refunded: the owed fee went back with the balance; nothing collected, the hold released.
+    await driveTo(deps, await tradeOf(code), 'secured');
+    await applyEvent(deps, code, { type: 'buyer-cancel' }, 'buyer');
+    await applyEvent(deps, code, { type: 'settled', kind: 'buyer-cancel', txHash: 'b2'.repeat(32) }, 'system');
+    expect(await feeHolds(code)).toMatchObject([{ status: 'released' }]);
+    expect(await debt(id)).toEqual({ collected: '0', settled: false });
+  });
+
+  it('a selling taker accepts min(amount, remaining) on the quote; a buyer poster sending a seller figure is refused', async () => {
+    const debtor = await person();
+    const poster = await person();
+    const buyAd = await postOffer(poster, { side: 'buy' });
+    await owes(debtor, 3n * XMR);
+    const b = body(debtor, XMR);
+    const p = await preview(debtor, buyAd, b);
+    expect(p.feeOwedAtomic).toBe(XMR.toString());
+    expect(refusal(await take(debtor, buyAd, { ...b, sellerFeeOwedAtomic: '0' }))).toMatchObject({ status: 409, error: 'fee-owed-changed' });
+    const res = await take(debtor, buyAd, { ...b, sellerFeeOwedAtomic: XMR.toString() });
+    expect(res.statusCode, res.body).toBe(200);
+    const out = res.json() as { code: string; sellerFeeOwedAtomic?: string; buyerFeeOwedAtomic?: string };
+    expect(out.sellerFeeOwedAtomic).toBe(XMR.toString());
+    expect(out).not.toHaveProperty('buyerFeeOwedAtomic');
+    expect((await tradeOf(out.code)).sellerFundsAtomic).toBe(2n * XMR);
+    expect((await poster.browser.post(`/v1/trades/${out.code}/wallet`, { walletId: poster.wallet, sellerFeeOwedAtomic: '5' })).statusCode).toBe(400);
+  });
+
+  it('a debt larger than one trade carries over; two trades in progress never reserve the same remainder; older debts first', async () => {
+    const debtor = await person();
+    const older = await owes(debtor, XMR / 2n, { at: new Date(deps.clock().getTime() - DAY) });
+    const newer = await owes(debtor, XMR);
+    const amount = XMR / 2n; // a seller's ad: the buyer's proceeds are the amount
+    const cap = amount - LIEN_BUYER_KEEPS_ATOMIC;
+    const takeWith = async () => {
+      const offer = await postOffer(await person());
+      const b = body(debtor, amount);
+      const shown = (await preview(debtor, offer, b)).feeOwedAtomic;
+      const res = await take(debtor, offer, { ...b, buyerFeeOwedAtomic: shown });
+      expect(res.statusCode, res.body).toBe(200);
+      return { code: (res.json() as { code: string }).code, shown: BigInt(shown) };
+    };
+    const a = await takeWith();
+    expect(a.shown).toBe(cap);
+    expect(await feeHolds(a.code)).toEqual([{ debt: older, side: 'buyer', amount: cap.toString(), status: 'open' }]);
+    const b = await takeWith();
+    expect(b.shown).toBe(cap);
+    // The rest of the older debt, then the newer one.
+    expect(await feeHolds(b.code)).toEqual([
+      { debt: older, side: 'buyer', amount: (XMR / 2n - cap).toString(), status: 'open' },
+      { debt: newer, side: 'buyer', amount: (cap - (XMR / 2n - cap)).toString(), status: 'open' },
+    ]);
+    // A cancelled trade with no escrow releases its holds: the remainder is free again.
+    expect((await applyEvent(deps, a.code, { type: 'buyer-cancel' }, 'buyer')).state).toBe('cancelled');
+    expect(await feeHolds(a.code)).toMatchObject([{ status: 'released' }]);
+    const c = await takeWith();
+    expect(await feeHolds(c.code)).toEqual([{ debt: older, side: 'buyer', amount: cap.toString(), status: 'open' }]);
+    // B completes: the older debt is paid in part, the newer in part; neither settles.
+    await driveTo(deps, await tradeOf(b.code), 'settling');
+    await applyEvent(deps, b.code, { type: 'settled', kind: 'release', txHash: 'c3'.repeat(32) }, 'system');
+    expect(await debt(older)).toEqual({ collected: (XMR / 2n - cap).toString(), settled: false });
+    expect(await debt(newer)).toEqual({ collected: (cap - (XMR / 2n - cap)).toString(), settled: false });
+  });
+
+  it('liens come first: a lien recovery takes its room before the owed fee (FEE_OWED_BEFORE_LIENS is false)', async () => {
+    const debtor = await person();
+    const creditor = await person();
+    await deps.db.query(
+      `insert into liens (debtor_account_id, creditor_account_id, amount_atomic, fee_atomic, from_code, dispute_seq, round, cause, created_at, changed_at, recovery_rate_bps,
+         creditor_address, creditor_address_statement, creditor_address_sig)
+       values ($1, $2, $3, 0, gen_random_uuid()::text, 1, 1, 'restitution', $4, $4, 10000, $5, '{}'::jsonb, repeat('0', 128))`,
+      [debtor.id, creditor.id, (10n * XMR).toString(), deps.clock(), creditor.address],
+    );
+    await owes(debtor, OWED);
+    const offer = await postOffer(await person());
+    const b = body(debtor, XMR);
+    const p = await preview(debtor, offer, b);
+    // 100% to the lien (all but what the payout keeps): no room for the owed fee on this trade.
+    expect(p.lienRecoveryAtomic).toBe(lienRecoveryCap(XMR).toString());
+    expect(p.feeOwedAtomic).toBe('0');
+    const res = await take(debtor, offer, { ...b, lienRecoveryAtomic: p.lienRecoveryAtomic, buyerFeeOwedAtomic: '0' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await feeHolds((res.json() as { code: string }).code)).toEqual([]);
+  });
+
+  it('liens come first for a seller too: the lien extra and the owed fee together at most the trade amount', async () => {
+    const debtor = await person();
+    const creditor = await person();
+    await deps.db.query(
+      `insert into liens (debtor_account_id, creditor_account_id, amount_atomic, fee_atomic, from_code, dispute_seq, round, cause, created_at, changed_at, recovery_rate_bps,
+         creditor_address, creditor_address_statement, creditor_address_sig)
+       values ($1, $2, $3, 0, gen_random_uuid()::text, 1, 1, 'restitution', $4, $4, 5000, $5, '{}'::jsonb, repeat('0', 128))`,
+      [debtor.id, creditor.id, (10n * XMR).toString(), deps.clock(), creditor.address],
+    );
+    await owes(debtor, 3n * XMR);
+    const buyAd = await postOffer(await person(), { side: 'buy' });
+    const b = body(debtor, XMR);
+    const p = await preview(debtor, buyAd, b);
+    // 50% of the trade amount to the lien first; the owed fee takes what is left of the amount.
+    expect(p.sellerLienRecoveryAtomic).toBe((XMR / 2n).toString());
+    expect(p.feeOwedAtomic).toBe((XMR / 2n).toString());
+    const res = await take(debtor, buyAd, { ...b, sellerLienRecoveryAtomic: p.sellerLienRecoveryAtomic, sellerFeeOwedAtomic: p.feeOwedAtomic });
+    expect(res.statusCode, res.body).toBe(200);
+    const t = await tradeOf((res.json() as { code: string }).code);
+    expect([t.sellerLienRecoveryAtomic, t.sellerFeeOwedAtomic]).toEqual([XMR / 2n, XMR / 2n]);
+    expect(t.sellerFundsAtomic).toBe(2n * XMR);
+  });
+
+  it('only release and dispute-buyer collect: a ruling for the seller releases the owed fee, one for the buyer collects it', async () => {
+    const debtor = await person();
+    const id = await owes(debtor, 2n * OWED);
+    const sale = async () => {
+      const buyer = await person();
+      const code = await taken(buyer, await postOffer(debtor), body(buyer, XMR));
+      const set = await debtor.browser.post(`/v1/trades/${code}/wallet`, { walletId: debtor.wallet, sellerFeeOwedAtomic: ((await tradeOf(code)).sellerFeeOwedAtomic ?? 0n).toString() });
+      expect(set.statusCode, set.body).toBe(204);
+      await driveTo(deps, await tradeOf(code), 'paid');
+      await deps.db.query(`update trades set state = 'disputed' where code = $1`, [code]);
+      return code;
+    };
+    const lost = await sale();
+    await applyEvent(deps, lost, { type: 'settled', kind: 'dispute-seller', txHash: 'd4'.repeat(32) }, 'system');
+    expect(await feeHolds(lost)).toMatchObject([{ status: 'released', amount: (2n * OWED).toString() }]);
+    expect(await debt(id)).toEqual({ collected: '0', settled: false });
+    await seedReviews(deps, lost);
+    const won = await sale();
+    await applyEvent(deps, won, { type: 'settled', kind: 'dispute-buyer', txHash: 'e5'.repeat(32) }, 'system');
+    expect(await feeHolds(won)).toMatchObject([{ status: 'collected' }]);
+    expect(await debt(id)).toEqual({ collected: (2n * OWED).toString(), settled: true });
+  });
+
+  it('a hold that stopped counting is released by the retention job; a late payout under the signed figure still collects it', async () => {
+    const debtor = await person();
+    const id = await owes(debtor, OWED);
+    const b = body(debtor, XMR);
+    const res = await take(debtor, await postOffer(await person()), { ...b, buyerFeeOwedAtomic: OWED.toString() });
+    expect(res.statusCode, res.body).toBe(200);
+    const code = (res.json() as { code: string }).code;
+    // Still counting: the job leaves it, and nothing is free for another trade.
+    expect(await releaseStaleFeeOwedHoldsRun(deps.db, deps.clock())).toBe(0);
+    expect((await preview(debtor, await postOffer(await person()), b)).feeOwedAtomic).toBe('0');
+    // Closed without a coin longer than the moderation watch ago: released, logged, and free again.
+    await driveTo(deps, await tradeOf(code), 'settling');
+    const long = new Date(deps.clock().getTime() - (WATCH_CLOSED_DAYS + 1) * DAY);
+    await deps.db.query(`update trades set closed_at = $2, received_atomic = 0 where code = $1`, [code, long]);
+    expect(await releaseStaleFeeOwedHoldsRun(deps.db, deps.clock())).toBe(1);
+    expect(await feeHolds(code)).toMatchObject([{ status: 'released' }]);
+    const log = await deps.db.query<{ action: string }>(`select action from activity_log where trade_code = $1 and action = 'fee.owed-released'`, [code]);
+    expect(log.rows).toHaveLength(1);
+    expect((await preview(debtor, await postOffer(await person()), b)).feeOwedAtomic).toBe(OWED.toString());
+    // Paid late after all, under terms that carry exactly the released figure: collected.
+    await deps.db.query(`update trades set closed_at = null where code = $1`, [code]);
+    await deps.db.query(`insert into trade_attestations (code, attestation, sig, created_at) values ($1, $2, 'x', now())`, [code, JSON.stringify({ terms: { buyerFeeOwedAtomic: OWED.toString() } })]);
+    await applyEvent(deps, code, { type: 'settled', kind: 'release', txHash: 'f6'.repeat(32) }, 'system');
+    expect(await debt(id)).toEqual({ collected: OWED.toString(), settled: true });
+    expect(await feeHolds(code)).toMatchObject([{ status: 'released' }]);
+  });
+
+  it('holds only close, once; never deleted', async () => {
+    const debtor = await person();
+    const id = await owes(debtor, OWED);
+    const offer = await postOffer(await person());
+    const b = body(debtor, XMR);
+    const code = (await take(debtor, offer, { ...b, buyerFeeOwedAtomic: OWED.toString() })).json() as { code: string };
+    await expect(deps.db.query('update fee_owed_holds set amount_atomic = 1 where trade_code = $1', [code.code])).rejects.toThrow(/only closes/);
+    await expect(deps.db.query('delete from fee_owed_holds where trade_code = $1', [code.code])).rejects.toThrow(/never deleted/);
+    expect(id).toBeTruthy();
   });
 });

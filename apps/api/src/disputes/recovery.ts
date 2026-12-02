@@ -99,7 +99,7 @@ interface OpenLien {
  * funding it. Late coins ruled for the buyer still pay it, and `settleSide` records that from the
  * signed terms (the late-payout-after-release path).
  */
-const HOLD_COUNTS_SQL = (h: string, closedBefore: string) =>
+export const HOLD_COUNTS_SQL = (h: string, closedBefore: string) =>
   `(${h}.status = 'open' and exists (
      select 1 from trades t where t.code = ${h}.trade_code
         and not (t.closed_at is not null and t.received_atomic = 0 and (${h}.debtor_side = 'seller' or t.closed_at < ${closedBefore}))))`;

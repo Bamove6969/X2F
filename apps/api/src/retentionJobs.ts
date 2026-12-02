@@ -16,6 +16,7 @@ import { purgeChatKeyEnvelopes } from './auth/chatKeys.js';
 import { purgeRemovedWalletAddresses } from './wallets/routes.js';
 import { purgeTradesJob } from './retention/tradePurge.js';
 import { purgeTickets } from './tickets/store.js';
+import { releaseStaleFeeOwedHoldsJob } from './disputes/feeOwed.js';
 import { releaseStaleRecoveryHoldsJob } from './disputes/recovery.js';
 import { purgeEscrowBlobs } from './escrowSync/store.js';
 import { collectDailyStatsJob } from './stats/collect.js';
@@ -39,4 +40,4 @@ import { collectDailyStatsJob } from './stats/collect.js';
  * Plan 7's collectDailyStats (Task 14; not a purge) runs first, before every purge job: it counts each finished
  * UTC day into the aggregate daily_stats before anything that day's figures are built from can be deleted.
  */
-export const RETENTION_JOBS: readonly RetentionJob[] = [collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob, purgeEscrowBlobs];
+export const RETENTION_JOBS: readonly RetentionJob[] = [collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob, purgeEscrowBlobs, releaseStaleFeeOwedHoldsJob];

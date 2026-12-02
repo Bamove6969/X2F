@@ -46,8 +46,8 @@ A lien carries `amount_atomic` (owed to the creditor, the trade's XMR) and `fee_
 - `remaining = amount_atomic − sum(lien_recoveries.amount_atomic)`, never negative (rule 2).
 - The lien becomes `repaid` exactly when `remaining` reaches 0 **and** `fee_atomic = 0`. A lien that
   also carries X2F's 1% stops recovering at 0 but stays `active` (it no longer blocks trading):
-  NEEDS_OWNER_LIEN_FEE_AFTER_COMPLY (review L2 option a: move the 1% into `fees_owed`, collected by
-  NEEDS_FEE_OWED_COLLECTION). Tripwire in the API tests.
+  NEEDS_OWNER_LIEN_FEE_AFTER_COMPLY (review L2 option a: move the 1% into `fees_owed`, collected as
+  "Owed fees" below). Tripwire in the API tests.
 
 ## Data (migration 820)
 
@@ -253,6 +253,63 @@ the extra.
 **Known edges.** NEEDS_PRIVACY_LIEN_DISCLOSURE now covers both ways: the buyer's device holds the
 seller's lien extra and creditor address in the attested terms (it co-signs the release), as the
 seller's device holds the buyer's.
+
+## Owed fees (Revision 2026-10-29c; built 2 Dec 2026, migration 996)
+
+A party who lost a dispute with no money in the escrow still owes the 1% (`fees_owed`, written by
+`disputes/lien.ts` `fee-owed` steps: the debtor is always the disputed trade's poster). It is
+collected from their later trades, on the lien pattern above, with these defaults (product choices
+pending the owner; each is one place in the code):
+
+- **Liens first.** A lien recovery takes its room before the owed fee. The order is one switch,
+  `FEE_OWED_BEFORE_LIENS` (@x2f/trade `feeOwed.ts`, false); the caps hold either way:
+  `lienRecovery + buyerFeeOwed ≤ lienRecoveryCap(proceeds)` (what the buyer's payout keeps) and
+  `sellerLienRecovery + sellerFeeOwed ≤ take` (`checkFeeOwed`, run by the API, the moderation service
+  and every co-signer). With the switch on, the lien's basis is what the fee leaves
+  (`lienBasisAfterFeeOwed`).
+- **Buyer side:** the whole remaining debt, capped at the proceeds less what the payout keeps
+  (`expectedBuyerFeeOwed`). It comes out of the buyer's proceeds.
+- **Seller side:** `min(take, remaining)`, no floor (`expectedSellerFeeOwed`), funded on top of
+  amount + fee + any lien extra (`escrowPlan` `sellerFeeOwedAtomic`). Every refund, and
+  `dispute-seller`, returns it with the balance. Together with the seller's lien extra it is at most
+  the trade amount.
+- **Paid like the 1%:** a completed trade adds both figures to X2F's fee outputs
+  (`feeSplit(fee + buyerOwed + sellerOwed)`); nothing goes to an address anyone names.
+- **Accepted before take:** the quote (`GET /v1/account/liens/preview` `feeOwedAtomic`) and the
+  poster's accept sheet show each side its own figure only; the take (`buyerFeeOwedAtomic` /
+  `sellerFeeOwedAtomic`) and a posting seller's wallet route send it back, and any other figure is
+  409 `fee-owed-changed`. The device signs only signed terms whose own figure is exactly the one it
+  accepted (`verifyAttestation`, `cosignPolicy`). The other party is never told of it (the buyer's
+  received figure leaves the seller's out).
+- **Collected only on `release` and `dispute-buyer`:** on the chain-observed settled payout into
+  `released` (rule 4), as lien recoveries.
+
+**Where it lives (API, migration 996).** `fee_owed_holds` (one per debt, trade and side; `open` →
+`collected` | `released`, only closes, once, never deleted) reserve the figure at take; a debt's
+`free = amount − collected − holds that still count` (`HOLD_COUNTS_SQL`, as lien holds), oldest debt
+first. `trades.seller_fee_owed_atomic` fixes the seller's figure at take (never changes); the
+buyer's is the sum of its open holds (the trade row is written before the buyer's recovery). Lock
+order: the liens' rows first (`pickRecovery` / `pickSellerRecovery`), then `fees_owed` `for update`.
+On the settled release each open hold is `collected`: `fees_owed.collected_atomic` rises (settled at
+the amount), the revenue ledger books it (`bookOwedFeeCollected`) and the log says
+`fee.owed-collected` (`fee.owed-over-collected` for anything past what was owed). Refunds, and a
+close with no escrow (a seller's with no coin), release them (`fee.owed-released`); the retention
+job `releaseStaleFeeOwedHolds` releases holds that stopped counting, and a late payout under terms
+that carry exactly the released figure still collects it.
+
+**Moderation (migration 996).** The work item names each debt a figure collects
+(`feeOwedSource {buyerAccount, parts}`, `sellerFeeOwedSource {sellerAccount, parts}`). The service
+signs it only when: the source trade is one it attested; the debtor's side there is its poster and
+the gate-verified rulings can leave the poster owing (@x2f/staff `feeOwedByPosterOf`); the debt is
+at most that trade's 1% and matches the pin it took on first sight (`mod_fees_owed`); the parts add
+up to the figure; and, under a lock per debt, every unfreed part it signed plus this one is at most
+the debt (`mod_fee_owed_collections`, freed and unfreed with the lien rows). A refusal is logged
+`fee-owed-refused-<reason>` and the work skipped, never final. There is no separate on/off switch
+(MOD_LIEN_RECOVERY governs liens only).
+
+**Known edges.** The debtor's account ids are the API's word (as a lien's). `feeOwedByPosterOf`
+answers from the rulings alone, so it can say yes for a ruling whose 1% sits on a lien instead
+(`fee_atomic`, NEEDS_OWNER_LIEN_FEE_AFTER_COMPLY, unchanged); the pin and the 1% cap still bound it.
 
 ## Staff flow
 

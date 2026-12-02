@@ -130,6 +130,18 @@ export function lienCreditorsOf(round1: RulingOutcome, round2: RulingOutcome | n
 }
 
 /**
+ * Owed fees (moderation's check before signing `buyerFeeOwedAtomic` / `sellerFeeOwedAtomic`): whether
+ * a trade's dispute rulings, as the moderation gate verified them, can leave the trade's POSTER owing
+ * the 1% from future trades (`lienSteps`' `fee-owed` step: only ever the poster, and only when the
+ * final outcome orders restitution). `round2`: the appeal's decision, or null. It covers every
+ * `fee-owed` step `lienSteps` writes (tested against it), and may also say true where a lien carries
+ * the fee instead: the collection then still goes only to X2F's fee outputs, within the 1%.
+ */
+export function feeOwedByPosterOf(round1: RulingOutcome, round2: RulingOutcome | null): boolean {
+  return restitutionDebtor(round2 ?? round1) !== null;
+}
+
+/**
  * The steps that `prev` → `next` (one accepted `applyDispute` change of the same dispute) brings,
  * given the liens already stored for it. Pure; never changes its inputs.
  */

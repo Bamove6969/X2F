@@ -112,6 +112,7 @@ export {
 export { INCIDENT_ALPHABET, INCIDENT_ID_LENGTH, incidentCheckChar, isIncidentId, normalizeIncidentId } from './incident.js';
 export {
   lienCreditor,
+  feeOwedByPosterOf,
   lienCreditorsOf,
   lienSteps,
   type LienCause,

@@ -121,7 +121,37 @@ interface RegisteredRow {
   srecovery_creditor: 'buyer' | 'seller' | null;
   srecovery_lien: { lienId: string; debtor: string; creditor: string; rateBps: number; statement: unknown; sig: string | null } | null;
   seller_account: string;
+  /**
+   * Owed fees (disputes/feeOwed.ts): the buyer's figure (the sum of its open holds) and the seller's
+   * (fixed at take), and each side's open holds with their debts, for the moderation service to
+   * check against its own record (apps/moderation feeOwed.ts).
+   */
+  fee_owed_buyer: string;
+  fee_owed_seller: string;
+  fee_owed_buyer_parts: FeeOwedPartRow[] | null;
+  fee_owed_seller_parts: FeeOwedPartRow[] | null;
 }
+
+/** One open owed-fee hold of a trade and its debt, as the work item names it (every field the API's word). */
+interface FeeOwedPartRow {
+  feeOwedId: string;
+  fromCode: string;
+  disputeSeq: number;
+  debtorAccount: string;
+  /** The debtor's side in the source trade ('buyer' | 'seller'; null when the source trade is gone). */
+  debtorSide: 'buyer' | 'seller' | null;
+  owedAtomic: string;
+  amountAtomic: string;
+}
+
+/** The open owed-fee holds of `side` with their debts, oldest first, as JSON. */
+const feeOwedParts = (side: 'buyer' | 'seller'): string => `
+                (select json_agg(json_build_object('feeOwedId', f.id::text, 'fromCode', f.from_code, 'disputeSeq', f.dispute_seq,
+                                                   'debtorAccount', f.account_id::text,
+                                                   'debtorSide', case when s.buyer_account_id = f.account_id then 'buyer' when s.seller_account_id = f.account_id then 'seller' end,
+                                                   'owedAtomic', f.amount_atomic::text, 'amountAtomic', h.amount_atomic::text) order by f.created_at, f.id)
+                   from fee_owed_holds h join fees_owed f on f.id = h.fee_owed_id left join trades s on s.code = f.from_code
+                  where h.trade_code = t.code and h.debtor_side = '${side}' and h.status = 'open') as fee_owed_${side}_parts,`;
 
 /** The open hold columns of `side` (lien_recovery_holds.debtor_side), prefixed `prefix`. */
 const holdColumns = (side: 'buyer' | 'seller', prefix: string): string => `
@@ -146,7 +176,9 @@ const holdColumns = (side: 'buyer' | 'seller', prefix: string): string => `
  */
 const TERMS_COLUMNS = `t.poster, coalesce(t.grown_from_atomic, t.amount_atomic)::text as take_amount, t.locked_currency,
                 t.locked_cents_per_xmr::text as locked_cents_per_xmr, t.max_fiat_cents::text as max_fiat_cents,
-                t.pay_window_min, t.method_id, t.method_instructions, t.buyer_payout, t.seller_refund,${holdColumns('buyer', 'recovery')}${holdColumns('seller', 'srecovery')}
+                t.pay_window_min, t.method_id, t.method_instructions, t.buyer_payout, t.seller_refund,${holdColumns('buyer', 'recovery')}${holdColumns('seller', 'srecovery')}${feeOwedParts('buyer')}${feeOwedParts('seller')}
+                (select coalesce(sum(h.amount_atomic), 0) from fee_owed_holds h where h.trade_code = t.code and h.debtor_side = 'buyer' and h.status = 'open')::text as fee_owed_buyer,
+                t.seller_fee_owed_atomic::text as fee_owed_seller,
                 t.buyer_account_id::text as buyer_account, t.seller_account_id::text as seller_account`;
 
 /** The terms the moderation service must sign for this trade, from the trade record. */
@@ -176,6 +208,9 @@ function termsOf(r: RegisteredRow): AttestedTerms {
     ...(r.srecovery_address !== null && r.srecovery_atomic !== null
       ? { sellerLienRecovery: { address: r.srecovery_address, amountAtomic: r.srecovery_atomic } }
       : {}),
+    // Owed fees (disputes/feeOwed.ts): signed only when non-zero, so other terms keep their bytes.
+    ...(BigInt(r.fee_owed_buyer) > 0n ? { buyerFeeOwedAtomic: r.fee_owed_buyer } : {}),
+    ...(BigInt(r.fee_owed_seller) > 0n ? { sellerFeeOwedAtomic: r.fee_owed_seller } : {}),
   };
 }
 
@@ -186,7 +221,8 @@ function sameTerms(a: AttestedTerms, b: AttestedTerms): boolean {
     a.deal.currency === b.deal.currency && a.deal.centsPerXmr === b.deal.centsPerXmr && a.deal.maxFiatCents === b.deal.maxFiatCents &&
     a.deal.methodId === b.deal.methodId && a.deal.instructionsSha256 === b.deal.instructionsSha256 &&
     a.lienRecovery?.address === b.lienRecovery?.address && a.lienRecovery?.amountAtomic === b.lienRecovery?.amountAtomic &&
-    a.sellerLienRecovery?.address === b.sellerLienRecovery?.address && a.sellerLienRecovery?.amountAtomic === b.sellerLienRecovery?.amountAtomic
+    a.sellerLienRecovery?.address === b.sellerLienRecovery?.address && a.sellerLienRecovery?.amountAtomic === b.sellerLienRecovery?.amountAtomic &&
+    a.buyerFeeOwedAtomic === b.buyerFeeOwedAtomic && a.sellerFeeOwedAtomic === b.sellerFeeOwedAtomic
   );
 }
 
@@ -549,6 +585,9 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
             and t.buyer_payout is not null and t.seller_refund is not null
             and (t.seller_lien_recovery_atomic = 0
                  or exists (select 1 from lien_recovery_holds h where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open'))
+            -- Owed fees: a seller's figure is signed only while its holds still back all of it.
+            and t.seller_fee_owed_atomic = (select coalesce(sum(h.amount_atomic), 0) from fee_owed_holds h
+                                             where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open')
           order by w.served_at nulls first, t.taken_at, t.code
           limit $1
        ), served as (
@@ -598,6 +637,10 @@ export async function buildInternalListener(o: InternalOptions, log: (e: { reaso
             },
           }
         : {}),
+      // Owed fees: each side's debts and the part of each this trade collects, for the moderation
+      // service to check against its own record of the source disputes (apps/moderation feeOwed.ts).
+      ...(r.fee_owed_buyer_parts !== null ? { feeOwedSource: { buyerAccount: r.buyer_account, parts: r.fee_owed_buyer_parts } } : {}),
+      ...(r.fee_owed_seller_parts !== null ? { sellerFeeOwedSource: { sellerAccount: r.seller_account, parts: r.fee_owed_seller_parts } } : {}),
     }));
     return reply.send({ work });
   }));

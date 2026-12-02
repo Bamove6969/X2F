@@ -1555,3 +1555,174 @@ describe('lien recovery at attestation (review B1, owner answers of 17 and 26 No
     await db.query('update mod_liens set posted_at = now() where lien_id = $1', [LIEN]);
   });
 });
+
+describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
+  /** The debtor's later trade, on other addresses than the source trade's: a seller's ad of 0.25 XMR. */
+  const N_TERMS: AttestedTerms = { ...TERMS, buyerPayout: '4'.padEnd(95, 'N'), sellerRefund: '8'.padEnd(95, 'M') };
+  const SOURCE_FEE = 2_500_000_000n; // the source trade's 1% (0.25 XMR)
+  const DEBTOR = '11111111-1111-4111-8111-111111111111';
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const owes: NonNullable<ModerationDeps['lienRulings']> = { creditors: async () => [], feeOwedByPoster: async () => true };
+  let DEBT = '';
+  beforeEach(() => {
+    DEBT = randomUUID();
+  });
+
+  /** Attests the source trade (the disputed one); its poster (the seller in TERMS) is the debtor. */
+  async function sourceTrade(): Promise<string> {
+    const code = newTradeCode();
+    const buyer = await trader(code, 'buyer');
+    const seller = await trader(code, 'seller');
+    const net = fakeNetwork(() => [{ trade: code, participants: { buyer: buyer.reg, seller: seller.reg }, terms: TERMS }]);
+    expect(await (await moderation(net.fetch)).tick()).toEqual([code]);
+    return code;
+  }
+
+  const part = (src: string, amountAtomic: bigint, over: Record<string, unknown> = {}) => ({
+    feeOwedId: DEBT, fromCode: src, disputeSeq: 1, debtorAccount: DEBTOR, debtorSide: 'seller', owedAtomic: SOURCE_FEE.toString(), amountAtomic: amountAtomic.toString(), ...over,
+  });
+
+  /** A later trade of the debtor's, on `side`, whose terms carry `figure` and whose work item names `source`. */
+  async function debtorTrade(side: 'buyer' | 'seller', figure: bigint | null, source: unknown, rulings: NonNullable<ModerationDeps['lienRulings']> | null = owes, terms: AttestedTerms = N_TERMS) {
+    const code = newTradeCode();
+    const buyer = await trader(code, 'buyer');
+    const seller = await trader(code, 'seller');
+    const key = side === 'buyer' ? 'buyerFeeOwedAtomic' : 'sellerFeeOwedAtomic';
+    const t: AttestedTerms = figure === null ? terms : { ...terms, [key]: figure.toString() };
+    const srcKey = side === 'buyer' ? 'feeOwedSource' : 'sellerFeeOwedSource';
+    const item = { trade: code, participants: { buyer: buyer.reg, seller: seller.reg }, terms: t, ...(source !== undefined ? { [srcKey]: source } : {}) } as WorkItem;
+    const net = fakeNetwork(() => [item]);
+    const reasons: string[] = [];
+    const done = await (await moderation(net.fetch, () => {}, (e) => void reasons.push(e.reason), rulings === null ? {} : { lienRulings: rulings })).tick();
+    const signed = (await db.query('select 1 from signed_terms where trade = $1', [code])).rows.length === 1;
+    return { code, done, signed, reasons, net };
+  }
+  const buyerSource = (parts: unknown[], buyerAccount = DEBTOR) => ({ buyerAccount, parts });
+  const sellerSource = (parts: unknown[], sellerAccount = DEBTOR) => ({ sellerAccount, parts });
+  const collections = async () =>
+    (await db.query('select trade, debtor_side, amount_atomic::text as amount, freed_at from mod_fee_owed_collections where fee_owed_id = $1 order by id', [DEBT])).rows;
+
+  it('signs the buyer\'s owed fee its records back, pins the debt on first sight and records the part', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n)]));
+    expect(n.done).toEqual([n.code]);
+    const report = n.net.reports.find((x) => x.attestation.trade === n.code)!;
+    expect(report.attestation.terms?.buyerFeeOwedAtomic).toBe('1000000000');
+    expect(report.attestation.terms?.sellerFeeOwedAtomic).toBeUndefined();
+    const pin = (await db.query('select source_code, dispute_seq, debtor_side, debtor, amount_atomic::text as amount from mod_fees_owed where fee_owed_id = $1', [DEBT])).rows;
+    expect(pin).toEqual([{ source_code: src, dispute_seq: 1, debtor_side: 'seller', debtor: DEBTOR, amount: SOURCE_FEE.toString() }]);
+    expect(await collections()).toEqual([{ trade: n.code, debtor_side: 'buyer', amount: '1000000000', freed_at: null }]);
+  });
+
+  it('signs the seller\'s owed fee (funded on top) and records it on the seller side', async () => {
+    const src = await sourceTrade();
+    const n = await debtorTrade('seller', SOURCE_FEE, sellerSource([part(src, SOURCE_FEE)]));
+    expect(n.done).toEqual([n.code]);
+    const report = n.net.reports.find((x) => x.attestation.trade === n.code)!;
+    expect(report.attestation.terms?.sellerFeeOwedAtomic).toBe(SOURCE_FEE.toString());
+    expect(await collections()).toEqual([{ trade: n.code, debtor_side: 'seller', amount: SOURCE_FEE.toString(), freed_at: null }]);
+  });
+
+  it('compromised API: an injected, inflated or misattributed owed fee is refused and nothing is signed', async () => {
+    const src = await sourceTrade();
+    const ok = buyerSource([part(src, 1_000_000_000n)]);
+    const buyerPostedSrc = newTradeCode();
+    {
+      // A source the debtor did not post: the buyer posted it, so its seller never owes.
+      const b = await trader(buyerPostedSrc, 'buyer');
+      const s = await trader(buyerPostedSrc, 'seller');
+      const t: AttestedTerms = { ...TERMS, deal: { ...TERMS.deal, poster: 'buyer' } };
+      const net = fakeNetwork(() => [{ trade: buyerPostedSrc, participants: { buyer: b.reg, seller: s.reg }, terms: t }]);
+      expect(await (await moderation(net.fetch)).tick()).toEqual([buyerPostedSrc]);
+    }
+    const cases: Array<[string, Awaited<ReturnType<typeof debtorTrade>>]> = [
+      ['fee-owed-refused-no-source', await debtorTrade('buyer', 1_000_000_000n, undefined)],
+      ['fee-owed-refused-bad-source', await debtorTrade('buyer', null, ok)],
+      ['fee-owed-refused-bad-source', await debtorTrade('buyer', 1_000_000_001n, ok)],
+      ['fee-owed-refused-bad-source', await debtorTrade('buyer', 1_000_000_000n, sellerSource([part(src, 1_000_000_000n)]))],
+      ['fee-owed-refused-bad-source', await debtorTrade('buyer', 1_000_000_000n, buyerSource([{ ...part(src, 1_000_000_000n), extra: 1 }]))],
+      ['fee-owed-refused-bad-source', await debtorTrade('buyer', 3_000_000_000n, buyerSource([part(src, 3_000_000_000n)]))],
+      ['fee-owed-refused-no-authority', await debtorTrade('buyer', 1_000_000_000n, ok, null)],
+      ['fee-owed-refused-no-authority', await debtorTrade('buyer', 1_000_000_000n, ok, { creditors: async () => [] })],
+      ['fee-owed-refused-no-authority', await debtorTrade('buyer', 1_000_000_000n, ok, { creditors: async () => [], feeOwedByPoster: async () => null })],
+      ['fee-owed-refused-not-owed', await debtorTrade('buyer', 1_000_000_000n, ok, { creditors: async () => [], feeOwedByPoster: async () => false })],
+      ['fee-owed-refused-source-unknown', await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(newTradeCode(), 1_000_000_000n)]))],
+      ['fee-owed-refused-not-poster', await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n, { debtorSide: 'buyer' })]))],
+      ['fee-owed-refused-not-poster', await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(buyerPostedSrc, 1_000_000_000n)]))],
+      ['fee-owed-refused-over-owed', await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n, { owedAtomic: (SOURCE_FEE + 1n).toString() })]))],
+      ['fee-owed-refused-not-debtor', await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n)], OTHER))],
+      // Over the buyer's cap: more than its proceeds less what its output keeps.
+      ['fee-owed-refused-over-cap', await debtorTrade('buyer', 250_000_000_000n, buyerSource([part(src, 250_000_000_000n)]))],
+    ];
+    for (const [reason, c] of cases) {
+      expect(c.done, reason).toEqual([]);
+      expect(c.signed, reason).toBe(false);
+      expect(c.reasons, reason).toContain(reason);
+      expect(c.net.refusals, reason).toEqual([]);
+      expect(c.net.reports, reason).toEqual([]);
+    }
+    expect(await collections()).toEqual([]);
+    expect((await db.query('select 1 from mod_fees_owed where fee_owed_id = $1', [DEBT])).rows).toEqual([]);
+  });
+
+  it('a debt\'s pin never changes: a later trade naming another amount, source or debtor for it is refused', async () => {
+    const src = await sourceTrade();
+    const other = await sourceTrade();
+    expect((await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n)]))).signed).toBe(true);
+    for (const over of [{ owedAtomic: '2000000000' }, { fromCode: other }, { disputeSeq: 2 }]) {
+      const c = await debtorTrade('buyer', 500_000_000n, buyerSource([part(src, 500_000_000n, over)]));
+      expect(c.signed, JSON.stringify(over)).toBe(false);
+      expect(c.reasons, JSON.stringify(over)).toContain('fee-owed-refused-debt-changed');
+    }
+    const c = await debtorTrade('buyer', 500_000_000n, buyerSource([part(src, 500_000_000n, { debtorAccount: OTHER })], OTHER));
+    expect(c.reasons).toContain('fee-owed-refused-debt-changed');
+  });
+
+  it('never more in total than the debt: parts not freed count; a freed part stops counting; a restart re-records nothing twice', async () => {
+    const src = await sourceTrade();
+    const a = await debtorTrade('buyer', 2_000_000_000n, buyerSource([part(src, 2_000_000_000n)]));
+    expect(a.signed).toBe(true);
+    // 0.5 of 2.5 left: one atomic unit more is refused; the exact rest is signed.
+    const over = await debtorTrade('seller', 500_000_001n, sellerSource([part(src, 500_000_001n)]));
+    expect(over.signed).toBe(false);
+    expect(over.reasons).toContain('fee-owed-refused-over-owed');
+    const b = await debtorTrade('seller', 500_000_000n, sellerSource([part(src, 500_000_000n)]));
+    expect(b.signed).toBe(true);
+    const full = await debtorTrade('buyer', 1n, buyerSource([part(src, 1n)]));
+    expect(full.reasons).toContain('fee-owed-refused-over-owed');
+    // The first trade ends without paying (a refund): its part is freed and the room comes back.
+    await freeLienRecoveries(db, a.code);
+    expect((await collections()).map((r) => [r.trade, r.freed_at === null])).toEqual([[a.code, false], [b.code, true]]);
+    const c = await debtorTrade('buyer', 2_000_000_000n, buyerSource([part(src, 2_000_000_000n)]));
+    expect(c.signed).toBe(true);
+    // A restart signs the same trade again from its stored attestation; the debt is not counted twice.
+    const before = await collections();
+    const { recordFeeOwed } = await import('../src/feeOwed.js');
+    const client = await db.connect();
+    try {
+      await client.query('begin');
+      await recordFeeOwed(client, c.code, { side: 'buyer', feeOwedId: DEBT, source: src, disputeSeq: 1, debtorSide: 'seller', debtor: DEBTOR, owedAtomic: SOURCE_FEE, amountAtomic: 2_000_000_000n });
+      await client.query('commit');
+    } finally {
+      client.release();
+    }
+    expect(await collections()).toEqual(before);
+  });
+
+  it('owed fees and a lien recovery together stay within the caps every co-signer checks', async () => {
+    const { checkFeesOwed, FeeOwedRefused } = await import('../src/feeOwed.js');
+    const d = { db, feeWallet: '5'.repeat(95), payrollWallet: '6'.repeat(95), rulings: owes };
+    // Seller side: the owed fee and the seller's lien extra together at most the trade amount.
+    const sellerLien = { address: '4'.padEnd(95, 'R'), amountAtomic: '249000000000' };
+    const over = { trade: newTradeCode(), terms: { ...N_TERMS, sellerLienRecovery: sellerLien, sellerFeeOwedAtomic: '1000000001' } };
+    await expect(checkFeesOwed(over, d)).rejects.toThrow(new FeeOwedRefused('over-cap'));
+    // At the cap exactly, the caps pass and the next rule (its source) decides.
+    const at = { trade: newTradeCode(), terms: { ...N_TERMS, sellerLienRecovery: sellerLien, sellerFeeOwedAtomic: '1000000000' } };
+    await expect(checkFeesOwed(at, d)).rejects.toThrow(new FeeOwedRefused('no-source'));
+    // Buyer side: the lien recovery and the owed fee together at most the proceeds less the keep.
+    const room = 250_000_000_000n - LIEN_BUYER_KEEPS_ATOMIC;
+    const lien = { address: '4'.padEnd(95, 'R'), amountAtomic: (room - 5n).toString() };
+    await expect(checkFeesOwed({ trade: newTradeCode(), terms: { ...N_TERMS, lienRecovery: lien, buyerFeeOwedAtomic: '6' } }, d)).rejects.toThrow(new FeeOwedRefused('over-cap'));
+    await expect(checkFeesOwed({ trade: newTradeCode(), terms: { ...N_TERMS, lienRecovery: lien, buyerFeeOwedAtomic: '5' } }, d)).rejects.toThrow(new FeeOwedRefused('no-source'));
+  });
+});

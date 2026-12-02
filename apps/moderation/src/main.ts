@@ -7,6 +7,7 @@ import { CHAT_AFTER_DISPUTE_DAYS, CHAT_PRETRADE_IDLE_DAYS, channelFor, isClosed,
 import sodium from 'libsodium-wrappers';
 import type pg from 'pg';
 import { AttestRefused, attestChat, attestTrade, BadTerms, checkWork } from './attest.js';
+import { checkFeesOwed, FeeOwedRefused, recordFeeOwed } from './feeOwed.js';
 import { checkLienRecoveries, LienRefused, markLienStatementPosted, recordLienRecovery, unpostedLienStatements, type LienRates, type LienRulings } from './lienRecovery.js';
 import { loadChatIdentity, loadEscrow, loadParty, saveChatIdentity, saveParty, sweepTag, walletPassword } from './keystore.js';
 import { createLink, type ChatShredOrder, type ChatWorkItem, type Fetch, type Link, type TradeShredOrder, type WatchItem, type WorkItem } from './link.js';
@@ -69,10 +70,12 @@ export const TRADE_SHRED_TABLES = [
  *   source (rule 2: never more than is owed), so the row stays; the shred blanks the trade code.
  * - mod_lien_rate_taps (023): a spent `lien-rate` tap stays spent (no replay); the shred blanks the
  *   trade code.
+ * - mod_fee_owed_collections (996): an owed fee's part this service signed keeps counting against the
+ *   debt (never more than is owed), so the row stays; the shred blanks the trade code.
  * Also kept, holding no trade code: mod_sweeps_spent (022), the keyed tags of the trade's counted
  * sweeps (review M2), and the gate's used nonces.
  */
-export const TRADE_SHRED_KEPT = ['used_log_entries', 'mod_lien_recoveries', 'mod_lien_rate_taps'] as const;
+export const TRADE_SHRED_KEPT = ['used_log_entries', 'mod_lien_recoveries', 'mod_lien_rate_taps', 'mod_fee_owed_collections'] as const;
 /** Why the trade shred keeps a purged trade's records this pass (logged `trade-shred-held-<why>`). */
 type TradeShredHold = 'unknown' | 'listed' | 'running' | 'young' | 'dispute' | 'chat' | 'watching' | 'escrow' | 'ruling';
 /** The reports by which this service itself puts a trade in dispute (the API applies them as `escalate`). */
@@ -477,6 +480,8 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
     await checkWork({ ...w, trade: code });
     // Owner 27 Nov 2026: the buyer's and the seller's recoveries, each checked by the same rules.
     const recoveries = await checkLienRecoveries({ ...w, trade: code }, { enabled: o.lienRecovery === true, db: o.db, feeWallet: o.feeWallet, payrollWallet: o.payrollWallet, rulings: lienRulingsDep, rates: lienRatesDep });
+    // Owed fees (feeOwed.ts): signed only against this service's own record of each debt.
+    const owedParts = await checkFeesOwed({ ...w, trade: code }, { db: o.db, feeWallet: o.feeWallet, payrollWallet: o.payrollWallet, rulings: lienRulingsDep });
     const a = await attestTrade({ ...w, trade: code }, o.signingSecret, now(), deps.newIdentity ?? generateIdentity);
     const sealed: SealedParty = { v: 1, trade: code, role: 'mod', me: toHexIdentity(a.mod), participants: a.participants };
     const client = await o.db.connect();
@@ -490,6 +495,8 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
         return kx < ky ? -1 : kx > ky ? 1 : 0;
       });
       for (const recovery of ordered) await recordLienRecovery(client, code, recovery, { signingSecret: o.signingSecret, now: now() });
+      // After the liens' locks, each debt's in a fixed order (no two attestations wait on each other in a cycle).
+      for (const part of [...owedParts].sort((x, y) => (x.feeOwedId < y.feeOwedId ? -1 : x.feeOwedId > y.feeOwedId ? 1 : 0))) await recordFeeOwed(client, code, part);
       await saveParty(client, o.keystoreKey, code, sealed);
       await walletPassword(client, o.keystoreKey, code);
       await client.query('commit');
@@ -620,7 +627,7 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
           log({ reason: 'bad-terms' });
           continue;
         }
-        if (e instanceof LienRefused) {
+        if (e instanceof LienRefused || e instanceof FeeOwedRefused) {
           log({ reason: e.message });
           continue;
         }
@@ -878,6 +885,7 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
             // Lien recovery (TRADE_SHRED_KEPT): what was signed keeps counting, the code goes.
             await client.query(`update mod_lien_recoveries set trade = '' where trade = $1`, [trade]);
             await client.query(`update mod_lien_rate_taps set trade = '' where trade = $1`, [trade]);
+            await client.query(`update mod_fee_owed_collections set trade = '' where trade = $1`, [trade]);
             await client.query('commit');
           } catch (e) {
             await client.query('rollback');

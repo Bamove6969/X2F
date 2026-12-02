@@ -49,6 +49,8 @@ export function newShadow(code: string, terms: AttestedTerms, takenAt: Date): Tr
       maxFiatCents: BigInt(d.maxFiatCents),
       // Owner 27 Nov 2026: a selling debtor's extra is part of what the escrow must hold (signed terms only).
       ...(terms.sellerLienRecovery !== undefined ? { sellerLienRecoveryAtomic: BigInt(terms.sellerLienRecovery.amountAtomic) } : {}),
+      // Owed fees: the seller's is part of what the escrow must hold too (signed terms only).
+      ...(terms.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: BigInt(terms.sellerFeeOwedAtomic) } : {}),
     },
     takenAt,
   );
