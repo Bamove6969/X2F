@@ -160,6 +160,13 @@ export async function setRecordPublic(on: boolean): Promise<boolean> {
   return raw.on;
 }
 
+/** `GET /v1/pgp/signing-key`: X2F's public signing key, armored (checked against the pinned fingerprint). */
+export async function fetchSigningKey(signal?: AbortSignal): Promise<string> {
+  const raw = await api<unknown>('/v1/pgp/signing-key', signal ? { signal } : {});
+  if (!isObj(raw) || typeof raw.publicKey !== 'string') fail('signing key');
+  return raw.publicKey;
+}
+
 export async function fetchPublicRecord(name: string, signal?: AbortSignal): Promise<string> {
   return textOf(await api<unknown>(`${traderPath(name)}/record`, signal ? { signal } : {}));
 }
