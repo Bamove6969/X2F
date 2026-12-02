@@ -2,13 +2,14 @@ import { useId } from 'react';
 import { Link } from 'react-router';
 import { Button } from './Button.js';
 import { Icon } from './icons.js';
-import { feedbackHref } from './cantDoCodes.js';
+import { BAN_NOTICE_PATH, CANT_DO_TITLE, TRADE_BAN_CODE, TRADE_BAN_NOTICE_LINE, feedbackHref } from './cantDoCodes.js';
 import { Sheet } from './Sheet.js';
 
 /**
  * The one popup that tells a user they can't do something (Plan 5 Task 21; owner, 2026-10-29,
- * spec 5.2). It always ends with the owner's line "If you feel this feature can be improved please
- * leave feedback", with "feedback" linking to the form at `/feedback?from=<refusal code>`.
+ * spec 5.2). It ends with the owner's line "If you feel this feature can be improved please leave
+ * feedback", with "feedback" linking to the form at `/feedback?from=<refusal code>` (a trade ban
+ * excepted: see below).
  *
  * Every refusal in the app goes through here: `tools/copy-lint.ts` (rule `refusal`) fails a file
  * that words a refusal, or names one of CANT_DO_CODES (cantDoCodes.ts), without importing this
@@ -25,6 +26,12 @@ import { Sheet } from './Sheet.js';
  * and Escape close it. Built from the kit's Sheet, Button and classes only. The board is not in
  * design/x2f-app yet, so there is no parity entry (tripwire NEEDS_DESIGN_CANTDOTHAT in
  * test/cantDoThat-lint.test.ts).
+ *
+ * Design 12 Nov (the boards' `example` tweak = trade-ban): a `trade-ban` refusal on take or on post
+ * (the screens pass `banNotice`) is titled "You can't trade right now" whatever title the screen
+ * passed, and its feedback line is swapped for "Think this is a mistake? See your ban notice to
+ * reach a moderator.", with "ban notice" linking to the ban notice. OK stays. Elsewhere (My offers'
+ * bulk popup) a trade ban keeps the screen's title and the feedback line: no board draws it.
  */
 
 /** The owner's sentence, split around the linked word. */
@@ -41,6 +48,7 @@ export function CantDoThat({
   body,
   from,
   items,
+  banNotice = false,
   onClose,
 }: {
   open?: boolean;
@@ -50,13 +58,16 @@ export function CantDoThat({
   from: string;
   /** Which things were refused and why, one line each, under the body (My offers' mixed case). */
   items?: readonly string[] | undefined;
+  /** Take and post only (design 12 Nov): a `trade-ban` refusal gets the ban's title and the ban-notice line. */
+  banNotice?: boolean;
   onClose: () => void;
 }) {
   const msgId = useId();
+  const tradeBan = banNotice && from === TRADE_BAN_CODE;
   return (
     <Sheet
       open={open}
-      title={title ?? CANT_DO_DEFAULT_TITLE}
+      title={tradeBan ? CANT_DO_TITLE.tradeBan : (title ?? CANT_DO_DEFAULT_TITLE)}
       lead={
         <span className="x2f-icon-tile" data-part="cant-do-tile" aria-hidden="true">
           <Icon name="info" size={20} />
@@ -81,13 +92,23 @@ export function CantDoThat({
             ))}
           </ul>
         ) : null}
-        <p className="x2f-info-block" data-part="feedback-line">
-          {FEEDBACK_LINE.before}
-          <Link className="x2f-link" to={feedbackHref(from)}>
-            {FEEDBACK_LINE.link}
-          </Link>
-          {FEEDBACK_LINE.after}
-        </p>
+        {tradeBan ? (
+          <p className="x2f-info-block" data-part="ban-notice-line">
+            {TRADE_BAN_NOTICE_LINE.before}
+            <Link className="x2f-link" to={BAN_NOTICE_PATH}>
+              {TRADE_BAN_NOTICE_LINE.link}
+            </Link>
+            {TRADE_BAN_NOTICE_LINE.after}
+          </p>
+        ) : (
+          <p className="x2f-info-block" data-part="feedback-line">
+            {FEEDBACK_LINE.before}
+            <Link className="x2f-link" to={feedbackHref(from)}>
+              {FEEDBACK_LINE.link}
+            </Link>
+            {FEEDBACK_LINE.after}
+          </p>
+        )}
         <Button variant="primary" onClick={onClose}>
           OK
         </Button>

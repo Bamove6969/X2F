@@ -5,6 +5,7 @@ import { Disputes } from './screens/Disputes.js';
 import { Feedback } from './screens/Feedback.js';
 import { Invite } from './screens/Invite.js';
 import { Login } from './screens/Login.js';
+import { MyPay } from './screens/MyPay.js';
 import { MySecurity } from './screens/MySecurity.js';
 import { NewsEditor } from './screens/NewsEditor.js';
 import { OwnerAlerts } from './screens/OwnerAlerts.js';
@@ -31,7 +32,8 @@ import { StaffShell } from './ui/StaffShell.js';
  * Performance (Task 20), Prices, Feedback and Past reputation (Plan 5 Task 11), Accounts
  * (spec 6.6: find a trader, then ban, lift a ban or work a hold outside a case), and Tickets (Plan 4
  * Task 31: the owner's, and anyone's the owner granted `tickets.handle`, a helper's first page); every
- * role's own My security page (login methods, sessions and alerts) is linked under the nav.
+ * role's own My security page (login methods, sessions and alerts) is linked under the nav, and every
+ * paid role's My pay (board StaffMyPay) sits in the rail after Training library.
  */
 export function App() {
   return (
@@ -39,7 +41,7 @@ export function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/invite/:token" element={<Invite />} />
       <Route path="/setup" element={<OwnerSetup />} />
-      <Route path="/*" element={<StaffShell pages={{ overview: <Overview />, disputes: <Disputes />, 'past-reputation': <PastRep />, accounts: <AccountsPages />, staff: <StaffList />, performance: <Performance />, settings: <StaffSettings />, prices: <Prices />, feedback: <Feedback />, tickets: <Tickets />, training: <Training />, log: <StaffLog /> }} notifications={<OwnerAlerts />} security={<MySecurity />} />} />
+      <Route path="/*" element={<StaffShell pages={{ overview: <Overview />, disputes: <Disputes />, 'past-reputation': <PastRep />, accounts: <AccountsPages />, staff: <StaffList />, performance: <Performance />, settings: <StaffSettings />, prices: <Prices />, feedback: <Feedback />, tickets: <Tickets />, training: <Training />, log: <StaffLog /> }} notifications={<OwnerAlerts />} security={<MySecurity />} myPay={<MyPay />} />} />
     </Routes>
   );
 }

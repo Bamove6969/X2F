@@ -39,22 +39,22 @@ beforeEach(() => {
 });
 
 describe('StaffShell', () => {
-  it('a moderator sees exactly Disputes, Past reputation (Plan 5 Task 11), Training library and Activity log', async () => {
+  it('a moderator sees exactly Disputes, Past reputation (Plan 5 Task 11), Training library, My pay (board StaffMyPay) and Activity log', async () => {
     fakeApi({ 'GET /staff/v1/me': { body: me('mod', 'nightowl_44') } });
     await open('/');
-    expect(navLabels()).toEqual(['Disputes', 'Past reputation', 'Training library', 'Activity log']);
+    expect(navLabels()).toEqual(['Disputes', 'Past reputation', 'Training library', 'My pay', 'Activity log']);
   });
 
   it('a senior moderator sees the same four, and Feedback (owner Q60: seniors always get feedback)', async () => {
     fakeApi({ 'GET /staff/v1/me': { body: me('senior') } });
     await open('/');
-    expect(navLabels()).toEqual(['Disputes', 'Past reputation', 'Accounts', 'Training library', 'Activity log', 'Feedback']);
+    expect(navLabels()).toEqual(['Disputes', 'Past reputation', 'Accounts', 'Training library', 'My pay', 'Activity log', 'Feedback']);
   });
 
-  it('a helper sees no staff pages, only "Nothing to show for your role yet"', async () => {
+  it('a helper sees no staff pages, only "Nothing to show for your role yet" (and their own My pay, board StaffMyPay)', async () => {
     fakeApi({ 'GET /staff/v1/me': { body: me('helper') } });
     await open('/');
-    expect(navLabels()).toEqual([]);
+    expect(navLabels()).toEqual(['My pay']);
     expect(document.body.textContent).toContain('Nothing to show for your role yet');
     // A page the role does not have shows the same, never another role's page.
     await open('/settings');

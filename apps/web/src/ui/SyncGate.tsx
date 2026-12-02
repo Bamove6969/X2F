@@ -10,11 +10,34 @@
  *
  * Rendered in the shell beside the other banners (App.tsx Layout), so it adds no wrapper around
  * the screen: the shell's layout rules on `main` keep matching.
+ *
+ * Boards BuyerPaidWaiting and BuyerPaidWaiting-Wide, `sync` tweak (design 12 Nov,
+ * docs/design-12nov/backlog.md §5): "Updating…" has an 18 px spinner and shows only once a sync has
+ * run SYNC_SHOW_AFTER_MS, so a quick one doesn't flash (the hold itself starts at once); the stale
+ * banner has the caution tint and a triangle; both fade in (sync-gate.css).
  */
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { SYNC_COPY, syncNow, useSyncPhase } from '../session/syncFirst.js';
+import { Icon } from './icons.js';
 import './sync-gate.css';
+
+/** Design 12 Nov: no "Updating…" for a sync shorter than this, so a quick one doesn't flash. */
+export const SYNC_SHOW_AFTER_MS = 400;
+
+/** True once `on` has stayed true for `ms`; false again as soon as it goes false. */
+function useShownAfter(on: boolean, ms: number): boolean {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const t = setTimeout(() => setShown(true), ms);
+    return () => {
+      clearTimeout(t);
+      setShown(false);
+    };
+  }, [on, ms]);
+  return on && shown;
+}
 
 /** The routes the gate holds (their actions change a trade or an offer). */
 export function syncGated(pathname: string): boolean {
@@ -112,17 +135,24 @@ export function SyncGate({ gated }: { gated?: boolean }) {
   const banner = useRef<HTMLDivElement | null>(null);
   const held = on && phase === 'syncing';
   useHold(held, banner);
+  const shown = useShownAfter(held, SYNC_SHOW_AFTER_MS);
   return (
     <div ref={banner} data-part="sync">
       <div role="status" data-part="sync-live">
-        {held ? (
+        {shown ? (
           <p className="x2f-sync" data-part="sync-gate">
+            <svg className="x2f-sync__spinner" data-part="sync-spinner" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true" focusable="false">
+              <path d="M12 3a9 9 0 109 9" />
+            </svg>
             {SYNC_COPY.updating}
           </p>
         ) : null}
       </div>
       {on && phase === 'stale' ? (
         <div className="x2f-sync" role="alert" data-part="sync-stale">
+          <span className="x2f-sync__icon" data-part="sync-caution-icon">
+            <Icon name="alert" size={18} stroke={1.75} />
+          </span>
           <p>{SYNC_COPY.stale}</p>
           <button type="button" className="x2f-sync__retry" onClick={() => void syncNow()}>
             {SYNC_COPY.retry}

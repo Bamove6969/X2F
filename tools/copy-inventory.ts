@@ -139,7 +139,7 @@ const SCREEN_GROUPS: readonly { test: RegExp; group: ScreenGroup }[] = [
     group: { id: 'settings-blocked', order: 24, title: 'Settings — Blocked Traders', route: '`/settings/blocked`' },
   },
   {
-    test: /^apps\/web\/src\/screens\/(?:Feedback|News|NewsPost|Maintenance|account\/)/,
+    test: /^(?:apps\/web\/src\/screens\/(?:Feedback|News|NewsPost|Maintenance|account\/)|packages\/trade\/src\/banNotice\.ts$)/,
     group: { id: 'feedback-news-status', order: 25, title: 'Feedback, Site News, Maintenance & Account Status', route: '`/feedback`, `/news`, `/maintenance`' },
   },
   {

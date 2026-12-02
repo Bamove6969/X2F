@@ -1,4 +1,5 @@
 import { banTermFor, can, type BanReasonCode, type BanRule, type BanTermChoice, type KeyTapIntent, type StaffRole } from '@x2f/staff';
+import { BAN_REASON_LABEL, BAN_REASON_TEXT, BAN_TIER_COPY, banEndLabel, banEndText, banTier } from '@x2f/trade';
 import { useEffect, useId, useState } from 'react';
 import {
   accountBans,
@@ -38,13 +39,11 @@ import '../ui/staff.css';
  * A role without the perm sees the status only.
  */
 
-/** The general reason a ban shows the trader (apps/api's BAN_REASON_CODES; the trader app words its own). COPY-UNSIGNED */
-export const REASON_WORDS: Readonly<Record<BanReasonCode, string>> = {
-  terms: 'Breaking the Terms of Service',
-  'trade-problems': 'Problems in trades',
-  abuse: 'Abuse of other traders',
-  'account-security': 'Account security',
-};
+/**
+ * The general reason a ban shows the trader (apps/api's BAN_REASON_CODES): the trader app's own
+ * words, from @x2f/trade (banNotice.ts), never a copy of them. COPY-UNSIGNED
+ */
+export const REASON_WORDS: Readonly<Record<BanReasonCode, string>> = BAN_REASON_TEXT;
 
 /** Why an account hold runs (apps/api auth/hold.ts HoldReason). COPY-UNSIGNED */
 const HOLD_WORDS: Readonly<Record<string, string>> = {
@@ -120,7 +119,7 @@ export function banBody(name: string, kind: BanKind, rule: BanRule, until: strin
   return `${name} is shut out of X2F ${end}: after logging in they see only the ban notice with the moderator contact link, and can still finish trades that are open. Their open pages are signed out now.${list} ${shown} ${auto} The ban is written to the activity log.`;
 }
 
-type Tap = { intent: KeyTapIntent; title: string; body: string; labels: Record<string, string>; run: (tapId: string) => Promise<void> };
+type Tap = { intent: KeyTapIntent; tapLabel: string; title: string; body: string; labels: Record<string, string>; run: (tapId: string) => Promise<void> };
 type Confirm = { title: string; body: string; action: string; danger: boolean; run: (jabber: boolean) => Promise<void>; jabber?: boolean };
 
 export function AccountCard({ account: a, role, onChanged }: { account: LookedUpAccount; role: StaffRole; onChanged: () => Promise<void> }) {
@@ -176,6 +175,7 @@ export function AccountCard({ account: a, role, onChanged }: { account: LookedUp
   const askLift = (b: StaffBan) =>
     setTap({
       intent: { kind: 'lift-ban', accountId: a.accountId, banId: b.id },
+      tapLabel: LIFT_TAP_LABEL,
       title: `Lift the ${banTierWords(b.kind, b.until).toLowerCase()} on ${name}`,
       body:
         b.kind === 'site' && b.permanent
@@ -195,6 +195,7 @@ export function AccountCard({ account: a, role, onChanged }: { account: LookedUp
     const tier = banTierWords(p.kind, p.until);
     setTap({
       intent: { kind: 'ban-account', accountId: a.accountId, banId, banKind: p.kind, ruleId: p.rule.id, until: p.until },
+      tapLabel: BAN_TAP_LABEL,
       title: `${tier} for ${name}${p.until !== null ? ` until ${utcMinuteText(p.until)}` : tier === 'Trade ban' ? ', for good' : ''}`,
       body: banBody(name, p.kind, p.rule, p.until),
       labels: { accountId: name, banId: 'this new ban', banKind: tier, ruleId: p.rule.label, ...(p.until !== null ? { until: utcMinuteText(p.until) } : {}) },
@@ -361,6 +362,7 @@ export function AccountCard({ account: a, role, onChanged }: { account: LookedUp
       {tap !== null ? (
         <KeyTapDialog
           intent={tap.intent}
+          tapLabel={tap.tapLabel}
           title={tap.title}
           body={tap.body}
           labels={tap.labels}
@@ -373,6 +375,71 @@ export function AccountCard({ account: a, role, onChanged }: { account: LookedUp
         />
       ) : null}
       {refusal !== null ? <CantDoThat body={refusal.text} from={refusal.code} onClose={() => setRefusal(null)} /> : null}
+    </section>
+  );
+}
+
+/** Backlog 12 Nov §6 (StaffBan): the line under each rule, in the trader app's own words. COPY-UNSIGNED */
+export function traderSeesText(rule: Pick<BanRule, 'reasonCode'>): string {
+  return `Trader sees: ${REASON_WORDS[rule.reasonCode]}`;
+}
+
+/** Backlog 12 Nov §6 (StaffBan): the key-tap buttons. COPY-UNSIGNED */
+export const BAN_TAP_LABEL = 'Tap key and ban';
+export const LIFT_TAP_LABEL = 'Tap key and lift ban';
+
+/**
+ * What the trader's ban notice (apps/web AccountBanned) will say for this ban: the tier's headline,
+ * the general reason and the end, every word from @x2f/trade's banNotice.ts, which the notice itself
+ * uses. A timed end is the one picked now; the exact time is fixed at the tap.
+ */
+export function banPreview(kind: BanKind, until: string | null, reasonCode: BanReasonCode) {
+  const tier = banTier({ kind, until });
+  const copy = BAN_TIER_COPY[tier];
+  return {
+    title: copy.title,
+    reasonLabel: BAN_REASON_LABEL,
+    reason: BAN_REASON_TEXT[reasonCode],
+    endLabel: banEndLabel(tier),
+    end: banEndText({ kind, until, permanent: until === null }),
+    page: copy.page,
+    lead: copy.lead,
+    means: copy.means,
+  };
+}
+
+/** Backlog 12 Nov §6: the preview box, "What <name> will see", with "See their notice" for the rest of it. */
+function BanPreview({ name, kind, until, reasonCode }: { name: string; kind: BanKind; until: string | null; reasonCode: BanReasonCode }) {
+  const headId = useId();
+  const noticeId = useId();
+  const [open, setOpen] = useState(false);
+  const p = banPreview(kind, until, reasonCode);
+  return (
+    <section className="x2f-card x2f-stack" data-part="ban-preview" aria-labelledby={headId}>
+      {/* COPY-UNSIGNED */}
+      <h3 className="x2f-staff-eyebrow" id={headId}>{`What ${name} will see`}</h3>
+      <p className="x2f-h3" data-part="ban-preview-title">
+        {p.title}
+      </p>
+      <dl className="x2f-staff-facts">
+        <dt>{p.reasonLabel}</dt>
+        <dd data-part="ban-preview-reason">{p.reason}</dd>
+        <dt>{p.endLabel}</dt>
+        <dd data-part="ban-preview-end" data-mono>
+          {p.end}
+        </dd>
+      </dl>
+      <Button variant="quiet" aria-expanded={open} aria-controls={noticeId} onClick={() => setOpen((o) => !o)}>
+        {/* COPY-UNSIGNED */}
+        See their notice
+      </Button>
+      {open ? (
+        <div className="x2f-stack" id={noticeId} data-part="ban-preview-notice">
+          <p className="x2f-staff-eyebrow">{p.page}</p>
+          <p>{p.lead}</p>
+          <p>{p.means}</p>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -449,8 +516,12 @@ function BanSheet({ name, bans, kinds, onCancel, onReview }: {
             setTerm(null);
           }}
           part="ban-rule"
-          options={bans.rules.map((x) => ({ value: x.id, label: x.label, note: `The trader sees: ${REASON_WORDS[x.reasonCode]}` }))}
+          options={bans.rules.map((x) => ({ value: x.id, label: x.label, note: traderSeesText(x) }))}
         />
+        <p className="x2f-staff-hint" data-part="ban-rule-hint">
+          {/* COPY-UNSIGNED */}
+          The trader sees only the general reason (shown under each rule), never the rule or your note.
+        </p>
         {choice !== null ? (
           <>
             <p className="x2f-staff-eyebrow" id={termId}>
@@ -472,6 +543,9 @@ function BanSheet({ name, bans, kinds, onCancel, onReview }: {
           </label>
           <textarea id={noteId} className="x2f-textarea" rows={3} maxLength={BAN_NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
+        {ready && kind !== null && pickedTerm !== null && r !== null ? (
+          <BanPreview name={name} kind={kind} until={pickedTerm === 'permanent' ? null : banUntil(Number(pickedTerm), serverNow())} reasonCode={r.reasonCode} />
+        ) : null}
         <Button variant="danger-outline" disabled={!ready} onClick={review}>
           Review the ban
         </Button>

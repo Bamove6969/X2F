@@ -12,7 +12,7 @@
  * This file is the refusal text map: tools/copy-lint.ts judges refusal wording everywhere else
  * piece by piece, and passes it here. A plain module (no React, no CSS) so the lint can read it.
  */
-import { LAUNCH_TRADE_CAP_USD_CENTS } from '@x2f/trade';
+import { BAN_REASON_TEXT, LAUNCH_TRADE_CAP_USD_CENTS, type BanReasonCode } from '@x2f/trade';
 import { formatDateTime } from './dates.js';
 
 /** The launch cap as words ("$5,000"), from the one constant the API enforces. */
@@ -354,6 +354,33 @@ export const NOT_REFUSAL_CODES: Readonly<Record<string, string>> = {
   // it paused, never why; lead default, owner question pending); a staff answer on a report.
   'trade-held': 'never sent to a trader (review of feat/lockout, item 5): system paths only; a party gets wrong-state, as on any paused trade',
   'account-locked': 'a staff answer: the report cannot close while its account is locked (staff app only)',
+  // fix-cantdo-lint (2 Dec 2026): codes the error-code test missed while it read ApiErrorCode only
+  // up to a comment's semicolon (42 of its codes). None is X2F's rule stopping a trader.
+  // Lien recovery on the staff API (disputes/lienRoutes.ts, lienGrace.ts).
+  'request-pending': 'a staff answer: the lien already has a share change waiting for a decision (staff app only)',
+  'review-chat-first': "a staff answer: the decider reads the open dispute's chat before approving a lower share (staff app only)",
+  'lien-in-grace': 'a staff answer: a lien in its 7 days to pay the agreed way takes its share with the switch to collecting (staff app only)',
+  'lien-recovery-in-flight':
+    "a state race: a trade still carries a signed recovery for the lien, so it waits for that trade to end (staff and system paths; the creditor's \"I've been paid\" needs a lien in grace, which collects nothing)",
+  // P-012/P-013: @x2f/proof BlurCheckError codes on the "Was this proof blurred correctly?" answer (proof/blurCheck.ts).
+  'comment-on-yes': 'an input check on the blur-check answer: a comment only goes with a No',
+  'comment-too-long': 'an input check on the blur-check comment',
+  'comment-bad-character': 'an input check on the blur-check comment',
+  // Plan 5 Task 14: proof storage (proofs/routes.ts).
+  'proof-exists': 'a double submit; the web never maps it (an unanswered first send is PROOF_SEND_UNCERTAIN)',
+  'not-requested': "a stale screen: the moderator's request for an unblurred copy was answered or the dispute closed (its state)",
+  // Plan 5 Task 5: @x2f/reputation BadgeError codes (badgeRoutes.ts). The BadgeSettings screen offers neither.
+  'new-is-fixed': "an input check the app never sends: the New badge's row has no controls",
+  'not-earned': 'a stale screen: the settings list only earned badges',
+  // Staff API only: owner first-run setup, the moderator's case work and the moderation process.
+  'setup-locked': "a staff answer: the owner's first-run setup is already done (staff app only)",
+  'owner-needs-pgp': 'a staff setup step: the owner account adds a PGP key to finish (staff app only)',
+  'forbidden-case': 'a staff answer: not the assignee, or involved in round 1 of an appealed case (staff app only)',
+  'not-refused': 'a staff answer: the moderation process no longer asks for a second approval (staff app only)',
+  'freeze-not-allowed': "a staff answer: the trader has not ignored the dispute or the ruling (staff app only)",
+  'no-chat': 'a staff answer: the moderation process has no chat for this case (staff app only)',
+  'no-proof': 'a staff answer kept in the union, sent by no route today (staff app only)',
+  'moderation-unavailable': 'the moderation process could not be reached (a fault; staff app only)',
 };
 
 export function isCantDoCode(code: unknown): code is CantDoCode {
@@ -401,6 +428,9 @@ export const CANT_DO_TITLE = {
   compromised: "This report can't be sent yet",
   // Owner 30 Nov 2026 (review N3): a video over a side's evidence allowance. COPY-UNSIGNED
   evidence: "This video can't be added",
+  // Design 12 Nov (CantDoThat board, example trade-ban; D-020's trade-ban headline): every
+  // `trade-ban` popup, on take and on post (CantDoThat sets it). COPY-UNSIGNED
+  tradeBan: "You can't trade right now",
 } as const;
 
 /**
@@ -414,20 +444,29 @@ export const EVIDENCE_TOO_MANY_TEXT =
   'Each side can add up to 5 pieces of evidence to a dispute, and at most 2 of them can be videos. You have reached that. You can still write to the moderator in the chat.';
 
 /**
- * Plan 4 Task 27: a trade ban on take and post. COPY-UNSIGNED. The plan wants the ban's reason and
- * end on this popup too; the popup texts take only the code today (lead question), so it points to
- * the notice that has them.
+ * Plan 4 Task 27: a trade ban on take and post, when the refusal carries no reason or end (an older
+ * API). The board's words (design 12 Nov, CantDoThat example trade-ban); the popup's ban-notice line
+ * points to the notice that has them. COPY-UNSIGNED
  */
-export const TRADE_BAN_TEXT = 'Your account has been banned from trading for now. Trades you already started carry on. See Account banned for the reason and when it ends.';
+export const TRADE_BAN_TEXT = 'Your account is banned from trading for now. Trades you already started carry on.';
 
-/** The general reasons a ban shows (Revision 2026-10-29b, lead default list). COPY-UNSIGNED */
-export const BAN_REASON_TEXT = {
-  terms: 'Breaking the Terms of Service',
-  'trade-problems': 'Problems in trades',
-  abuse: 'Abuse of other traders',
-  'account-security': 'Account security',
-} as const;
-export type BanReasonCode = keyof typeof BAN_REASON_TEXT;
+/** The trade-ban refusal code: CantDoThat gives it the ban's title and the ban-notice line. */
+export const TRADE_BAN_CODE = 'trade-ban' satisfies CantDoCode;
+
+/** The ban notice's address (screens/account/AccountBanned.tsx BANNED_PATH; a test keeps them equal). */
+export const BAN_NOTICE_PATH = '/account/banned';
+
+/**
+ * Design 12 Nov (CantDoThat board, example trade-ban): a trade ban swaps the feedback line for this
+ * one, "ban notice" linking to the notice (a ban isn't a feature to improve). COPY-UNSIGNED
+ */
+export const TRADE_BAN_NOTICE_LINE = { before: 'Think this is a mistake? See your ', link: 'ban notice', after: ' to reach a moderator.' } as const;
+
+/**
+ * The general reasons a ban shows (Revision 2026-10-29b, lead default list). COPY-UNSIGNED. In
+ * @x2f/trade (banNotice.ts) so the staff app's ban preview shows these very words.
+ */
+export { BAN_REASON_TEXT, type BanReasonCode };
 
 /** What a 409 `trade-ban` carries (lead call, Task 27 Q4): the general reason and the end (null: lifetime). */
 export interface TradeBan {

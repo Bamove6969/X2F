@@ -828,7 +828,7 @@ function PostOfferForm() {
             {refusal}
           </p>
         ) : null}
-        {refusal && cantDo !== null ? <CantDoThat title={POST_CANT_TITLE} body={refusal} from={cantDo} onClose={() => setCantDo(null)} /> : null}
+        {refusal && cantDo !== null ? <CantDoThat title={POST_CANT_TITLE} body={refusal} from={cantDo} banNotice onClose={() => setCantDo(null)} /> : null}
         {/* Plan 4 Task 29: no new offer during the emergency stop (the API refuses it too, 409 trading-paused). */}
         {tradingPaused ? <TradingStopped /> : null}
         {/* Owner demo note #219: what is still missing, as quiet help next to the dimmed button. */}
