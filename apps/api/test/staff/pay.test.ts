@@ -994,6 +994,33 @@ describe("GET /staff/v1/pay: one's own rate (the My pay rate tile)", () => {
       await setPay(UNSET);
     }
   });
+
+  it('the rate shown is the rate paid: a dispute ruled at that rate earns the share and flat amount, or the minimum', async () => {
+    await setPay({ modDisputeUsdCents: 100, seniorDisputeUsdCents: 900, seniorLargeTradeBp: null, largeTradeThresholdUsd: null, modFeeBp: 4000, seniorFeeBp: null, modFlatUsdCents: 150, seniorFlatUsdCents: null });
+    try {
+      const mod = await member('mod');
+      const senior = await member('senior');
+      const modRate = (await rateOf(mod))!;
+      const seniorRate = (await rateOf(senior))!;
+      const a = await disputed();
+      await rule(a, mod);
+      const b = await disputed();
+      await rule(b, senior);
+      await mod.login();
+      await senior.login();
+      // $412.50 trade, fee 0.0125 XMR: the share of it is the fee times the rate's share; the flat amount is the rate's.
+      const items = (m: Member) => myPay(m).then((v) => v.unpaid.items.map((i) => [i.kind, i.code, i.usdCents, i.atomic]));
+      expect(await items(mod)).toEqual(expect.arrayContaining([
+        ['dispute', a, String(modRate.flatUsdCents), null],
+        ['fee-share', a, null, ((FEE * BigInt(modRate.feeBp!)) / 10_000n).toString()],
+      ]));
+      // No share for the senior: the case pays the rate's minimum.
+      expect(seniorRate.feeBp).toBeNull();
+      expect(await items(senior)).toEqual([['dispute', b, String(seniorRate.minUsdCents), null]]);
+    } finally {
+      await setPay(UNSET);
+    }
+  });
 });
 
 // Keep the type import used (the intent shapes the taps above are bound to).

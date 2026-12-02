@@ -190,7 +190,7 @@ export function rateTile(r: MyPayRate | null | undefined): { figure: string; not
     figure = C.rateNotSet;
     note = C.rateNotSetNote;
   }
-  if (r.largeTradeBp !== null && r.largeTradeThresholdUsd !== null) more.push(C.rateLarge(pctText(r.largeTradeBp), `$${r.largeTradeThresholdUsd.toLocaleString('en-US')}`));
+  if (r.largeTradeBp !== null && r.largeTradeBp > 0 && r.largeTradeThresholdUsd !== null) more.push(C.rateLarge(pctText(r.largeTradeBp), `$${r.largeTradeThresholdUsd.toLocaleString('en-US')}`));
   return { figure, note, more };
 }
 

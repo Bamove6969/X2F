@@ -300,6 +300,8 @@ describe('My pay', () => {
       figure: 'Not set', note: "The owner hasn't set your rate yet.", more: [],
     });
     expect(rateTile({ feeBp: 1250, ownFeeBp: false, flatUsdCents: 0, minUsdCents: 0, largeTradeBp: null, largeTradeThresholdUsd: null })?.figure).toBe('12.5%');
+    // A large-trade share of 0 pays nothing: no line for it.
+    expect(rateTile({ feeBp: null, ownFeeBp: false, flatUsdCents: null, minUsdCents: 100, largeTradeBp: 0, largeTradeThresholdUsd: 4000 })?.more).toEqual([]);
     expect(rateTile(null)).toBeNull();
     expect(rateTile(undefined)).toBeNull();
   });

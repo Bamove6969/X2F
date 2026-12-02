@@ -65,8 +65,8 @@ export const FIELDS: ReadonlyArray<{ field: PayField; label: string; unit: strin
   { field: 'seniorFeeBp', label: 'Senior moderator, share of the fee', unit: '% of the 1% X2F fee', help: "Of X2F's 1% fee on each trade whose dispute or appeal they rule. You can set a different share for one person below.", kind: 'bp', min: 0, max: 10_000 },
   { field: 'modFlatUsdCents', label: 'Moderator, flat amount per case', unit: 'USD in XMR', help: 'Paid for each dispute they rule, on top of the share. Leave it empty for none.', kind: 'cents', min: 0, max: 10_000_000 },
   { field: 'seniorFlatUsdCents', label: 'Senior moderator, flat amount per case', unit: 'USD in XMR', help: 'Paid for each dispute or appeal they rule, on top of the share. Leave it empty for none.', kind: 'cents', min: 0, max: 10_000_000 },
-  { field: 'modDisputeUsdCents', label: 'Moderator, per case', unit: 'USD in XMR', help: 'The least a case pays, whatever the share and flat amount come to (a full refund means X2F takes no fee). A ruling overturned on appeal earns nothing.', kind: 'cents', min: 0, max: 10_000_000 },
-  { field: 'seniorDisputeUsdCents', label: 'Senior moderator, per case', unit: 'USD in XMR', help: 'The least a case pays, whatever the share and flat amount come to. Includes co-approving large rulings.', kind: 'cents', min: 0, max: 10_000_000 },
+  { field: 'modDisputeUsdCents', label: 'Moderator, per case (minimum)', unit: 'USD in XMR', help: 'The least a case they rule pays, whatever the share and flat amount come to (a full refund means X2F takes no fee). A ruling overturned on appeal is taken back from future pay, and can leave them owing X2F.', kind: 'cents', min: 0, max: 10_000_000 },
+  { field: 'seniorDisputeUsdCents', label: 'Senior moderator, per case (minimum)', unit: 'USD in XMR', help: 'The least a case or appeal they rule pays, whatever the share and flat amount come to. A ruling overturned on appeal is taken back from future pay, and can leave them owing X2F.', kind: 'cents', min: 0, max: 10_000_000 },
   { field: 'largeTradeThresholdUsd', label: 'Large trade from', unit: 'USD', help: "The trade's value when the dispute opened.", kind: 'usd', min: 1, max: 10_000_000 },
   { field: 'seniorLargeTradeBp', label: "Senior moderator's share of a large trade's fee", unit: '% of the 1% X2F fee', help: 'For the senior moderator who decided or co-approved it.', kind: 'bp', min: 0, max: 10_000 },
 ];
@@ -114,6 +114,8 @@ export function StaffPaySetup() {
   const [refusal, setRefusal] = useState<{ code: StaffRefusal; text: string } | null>(null);
   const [saved, setSaved] = useState(false);
   const [tapping, setTapping] = useState(false);
+  /** The PUT is in flight: Save stays disabled until it answers (no double submit). */
+  const [busy, setBusy] = useState(false);
   const ids = useId();
 
   const show = (p: PaySettings) => {
@@ -136,6 +138,7 @@ export function StaffPaySetup() {
 
   const save = async (tapId: string) => {
     setTapping(false);
+    setBusy(true);
     try {
       show(await putPaySettings(next, tapId));
       setSaved(true);
@@ -143,6 +146,8 @@ export function StaffPaySetup() {
       const r = refusalOf(e);
       if (r !== null) setRefusal(r);
       else setFault(faultText(e, C.saveFault));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -216,7 +221,7 @@ export function StaffPaySetup() {
           ) : null}
           <div className="x2f-stack">
             <div>
-              <Button variant="primary" data-part="pay-setup-save" disabled={!ok || !changed || tapping} onClick={() => setTapping(true)}>
+              <Button variant="primary" data-part="pay-setup-save" disabled={!ok || !changed || tapping || busy} onClick={() => setTapping(true)}>
                 {C.save}
               </Button>
             </div>

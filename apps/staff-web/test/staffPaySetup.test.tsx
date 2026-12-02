@@ -72,8 +72,8 @@ describe('Staff pay (board StaffPaySetup)', () => {
     api();
     await open();
     expect((field('Moderator, share of the fee', page()) as HTMLInputElement).value).toBe('40');
-    expect((field('Senior moderator, per case', page()) as HTMLInputElement).value).toBe('25.00');
-    const empty = field('Moderator, per case', page()) as HTMLInputElement;
+    expect((field('Senior moderator, per case (minimum)', page()) as HTMLInputElement).value).toBe('25.00');
+    const empty = field('Moderator, per case (minimum)', page()) as HTMLInputElement;
     expect(empty.value).toBe('');
     expect(empty.placeholder).toBe('Not set');
     expect(document.querySelector('[data-field="modFeeBp"] [data-part="share-example"]')?.textContent).toBe('Example: 40% of the fee on a $1,000 trade is $4.00.');
@@ -92,8 +92,8 @@ describe('Staff pay (board StaffPaySetup)', () => {
   it('a change is saved with one pay-settings tap of all eight values, then the PUT with it; the board example follows the threshold', async () => {
     const c = api();
     await open();
-    typeInto(field('Moderator, per case'), '1.50');
-    typeInto(field('Senior moderator, per case'), '');
+    typeInto(field('Moderator, per case (minimum)'), '1.50');
+    typeInto(field('Senior moderator, per case (minimum)'), '');
     typeInto(field('Large trade from'), '4,000');
     typeInto(field("Senior moderator's share of a large trade's fee"), '10');
     typeInto(field('Senior moderator, share of the fee'), '62.5');
@@ -107,6 +107,35 @@ describe('Staff pay (board StaffPaySetup)', () => {
     expect(puts(c.calls).map((p) => p.body)).toEqual([{ ...next, tapId: 'tap-1' }]);
     expect(part('pay-setup-saved')?.textContent).toBe('Saved. New rates count from the next case completed.');
     expect(button('Tap key and save')!.disabled).toBe(true);
+  });
+
+  it('Save stays disabled while the PUT is in flight: one tap, one PUT', async () => {
+    api();
+    // Hold the PUT until the test lets it answer.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const inner = globalThis.fetch;
+    let sent = 0;
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (init.method === 'PUT' && path.endsWith('/staff/v1/pay/settings')) {
+        sent += 1;
+        await gate;
+      }
+      return inner(path, init);
+    });
+    await open();
+    typeInto(field('Moderator, per case (minimum)'), '2');
+    await settle();
+    await click(button('Tap key and save'));
+    await click(button('Tap security key'));
+    expect(sent).toBe(1);
+    expect(button('Tap key and save')!.disabled).toBe(true);
+    release();
+    await settle();
+    expect(part('pay-setup-saved')).not.toBeNull();
+    expect(sent).toBe(1);
   });
 
   it('a value out of bounds is not sent: the fields to fix are named', async () => {
@@ -123,7 +152,7 @@ describe('Staff pay (board StaffPaySetup)', () => {
   it('a refused save goes through CantDoThat; any other failure is a fault line; nothing reads as saved', async () => {
     api(SET, { 'PUT /staff/v1/pay/settings': refused(403, 'both-owner-keys-required') });
     await open();
-    typeInto(field('Moderator, per case'), '2');
+    typeInto(field('Moderator, per case (minimum)'), '2');
     await settle();
     await click(button('Tap key and save'));
     await click(button('Tap security key'));
@@ -134,7 +163,7 @@ describe('Staff pay (board StaffPaySetup)', () => {
   it('a save that fails for another reason says so in the fault line', async () => {
     api(SET, { 'PUT /staff/v1/pay/settings': refused(403, 'tap-invalid') });
     await open();
-    typeInto(field('Moderator, per case'), '2');
+    typeInto(field('Moderator, per case (minimum)'), '2');
     await settle();
     await click(button('Tap key and save'));
     await click(button('Tap security key'));
