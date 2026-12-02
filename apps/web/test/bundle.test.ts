@@ -171,7 +171,17 @@ describe('production bundle', () => {
     const chunks = (await readdir(join(dir, 'assets'))).filter((f) => f.endsWith('.js')).sort();
     expect(chunks.length).toBeGreaterThan(0);
     for (const f of chunks) {
-      await run(process.execPath, ['--check', join(dir, 'assets', f)], { timeout: 30_000 });
+      try {
+        await run(process.execPath, ['--check', join(dir, 'assets', f)], { timeout: 30_000 });
+      } catch (err) {
+        const stderr = typeof err === 'object' && err !== null && 'stderr' in err ? String((err as { stderr?: unknown }).stderr ?? '') : '';
+        const errorLine = stderr
+          .split('\n')
+          .map((l) => l.trim())
+          .find((l) => /^[A-Z]\w*Error:/.test(l));
+        const detail = errorLine ?? (err instanceof Error ? err.message.split('\n')[0] : String(err));
+        throw new Error(`${f}: ${detail}`);
+      }
     }
   });
 });
