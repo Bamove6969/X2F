@@ -23,6 +23,7 @@ import { saveChatIdentity } from '../src/keystore.js';
 import { pgApiView } from '../src/internal/apiView.js';
 import { internalHandler, startInternalServer, type ApiView, type InternalDeps } from '../src/internal/server.js';
 import { MOD_TEMPLATE_DB } from './setup/postgres.js';
+import { MIGRATION_NAME, compareMigrations } from '../../api/src/db/migrationOrder.js';
 
 const NOW = new Date('2026-11-02T12:00:00Z');
 const SECRET = new Uint8Array(randomBytes(32));
@@ -499,7 +500,7 @@ describe('pgApiView on the API schema (x2f_mod_reader only)', () => {
       // One run of the API's migrations at a time on this cluster (their roles: apiSchema.ts).
       const { withApiSchemaLock } = await import('./apiSchema.js');
       await withApiSchemaLock(async () => {
-        for (const f of (await readdir(dir)).filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n)).sort()) {
+        for (const f of (await readdir(dir)).filter((n) => MIGRATION_NAME.test(n)).sort(compareMigrations)) {
           await owner.query(await readFile(new URL(f, dir), 'utf8'));
         }
         await owner.query(`create role ${login} login password '${pass}' in role x2f_mod_reader`);

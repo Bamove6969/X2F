@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { inject } from 'vitest';
+import { MIGRATION_NAME, compareMigrations } from '../../api/src/db/migrationOrder.js';
 
 export interface ApiSchema {
   owner: pg.Pool;
@@ -51,7 +52,7 @@ export async function apiSchemaDb(prefix: string): Promise<ApiSchema> {
   const login = `modr_${randomBytes(4).toString('hex')}`;
   const pass = randomBytes(12).toString('hex');
   await withApiSchemaLock(async () => {
-    for (const f of (await readdir(dir)).filter((n) => /^\d{3}_[a-z0-9_]+\.sql$/.test(n)).sort()) {
+    for (const f of (await readdir(dir)).filter((n) => MIGRATION_NAME.test(n)).sort(compareMigrations)) {
       await owner.query(await readFile(new URL(f, dir), 'utf8'));
     }
     await owner.query(`create role ${login} login password '${pass}' in role x2f_mod_reader`);

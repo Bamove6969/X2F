@@ -52,7 +52,8 @@ async function tradeOf(): Promise<{ code: string; buyer: { id: string; b: Browse
 async function armoredMessage(text = 'x2f test backup'): Promise<string> {
   const k = await genKey();
   const encryptionKeys = await openpgp.readKey({ armoredKey: k.publicKey });
-  return openpgp.encrypt({ message: await openpgp.createMessage({ text }), encryptionKeys, format: 'armored' });
+  // Trimmed, as the API stores it.
+  return (await openpgp.encrypt({ message: await openpgp.createMessage({ text }), encryptionKeys, format: 'armored' })).trim();
 }
 
 const path = (code: string) => `/v1/trades/${code}/escrow-backup`;
@@ -139,6 +140,48 @@ describe('PUT and GET /v1/trades/:code/escrow-backup', () => {
     const armored = await armoredMessage();
     expect((await buyer.b.put(path(code), { armored, version: 3 })).statusCode).toBe(204);
     expect((await buyer.b.get(path(code))).json()).toEqual({ armored, version: 3 });
+  });
+
+  it('stores the armor trimmed, without the white space around it', async () => {
+    const t = await tradeOf();
+    const armored = await armoredMessage();
+    expect((await t.buyer.b.put(path(t.code), { armored: `\n  ${armored}\n\n`, version: 1 })).statusCode).toBe(204);
+    expect((await t.buyer.b.get(path(t.code))).json()).toEqual({ armored, version: 1 });
+  });
+
+  it('works for an account on hold: open trades may be finished then (R42)', async () => {
+    const t = await tradeOf();
+    await deps.db.query(
+      `insert into account_holds (account_id, started_at, hold_until, reason, pending_change, started_methods, started_by)
+       values ($1, $2, $3, 'weak-new-device', null, '{}', null)`,
+      [t.buyer.id, deps.clock(), new Date(deps.clock().getTime() + DAY)],
+    );
+    const armored = await armoredMessage();
+    expect((await t.buyer.b.put(path(t.code), { armored, version: 4 })).statusCode).toBe(204);
+    expect((await t.buyer.b.get(path(t.code))).json()).toEqual({ armored, version: 4 });
+    expect((await t.buyer.b.get('/v1/account/escrow-backup-key')).statusCode).toBe(200);
+  });
+
+  it('a team member gets 403 owner-only on every backup route: only the owner\'s device holds the escrow key (R44)', async () => {
+    const t = await tradeOf();
+    const loginId = await seedAccount(deps, { loginName: `ebkm${String(++n).padStart(4, '0')}`, kind: 'member' });
+    const name = `EbkMember${n}`;
+    await deps.db.query(
+      `insert into team_members (account_id, display_name, display_key, abilities, invite_expires_at, member_account_id, joined_at, created_at)
+       values ($1, $2, $3, $4, $5, $6, $5, $5)`,
+      [t.buyer.id, name, name.toLowerCase(), ['trades-see-active', 'trades-see-history', 'trades-take', 'trades-accept'], deps.clock(), loginId],
+    );
+    const m = new Browser(app);
+    expect((await m.post('/t/login', { accountId: loginId })).statusCode).toBe(200);
+    for (const res of [
+      await m.put(path(t.code), { armored: await armoredMessage(), version: 1 }),
+      await m.get(path(t.code)),
+      await m.get('/v1/account/escrow-backup-key'),
+    ]) {
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({ error: 'owner-only' });
+    }
+    expect((await t.buyer.b.get(path(t.code))).statusCode).toBe(204);
   });
 
   it('never writes the ciphertext to the logs', async () => {

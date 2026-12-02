@@ -48,7 +48,7 @@ async function sideIn(db: Queryable, req: FastifyRequest): Promise<{ code: strin
   throw new ApiError(404, 'not-found');
 }
 
-/** The exact body: `armored` (a PGP message, at most 64 KiB) and `version` (a positive safe integer). */
+/** The exact body: `armored` (a PGP message, at most 64 KiB, stored trimmed) and `version` (a positive safe integer). */
 function backupBody(body: unknown): { armored: string; version: number } {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'bad-request');
   const keys = Object.keys(body);
@@ -59,7 +59,8 @@ function backupBody(body: unknown): { armored: string; version: number } {
   if (Buffer.byteLength(armored, 'utf8') > ESCROW_BACKUP_MAX_BYTES) throw new ApiError(413, 'backup-too-large');
   const t = armored.trim();
   if (!ARMOR_CHARS.test(armored) || !t.startsWith(ARMOR_BEGIN) || !t.endsWith(ARMOR_END)) throw new ApiError(400, 'bad-request');
-  return { armored, version };
+  // Stored trimmed: exactly the armor, never white space around it.
+  return { armored: t, version };
 }
 
 export function escrowBackupRoutes(app: FastifyInstance): void {
