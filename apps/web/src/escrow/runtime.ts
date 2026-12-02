@@ -461,9 +461,10 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
      * device's own party derived (`loadRuling`), with the winner it names. cosignPolicy verifies it
      * again, with the exact payouts and that winner, before every hand-over. Owner 26 Nov: either
      * side co-signs the winner's set (whichever app opens first); the winner is also kept in the
-     * record (`rulingWinner`, and `rulingLost` for the losing side, review M1).
+     * record (`rulingWinner`, and `rulingLost` for the losing side, review M1). `round` and
+     * `paysTo` are the verified statement's own (the round signed in it, its payout addresses).
      */
-    private ruling: { statement: unknown; sig: unknown; winner: 'buyer' | 'seller' } | null = null;
+    private ruling: { statement: unknown; sig: unknown; winner: 'buyer' | 'seller'; round: 1 | 2; paysTo: readonly string[] } | null = null;
     /** Review m4: when this run last asked for the ruling statement (device clock, ms). */
     private rulingAskedAt: number | null = null;
     /**
@@ -1263,15 +1264,32 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
      * Buyer: the payout address is not pinned on this device and a payout to it is still ahead (the
      * prompt shows). Not while the trade settles anything but the release (a cancel or refund pays
      * the seller, and "I've paid" can no longer come): nothing then pays the buyer, so nothing asks.
-     * A settle of no known kind still asks (fail closed). "I've paid" and the release co-sign keep
-     * their own checks (the `paid` action, policy.ts `payoutPinned`).
+     * A settle of no known kind still asks (fail closed). Nor while disputed under a final seller
+     * ruling (`finalSellerRuling`). "I've paid" and the release co-sign keep their own checks (the
+     * `paid` action, policy.ts `payoutPinned`).
      */
     private payoutUnconfirmed(): boolean {
       const r = this.rec as EscrowRecord | undefined;
       if (!r || r.role !== 'buyer' || this.payoutPinned || !this.pinChecked || r.ownAddress === null || r.ownAddress === '') return false;
       const v = this.view;
       if (!v || CLOSED.includes(v.state) || v.state === 'lapsed') return false;
+      if (v.state === 'disputed' && this.finalSellerRuling(r.ownAddress)) return false;
       return !(v.state === 'settling' && v.settling !== null && v.settling !== 'release');
+    }
+
+    /**
+     * A disputed trade whose ruling pays the buyer nothing and can no longer change: only the
+     * device-verified statement counts (`this.ruling`, checked in `loadRuling` against the pinned
+     * moderation key, this trade and this device's escrow address; never the API's view), naming
+     * the seller the winner, with no payout to the buyer's own address, and of round 2. Round 2 is
+     * the appeal's ruling and is never appealed again (packages/staff dispute.ts: traders appeal
+     * round 1 only). A round-1 statement keeps asking: its appeal window (the owner's
+     * `appealWindowH`) and any pending appeal are known only from the API, so this device cannot
+     * tell that a buyer win will not follow (fail closed).
+     */
+    private finalSellerRuling(ownAddress: string): boolean {
+      const g = this.ruling;
+      return g !== null && g.winner === 'seller' && g.round === 2 && !g.paysTo.includes(ownAddress);
     }
 
     private refusalFor(v: EscrowTradeView): EscrowRefusal | null {
@@ -1888,7 +1906,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       const r = this.rec;
       const recorded = r.rulingWinner ?? (r.rulingLost === true ? (r.role === 'buyer' ? 'seller' : 'buyer') : null);
       if (recorded !== null && recorded !== winner) return;
-      this.ruling = { statement: got.statement, sig: got.sig, winner };
+      this.ruling = { statement: got.statement, sig: got.sig, winner, round: check.statement.round, paysTo: check.statement.payouts.map((p) => p.address) };
       // Review M1: only a verified statement lets the close of a ruling count as settled without this device.
       if (r.rulingWinner !== winner) {
         r.rulingWinner = winner;
