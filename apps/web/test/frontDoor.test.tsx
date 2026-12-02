@@ -37,8 +37,10 @@ let me: { status: number; body: unknown };
 let calls: string[];
 /** When set, `/v1/account/me` waits for it: a session re-check that is still `loading`. */
 let meGate: Promise<void> | null;
+let opened: Array<{ unmount: () => void }> = [];
 
 beforeEach(() => {
+  opened = [];
   refreshSession();
   window.localStorage.clear();
   // A device that has not seen the welcome screen: the flag's in-memory fallback too (a Skip in an
@@ -57,12 +59,14 @@ beforeEach(() => {
         return json(me.status, me.body);
       }
       if (url === '/v1/site') return json(200, { maintenance: null });
+      if (url === '/v1/news') return json(200, { items: [], serverNow: '2026-11-08T12:00:00.000Z' });
       if (url === '/v1/terms') return json(200, { version: '2026-10-17', text: 'Terms' });
       return json(404, { error: 'not-found' });
     }),
   );
 });
 afterEach(() => {
+  for (const r of opened.splice(0)) r.unmount();
   vi.unstubAllGlobals();
   refreshSession();
 });
@@ -83,14 +87,15 @@ function Where() {
 }
 
 async function open(path: string): Promise<HTMLElement> {
-  const { host } = render(
+  const r = render(
     <MemoryRouter initialEntries={[path]}>
       <Where />
       <App />
     </MemoryRouter>,
   );
+  opened.push(r);
   await settle();
-  return host;
+  return r.host;
 }
 
 const MARKET = ['/v1/methods', '/v1/offers', '/v1/price', '/v1/news'];

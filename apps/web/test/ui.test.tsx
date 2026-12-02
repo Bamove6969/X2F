@@ -508,6 +508,25 @@ describe('BottomNav', () => {
 });
 
 describe('DesktopShell', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url === '/v1/news') {
+          return new Response(JSON.stringify({ items: [], serverNow: '2026-11-08T12:00:00.000Z' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`unexpected fetch in ui.test.tsx: ${url}`);
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   // Job 3 replaced the top bar with the *-Wide boards' left rail (test/wideShell.test.tsx).
   it('has the left rail and renders its children', () => {
     const { host } = render(

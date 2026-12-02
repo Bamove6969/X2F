@@ -504,6 +504,16 @@ describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slo
           push = null;
         };
       });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith('/chat')) {
+            return new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } });
+          }
+          throw new Error(`unexpected fetch in dispute.test.tsx: ${url}`);
+        }),
+      );
     });
     afterEach(() => {
       setTradeProofSource(null);
@@ -515,7 +525,6 @@ describe('the proofs already in this trade (seams.tsx tradeProofs; the proof slo
 
     it('DisputeOpen shows the board card for the buyer\'s screenshot; DisputeRoom shows its chip and follows the chat', () => {
       vi.stubEnv('VITE_X2F_PROOF_UPLOAD', '1');
-      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } })));
       const open = render(inRouter(<DisputeOpen trade={trade({ role: 'buyer' })} methodName="Zelle" now={at(121)} onOpen={vi.fn(async () => undefined)} />));
       expect(cards(open.host)).toEqual(['Zelle screenshotAlready in this trade, blurredIncluded']);
       open.unmount();
@@ -621,6 +630,21 @@ describe('which dispute screen a trade gets (fix round I1)', () => {
 });
 
 describe('DisputeRuling appeal form', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/review')) {
+          return new Response(JSON.stringify({ reviewable: false, mine: null, theirs: null, skipped: false, held: false }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`unexpected fetch in dispute.test.tsx: ${url}`);
+      }),
+    );
+  });
   afterEach(() => vi.unstubAllGlobals());
   it('offers the appeal only on a ruled dispute (fix round, Minor 3)', () => {
     const t = trade({ state: 'disputed', dispute: { by: 'buyer', at: iso(130) } });
@@ -750,6 +774,26 @@ describe('DisputeRuling appeal form', () => {
 // owner's rules: the 24 h is a goal, not a deadline (owner 2026-11-03); talk to the other trader
 // first (owner Q20, 2026-11-03); one appeal only, and it is final.
 describe('Plan 4 Task 15: the dispute screens on the trader view', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/review')) {
+          return new Response(JSON.stringify({ reviewable: false, mine: null, theirs: null, skipped: false, held: false }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/chat')) {
+          return new Response(JSON.stringify({ error: 'not-found' }), { status: 404, headers: { 'content-type': 'application/json' } });
+        }
+        throw new Error(`unexpected fetch in dispute.test.tsx: ${url}`);
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
   const view = (over: Record<string, unknown> = {}) => ({
     ...dispute(),
     goalAt: iso(130 + 24 * 60),
@@ -960,6 +1004,23 @@ describe('the dispute screen names the method from the catalog (re-verify R3)', 
 // the winner's app co-signs the moderator-built set, so until the trade leaves `disputed` the other
 // trader is told who it waits for. Smallest version (COPY-UNSIGNED): the line on the ruling page.
 describe('DisputeRuling: "Waiting for <winner> to open X2F" (Review Focus 4)', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/review')) {
+          return new Response(JSON.stringify({ reviewable: false, mine: null, theirs: null, skipped: false, held: false }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw new Error(`unexpected fetch in dispute.test.tsx: ${url}`);
+      }),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
   const waiting = (host: HTMLElement) => host.querySelector('[data-part="waiting-for-winner"]');
   const disputed = { state: 'disputed', dispute: { by: 'buyer' as const, at: iso(130) } };
   it('the seller, after a release-to-buyer ruling, while the trade is still disputed: waits for the buyer by name', () => {

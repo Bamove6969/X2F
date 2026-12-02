@@ -5,7 +5,7 @@
 // "X2F" stood in for it.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import { DesktopRail, DesktopShell, WideTop, railPageName, wideFrameOf } from '../src/ui/DesktopShell.js';
 import { Logo } from '../src/ui/Logo.js';
@@ -13,6 +13,25 @@ import { render } from './render.js';
 
 // happy-dom's import.meta.url is not a file URL; the directory is.
 const SRC = join(import.meta.dirname, '..', 'src');
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === '/v1/news') {
+        return new Response(JSON.stringify({ items: [], serverNow: '2026-11-08T12:00:00.000Z' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch in wideShell.test.tsx: ${url}`);
+    }),
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function rail(path: string, postOffers = true, wallets = true) {
   return render(

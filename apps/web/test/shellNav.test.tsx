@@ -19,7 +19,10 @@ import { render } from './render.js';
 const FULL = { displayName: 'viewer_1', kind: 'trader', level: 'full', termsCurrent: true, methods: ['password'], hasBackup: true, suggestions: [], holdUntil: null };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
+let opened: Array<{ unmount: () => void }> = [];
+
 beforeEach(() => {
+  opened = [];
   refreshSession();
   window.localStorage.clear();
   resetWelcomeMemory();
@@ -31,27 +34,30 @@ beforeEach(() => {
       const url = String(input);
       if (url === '/v1/account/me') return json(200, FULL);
       if (url === '/v1/site') return json(200, { maintenance: null });
+      if (url === '/v1/news') return json(200, { items: [], serverNow: '2026-11-08T12:00:00.000Z' });
       return json(404, { error: 'not-found' });
     }),
   );
 });
 afterEach(() => {
+  for (const r of opened.splice(0)) r.unmount();
   vi.unstubAllGlobals();
   refreshSession();
 });
 
 async function open(path: string): Promise<HTMLElement> {
-  const { host } = render(
+  const r = render(
     <MemoryRouter initialEntries={[path]}>
       <App />
     </MemoryRouter>,
   );
+  opened.push(r);
   for (let i = 0; i < 8; i++) {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
   }
-  return host;
+  return r.host;
 }
 
 const tabs = (host: HTMLElement) => [...host.querySelectorAll('nav[aria-label="Main"] a')];
