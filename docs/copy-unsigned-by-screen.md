@@ -1170,7 +1170,7 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4627** across **230** source
 | `apps/web/src/screens/help/helpLibrary.ts:286` | `30 minutes from when the escrow is ready. If it is not fully funded in time, the trade ends and anything already sent goes back to the seller.` |
 | `apps/web/src/screens/help/helpLibrary.ts:287` | `${T}/timers.ts:8 fundMin: 30` |
 | `apps/web/src/screens/help/helpLibrary.ts:287` | `${M}:424-427 return { ...t, state: 'lapsed'` |
-| `apps/web/src/screens/help/helpLibrary.ts:287` | `${T}/payouts.ts:291-295 lapse-refund` |
+| `apps/web/src/screens/help/helpLibrary.ts:287` | `${T}/payouts.ts:351-354 lapse-refund` |
 | `apps/web/src/screens/help/helpLibrary.ts:293` | `When should I send my payment?` |
 | `apps/web/src/screens/help/helpLibrary.ts:294` | `Only once the trade shows the escrow as funded and secured. Before that, do not send anything.` |
 | `apps/web/src/screens/help/helpLibrary.ts:295` | `${WEB}/trade/TradeFund.tsx:459 Pay only once the escrow is funded and secured` |
@@ -1198,7 +1198,7 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4627** across **230** source
 | `apps/web/src/screens/help/helpLibrary.ts:333` | `Can I cancel a trade as the buyer?` |
 | `apps/web/src/screens/help/helpLibrary.ts:334` | `Yes, at any time until you tap "I've paid". If the escrow was already funded, the XMR goes back to the seller.` |
 | `apps/web/src/screens/help/helpLibrary.ts:335` | `${M}:640-645 case 'buyer-cancel'` |
-| `apps/web/src/screens/help/helpLibrary.ts:335` | `${T}/payouts.ts:292 case 'buyer-cancel':` |
+| `apps/web/src/screens/help/helpLibrary.ts:335` | `${T}/payouts.ts:352 case 'buyer-cancel':` |
 | `apps/web/src/screens/help/helpLibrary.ts:340` | `Can I cancel a trade as the seller?` |
 | `apps/web/src/screens/help/helpLibrary.ts:341` | `Before you start funding the escrow, yes. After it is funded, you can cancel once the buyer's time to pay has passed without "I've paid", and your XMR starts coming back at once. Both sides can also agree to cancel before "I've paid".` |
 | `apps/web/src/screens/help/helpLibrary.ts:342` | `${M}:669-675 case 'walk-away'` |
@@ -1301,8 +1301,8 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4627** across **230** source
 | `apps/web/src/screens/help/helpLibrary.ts:514` | `Is there a Monero network fee?` |
 | `apps/web/src/screens/help/helpLibrary.ts:515` | `Yes. Every Monero payment pays a small fee to the Monero network, and it is separate from X2F's 1% fee. When the escrow pays out, each payout pays the network fee for itself, taken from it: on a completed trade the buyer's payout and X2F's 1% fee payout each pay their own share, and on a refund or cancel the seller's payout pays it.` |
 | `apps/web/src/screens/help/helpLibrary.ts:517` | `${T}/payouts.ts:7-13 Who pays the payout's network fee` |
-| `apps/web/src/screens/help/helpLibrary.ts:518` | `${T}/payouts.ts:284-285 bearsNetworkFee: true` |
-| `apps/web/src/screens/help/helpLibrary.ts:519` | `${T}/payouts.ts:299 return out([{ address: f.sellerRefund, amountAtomic: balance }]);` |
+| `apps/web/src/screens/help/helpLibrary.ts:518` | `${T}/payouts.ts:344 bearsNetworkFee: true` |
+| `apps/web/src/screens/help/helpLibrary.ts:519` | `${T}/payouts.ts:359 return out([{ address: f.sellerRefund, amountAtomic: balance }]);` |
 | `apps/web/src/screens/help/helpLibrary.ts:520` | `packages/escrow/src/verify.ts:190 const want = p.amountAtomic - shares` |
 | `apps/web/src/screens/help/helpLibrary.ts:529` | `When can I open a dispute?` |
 | `apps/web/src/screens/help/helpLibrary.ts:530` | `After "I've paid", either side can open one once the wait for that payment method has passed; the trade shows when. Before "I've paid", only the seller can open one, once the escrow is funded. A buyer who paid late can open one at once if the seller cancels.` |
@@ -1528,19 +1528,19 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4627** across **230** source
 | `apps/web/src/screens/help/helpLibrary.ts:914` | `How is the fee paid when the vendor sells?` |
 | `apps/web/src/screens/help/helpLibrary.ts:915` | `The vendor puts the trade amount plus 1% into the escrow. The buyer receives the trade amount less the Monero network fee for their own payout, and X2F's 1% pays the network fee for its own payout.` |
 | `apps/web/src/screens/help/helpLibrary.ts:916` | `${T}/money.ts:125 a.poster === 'seller' ? feeAtomic` |
-| `apps/web/src/screens/help/helpLibrary.ts:916` | `${T}/payouts.ts:279 const toBuyer` |
-| `apps/web/src/screens/help/helpLibrary.ts:916` | `${T}/payouts.ts:284-285 bearsNetworkFee: true` |
+| `apps/web/src/screens/help/helpLibrary.ts:916` | `${T}/payouts.ts:333 const toBuyer` |
+| `apps/web/src/screens/help/helpLibrary.ts:916` | `${T}/payouts.ts:344 bearsNetworkFee: true` |
 | `apps/web/src/screens/help/helpLibrary.ts:916` | `packages/escrow/src/verify.ts:190 const want = p.amountAtomic - shares` |
 | `apps/web/src/screens/help/helpLibrary.ts:922` | `How is the fee paid when the vendor buys?` |
 | `apps/web/src/screens/help/helpLibrary.ts:923` | `The seller puts the trade amount into the escrow. The vendor receives the trade amount minus 1%, and less the Monero network fee for their own payout.` |
 | `apps/web/src/screens/help/helpLibrary.ts:924` | `${T}/money.ts:125 sellerFundsAtomic` |
-| `apps/web/src/screens/help/helpLibrary.ts:924` | `${T}/payouts.ts:279 f.amountAtomic - f.feeAtomic` |
-| `apps/web/src/screens/help/helpLibrary.ts:924` | `${T}/payouts.ts:284-285 bearsNetworkFee: true` |
+| `apps/web/src/screens/help/helpLibrary.ts:924` | `${T}/payouts.ts:333 f.amountAtomic - f.feeAtomic` |
+| `apps/web/src/screens/help/helpLibrary.ts:924` | `${T}/payouts.ts:344 bearsNetworkFee: true` |
 | `apps/web/src/screens/help/helpLibrary.ts:924` | `packages/escrow/src/verify.ts:190 const want = p.amountAtomic - shares` |
 | `apps/web/src/screens/help/helpLibrary.ts:930` | `When is the fee taken?` |
 | `apps/web/src/screens/help/helpLibrary.ts:931` | `When a trade completes, as the XMR leaves the escrow. A cancelled or refunded trade pays no X2F fee: everything in the escrow goes back to the seller, less the Monero network fee.` |
-| `apps/web/src/screens/help/helpLibrary.ts:932` | `${T}/payouts.ts:275-290 case 'release':` |
-| `apps/web/src/screens/help/helpLibrary.ts:932` | `${T}/payouts.ts:296-298 Every refund` |
+| `apps/web/src/screens/help/helpLibrary.ts:932` | `${T}/payouts.ts:329-350 case 'release':` |
+| `apps/web/src/screens/help/helpLibrary.ts:932` | `${T}/payouts.ts:356-358 Every refund` |
 | `apps/web/src/screens/help/helpLibrary.ts:932` | `${T}/payouts.ts:14-15 A refund's one` |
 | `apps/web/src/screens/help/helpLibrary.ts:932` | `packages/escrow/src/verify.ts:163 the marked payouts, else payouts[0]` |
 | `apps/web/src/screens/help/helpLibrary.ts:937` | `Is there a fee when a moderator rules?` |
