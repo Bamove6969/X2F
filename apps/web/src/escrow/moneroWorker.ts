@@ -3,7 +3,7 @@
  * runs every wallet in its own worker, which it loads from "/monero.worker.js" by default, a file no
  * build served, so in a real browser every escrow wallet failed to start ("Escrow setup stopped").
  *
- * The build copies monero-ts's own prebuilt worker, byte for byte the pinned 0.11.16 file (checked
+ * The build copies monero-ts's own prebuilt worker, byte for byte the pinned 0.11.22 file (checked
  * against tools/monero-worker.sha256, never re-bundled), to /monero/monero.worker.js, and the API
  * serves it with its own CSP (apps/api/src/static/serve.ts `moneroWorkerCspFor`). The escrow worker
  * points monero-ts at it before any wallet is made.
