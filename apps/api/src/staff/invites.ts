@@ -53,11 +53,24 @@ import { pushOwnerAlert } from '../push/ownerAlert.js';
 // - `POST …/:token/key/finish { kind?, response, label? }` → 201 `{ kind, keyCheckCode }`;
 // - `POST …/:token/pgp/start { publicKey }` and `…/pgp/finish { challengeId, code }` → 201, from the
 //   same browser (device cookie);
-// - `POST …/:token/finish` → 201 `{ keyCheckCode }` (the first attested security key's, or null):
+// - `POST …/:token/finish` → 201 `{ keyCheckCode }` (the first gate-pinned key's: an attested
+//   security key or a passkey registered here; or null):
 //   409 `two-factors-required` unless the account holds two usable credentials of any kinds (PGP keys,
 //   attested security keys, passkeys; owner Jess, 2 Dec 2026, replacing D-070's PGP key + passkey for
 //   moderators, every role alike); then the invite is used, the account enabled, the staff row
 //   inserted and `staff.joined` logged, in one transaction.
+
+/**
+ * The public key behind the invitee's key check code: their first credential the moderation gate
+ * pins, an attested security key or (owner Jess, 2 Dec 2026) a passkey, each registered through
+ * this kind of link (a `staff_key_registrations` row); the earliest, a security key first on a tie.
+ * `$1` is the account.
+ */
+const FIRST_PINNED_KEY = `select w.public_key from webauthn_credentials w
+  where w.account_id = $1
+    and ((w.kind = 'security-key' and w.attested)
+      or (w.kind = 'passkey' and exists (select 1 from staff_key_registrations r where r.credential_id = w.credential_id)))
+  order by w.created_at, w.kind = 'passkey', w.id limit 1`;
 
 /** An invite link works for 24 hours (spec 6.6). */
 export const INVITE_TTL_MS = 24 * 3_600_000;
@@ -301,8 +314,7 @@ export function staffInviteRoutes(app: FastifyInstance): void {
       const { rows } = await db.query<{ passkeys: number; pgp: number; first: Buffer | null }>(
         `select (select count(*)::int from webauthn_credentials w where w.account_id = $1 and w.kind = 'passkey') as passkeys,
                 (select count(*)::int from pgp_keys p where p.account_id = $1) as pgp,
-                (select w.public_key from webauthn_credentials w where w.account_id = $1 and w.kind = 'security-key' and w.attested
-                  order by w.created_at, w.id limit 1) as first`,
+                (${FIRST_PINNED_KEY}) as first`,
         [i.account_id],
       );
       const r = rows[0]!;
@@ -378,7 +390,10 @@ export function staffInviteRoutes(app: FastifyInstance): void {
         );
       }
     });
-    return reply.code(201).send({ kind: cred.kind, keyCheckCode: attestedKey ? keyCheckCode(cred.publicKey) : null });
+    // Owner Jess, 2 Dec 2026 (lead call): a passkey has a check code too, from its public key in
+    // the security key's format, so the owner has something to compare. Null only for a security
+    // key X2F could not attest (the page says so; it is never one the gate accepts).
+    return reply.code(201).send({ kind: cred.kind, keyCheckCode: attestedKey || cred.kind === 'passkey' ? keyCheckCode(cred.publicKey) : null });
   });
 
   app.post('/staff/v1/invites/accept/:token/pgp/start', { ...pub, bodyLimit: PGP_BODY_LIMIT }, async (req, reply) => {
@@ -441,10 +456,7 @@ export function staffInviteRoutes(app: FastifyInstance): void {
           [accountId, i.role, JSON.stringify(i.hours), keys > 0, now],
         );
       }
-      const { rows: k } = await c.query<{ public_key: Buffer }>(
-        `select public_key from webauthn_credentials where account_id = $1 and kind = 'security-key' and attested order by created_at, id limit 1`,
-        [accountId],
-      );
+      const { rows: k } = await c.query<{ public_key: Buffer }>(FIRST_PINNED_KEY, [accountId]);
       await appendLog(c, {
         at: now, actor: { kind: 'staff', id: accountId, role: i.role }, tradeCode: null,
         ...(i.kind === 'reset'

@@ -28,6 +28,9 @@ export type LoginFactor =
    */
   | { method: 'totp' };
 
+/** Owner G3's known-device rule: may this account log in with this one factor on this device? */
+export type OneFactorRule = (accountId: string, device: Buffer, factor: LoginFactor) => Promise<boolean>;
+
 /**
  * `approve-on-device` (Task 16): a trader's login from a new browser while the account is logged in
  * elsewhere waits for a logged-in device to approve it (`POST /v1/login/approval/:id/poll`).
@@ -64,9 +67,9 @@ export async function completeLogin(
     /**
      * Owner G3 (7 Nov): whether this account may log in with one factor on this device (the staff
      * app: a moderator on a device they have logged in on before). Asked only for a first factor
-     * that is one of their pair methods, before any pending login is made.
+     * that is one of their pair methods, before any pending login is made; it is given that factor.
      */
-    oneFactorOnKnownDevice?: (accountId: string, device: Buffer) => Promise<boolean>;
+    oneFactorOnKnownDevice?: OneFactorRule;
   },
 ): Promise<LoginResult> {
   if (a.afterAuthenticate) await a.afterAuthenticate(a.account.id);
@@ -82,7 +85,7 @@ export async function completeLogin(
     const needs = needsAfter(a.account.kind, a.factor);
     if (needs.length === 0) throw new ApiError(403, 'method-not-allowed');
     if (device === null) throw new ApiError(400, 'challenge-expired'); // never: every login route sets the device cookie
-    if (a.oneFactorOnKnownDevice && (await a.oneFactorOnKnownDevice(a.account.id, device))) {
+    if (a.oneFactorOnKnownDevice && (await a.oneFactorOnKnownDevice(a.account.id, device, a.factor))) {
       await startSession(deps, req, reply, { accountId: a.account.id, level: 'full', deviceLabel: a.deviceLabel, method: a.factor.method, firstSession: false });
       return { status: 'ok' };
     }

@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import type { LoginHours } from '@x2f/staff';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { AttestationPolicy, Deps } from '../../src/app.js';
 import { requireStaff } from '../../src/staff/guard.js';
 import { buildStaffApi } from '../../src/staff/app.js';
@@ -401,6 +401,78 @@ describe('owner Jess, 2 Dec 2026: any two staff credentials, two of one kind inc
       challengeId: start.challengeId, response: p1.authenticate(start.options, STAFF_ORIGIN, { userHandle: rows[0]!.h.toString('base64url') }), deviceLabel: 'Desk',
     });
     expect([res.statusCode, errorOf(res)]).toEqual([403, 'outside-login-hours']);
+  });
+
+  /** `b`'s device, trusted for `accountId` as a login of it 90 days ago would have left it (owner G3's known device). */
+  async function trustBrowser(b: StaffBrowser, accountId: string, loginName: string) {
+    const probe = (await b.post('/staff/v1/login/security-key/start', { loginName })).json();
+    const { rows } = await deps.db.query<{ device_hash: Buffer }>('select device_hash from challenges where id = $1', [probe.challengeId]);
+    await deps.db.query('insert into trusted_devices (account_id, device_hash, created_at, last_used_at) values ($1, $2, $3, $3)', [accountId, rows[0]!.device_hash, deps.clock()]);
+  }
+  /** A discoverable passkey first step on the staff site (`start {}`). */
+  async function passkeyFirst(b: StaffBrowser, accountId: string, pk: SoftAuthenticator) {
+    const { rows } = await deps.db.query<{ h: Buffer }>('select webauthn_user_id as h from accounts where id = $1', [accountId]);
+    const start = (await b.post('/staff/v1/login/security-key/start', {})).json();
+    return b.post('/staff/v1/login/security-key/finish', {
+      challengeId: start.challengeId, response: pk.authenticate(start.options, STAFF_ORIGIN, { userHandle: rows[0]!.h.toString('base64url') }), deviceLabel: 'Desk',
+    });
+  }
+
+  // Lead call, 2 Dec 2026 (round 3): owner G3's one factor on a known device is a PGP key or an
+  // attested security key; a passkey first factor always needs a second one.
+  it('owner G3 known device: one PGP key or one security key logs a moderator holding all three in; a passkey still needs a second factor', async () => {
+    const s = await seedStaff(deps, { role: 'mod' });
+    const key = await addKey(s.id);
+    const pk = await addPasskey(s.id);
+    const pgp = await genKey();
+    await insertPgpKey(deps.db, deps.config, { accountId: s.id, fingerprint: pgp.fingerprint, armored: pgp.publicKey, now: deps.clock() });
+    // A new browser: the security key alone is a first step only.
+    const fresh = await keyFirstStep(new StaffBrowser(app), s.loginName, key);
+    expect(fresh.json()).toMatchObject({ status: 'second-factor' });
+
+    const b = new StaffBrowser(app);
+    await trustBrowser(b, s.id, s.loginName);
+    const passkey = await passkeyFirst(b, s.id, pk);
+    expect(passkey.json()).toEqual({ status: 'second-factor', pendingId: expect.any(String), needs: ['pgp', 'security-key', 'passkey'] });
+    expect(b.cookies[STAFF_SESSION_COOKIE]).toBeUndefined();
+    expect(await sessions(s.id)).toBe(0);
+
+    expect((await keyFirstStep(b, s.loginName, key)).json()).toEqual({ status: 'ok' });
+    expect(await sessions(s.id)).toBe(1);
+    expect((await pgpStep(b, pgp)).json()).toEqual({ status: 'ok' });
+    expect(await sessions(s.id)).toBe(2);
+  });
+
+  it('knownDeviceRule: never for a passkey or an unattested security key, before it reads anything', async () => {
+    const { knownDeviceRule } = await import('../../src/staff/login.js');
+    let reads = 0;
+    const rule = knownDeviceRule({ clock: deps.clock, db: { query: async () => { reads += 1; return { rows: [], rowCount: 0 }; } } as unknown as Deps['db'] });
+    const device = randomBytes(32);
+    expect(await rule('00000000-0000-4000-8000-000000000000', device, { method: 'passkey', credentialId: 'x', attested: false })).toBe(false);
+    expect(await rule('00000000-0000-4000-8000-000000000000', device, { method: 'passkey', credentialId: 'x', attested: true })).toBe(false);
+    expect(await rule('00000000-0000-4000-8000-000000000000', device, { method: 'security-key', credentialId: 'x', attested: false })).toBe(false);
+    expect(reads).toBe(0);
+  });
+
+  // Lead call, 2 Dec 2026 (round 3, regression): the staff site's discoverable passkey step answers
+  // only staff accounts. A trader's, a team member's or the owner's passkey is refused at finish,
+  // with no session and no pending login.
+  it("refuses a trader's, a member's and the owner's passkey on the staff discoverable start {} / finish", async () => {
+    const traderId = await seedAccount(deps, { loginName: uniqueTrader(), kind: 'trader' });
+    const memberId = await seedAccount(deps, { loginName: uniqueTrader(), kind: 'member' });
+    for (const [who, id] of [['trader', traderId], ['member', memberId], ['owner', owner.id]] as const) {
+      const pk = await addPasskey(id);
+      onTestFinished(async () => {
+        await deps.db.query('delete from webauthn_credentials where credential_id = $1', [Buffer.from(pk.credentialId, 'base64url')]);
+      });
+      const pending = async () => (await deps.db.query("select 1 from challenges where account_id = $1 and purpose = 'second-factor'", [id])).rows.length;
+      const before = [await sessions(id), await pending()];
+      const b = new StaffBrowser(app);
+      const res = await passkeyFirst(b, id, pk);
+      expect([who, res.statusCode, errorOf(res)]).toEqual([who, 401, 'webauthn-failed']);
+      expect(b.cookies[STAFF_SESSION_COOKIE]).toBeUndefined();
+      expect([await sessions(id), await pending()]).toEqual(before);
+    }
   });
 });
 

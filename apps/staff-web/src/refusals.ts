@@ -30,6 +30,9 @@ export const STAFF_REFUSALS = {
   // they are in; these are the server's word if it is pressed anyway).
   'owner-needs-two-keys': 'The owner account needs two security keys. Register the spare key to finish.',
   'owner-needs-pgp': 'The owner account needs a PGP key. Add it to finish.',
+  // Lead call, 2 Dec 2026 (round 3): the last key registered through the person's invite or reset
+  // link, the only kind a ruling takes.
+  'last-ruling-key': 'Rulings need this key: it is your last one registered through your invite link. Keep it, or ask the owner for a security reset to register new keys.',
   forbidden: 'Your role does not include this page.',
   // Plan 5 Task 11 (review M3, lead call): a claim backed by one of the reviewer's own login keys.
   'reviewer-own-key': 'This claim uses one of your own login keys, so another moderator needs to review it.',

@@ -22,7 +22,9 @@ import { attestedKeyCount, body, idParam, log, tapIdOf } from './members.js';
 // - `DELETE /staff/v1/account/methods/:type/:id { tapId, secondTapId? }` (pgp, security-key,
 //   passkey) → 204: a tap `remove-method` confirms (the owner: both owner keys, owner G4); the
 //   account's login rule must still hold afterwards (409 `last-login-method`: for staff, two usable
-//   credentials of any kinds), and the owner keeps two security keys (409 `owner-needs-two-keys`); every other session ends (as on the trader
+//   credentials of any kinds), the owner keeps two security keys (409 `owner-needs-two-keys`), and
+//   a staff member keeps their last key the moderation gate pins (409 `last-ruling-key`: one with a
+//   `staff_key_registrations` row, from an invite or reset link); every other session ends (as on the trader
 //   site) and `staff.method-removed` is logged.
 // - `GET /staff/v1/account/sessions` and `DELETE /staff/v1/account/sessions/:id` → the account's
 //   live sessions (both sites) and ending one (no tap: it only takes power away).
@@ -79,6 +81,19 @@ export function staffAccountRoutes(app: FastifyInstance): void {
       // key) is tapped by both owner keys.
       if (req.staff.role === 'owner') {
         await consumeSecondOwnerTap(c, body(req).secondTapId, first, intent, now, { sessionId: req.auth.sessionId });
+      }
+      // Lead call, 2 Dec 2026 (round 3): the moderation gate trusts only keys registered through an
+      // owner-tapped invite or reset link (a `staff_key_registrations` row), and nothing else can add
+      // one, so the last such key stays (409 `last-ruling-key`; a security reset brings new ones).
+      if (methodType !== 'pgp') {
+        const { rows } = await c.query<{ pinned: boolean; others: number }>(
+          `select exists (select 1 from webauthn_credentials w join staff_key_registrations r on r.credential_id = w.credential_id
+                           where w.id = $1 and w.account_id = $2) as pinned,
+                  (select count(*)::int from webauthn_credentials w join staff_key_registrations r on r.credential_id = w.credential_id
+                    where w.account_id = $2 and w.id <> $1) as others`,
+          [id, me],
+        );
+        if (rows[0]!.pinned && rows[0]!.others === 0) throw new ApiError(409, 'last-ruling-key');
       }
       // Owner Jess, 2 Dec 2026 (lead call, replacing D-070's PGP key + passkey for moderators): any
       // staff member keeps two usable credentials of any kinds, which is `applyRemoval`'s login rule

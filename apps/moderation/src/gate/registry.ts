@@ -70,7 +70,13 @@ const refused = (ctx: GateContext, what: string): void => ctx.log({ reason: `gat
  * attestation (a certificate chain from an allowlisted AAGUID), or a passkey (attestation `none`;
  * owner Jess, 2 Dec 2026, lead call: a staff member may hold passkeys only, and taps, rulings
  * included, take a passkey). Either way it is bound to the owner-tapped invite by its challenge and
- * needs user verification. NEEDS_SECURITY_REVIEW: the passkey case drops the hardware bar here.
+ * needs user verification.
+ *
+ * Accepted risk (security review of ebd3d682, lead call 2 Dec 2026): a passkey carries no hardware
+ * attestation, so the gate cannot tell what holds it (it may be synced off the device). The
+ * mitigations are the passkey's key check code, read to the owner at the end of the invite or reset
+ * (from the credential public key, as a security key's), and, later, an owner confirm tap on a new
+ * staff key (B1). Until then a passkey registered through an owner-tapped link is pinned here.
  */
 async function verifiedRegistration(response: unknown, tokenHash: string, ctx: GateContext): Promise<PinnedCred | null> {
   try {

@@ -29,7 +29,7 @@ import { parseConfirmAction } from './actionInput.js';
 import { consumeChallenge, takeStartBudgetUnlessOpen, type ChallengeRow } from './challenges.js';
 import { confirmerOf, issueConfirmToken, onlyIfNew, passedOnWindow, recheckWindowInTx, requireConfirm, staleTermsOnlyToExtend } from './confirm.js';
 import { deviceHash, ensureDeviceCookie } from './device.js';
-import { completeLogin, type LoginResult } from './login.js';
+import { completeLogin, type LoginResult, type OneFactorRule } from './login.js';
 import { methodAllowed } from './methods.js';
 import { requestOrigin } from './origin.js';
 import { lockAccount, requireLiveSessionInTx, withTx } from './liveSession.js';
@@ -608,7 +608,7 @@ export interface PgpLoginOptions {
   requireLoginName?: boolean;
   afterAuthenticate?: (accountId: string) => Promise<void>;
   /** Owner G3: one factor is enough on a known device for this account (the staff app decides). */
-  oneFactorOnKnownDevice?: (accountId: string, device: Buffer) => Promise<boolean>;
+  oneFactorOnKnownDevice?: OneFactorRule;
   /** Route `config` for both routes (Plan 4's staff app marks them `{ perm: 'public-login' }`). */
   routeConfig?: Record<string, unknown>;
 }

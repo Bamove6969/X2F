@@ -8,6 +8,7 @@ import { ApiError } from '../errors.js';
 import { loadStaff, requireStaff, withinHours } from './guard.js';
 import { isTrusted } from '../auth/device.js';
 import { usablePgpIds } from '../auth/methods.js';
+import type { OneFactorRule } from '../auth/login.js';
 import type { Deps } from '../app.js';
 
 export const PUBLIC_LOGIN = { perm: 'public-login' } as const;
@@ -78,9 +79,13 @@ export const THREE_METHOD_ROLES: readonly StaffRole[] = ['mod', 'senior'];
  * 2 Dec 2026, any two of their PGP keys, security keys and passkeys, two of one kind included:
  * `pairAllowed`) and with one on a device they have logged in on before (`trusted_devices`, the last 90 days). Only for
  * moderators and senior moderators who hold all three; the owner and helpers always use two.
+ * Lead call, 2 Dec 2026 (round 3): that one factor is a PGP key or an attested security key only;
+ * a passkey first factor (it may be synced off the device, and carries no hardware attestation)
+ * always needs a second factor.
  */
-export function knownDeviceRule(deps: Pick<Deps, 'db' | 'clock'>): (accountId: string, device: Buffer) => Promise<boolean> {
-  return async (accountId, device) => {
+export function knownDeviceRule(deps: Pick<Deps, 'db' | 'clock'>): OneFactorRule {
+  return async (accountId, device, factor) => {
+    if (!(factor.method === 'pgp' || (factor.method === 'security-key' && factor.attested))) return false;
     const s = await loadStaff(deps.db, accountId);
     if (s === null || !THREE_METHOD_ROLES.includes(s.role)) return false;
     if (!(await holdsAllThree(deps.db, accountId))) return false;

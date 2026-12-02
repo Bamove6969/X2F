@@ -9,7 +9,7 @@ import { SESSION_COOKIE } from '../../src/auth/sessions.js';
 import { seedAccount } from '../helpers/accounts.js';
 import { codeOf, decrypt, genKey } from '../helpers/pgpKeys.js';
 import { fakeAddress } from '../helpers/trades.js';
-import { StaffBrowser, errorOf, insertSession, logEntries, uniqueName } from '../helpers/staffApp.js';
+import { StaffBrowser, errorOf, insertSession, logEntries, seedTap, uniqueName } from '../helpers/staffApp.js';
 import { addPgpKey, attestedStaffApps, registerKey, staffWithKeys, tap, type AttestedStaffApps } from '../helpers/staffKeys.js';
 
 const MON_NOON = new Date('2026-11-02T12:00:00Z');
@@ -157,6 +157,41 @@ describe('one\'s own PGP keys on the staff site', () => {
       tapId: await tap(mod, { kind: 'remove-method', methodType: 'passkey', methodId: pkId }, p2),
     });
     expect([one.statusCode, errorOf(one)]).toEqual([409, 'last-login-method']);
+  });
+
+  it('lead call, 2 Dec 2026 (round 3): a moderator keeps their last gate-pinned key (409 last-ruling-key); unpinned keys go as before', async () => {
+    const mod = await staffWithKeys(t, { role: 'mod', keys: 2 });
+    const pk = t.newKey({ passkey: true });
+    await registerKey(t.app, mod.id, pk, { passkey: true });
+    await addPgpKey(t.deps, mod.id);
+    // As the invite pages leave them: the first security key and the passkey registered through an
+    // owner-tapped invite (a staff_key_registrations row each); the second key added some other way.
+    const owner = await theOwner();
+    const invite = { id: randomUUID(), tokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(MON_NOON.getTime() + 3_600_000) };
+    const inviteTap = await seedTap(t.deps, owner.id, { kind: 'create-invite', inviteId: invite.id, role: 'mod', tokenHash: invite.tokenHash, expiresAt: invite.expiresAt.toISOString() });
+    const { rows: inv } = await t.deps.db.query<{ id: string }>(
+      `insert into staff_invites (id, token_hash, role, hours, created_by, created_at, expires_at, used_at, tap_id, account_id)
+       values ($1, $2, 'mod', '"any"', $3, $4, $5, $4, $6, $7) returning id`,
+      [invite.id, invite.tokenHash, owner.id, MON_NOON, invite.expiresAt, inviteTap, mod.id],
+    );
+    const cred = async (kind: string, credentialId: string) =>
+      (await t.deps.db.query<{ id: string; credential_id: Buffer }>('select id, credential_id from webauthn_credentials where account_id = $1 and kind = $2 and credential_id = $3', [mod.id, kind, Buffer.from(credentialId, 'base64url')])).rows[0]!;
+    const k1 = await cred('security-key', mod.keys[0]!.credentialId);
+    const k2 = await cred('security-key', mod.keys[1]!.credentialId);
+    const p = await cred('passkey', pk.credentialId);
+    for (const c of [k1, p]) {
+      await t.deps.db.query('insert into staff_key_registrations (credential_id, invite_id, response, created_at) values ($1, $2, $3, $4)', [c.credential_id, inv[0]!.id, '{}', MON_NOON]);
+    }
+    const remove = async (type: 'security-key' | 'passkey', id: string, by = mod.keys[1]!) =>
+      mod.browser.send('DELETE', `/staff/v1/account/methods/${type}/${id}`, { tapId: await tap(mod, { kind: 'remove-method', methodType: type, methodId: id }, by) });
+    // A pinned key while another pinned one stays: removed.
+    expect((await remove('security-key', k1.id)).statusCode).toBe(204);
+    // The last pinned key: refused, though the login rule would still hold (a key, a PGP key).
+    const last = await remove('passkey', p.id);
+    expect([last.statusCode, errorOf(last)]).toEqual([409, 'last-ruling-key']);
+    expect((await t.deps.db.query('select 1 from webauthn_credentials where id = $1', [p.id])).rows).toHaveLength(1);
+    // A key with no registration row goes as before (the passkey and the PGP key stay).
+    expect((await remove('security-key', k2.id, pk)).statusCode).toBe(204);
   });
 
   it('owner Jess, 2 Dec 2026: a moderator with passkeys only adds a payout address with a passkey tap', async () => {

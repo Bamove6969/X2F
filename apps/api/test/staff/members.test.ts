@@ -270,12 +270,19 @@ describe('invites', () => {
     const pk = await createInvite('mod');
     const b = invitee();
     expect((await pickNames(b, pk.token)).res.statusCode).toBe(201);
-    expect((await addInviteKey(b, pk.token, t.newKey({ passkey: true }), 'passkey')).statusCode).toBe(201);
+    // Each passkey has a key check code (lead call, round 3), from its public key like a security
+    // key's; the finish shows the first one's, for the owner to compare.
+    const pk1 = t.newKey({ passkey: true });
+    const k1 = await addInviteKey(b, pk.token, pk1, 'passkey');
+    expect([k1.statusCode, k1.json()]).toEqual([201, { kind: 'passkey', keyCheckCode: keyCheckCode(new Uint8Array(pk1.cosePublicKey)) }]);
     const one = await b.post(acceptUrl(pk.token, '/finish'), {});
     expect([one.statusCode, errorOf(one)]).toEqual([409, 'two-factors-required']);
-    expect((await addInviteKey(b, pk.token, t.newKey({ passkey: true }), 'passkey')).statusCode).toBe(201);
+    const pk2 = t.newKey({ passkey: true });
+    const k2 = await addInviteKey(b, pk.token, pk2, 'passkey');
+    expect([k2.statusCode, k2.json()]).toEqual([201, { kind: 'passkey', keyCheckCode: keyCheckCode(new Uint8Array(pk2.cosePublicKey)) }]);
+    expect((await invitee().get(acceptUrl(pk.token))).json().resume).toMatchObject({ passkeys: 2, keyCheckCode: keyCheckCode(new Uint8Array(pk1.cosePublicKey)) });
     const two = await b.post(acceptUrl(pk.token, '/finish'), {});
-    expect([two.statusCode, two.json()]).toEqual([201, { keyCheckCode: null }]);
+    expect([two.statusCode, two.json()]).toEqual([201, { keyCheckCode: keyCheckCode(new Uint8Array(pk1.cosePublicKey)) }]);
     const { rows: regs } = await t.deps.db.query(
       `select 1 from staff_key_registrations r join staff_invites i on i.id = r.invite_id where i.id = $1`,
       [pk.inviteId],

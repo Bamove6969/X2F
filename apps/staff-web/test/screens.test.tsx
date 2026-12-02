@@ -296,13 +296,15 @@ describe('Invite', () => {
     const api = fakeApi({
       'GET /staff/v1/invites/accept/:token': { body: { ...view, resume: { keys: 0, passkeys: 0, pgp: 0, keyCheckCode: null } } },
       'POST /staff/v1/invites/accept/:token/key/start': { body: { options: { challenge: 'r' } } },
-      'POST /staff/v1/invites/accept/:token/key/finish': { status: 201, body: { kind: 'passkey', keyCheckCode: null } },
-      'POST /staff/v1/invites/accept/:token/finish': { status: 201, body: { keyCheckCode: null } },
+      'POST /staff/v1/invites/accept/:token/key/finish': { status: 201, body: { kind: 'passkey', keyCheckCode: 'PK12-CD34-EF56-GH78' } },
+      'POST /staff/v1/invites/accept/:token/finish': { status: 201, body: { keyCheckCode: 'PK12-CD34-EF56-GH78' } },
     });
     await open('/invite/tok_6');
     const finish = () => button('Finish')!;
     await click(button('Tap key to register', row('Passkey')));
     expect(finish().disabled).toBe(true);
+    // Lead call, round 3: a passkey's key check code shows as a security key's does.
+    expect(document.querySelector('[data-part="key-check"]')?.textContent).toBe(keyCheckLine('PK12-CD34-EF56-GH78'));
     await click(button('Tap key to register', row('Passkey')));
     expect(finish().disabled).toBe(false);
     await click(finish());

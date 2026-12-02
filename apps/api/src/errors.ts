@@ -233,6 +233,9 @@ export type ApiErrorCode =
   | 'two-factors-required'
   | 'owner-protected'
   | 'owner-needs-two-keys'
+  // Lead call, 2 Dec 2026 (round 3): a staff member removing the last key the moderation gate pins
+  // (registered through an invite or reset link); only a security reset registers new ones.
+  | 'last-ruling-key'
   // Owner G3 (7 Nov): a moderator holds a security key, a PGP key and a passkey. Not answered since
   // D-070 (owner p11-19, 9 Nov), which made the security key optional: see the next code.
   | 'all-three-methods-required'

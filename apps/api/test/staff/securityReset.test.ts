@@ -4,7 +4,7 @@
 // hands the person a one-time re-enrolment link on the invite pages, keeping their login name, role
 // and hours, instead of a password (staff have no passwords; Q-B3).
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { KeyTapIntent } from '@x2f/staff';
+import { keyCheckCode, type KeyTapIntent } from '@x2f/staff';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { verifyLogChain } from '../../src/log/verify.js';
 import { purgeStaffInviteLeftovers } from '../../src/staff/invites.js';
@@ -127,9 +127,11 @@ describe('the owner resets a staff member\'s security (D-032, owner G60)', () =>
     expect((await addPgp(b, r.token, await genKey())).statusCode).toBe(201);
     const early = await b.post(acceptUrl(r.token, '/finish'), {});
     expect([early.statusCode, errorOf(early)]).toEqual([409, 'two-factors-required']);
-    expect((await addKey(b, r.token, t.newKey({ passkey: true }), 'passkey')).statusCode).toBe(201);
+    const passkey = t.newKey({ passkey: true });
+    expect((await addKey(b, r.token, passkey, 'passkey')).statusCode).toBe(201);
     const fin = await b.post(acceptUrl(r.token, '/finish'), {});
-    expect([fin.statusCode, fin.json()]).toEqual([201, { keyCheckCode: null }]);
+    // The passkey's key check code (lead call, round 3): the owner has something to compare.
+    expect([fin.statusCode, fin.json()]).toEqual([201, { keyCheckCode: keyCheckCode(new Uint8Array(passkey.cosePublicKey)) }]);
     expect((await t.deps.db.query('select login_tag, trade_tag from accounts where id = $1', [mod.id])).rows[0]).toEqual(before);
     expect((await t.deps.db.query('select role, has_security_key, switched_off_at, removed_at from staff_members where account_id = $1', [mod.id])).rows)
       .toEqual([{ role: 'mod', has_security_key: false, switched_off_at: null, removed_at: null }]);

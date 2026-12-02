@@ -26,7 +26,7 @@ import { hasCertificateChain, isUnknownAuthenticator, withoutAttestation } from 
 import { consumeChallenge, takeStartBudgetUnlessOpen, type ChallengeRow } from './challenges.js';
 import { confirmerOf, issueConfirmToken, onlyIfNew, passedOnWindow, recheckWindowInTx, requireConfirm, staleTermsOnlyToExtend } from './confirm.js';
 import { deviceHash, ensureDeviceCookie } from './device.js';
-import { completeLogin, type LoginResult } from './login.js';
+import { completeLogin, type LoginResult, type OneFactorRule } from './login.js';
 import { assertMethodAllowed } from './methods.js';
 import { realmOf, requireSession, startSession } from './sessions.js';
 import { requireLiveSessionInTx, withTx } from './liveSession.js';
@@ -723,7 +723,7 @@ export type LoginRealm = 'trader' | 'staff';
 interface LoginRouteOptions {
   kinds: AccountKind[];
   /** Owner G3: one factor is enough on a known device for this account (the staff app decides). */
-  oneFactorOnKnownDevice?: (accountId: string, device: Buffer) => Promise<boolean>;
+  oneFactorOnKnownDevice?: OneFactorRule;
   /**
    * Owner Jess, 2 Dec 2026 (the staff app): a staff member's passkey may be the first factor, by a
    * discoverable request (`start {}`; no login name, so no credential list to give a name away).
