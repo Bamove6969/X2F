@@ -338,6 +338,15 @@ source escrow settling as a `dispute-seller` refund (`mod_settled_statements` / 
 no fee output, so no double charge). A refusal is logged
 `fee-owed-refused-<reason>` and the work skipped, never final. There is no separate on/off switch
 (MOD_LIEN_RECOVERY governs liens only).
+A signed attestation the API does not take (any answer but 201) stays unposted, and its owed-fee
+parts stop counting while it does (`freeFeeOwedUnposted`): otherwise a trade that never goes ahead
+would hold the debt for good, since the watcher only watches posted trades. Before the same
+attestation is posted again its freed parts count again, each only if it still fits
+(`reclaimFeeOwed`, the same locks and limits as `recordFeeOwed`); if another trade took the room
+meanwhile, it is refused `fee-owed-refused-over-owed` and not posted. Safe on the API's word: no
+escrow exists without this service's own party, which starts only after a 201 and the reclaim.
+(Lien recoveries recorded with such an attestation are not freed this way: unchanged, a known gap,
+NEEDS_LEAD_LIEN_UNPOSTED.)
 
 **Known edges.**
 - Which of the owner's rates applies (the settings and the debt's age at take) is the API's word: the

@@ -11,6 +11,7 @@ import {
   INTERNAL_AT_HEADER,
   INTERNAL_SIG_HEADER,
   internalSignedBytes,
+  isAttestedTerms,
   LIEN_BUYER_KEEPS_ATOMIC,
   LIEN_DEFAULT_RATE_BPS,
   LIEN_RECOVERY_MIN_ATOMIC,
@@ -95,7 +96,7 @@ async function trader(code: string, role: 'buyer' | 'seller'): Promise<{ id: Ide
  * the injected fetch. It CHECKS every moderation signature exactly as the real listeners do, and
  * records what was posted.
  */
-function fakeNetwork(work: () => WorkItem[], watch?: () => unknown[]) {
+function fakeNetwork(work: () => WorkItem[], watch?: () => unknown[], o: { attestationStatus?: () => number } = {}) {
   const reports: Array<{ attestation: Attestation; sig: string }> = [];
   const registered: Array<{ channel: string; signPublics: Record<Role, string> }> = [];
   const refused: string[] = [];
@@ -105,6 +106,8 @@ function fakeNetwork(work: () => WorkItem[], watch?: () => unknown[]) {
   const lienStatements: Array<{ statement: LienStatement; sig: string }> = [];
   /** The watcher's reports (chain, settled, ...), when a watch list is served. */
   const watchReports: Array<{ kind: string; trade: string }> = [];
+  /** Attestations the fake API refused, as the real report route does (bad-attestation, terms-mismatch). */
+  const badAttestations: Array<{ trade: string; error: string }> = [];
   const modKey = sodium.from_hex(modSign.public);
   const fetch: Fetch = async (url, init) => {
     const reply = (status: number, body: unknown = {}) => ({ status, json: async () => body });
@@ -124,7 +127,19 @@ function fakeNetwork(work: () => WorkItem[], watch?: () => unknown[]) {
         if (watch && body.kind !== 'attestation' && body.kind !== 'refused' && body.kind !== 'lien-statement') watchReports.push({ kind: body.kind, trade: body.trade });
         else if (body.kind === 'refused') refusals.push({ trade: body.trade, reason: body.reason });
         else if (body.kind === 'lien-statement') lienStatements.push({ statement: body.statement, sig: body.sig });
-        else reports.push({ attestation: body.attestation, sig: body.sig });
+        else {
+          // As the API's report route (apps/api/src/internal/routes.ts): the signature over the
+          // attestation and the terms' shape (isAttestedTerms), else 400 bad-attestation.
+          const a = body.attestation;
+          const sigOk = typeof body.sig === 'string' && sodium.crypto_sign_verify_detached(sodium.from_hex(body.sig), attestationBytes(a), modKey);
+          if (!sigOk || !isAttestedTerms(a.terms)) {
+            badAttestations.push({ trade: a?.trade, error: 'bad-attestation' });
+            return reply(400, { error: 'bad-attestation' });
+          }
+          const status = o.attestationStatus?.() ?? 201;
+          if (status !== 201) return reply(status, { error: 'refused' });
+          reports.push({ attestation: body.attestation, sig: body.sig });
+        }
         return reply(201, { ok: true });
       }
       return reply(404);
@@ -143,7 +158,7 @@ function fakeNetwork(work: () => WorkItem[], watch?: () => unknown[]) {
     if (u.origin === RELAY && u.pathname === '/v1/admin/trades/close' && watch) return reply(200, { ok: true });
     return reply(404);
   };
-  return { fetch, reports, registered, refused, refusals, lienStatements, watchReports };
+  return { fetch, reports, registered, refused, refusals, lienStatements, watchReports, badAttestations };
 }
 
 /** The running service: one at a time (instance lock, security review 7 Nov finding 2), so a new start is a restart. */
@@ -1597,7 +1612,27 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
     const reasons: string[] = [];
     const done = await (await moderation(net.fetch, () => {}, (e) => void reasons.push(e.reason), rulings === null ? {} : { lienRulings: rulings })).tick();
     const signed = (await db.query('select 1 from signed_terms where trade = $1', [code])).rows.length === 1;
-    return { code, done, signed, reasons, net };
+    return { code, done, signed, reasons, net, buyer, seller };
+  }
+  /**
+   * Review of 0dff897b5 (B1): the round trip. The reported attestation passes the API's report checks
+   * (the fake network refuses a bad one, as the real route does) and the debtor's own device accepts
+   * it with the figure it confirmed, so a field the signer drops fails here.
+   */
+  async function roundTrip(n: Awaited<ReturnType<typeof debtorTrade>>, side: 'buyer' | 'seller', figure: bigint, rateBps: number) {
+    expect(n.net.badAttestations).toEqual([]);
+    const report = n.net.reports.find((x) => x.attestation.trade === n.code)!;
+    const terms = report.attestation.terms!;
+    expect(isAttestedTerms(terms)).toBe(true);
+    expect(side === 'buyer' ? [terms.buyerFeeOwedAtomic, terms.buyerFeeOwedRateBps] : [terms.sellerFeeOwedAtomic, terms.sellerFeeOwedRateBps]).toEqual([figure.toString(), rateBps]);
+    const id = (side === 'buyer' ? n.buyer : n.seller).id;
+    await expect(
+      verifyAttestation(report.attestation, report.sig, modSign.public, {
+        trade: n.code, role: side, signPublic: id.signPublic, boxPublic: id.boxPublic,
+        deal: { ...DEAL, ...(side === 'buyer' ? { buyerFeeOwedAtomic: figure } : { sellerFeeOwedAtomic: figure }) },
+        ownAddress: side === 'buyer' ? N_TERMS.buyerPayout : N_TERMS.sellerRefund, identityCreatedAt: NOW.getTime(),
+      }),
+    ).resolves.toBeUndefined();
   }
   const buyerSource = (parts: unknown[], buyerAccount = DEBTOR) => ({ buyerAccount, parts });
   const sellerSource = (parts: unknown[], sellerAccount = DEBTOR) => ({ sellerAccount, parts });
@@ -1606,8 +1641,9 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
 
   it('signs the buyer\'s owed fee its records back, pins the debt on first sight and records the part', async () => {
     const src = await sourceTrade();
-    const n = await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n)]));
+    const n = await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n)]), owes, N_TERMS, 5000);
     expect(n.done).toEqual([n.code]);
+    await roundTrip(n, 'buyer', 1_000_000_000n, 5000);
     const report = n.net.reports.find((x) => x.attestation.trade === n.code)!;
     expect(report.attestation.terms?.buyerFeeOwedAtomic).toBe('1000000000');
     expect(report.attestation.terms?.sellerFeeOwedAtomic).toBeUndefined();
@@ -1618,8 +1654,9 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
 
   it('signs the seller\'s owed fee (funded on top) and records it on the seller side', async () => {
     const src = await sourceTrade();
-    const n = await debtorTrade('seller', SOURCE_FEE, sellerSource([part(src, SOURCE_FEE)]));
+    const n = await debtorTrade('seller', SOURCE_FEE, sellerSource([part(src, SOURCE_FEE)]), owes, N_TERMS, 7500);
     expect(n.done).toEqual([n.code]);
+    await roundTrip(n, 'seller', SOURCE_FEE, 7500);
     const report = n.net.reports.find((x) => x.attestation.trade === n.code)!;
     expect(report.attestation.terms?.sellerFeeOwedAtomic).toBe(SOURCE_FEE.toString());
     expect(await collections()).toEqual([{ trade: n.code, debtor_side: 'seller', amount: SOURCE_FEE.toString(), freed_at: null }]);
@@ -1753,6 +1790,57 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
       client.release();
     }
     expect(await collections()).toEqual(before);
+  });
+
+  it('review of 0dff897b5: a report the API does not take frees its parts while unposted; a later post counts them again only if they still fit', async () => {
+    const src = await sourceTrade();
+    const freedOf = async (code: string) =>
+      (await db.query<{ freed: boolean }>('select freed_at is not null as freed from mod_fee_owed_collections where trade = $1', [code])).rows.map((r) => r.freed);
+    const unposted = async (code: string) => (await db.query('select 1 from signed_terms where trade = $1 and posted_at is null', [code])).rows.length === 1;
+    /** A debtor's buy that the fake API answers with `status()` while true. */
+    const pending = async (figure: bigint, status: () => number) => {
+      const code = newTradeCode();
+      const buyer = await trader(code, 'buyer');
+      const seller = await trader(code, 'seller');
+      const item = {
+        trade: code, participants: { buyer: buyer.reg, seller: seller.reg },
+        terms: { ...N_TERMS, buyerFeeOwedAtomic: figure.toString(), buyerFeeOwedRateBps: 10_000 }, feeOwedSource: buyerSource([part(src, figure)]),
+      } as WorkItem;
+      const net = fakeNetwork(() => [item], undefined, { attestationStatus: status });
+      const reasons: string[] = [];
+      const mod = await moderation(net.fetch, () => {}, (e) => void reasons.push(e.reason), { lienRulings: owes });
+      return { code, net, reasons, mod };
+    };
+    // A: signed for 2 of the 2.5 owed, the API answers 503: not posted, the part stops counting.
+    let answer = 503;
+    const a = await pending(2_000_000_000n, () => answer);
+    expect(await a.mod.tick()).toEqual([]);
+    expect(a.reasons).toContain('report-refused-503');
+    expect(await unposted(a.code)).toBe(true);
+    expect(await freedOf(a.code)).toEqual([true]);
+    // The API takes it on the next pass: the part counts again before it is posted.
+    answer = 201;
+    expect(await a.mod.tick()).toEqual([a.code]);
+    expect(await freedOf(a.code)).toEqual([false]);
+    expect(await unposted(a.code)).toBe(false);
+
+    // B: refused (part freed); meanwhile C takes the rest of the debt's room; B's later post is refused
+    // over-owed and nothing is posted, its part staying freed.
+    const b = await pending(500_000_000n, () => 400);
+    expect(await b.mod.tick()).toEqual([]);
+    expect(await freedOf(b.code)).toEqual([true]);
+    const c = await pending(500_000_000n, () => 201);
+    expect(await c.mod.tick()).toEqual([c.code]);
+    // B's work item served again (its stored signed attestation is reused): the reclaim refuses first.
+    const reasons: string[] = [];
+    const bRetry = await moderation(b.net.fetch, () => {}, (e) => void reasons.push(e.reason), { lienRulings: owes });
+    expect(await bRetry.tick()).toEqual([]);
+    expect(reasons).toContain('fee-owed-refused-over-owed');
+    expect(await freedOf(b.code)).toEqual([true]);
+    expect(await unposted(b.code)).toBe(true);
+    // Never more counted than owed: A's 2 and C's 0.5.
+    const counted = await db.query<{ s: string }>('select coalesce(sum(amount_atomic), 0)::text as s from mod_fee_owed_collections where fee_owed_id = $1 and freed_at is null', [DEBT]);
+    expect(counted.rows[0]!.s).toBe(SOURCE_FEE.toString());
   });
 
   it('owed fees and a lien recovery together stay within the caps every co-signer checks', async () => {

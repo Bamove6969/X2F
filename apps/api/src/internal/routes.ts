@@ -125,6 +125,14 @@ interface RegisteredRow {
    * Owed fees (disputes/feeOwed.ts): the buyer's figure (the sum of its open holds) and the seller's
    * (fixed at take), and each side's open holds with their debts, for the moderation service to
    * check against its own record (apps/moderation feeOwed.ts).
+   *
+   * The buyer's figure has no column of its own: it is the sum of the trade's OPEN buyer holds, read
+   * when the terms are built. This fails closed: a hold released before the attestation (stale, or the
+   * trade closed) drops out of the figure, so the terms change and an attestation signed with the old
+   * figure no longer matches (`sameTerms`, 409 terms-mismatch); the buyer's device, which confirmed
+   * the old figure, refuses any other. Nothing is ever signed for a part no open hold backs. (The
+   * seller's figure is fixed on the trade, and its work is not served unless its open holds back all
+   * of it: the `seller_fee_owed_atomic = sum(open holds)` filter in the work query.)
    */
   fee_owed_buyer: string;
   fee_owed_seller: string;

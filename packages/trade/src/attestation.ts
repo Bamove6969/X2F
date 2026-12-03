@@ -90,8 +90,11 @@ export interface AttestedTerms {
   /**
    * The collection rate each owed fee was worked out at (basis points, 1..10000; owner 2 Dec 2026:
    * 50% for a debt's first 7 days, 75% after), pinned at take: present exactly when its figure is.
-   * Every co-signer checks the figure is at most this share of the proceeds (buyer) or the amount
-   * at take (seller) (`checkFeeOwed`), so a later change of the owner's rates never makes it wrong.
+   * The moderation service (before signing) and each device (`verifyAttestation`) check the figure
+   * is at most this share of the take-time proceeds (buyer) or amount at take (seller)
+   * (`checkFeeOwedRates`; the caps with a lien are `checkFeeOwed`). The moderation service's
+   * `signAttestation` must copy both fields: `isAttestedTerms` refuses a figure without its rate.
+   * Pinned, so a later change of the owner's rates never makes a signed figure wrong.
    */
   buyerFeeOwedRateBps?: number;
   sellerFeeOwedRateBps?: number;

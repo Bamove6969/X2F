@@ -7,7 +7,7 @@ import { CHAT_AFTER_DISPUTE_DAYS, CHAT_PRETRADE_IDLE_DAYS, channelFor, isClosed,
 import sodium from 'libsodium-wrappers';
 import type pg from 'pg';
 import { AttestRefused, attestChat, attestTrade, BadTerms, checkWork } from './attest.js';
-import { checkFeesOwed, FeeOwedRefused, recordFeeOwed } from './feeOwed.js';
+import { checkFeesOwed, FeeOwedRefused, freeFeeOwedUnposted, reclaimFeeOwed, recordFeeOwed } from './feeOwed.js';
 import { checkLienRecoveries, LienRefused, markLienStatementPosted, recordLienRecovery, unpostedLienStatements, type LienRates, type LienRulings } from './lienRecovery.js';
 import { loadChatIdentity, loadEscrow, loadParty, saveChatIdentity, saveParty, sweepTag, walletPassword } from './keystore.js';
 import { createLink, type ChatShredOrder, type ChatWorkItem, type Fetch, type Link, type TradeShredOrder, type WatchItem, type WorkItem } from './link.js';
@@ -595,8 +595,25 @@ export async function startModeration(o: ModerationOptions, deps: ModerationDeps
           log({ reason: 'relay-register-failed' });
           continue;
         }
-        const posted = await link.postReport({ kind: 'attestation', attestation, sig });
+        // Owed fees: parts freed by an earlier refused report count again before it is posted again,
+        // only if they still fit (else FeeOwedRefused, logged below, and nothing is posted).
+        {
+          const client = await o.db.connect();
+          try {
+            await client.query('begin');
+            await reclaimFeeOwed(client, code, { feeWallet: o.feeWallet, payrollWallet: o.payrollWallet });
+            await client.query('commit');
+          } catch (e) {
+            await client.query('rollback');
+            throw e;
+          } finally {
+            client.release();
+          }
+        }
+        const posted = await link.postReport({ kind: 'attestation', attestation, sig }).catch(() => 0);
         if (posted !== 201) {
+          // Not taken: its owed-fee parts stop counting while it stays unposted (freeFeeOwedUnposted).
+          await freeFeeOwedUnposted(o.db, code);
           log({ reason: `report-refused-${posted}` });
           continue;
         }

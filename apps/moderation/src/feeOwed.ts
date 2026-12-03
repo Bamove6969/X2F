@@ -239,3 +239,61 @@ export async function recordFeeOwed(c: pg.PoolClient, trade: string, p: CheckedF
     [trade, p.side, p.feeOwedId, p.amountAtomic.toString()],
   );
 }
+
+/**
+ * Review of 0dff897b5 (refused reports): the parts recorded with an attestation the API did not take
+ * (any answer but 201, or none) stop counting while the attestation stays unposted, so a debt is
+ * never held by a trade that cannot go ahead. Safe on the API's word alone: no escrow can be set up
+ * without this service's own party, which starts only after a 201 and after `reclaimFeeOwed` counted
+ * the parts again. The watcher never frees an unposted trade's parts (it watches posted trades only),
+ * so a freed part of an unposted trade is always one this freed.
+ */
+export async function freeFeeOwedUnposted(db: Pick<pg.Pool, 'query'>, trade: string): Promise<void> {
+  await db.query(
+    `update mod_fee_owed_collections k set freed_at = now()
+      where k.trade = $1 and k.freed_at is null
+        and exists (select 1 from signed_terms s where s.trade = k.trade and s.posted_at is null)`,
+    [trade],
+  );
+}
+
+/**
+ * Before an unposted attestation is posted again: its parts freed by a refused report count again,
+ * each only if it still fits (rules 3 and 6 as `recordFeeOwed`, under the same locks in the same
+ * order); otherwise FeeOwedRefused('over-owed') and the caller rolls back and does not post (the
+ * room went to another trade meanwhile; this one waits until the API ends it). Nothing to do when
+ * none is freed.
+ */
+export async function reclaimFeeOwed(c: pg.PoolClient, trade: string, d: { feeWallet: string; payrollWallet: string }): Promise<void> {
+  const posted = await c.query('select 1 from signed_terms where trade = $1 and posted_at is null', [trade]);
+  if ((posted.rowCount ?? 0) === 0) return;
+  const { rows } = await c.query<{ id: string; fee_owed_id: string; amount_atomic: string; source_code: string; owed: string }>(
+    `select k.id::text, k.fee_owed_id, k.amount_atomic::text, f.source_code, f.amount_atomic::text as owed
+       from mod_fee_owed_collections k join mod_fees_owed f on f.fee_owed_id = k.fee_owed_id
+      where k.trade = $1 and k.freed_at is not null
+      order by f.source_code, k.fee_owed_id, k.id`,
+    [trade],
+  );
+  for (const r of rows) {
+    await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`x2f-fee-owed:${r.source_code}`]);
+    await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`x2f-fee-owed:${r.fee_owed_id}`]);
+    const facts = await sourceFacts(c, r.source_code, d.feeWallet, d.payrollWallet);
+    if (facts === null) throw new FeeOwedRefused('source-unknown');
+    const sourceFee = escrowPlan({ amountAtomic: facts.recorded.amountAtomic, poster: facts.recorded.poster }).feeAtomic;
+    const forSource = BigInt(
+      (
+        await c.query<{ s: string }>(
+          `select coalesce(sum(k.amount_atomic), 0)::text as s from mod_fee_owed_collections k join mod_fees_owed f on f.fee_owed_id = k.fee_owed_id
+            where f.source_code = $1 and k.freed_at is null`,
+          [r.source_code],
+        )
+      ).rows[0]!.s,
+    );
+    const forDebt = BigInt(
+      (await c.query<{ s: string }>('select coalesce(sum(amount_atomic), 0)::text as s from mod_fee_owed_collections where fee_owed_id = $1 and freed_at is null', [r.fee_owed_id])).rows[0]!.s,
+    );
+    const amount = BigInt(r.amount_atomic);
+    if (forSource + amount > sourceFee || forDebt + amount > BigInt(r.owed)) throw new FeeOwedRefused('over-owed');
+    await c.query('update mod_fee_owed_collections set freed_at = null where id = $1', [r.id]);
+  }
+}
