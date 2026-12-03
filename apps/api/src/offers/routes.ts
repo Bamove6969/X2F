@@ -177,9 +177,13 @@ export interface MyOffer {
    * A live offer that nobody can see right now, and why (review M4): the site's emergency stop,
    * the account's trading hold or active lien (Task 25), a trade it has not rated yet (Plan 5 Task 3, P5-A4), every one of its
    * methods under legal review, or none of its currencies with a market price now (Task 34 review
-   * M4). Absent when the offer is listed or paused.
+   * M4). Owner 2 Dec 2026: `below-min-trade` when no band of it can reach the minimum trade size
+   * with any method in any priced currency, so the lists leave it off for everyone else
+   * (`belowMinTradeEverywhere`, as toCard trims). Absent when the offer is listed or paused.
    */
-  hidden?: 'trading-paused' | 'trading-hold' | 'lien' | 'trade-ban' | 'review-pending' | 'method-unavailable' | 'no-price';
+  hidden?: 'trading-paused' | 'trading-hold' | 'lien' | 'trade-ban' | 'review-pending' | 'method-unavailable' | 'no-price' | 'below-min-trade';
+  /** With `hidden: 'below-min-trade'` only: the minimum trade size now, XMR atomic units (as 409 `below-min-trade`'s `minAtomic`). */
+  minTradeAtomic?: string;
   createdAt: string;
 }
 
@@ -553,6 +557,27 @@ export function reachableTiers(
     return rate === null || atomicForFiat(BigInt(t.max), rate) >= minAtomic;
   });
   return out.length > 0 ? out : null;
+}
+
+/**
+ * Owner 2 Dec 2026: whether no list shows the offer to anyone else because of the minimum trade
+ * size: for every currency with a market price now (the list's own condition) and every method
+ * offered in it that may be offered now, no band for that method is reachable (`reachableTiers`,
+ * as toCard leaves it off). An offer with no priced currency or no available method is not judged
+ * here (`no-price` / `method-unavailable` say why it is hidden).
+ */
+export function belowMinTradeEverywhere(unit: AmountUnit, flex: Flex, prices: Pick<MarketPrices, 'current'>, minAtomic: bigint): boolean {
+  let judged = false;
+  for (const c of flex.currencies) {
+    if (prices.current(c.currency) === null) continue;
+    for (const m of flex.methods) {
+      if (!m.currencies.includes(c.currency) || !isAvailable(m.methodId)) continue;
+      judged = true;
+      const reachable = reachableTiers(unit, c.tiers, c.currency, m, prices, minAtomic);
+      if (reachable !== null && reachable.some((t) => t.methodIds === null || t.methodIds.includes(m.methodId))) return false;
+    }
+  }
+  return judged;
 }
 
 function toCard(
@@ -1300,6 +1325,9 @@ export function offerRoutes(app: FastifyInstance): void {
               ? 'review-pending'
               : null;
     const flex = await loadFlex(deps.db, rows.map((r) => r.id));
+    // Owner 2 Dec 2026: a live offer whose bands can never reach the minimum trade size is left off
+    // every other trader's list; say so here (read once, only when there is a live offer to judge).
+    const minAtomic = rows.some((r) => r.status === 'live') ? await readMinTradeAtomic(deps.db) : null;
     return rows.map((r) => {
       const f = flex.get(r.id)!;
       const first = f.methods[0]!;
@@ -1331,8 +1359,10 @@ export function offerRoutes(app: FastifyInstance): void {
           accountHidden ??
           (!f.methods.some((m) => isAvailable(m.methodId)) ? 'method-unavailable'
           : f.currencies.every((c) => deps.prices.current(c.currency) === null) ? 'no-price'
+          : belowMinTradeEverywhere(r.amount_unit, f, deps.prices, minAtomic!) ? 'below-min-trade'
           : null);
         if (hidden !== null) out.hidden = hidden;
+        if (hidden === 'below-min-trade') out.minTradeAtomic = minAtomic!.toString();
       }
       return out;
     });

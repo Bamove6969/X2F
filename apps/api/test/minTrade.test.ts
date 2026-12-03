@@ -300,3 +300,55 @@ describe('Away', () => {
     expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({ [low]: 'paused', [ok]: 'live' });
   });
 });
+
+describe('My offers (GET /v1/account/offers)', () => {
+  type Mine = { id: string; status: string; hidden?: string; minTradeAtomic?: string };
+  async function mine(who: Who): Promise<Map<string, Mine>> {
+    const res = await who.browser.get('/v1/account/offers');
+    expect(res.statusCode, res.body).toBe(200);
+    return new Map((res.json() as Mine[]).map((o) => [o.id, o]));
+  }
+
+  it('says `below-min-trade` (with the minimum) only on a live offer no band of which can reach it', async () => {
+    const p = await person();
+    await setMin(1n);
+    // 0.001 to 0.002 XMR, and $1 to $1 (0.00303 XMR at $330): wholly below 0.004 XMR.
+    const lowXmr = await posted(p, offer('xmr', '1000000000', '2000000000'));
+    const lowFiat = await posted(p, offer('fiat', '1', '1'));
+    // Starts below it but reaches it: still listed, so not hidden.
+    // (Three offers: the per-side cap.)
+    const straddles = await posted(p, offer('xmr', '1000000000', XMR.toString()));
+    // Under a minimum of 1 atomic unit nothing is hidden.
+    for (const o of (await mine(p)).values()) expect(o.hidden, o.id).toBeUndefined();
+    await setMin(null);
+    const all = await mine(p);
+    expect(all.get(lowXmr)).toMatchObject({ status: 'live', hidden: 'below-min-trade', minTradeAtomic: DEFAULT_MIN.toString() });
+    expect(all.get(lowFiat)).toMatchObject({ status: 'live', hidden: 'below-min-trade', minTradeAtomic: DEFAULT_MIN.toString() });
+    expect(all.get(straddles)!.hidden).toBeUndefined();
+    expect(all.get(straddles)!.minTradeAtomic).toBeUndefined();
+    // The lists agree: another trader sees only the one that can reach the minimum.
+    const list = (await viewer.browser.get('/v1/offers?side=sell&method=ZELLE&currency=USD')).json() as { id: string }[];
+    const ids = new Set(list.map((c) => c.id));
+    expect([lowXmr, lowFiat, straddles].map((id) => ids.has(id))).toEqual([false, false, true]);
+    // A paused offer is hidden from everyone anyway: no reason.
+    expect((await p.browser.patch(`/v1/offers/${lowXmr}`, { status: 'paused' })).statusCode).toBe(200);
+    const after = (await mine(p)).get(lowXmr)!;
+    expect(after.status).toBe('paused');
+    expect(after.hidden).toBeUndefined();
+    expect(after.minTradeAtomic).toBeUndefined();
+  });
+
+  it('an account-wide reason comes first', async () => {
+    const p = await person();
+    await setMin(1n);
+    const low = await posted(p, offer('xmr', '1000000000', '2000000000'));
+    await setMin(null);
+    await deps.db.query('update site_flags set trading_paused = true');
+    try {
+      expect((await mine(p)).get(low)).toMatchObject({ hidden: 'trading-paused' });
+      expect((await mine(p)).get(low)!.minTradeAtomic).toBeUndefined();
+    } finally {
+      await deps.db.query('update site_flags set trading_paused = false');
+    }
+  });
+});

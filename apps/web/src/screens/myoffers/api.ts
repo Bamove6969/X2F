@@ -2,7 +2,7 @@
 // fails loudly. Shapes from apps/api/src/offers/routes.ts (`MyOffer`, `OfferSwitchResult`), built
 // in the same task:
 //   GET  /v1/account/offers → MyOffer[] (live and paused, newest first; `hidden` on a live offer
-//        nobody can see now)
+//        nobody can see now, with `minTradeAtomic` beside `hidden: 'below-min-trade'`)
 //   POST /v1/account/offers/status { ids: string[] | 'all', status: 'live' | 'paused' }
 //        → { status, results: { id, status?, refused? }[] }, one result per offer named (or every
 //        offer of mine for 'all'); a refused offer keeps its status and says why.
@@ -40,6 +40,8 @@ export interface MyOffer {
   payWindowMin?: number;
   /** A live offer nobody can see right now, and why (review M4). */
   hidden?: (typeof HIDDEN_REASONS)[number];
+  /** With `hidden: 'below-min-trade'`: the minimum trade size now, XMR atomic units (owner 2 Dec 2026). */
+  minTradeAtomic?: bigint;
 }
 
 export interface SwitchResult {
@@ -139,6 +141,14 @@ export function parseMyOffers(raw: unknown): MyOffer[] {
       const hidden = HIDDEN_REASONS.find((h) => h === o.hidden);
       if (hidden === undefined) throw shape();
       out.hidden = hidden;
+    }
+    // Only beside `hidden: 'below-min-trade'`; the line falls back to no figure without it.
+    if (o.minTradeAtomic !== undefined) {
+      // not-a-refusal: a hidden reason on GET /v1/account/offers, said in the row's status line
+      if (out.hidden !== 'below-min-trade') throw shape();
+      const min = big(o.minTradeAtomic);
+      if (min <= 0n) throw shape();
+      out.minTradeAtomic = min;
     }
     return out;
   });

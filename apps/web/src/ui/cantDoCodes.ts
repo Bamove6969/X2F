@@ -808,8 +808,14 @@ export const MY_OFFERS_HIDDEN = {
   'method-unavailable': "On, hidden: this payment method isn't available right now",
   // COPY-UNSIGNED (J-16; Task 34 review M4): none of the offer's currencies has a market price now.
   'no-price': 'On, hidden: no market price for its currencies right now',
+  // COPY-UNSIGNED (owner 2 Dec 2026, minimum trade size; DESIGN: wording): no band can reach the
+  // minimum, so the lists leave it off for everyone else. With the minimum known, `myOffersBelowMinLine`.
+  'below-min-trade': 'On, hidden from others: below the smallest trade on X2F',
 } as const;
 export type MyOffersHidden = keyof typeof MY_OFFERS_HIDDEN;
+
+/** COPY-UNSIGNED (owner 2 Dec 2026; DESIGN: wording): `hidden: 'below-min-trade'` with the minimum the API sent (XMR atomic units). */
+export const myOffersBelowMinLine = (minAtomic: bigint): string => `${MY_OFFERS_HIDDEN['below-min-trade']} (${minTradeXmrText(minAtomic)} XMR)`;
 
 // ---------------------------------------------------------------------------------------------
 // Plan 2 Task 16: new-device approval. COPY-UNSIGNED (Plan 3 Task 41).
