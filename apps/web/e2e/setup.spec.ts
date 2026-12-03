@@ -159,7 +159,7 @@ async function toPasskeyStep(page: Page, display: string, login: string): Promis
   await expect(page).toHaveURL(/\/setup\/passkey\?/);
 }
 
-const TERMS_VERSION = '2026-11-26b';
+const TERMS_VERSION = '2026-12-03';
 /** The board's example message (SetupPgpChallenge), so the page shows exactly the board's text. */
 const BOARD_MESSAGE = '-----BEGIN PGP MESSAGE-----\nhF4DkR7c2x9mPq0SAQdA4vJ8u2Lk0aQz\nWm3n…\n-----END PGP MESSAGE-----';
 /** A 95-character standard address ending like the board's example ("…k3Fz"). */

@@ -32,7 +32,10 @@
 // the custody line in place of the MSB claim, retention words matched to the code). COPY-UNSIGNED.
 // 2026-11-26b: the public name is called the Trade Tag ("display name" becomes "Trade Tag"), and the line about
 // password fingerprints is gone (passwords were removed from the product). COPY-UNSIGNED.
-export const TERMS_TEXT_VERSION = '2026-11-26b';
+// 2026-12-03: section 5 says closed disputes and appeals may be sanitized with the internal privacy tool and
+// used for moderator training, and are permanently deleted 90 days after they close (or sooner if deleted
+// manually); section 6's retention line names the appeal too. COPY-UNSIGNED.
+export const TERMS_TEXT_VERSION = '2026-12-03';
 
 /**
  * A paragraph of the text, or a paragraph followed by a bulleted list (owner demo notes 13 Nov,
@@ -60,9 +63,9 @@ export const TERMS_DRAFT_NOTE = '';
  */
 export const TERMS_CHANGES: readonly string[] = [
   // not-a-refusal: a summary of what changed in the Terms, not a rule the reader ran into
-  'Your public name is now called your Trade Tag.',
+  'Disputes: closed disputes and appeals may be sanitized with our internal privacy tool and used for moderator training, then permanently deleted 90 days after they close (or sooner if deleted manually).',
   // not-a-refusal: a summary of what changed in the Terms, not a rule the reader ran into
-  'Privacy: the line about password fingerprints is gone, since X2F no longer uses passwords.',
+  'Privacy: a disputed trade’s chat is kept for 90 days after its dispute or appeal closes.',
 ];
 
 /** The board's key points, shown above the full text. */
@@ -133,12 +136,13 @@ export const TERMS: TermsSection[] = [
       // not-a-refusal: Terms text that explains how X2F works, not a rule the reader ran into
       "Trade chats are encrypted, and X2F’s servers log no IP addresses, even during a dispute. When a dispute is opened, the assigned moderator is granted temporary decryption access to the trade chat and evidence to review what happened. A moderator’s primary goal is to see valid trades completed, or to execute a full reversal if the trade cannot be salvaged.",
       "If either party disagrees with a ruling, they may request one appeal. A senior moderator will review the case with the same access and issue a final, binding decision. All moderator actions are logged internally for auditing and accountability.",
+      "Closed disputes and appeals may be sanitized with our internal privacy tool to remove private and confidential information and may then be used for moderator training. They are permanently deleted 90 days after the dispute or appeal closes (or sooner if deleted manually).",
     ],
   },
   {
     heading: PRIVACY_HEADING,
     paragraphs: [
-      "X2F gives access to a completed trade and its chat for 30 days after the trade ends. After that, the chat, its messages and the payment proofs in it are permanently purged. If there was a dispute, the trade’s chat is kept for 90 days after the dispute closes, and is then purged. The wallet addresses used in a trade are deleted 90 days after it ends. What stays is a stripped record of each trade (its code, the two accounts, the amounts and how it ended), so trade counts and reputation keep working. X2F uses no analytics or tracking, its servers log no IP addresses, and it automatically strips Exif and device metadata from uploaded payment proofs.",
+      "X2F gives access to a completed trade and its chat for 30 days after the trade ends. After that, the chat, its messages and the payment proofs in it are permanently purged. If there was a dispute or an appeal, the trade’s chat is kept for 90 days after the dispute or appeal closes, and is then purged. The wallet addresses used in a trade are deleted 90 days after it ends. What stays is a stripped record of each trade (its code, the two accounts, the amounts and how it ended), so trade counts and reputation keep working. X2F uses no analytics or tracking, its servers log no IP addresses, and it automatically strips Exif and device metadata from uploaded payment proofs.",
       "What we do keep: your login ID and Trade Tag, your login keys, which Terms version you accepted, your ads, your trades and their encrypted chats for the times above, your ratings, and a log of what our moderators do.",
     ],
   },
