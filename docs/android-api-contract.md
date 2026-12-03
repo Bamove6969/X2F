@@ -198,13 +198,13 @@ to emulate, or a server change to decide on before shipping.
    signed or checked: the PGP login challenge is bound to the Origin host, and the device-bound proof
    message includes the origin.
 3. **WebAuthn origin and RP ID.** Registration and assertion responses are verified against
-   `expectedOrigin = X2F_ORIGINS` (https web origins) and `expectedRPID = X2F_RP_ID`. Android's
-   Credential Manager reports `clientDataJSON.origin` as `android:apk-key-hash:<hash>` for a native
-   app, so passkey and security-key ceremonies from the app would fail with 401 `webauthn-failed`
-   until the server also accepts the app's origin. The RP domain also serves no
-   `/.well-known/assetlinks.json`, which Credential Manager requires to use the site's passkeys from
-   an app. Both are server-side decisions; until then WebAuthn works only through a browser or a
-   Custom Tab on the site.
+   `expectedOrigin = X2F_ORIGINS` (https web origins) plus, per account kind, the Android origins in
+   `X2F_ANDROID_APK_KEY_HASHES` (traders and members) or `X2F_ANDROID_STAFF_APK_KEY_HASHES` (staff,
+   empty by default; the owner never), each an exact `android:apk-key-hash:<43 base64url>`.
+   `expectedRPID = X2F_RP_ID` is unchanged. With `X2F_ANDROID_PACKAGE` set, the trader API serves
+   `/.well-known/assetlinks.json` (`get_login_creds`, trader fingerprints only); the reverse proxy
+   on the RP ID host must pass it through. With these unset, app ceremonies fail with 401
+   `webauthn-failed`. See `docs/android-auth.md`.
 4. **Device identity is a cookie.** "Trusted device" (90 days), the login throttle key, new-device
    approval and the staff one-factor-on-a-known-device rule all key on `__Host-x2f_dev` (400-day
    cookie). Clearing the cookie jar makes the phone a new device.
@@ -3377,7 +3377,7 @@ Every literal `new ApiError(status, code)` in apps/api/src. Body: `{ "error": co
 | `not-disputable` | 409 | `reviews/routes.ts` |
 | `not-enough-trades` | 409 | `trades/take.ts` |
 | `not-fee-wallet` | 400 | `staff/feeSweep.ts` |
-| `not-found` | 404 | `auth/approval.ts`, `auth/chatKeys.ts`, `auth/deviceBound.ts`, `auth/methods.ts`, `auth/recovery.ts`, `auth/webauthn.ts`, `bans.ts`, `chat/routes.ts`, `disputes/comply.ts`, `disputes/lienGrace.ts`, `disputes/lienRoutes.ts`, `disputes/routes.ts`, `disputes/rulings.ts`, `disputes/staffRoutes.ts`, `escrowSync/routes.ts`, `jabber/routes.ts`, `nudge/routes.ts`, `offers/routes.ts`, `pastrep/routes.ts`, `proof/blurCheck.ts`, `proofs/routes.ts`, `proofs/staffRoutes.ts`, `reputation/badgeRoutes.ts`, `reputation/profile.ts`, `reputation/record.ts`, `reviews/routes.ts`, `routes/account.ts`, `routes/team.ts`, `staff/account.ts`, `staff/activityLog.ts`, `staff/bans.ts`, `staff/devices.ts`, `staff/invites.ts`, `staff/limits.ts`, `staff/members.ts`, `staff/news.ts`, `staff/ownerAlerts.ts`, `staff/pastrep.ts`, `staff/pay.ts`, `staff/performance.ts`, `staff/reviewDisputes.ts`, `staff/training.ts`, `team/limits.ts`, `team/memberSessions.ts`, `team/members.ts`, `team/notes.ts`, `tickets/compromisedRoutes.ts`, `tickets/staffRoutes.ts`, `tickets/store.ts`, `tickets/traderRoutes.ts`, `traders/blocks.ts`, `trades/backupRoutes.ts`, `trades/identity.ts`, `trades/routes.ts`, `trades/store.ts`, `trades/take.ts`, `wallets/routes.ts` |
+| `not-found` | 404 | `auth/approval.ts`, `auth/assetLinks.ts`, `auth/chatKeys.ts`, `auth/deviceBound.ts`, `auth/methods.ts`, `auth/recovery.ts`, `auth/webauthn.ts`, `bans.ts`, `chat/routes.ts`, `disputes/comply.ts`, `disputes/lienGrace.ts`, `disputes/lienRoutes.ts`, `disputes/routes.ts`, `disputes/rulings.ts`, `disputes/staffRoutes.ts`, `escrowSync/routes.ts`, `jabber/routes.ts`, `nudge/routes.ts`, `offers/routes.ts`, `pastrep/routes.ts`, `proof/blurCheck.ts`, `proofs/routes.ts`, `proofs/staffRoutes.ts`, `reputation/badgeRoutes.ts`, `reputation/profile.ts`, `reputation/record.ts`, `reviews/routes.ts`, `routes/account.ts`, `routes/team.ts`, `staff/account.ts`, `staff/activityLog.ts`, `staff/bans.ts`, `staff/devices.ts`, `staff/invites.ts`, `staff/limits.ts`, `staff/members.ts`, `staff/news.ts`, `staff/ownerAlerts.ts`, `staff/pastrep.ts`, `staff/pay.ts`, `staff/performance.ts`, `staff/reviewDisputes.ts`, `staff/training.ts`, `team/limits.ts`, `team/memberSessions.ts`, `team/members.ts`, `team/notes.ts`, `tickets/compromisedRoutes.ts`, `tickets/staffRoutes.ts`, `tickets/store.ts`, `tickets/traderRoutes.ts`, `traders/blocks.ts`, `trades/backupRoutes.ts`, `trades/identity.ts`, `trades/routes.ts`, `trades/store.ts`, `trades/take.ts`, `wallets/routes.ts` |
 | `not-live` | 409 | `staff/pastrep.ts` |
 | `not-refused` | 409 | `disputes/rulings.ts` |
 | `not-requested` | 409 | `proofs/routes.ts` |
