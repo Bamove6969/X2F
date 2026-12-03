@@ -70,6 +70,19 @@ function p256(der: Buffer): KeyObject | null {
 }
 
 /**
+ * Whether `signature` (base64url, IEEE-P1363 r || s, as WebCrypto gives it) is `boundKey`'s
+ * (the session's stored SPKI DER, a P-256 key) ECDSA-SHA-256 signature over `message` (UTF-8).
+ * False for a missing or non-P-256 key and for a signature of any other shape (a DER signature
+ * included). The proof route's whole check; exported for the cross-platform test vectors
+ * (tools/android-crypto-vectors.ts).
+ */
+export function proofSignatureValid(boundKey: Buffer | null, message: string, signature: string): boolean {
+  if (typeof signature !== 'string' || !SIG.test(signature)) return false;
+  const key = boundKey ? p256(boundKey) : null;
+  return key !== null && verify('sha256', Buffer.from(message, 'utf8'), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
+}
+
+/**
  * The public key a login asks its session to be bound to, as SPKI DER, or null (flag off, a staff
  * login, or no header). A header that is there but not a P-256 SPKI key is 400 `bad-request`: the
  * browser asked for binding and must not be left believing it got it.
@@ -205,10 +218,7 @@ export function deviceBoundRoutes(app: FastifyInstance): void {
     );
     if ((used.rowCount ?? 0) === 0) return refused(req);
     const { rows } = await db.query<{ k: Buffer | null }>('select bound_key as k from sessions where id = $1', [sessionId]);
-    const key = rows[0]?.k ? p256(rows[0].k) : null;
-    const message = proofMessage(requestOrigin(req).origin, sessionId, o.challenge);
-    const ok = key !== null && verify('sha256', Buffer.from(message, 'utf8'), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(o.signature, 'base64url'));
-    if (!ok) return refused(req);
+    if (!proofSignatureValid(rows[0]?.k ?? null, proofMessage(requestOrigin(req).origin, sessionId, o.challenge), o.signature)) return refused(req);
     const set = await issueBoundCookie(db, sessionId, now, reply);
     set();
     return { boundUntil: new Date(now.getTime() + BOUND_TTL_MS).toISOString() };
