@@ -258,6 +258,7 @@ export const PUBLIC_ROUTES: Readonly<Record<string, string>> = {
   'GET /v1/terms': 'the Terms and Privacy text and version, read before agreeing at sign-up',
   'GET /v1/pgp/signing-key': "X2F's own public signing key, to check the signed sign-up and login challenges",
   'GET /.well-known/x2f-signing-key.asc': "the same public signing key as a file to import (sign-up v2); public armor only",
+  'GET /.well-known/assetlinks.json': 'Digital Asset Links for the Android app: its package name and signing-certificate fingerprints from config only (404 when unset)',
   'POST /v1/register/name-check': 'create an account: the live "is available" tick for the login name (rate limited per device and site wide, auth/nameCheck.ts); answers { available } only',
   'POST /v1/register/pgp/start': 'create an account (PGP)',
   'POST /v1/register/pgp/finish': 'create an account (PGP)',

@@ -28,6 +28,7 @@ import { confirmerOf, issueConfirmToken, onlyIfNew, passedOnWindow, recheckWindo
 import { deviceHash, ensureDeviceCookie } from './device.js';
 import { completeLogin, type LoginResult, type OneFactorRule } from './login.js';
 import { assertMethodAllowed } from './methods.js';
+import { androidOriginsFor } from './androidOrigins.js';
 import { realmOf, requireSession, startSession } from './sessions.js';
 import { requireLiveSessionInTx, withTx } from './liveSession.js';
 
@@ -58,6 +59,15 @@ const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const KNOWN_TRANSPORTS: ReadonlySet<string> = new Set(['usb', 'nfc', 'ble', 'hybrid', 'internal', 'smart-card']);
 
 const b64url = (b: Uint8Array): string => Buffer.from(b).toString('base64url');
+
+/**
+ * The origins a ceremony for an `accountKind` account accepts in clientDataJSON: the site's web
+ * origins exactly, plus that kind's configured Android app origins (auth/androidOrigins.ts; none
+ * unless set, never for the owner). The RP ID is never widened.
+ */
+function expectedOrigins(config: Deps['config'], accountKind: AccountKind): string[] {
+  return [...config.origins, ...androidOriginsFor(config, accountKind)];
+}
 const failed = (): ApiError => new ApiError(401, 'webauthn-failed');
 
 /**
@@ -322,7 +332,7 @@ async function verifyRegistration(
     verifyRegistrationResponse({
       response,
       expectedChallenge: a.expectedChallenge,
-      expectedOrigin: deps.config.origins,
+      expectedOrigin: expectedOrigins(deps.config, a.accountKind),
       expectedRPID: deps.config.rpId,
       expectedType: 'webauthn.create',
       requireUserPresence: true,
@@ -428,7 +438,8 @@ async function verifyAssertion(
     verifyAuthenticationResponse({
       response: a.response as AuthenticationResponseJSON,
       expectedChallenge: a.expectedChallenge,
-      expectedOrigin: deps.config.origins,
+      // The credential's own account kind, read before anything is verified.
+      expectedOrigin: expectedOrigins(deps.config, row.account_kind),
       expectedRPID: deps.config.rpId,
       expectedType: 'webauthn.get',
       credential: {

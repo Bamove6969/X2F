@@ -1,13 +1,14 @@
 import { createECDH, createHash, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { constants, readFileSync, statSync } from 'node:fs';
 import { SITE_SCHEMES, clearTextAllowed, plainOrigin } from './origins.js';
+import { loadAndroidConfig, type AndroidConfig } from './auth/androidOrigins.js';
 import { access, stat } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { parsePriceRouteMaxGap, parsePriceRoutes, type PriceRouteName } from './price/chain.js';
 import { parseFxSources, type FxSourceName } from './price/fx.js';
 import { parsePriceSources, type PriceSourceName } from './price/sources.js';
 
-export interface Config {
+export interface Config extends AndroidConfig {
   siteName: string;
   origins: string[];
   rpId: string;
@@ -337,11 +338,14 @@ export function loadConfig(env: Env): Config {
   if (payrollWallet !== null && !/^[1-9A-HJ-NP-Za-km-z]{95,106}$/.test(payrollWallet)) throw malformed('X2F_PAYROLL_WALLET', 'a Monero address');
   if (payrollWallet !== null && payrollWallet === feeWallet) throw malformed('X2F_PAYROLL_WALLET', 'not X2F_FEE_WALLET');
 
+  // Native Android passkeys (auth/androidOrigins.ts): off unless set; a bad entry stops start-up.
+  const android = loadAndroidConfig(env);
+
   return {
     siteName, origins, rpId, databaseUrl, serverKey, attestationDir,
     moneroNetwork, termsVersion, pgpSigningKeyPath, pgpSigningFingerprint, recoveryCodeKeys, totpKeys,
     loginNameKeys, ticketKeys, legacySecrets, deviceBoundSessions, vapidPublic, vapidPrivate, priceSources, fxSources, priceRoutes, priceRouteMaxGapBps,
-    jabberKeys, xmpp, trainingIdKey, feeWallet, payrollWallet,
+    jabberKeys, xmpp, trainingIdKey, feeWallet, payrollWallet, ...android,
   };
 }
 

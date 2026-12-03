@@ -419,6 +419,42 @@ describe('owner Jess, 2 Dec 2026: any two staff credentials, two of one kind inc
     });
   }
 
+  // Native Android passkeys (auth/androidOrigins.ts), review of 5f3c66a9b: the discoverable path
+  // (no account named) must still pick the Android list by the credential's own account kind.
+  it('discoverable staff login: an Android origin from the staff list passes, one from the trader list is refused', async () => {
+    const { createHash } = await import('node:crypto');
+    const { verifyWebAuthnRegistration, webauthnRegistrationOptions } = await import('../../src/auth/webauthn.js');
+    const androidOf = (cert: string) => `android:apk-key-hash:${createHash('sha256').update(cert).digest('base64url')}`;
+    const S = androidOf('x2f staff app cert');
+    const T = androidOf('x2f trader app cert');
+    const staffConfig = app.deps.config;
+    staffConfig.androidStaffOrigins = [S];
+    staffConfig.androidTraderOrigins = [T];
+    onTestFinished(() => {
+      delete staffConfig.androidStaffOrigins;
+      delete staffConfig.androidTraderOrigins;
+    });
+    const s = await seedStaff(deps, { role: 'mod' });
+    // Registered from the staff Android app, against the staff app's own RP ID.
+    const pk = createSoftAuthenticator({ backedUp: true, userVerified: true });
+    const challenge = new Uint8Array(32).fill(11);
+    const options = await webauthnRegistrationOptions(app.deps, s.id, { kind: 'passkey', challenge });
+    expect(await verifyWebAuthnRegistration(app.deps, s.id, pk.register(options, S), challenge, { kind: 'passkey' })).toMatchObject({ kind: 'passkey' });
+    const { rows } = await deps.db.query<{ h: Buffer }>('select webauthn_user_id as h from accounts where id = $1', [s.id]);
+    const userHandle = rows[0]!.h.toString('base64url');
+    const discoverable = async (b: StaffBrowser, origin: string) => {
+      const start = (await b.post('/staff/v1/login/security-key/start', {})).json();
+      expect(start.options.allowCredentials).toEqual([]);
+      return b.post('/staff/v1/login/security-key/finish', {
+        challengeId: start.challengeId, response: pk.authenticate(start.options, origin, { userHandle }), deviceLabel: 'Phone',
+      });
+    };
+    const viaTrader = await discoverable(new StaffBrowser(app), T);
+    expect([viaTrader.statusCode, errorOf(viaTrader)]).toEqual([401, 'webauthn-failed']);
+    const viaStaff = await discoverable(new StaffBrowser(app), S);
+    expect(viaStaff.json()).toEqual({ status: 'second-factor', pendingId: expect.any(String), needs: ['pgp', 'security-key', 'passkey'] });
+  });
+
   // Lead call, 2 Dec 2026 (round 3): owner G3's one factor on a known device is a PGP key or an
   // attested security key; a passkey first factor always needs a second one.
   it('owner G3 known device: one PGP key or one security key logs a moderator holding all three in; a passkey still needs a second factor', async () => {
