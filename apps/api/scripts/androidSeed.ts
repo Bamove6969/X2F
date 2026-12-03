@@ -17,10 +17,13 @@
  * Every key and secret is made at run time and is throwaway. Nothing here weakens a login: the
  * seeded people log in through the normal routes with the keys and secrets the seed hands out.
  *
- * Re-run safe: an account that exists is left alone, an offer that exists (same poster, side,
- * method and currency, live) is not posted again, and the trade and the dispute are opened only
- * while their two traders have no open trade together. Missing pieces of an earlier run are filled
- * in when the earlier run's logins file is given (`saved`), since that holds the keys to log in.
+ * Re-runs: a seeded account whose Trade Tag exists is skipped whole (its wallet, authenticator app
+ * and vendor switch are not retried; the moderator likewise). A vendor's offer is posted only when
+ * that vendor has no live offer with the same side, method and currency. The trade in progress and
+ * the dispute are each opened only while their buyer and seller have no open trade together (so once
+ * the API's timers close one, a re-run opens a new one). Posting or taking for an account made by an
+ * earlier run needs a login: the seed logs in with the PGP key from the earlier run's logins file
+ * (`saved`), and without it reports the step as not done.
  */
 import { displayKeyOf } from '@x2f/accounts';
 import type { StaffRole } from '@x2f/staff';
@@ -38,6 +41,7 @@ import { PRICE_FEED_DEFAULTS, createPriceFeed } from '../src/price/feed.js';
 import { createFxRates, decimalToScaled } from '../src/price/fx.js';
 import { createMarketPrices, type MarketPrices } from '../src/price/market.js';
 import { MoneroNetworkType, MoneroWalletKeys } from 'monero-ts';
+import { parse as parseConnectionString } from 'pg-connection-string';
 import type { Config } from '../src/config.js';
 import { applyEvent } from '../src/trades/store.js';
 import { readMinTradeAtomic } from '../src/trades/minTrade.js';
@@ -517,28 +521,65 @@ export function throwawayAddresses(network: Config['moneroNetwork']): () => Prom
 
 // ── the guard ────────────────────────────────────────────────────────────────
 
-/** Host names a local or staging database may have; anything else needs `--i-know`. */
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', 'host.docker.internal', 'postgres', 'db']);
-const STAGING_WORD = /(?:^|[^a-z])(?:staging|stage|stg|dev|test|local|sandbox)(?:[^a-z]|$)/i;
+/** This machine, by name or address. */
+const LOOPBACK_HOSTS = new Set(['localhost', '::1', 'host.docker.internal']);
+/** Docker Compose service names: they say nothing about which deployment, so the database name must. */
+const SERVICE_HOSTS = new Set(['db', 'postgres', 'postgresql']);
+/** Whole words that mark a staging or development host label or database name. */
+const STAGING_WORDS = new Set(['staging', 'stage', 'stg', 'dev', 'test', 'sandbox', 'local']);
+/** Connection-string query parameters that pg (pg-connection-string) lets override the URL's host, port or database. */
+const OVERRIDING_PARAMS = new Set(['host', 'hostaddr', 'port', 'dbname', 'options']);
+
+/** Whether `name` (a database name) has a staging word as one of its `_`, `-` or `.` separated parts. */
+const nameLooksStaging = (name: string | null | undefined): boolean =>
+  typeof name === 'string' && name.toLowerCase().split(/[_.-]/).some((w) => STAGING_WORDS.has(w));
 
 /**
  * Why the seed refuses this environment, or null when it may run. NODE_ENV=production and a mainnet
- * API always refuse; `iKnow` (`--i-know`) overrides only the database-URL heuristic below.
+ * API always refuse; `iKnow` (`--i-know`) overrides only the database-URL check, which reads the URL
+ * exactly as pg does (pg-connection-string) and lets through only:
+ * - this machine: localhost, 127.0.0.0/8, ::1, host.docker.internal, *.localhost;
+ * - a Compose service name (db, postgres, postgresql) or a Unix socket, when the database name has a
+ *   staging word (staging, stage, stg, dev, test, sandbox, local) as a whole part;
+ * - a host with a staging word as a whole label, not counting the last (the TLD, so `.dev` is not one).
+ * It refuses any host with a label containing `prod` or `live`, a URL carrying `host`, `hostaddr`,
+ * `port`, `dbname` or `options` parameters (they override the URL's own host and database), and more
+ * than one host.
  */
 export function seedRefusal(env: Record<string, string | undefined>, network: string, iKnow: boolean): string | null {
   if ((env.NODE_ENV ?? '').trim().toLowerCase() === 'production') return 'NODE_ENV is production (--i-know does not override this)';
   if (network.trim().toLowerCase() === 'mainnet') return 'X2F_MONERO_NETWORK is mainnet (--i-know does not override this)';
   if (iKnow) return null;
-  const raw = env.DATABASE_URL ?? '';
-  let url: URL;
+  return databaseUrlRefusal(env.DATABASE_URL ?? '');
+}
+
+function databaseUrlRefusal(raw: string): string | null {
+  if (!/^postgres(?:ql)?:\/\//i.test(raw)) return 'DATABASE_URL is missing or not a postgres:// URL';
+  let parsed: ReturnType<typeof parseConnectionString>;
+  let params: URLSearchParams;
   try {
-    url = new URL(raw);
+    parsed = parseConnectionString(raw);
+    params = new URL(raw).searchParams;
   } catch {
-    return 'DATABASE_URL is missing or malformed';
+    return 'DATABASE_URL is malformed';
   }
-  const host = url.hostname.toLowerCase();
-  const db = decodeURIComponent(url.pathname.replace(/^\//, ''));
-  if (LOCAL_HOSTS.has(host) || host.endsWith('.local') || host.endsWith('.localhost')) return null;
-  if (STAGING_WORD.test(host) || STAGING_WORD.test(db)) return null;
+  for (const k of params.keys()) {
+    if (OVERRIDING_PARAMS.has(k.toLowerCase())) return `DATABASE_URL carries a ${k} parameter, which overrides its host or database`;
+  }
+  const host = (parsed.host ?? '').trim().toLowerCase();
+  const database = parsed.database ?? null;
+  if (host === '') return 'DATABASE_URL names no host';
+  if (host.includes(',')) return 'DATABASE_URL names more than one host';
+  if (host.startsWith('/')) {
+    return nameLooksStaging(database) ? null : `the database ${database ?? '(none)'} on a Unix socket does not look local or staging`;
+  }
+  const labels = host.replace(/^\[|\]$/g, '').split('.');
+  if (labels.some((l) => l.includes('prod') || l.includes('live'))) return `the database host ${host} looks like production`;
+  if (LOOPBACK_HOSTS.has(host) || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || host.endsWith('.localhost')) return null;
+  if (SERVICE_HOSTS.has(host)) {
+    return nameLooksStaging(database) ? null : `the database host ${host} is a service name and the database ${database ?? '(none)'} does not look staging`;
+  }
+  // A staging word as a whole label, the TLD left out; a database name never vouches for a remote host.
+  if (labels.slice(0, -1).some((l) => STAGING_WORDS.has(l))) return null;
   return `the database host ${host} does not look local or staging`;
 }

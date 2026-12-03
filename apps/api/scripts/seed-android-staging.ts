@@ -7,10 +7,10 @@
  * under the API's keys, so a seed made with other keys cannot be logged in to. The database must
  * be migrated (`npm run migrate -w @x2f/api`).
  *
- * It always refuses NODE_ENV=production and X2F_MONERO_NETWORK=mainnet. It also refuses a
- * DATABASE_URL whose host or database name does not look local or staging (localhost, 127.0.0.1,
- * ...; or a name with staging, stage, dev, test, local or sandbox in it) unless `--i-know` is given;
- * `--i-know` overrides that check only.
+ * It always refuses NODE_ENV=production and a mainnet API. It also refuses a DATABASE_URL that does
+ * not look local or staging (androidSeed.ts `seedRefusal` has the exact rules: a production-looking
+ * host, host or port override parameters, a remote host without a staging label) unless `--i-know`
+ * is given; `--i-know` overrides that check only.
  *
  * Flags:
  *   --out <file>      the logins file (default .seed-android-staging/logins.json under the current
@@ -98,6 +98,11 @@ async function main(): Promise<void> {
   if (args.iKnow) console.error('seed: --i-know given: the database-URL check is off.');
 
   const config = loadConfig(process.env);
+  // The guard read the raw setting; this is the network the API itself would run on.
+  if (config.moneroNetwork === 'mainnet') {
+    console.error('seed: refused: the API config is mainnet (--i-know does not override this).');
+    process.exit(1);
+  }
   await assertSigningKeyFile(config.pgpSigningKeyPath);
   const pgpSigner = await loadPgpSigner(config.pgpSigningKeyPath, config.pgpSigningFingerprint);
   const attestation = fileAttestationPolicy(config.attestationDir);

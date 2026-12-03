@@ -174,16 +174,56 @@ describe('seed:android-staging', () => {
 
 describe('the environment guard', () => {
   const env = (o: Record<string, string>) => ({ DATABASE_URL: 'postgres://x2f:pw@localhost:5432/x2f', ...o });
+  const url = (DATABASE_URL: string) => seedRefusal({ DATABASE_URL }, 'stagenet', false);
   it('runs on a local or staging database', () => {
-    expect(seedRefusal(env({}), 'stagenet', false)).toBeNull();
-    expect(seedRefusal(env({ DATABASE_URL: 'postgres://u:p@db.staging.example.org/x2f' }), 'stagenet', false)).toBeNull();
-    expect(seedRefusal(env({ DATABASE_URL: 'postgres://u:p@10.0.0.5/x2f_staging' }), 'testnet', false)).toBeNull();
+    for (const ok of [
+      'postgres://x2f:pw@localhost:5432/x2f',
+      'postgres://x2f:pw@127.0.0.1:54329/x2f',
+      'postgresql://x2f:pw@[::1]:5432/x2f',
+      'postgres://x2f:pw@host.docker.internal/x2f',
+      'postgres://x2f:pw@db.staging.example.org/x2f',
+      'postgres://x2f:pw@pg.dev.example.org:5433/x2f',
+      'postgres://x2f:pw@db:5432/x2f_staging',
+      'postgres://x2f:pw@postgres/x2f-test',
+      'postgres://x2f:pw@%2Fvar%2Frun%2Fpostgresql/x2f_dev',
+      'postgres://x2f:pw@localhost/x2f?sslmode=disable',
+    ]) expect(url(ok), ok).toBeNull();
   });
-  it('refuses a database that does not look local or staging, unless --i-know', () => {
-    const remote = env({ DATABASE_URL: 'postgres://u:p@db.x2f.example.org/x2f' });
+  it('reads the URL as pg does: host, hostaddr, port, dbname and options parameters are refused', () => {
+    expect(url('postgres://u:p@localhost:5432/x2f_test?host=prod.example.com&port=6543')).toMatch(/host parameter/);
+    expect(url('postgres://u:p@localhost/x2f_test?hostaddr=10.0.0.9')).toMatch(/hostaddr parameter/);
+    expect(url('postgres://u:p@localhost/x2f_test?PORT=6543')).toMatch(/PORT parameter/);
+    expect(url('postgres://u:p@localhost/x2f_test?dbname=x2f')).toMatch(/dbname parameter/);
+    expect(url('postgres://u:p@localhost/x2f_test?options=-c%20search_path%3Dprod')).toMatch(/options parameter/);
+  });
+  it('refuses any host with a label containing prod or live', () => {
+    expect(url('postgres://u:p@prod-test.example.com/x2f_test')).toMatch(/looks like production/);
+    expect(url('postgres://u:p@prod.local/x2f_test')).toMatch(/looks like production/);
+    expect(url('postgres://u:p@prod.rds.amazonaws.com/x2f_test')).toMatch(/looks like production/);
+    expect(url('postgres://u:p@db.staging.live.example.org/x2f')).toMatch(/looks like production/);
+    expect(url('postgres://u:p@staging.produce.example.org/x2f')).toMatch(/looks like production/);
+  });
+  it('matches whole labels, never the TLD, and never lets a database name vouch for a remote host', () => {
+    expect(url('postgres://u:p@db.x2f.dev/x2f')).toMatch(/does not look local/);
+    expect(url('postgres://u:p@devious.example.com/x2f')).toMatch(/does not look local/);
+    expect(url('postgres://u:p@10.0.0.9/stage')).toMatch(/does not look local/);
+    expect(url('postgres://u:p@db.x2f.example.org/x2f_staging')).toMatch(/does not look local/);
+  });
+  it('lets a service name or a Unix socket through only with a staging database name', () => {
+    expect(url('postgres://u:p@db/x2f')).toMatch(/service name/);
+    expect(url('postgres://u:p@postgres:5432/x2f')).toMatch(/service name/);
+    expect(url('postgres://u:p@db/x2fstaging')).toMatch(/service name/);
+    expect(url('postgres://u:p@%2Fvar%2Frun%2Fpostgresql/x2f')).toMatch(/Unix socket/);
+    expect(url('/var/run/postgresql x2f')).toMatch(/not a postgres/);
+  });
+  it('refuses a missing, malformed or multi-host URL, unless --i-know', () => {
+    expect(url('')).toMatch(/missing/);
+    expect(url('not a url')).toMatch(/missing/);
+    expect(url('postgres://u:p@/x2f_test')).toMatch(/malformed|no host/);
+    const remote = { DATABASE_URL: 'postgres://u:p@db.x2f.example.org/x2f' };
     expect(seedRefusal(remote, 'stagenet', false)).toMatch(/does not look local/);
-    expect(seedRefusal(env({ DATABASE_URL: 'not a url' }), 'stagenet', false)).toMatch(/malformed/);
     expect(seedRefusal(remote, 'stagenet', true)).toBeNull();
+    expect(seedRefusal({ DATABASE_URL: 'postgres://u:p@localhost/x2f_test?host=prod.example.com' }, 'stagenet', true)).toBeNull();
   });
   it('always refuses NODE_ENV=production, --i-know or not', () => {
     for (const NODE_ENV of ['production', ' Production ']) {
