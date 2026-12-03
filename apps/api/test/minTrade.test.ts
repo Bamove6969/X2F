@@ -3,6 +3,7 @@ import { atomicForFiat, fiatCents } from '@x2f/trade';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import type { MarketPrices, MarketQuote } from '../src/price/market.js';
+import { belowMinTradeEverywhere, type Flex } from '../src/offers/routes.js';
 import { offerMinTradeRefusal, readMinTradeAtomic } from '../src/trades/minTrade.js';
 import { makeVendor, seedAccount } from './helpers/accounts.js';
 import { tradeApp } from './helpers/tradeApp.js';
@@ -278,6 +279,41 @@ describe('GET /v1/methods (the counts and best rates match the lists)', () => {
     expect(list).toHaveLength(1);
     // The poster still counts their own, as they see them on the list.
     expect(await venmo(p)).toMatchObject({ offers: 2 });
+  });
+});
+
+describe('belowMinTradeEverywhere (a band counts only for the methods it is offered with)', () => {
+  type Band = { min: string; max: string; methodIds: string[] | null };
+  /** A fiat USD offer (cents) with ZELLE at the market ($330.00) and PAYPAL at +2% ($336.60). */
+  function flex(bands: Band[]): Flex {
+    return {
+      currencies: [{ currency: 'USD', tiers: bands.map((b) => ({ ...b, marginBps: 0, minTrades: null })) }],
+      methods: [
+        { methodId: 'ZELLE', instructions: '', adjustBps: 0, currencies: ['USD'], byCurrency: {} },
+        { methodId: 'PAYPAL', instructions: '', adjustBps: 200, currencies: ['USD'], byCurrency: {} },
+      ],
+    };
+  }
+  const judge = (bands: Band[]) => belowMinTradeEverywhere('fiat', flex(bands), prices, DEFAULT_MIN);
+  // $1.33 buys 0.00403 XMR at ZELLE's $330.00 (reaches 0.004 XMR) but 0.00395 at PAYPAL's $336.60
+  // (does not); $1 buys 0.00303 at either (never reaches).
+  const LOW_ALL: Band = { min: '100', max: '100', methodIds: null };
+
+  it("a band only for PAYPAL that reaches the minimum at ZELLE's rate (not its own) and a low band for all: hidden", () => {
+    // Were the band judged for ZELLE, its reach at ZELLE's rate would wrongly list the offer.
+    expect(judge([{ min: '101', max: '133', methodIds: ['PAYPAL'] }, LOW_ALL])).toBe(true);
+  });
+
+  it('a band only for ZELLE that reaches the minimum with ZELLE, and a low band for all: listed (for ZELLE)', () => {
+    expect(judge([{ min: '101', max: '133', methodIds: ['ZELLE'] }, LOW_ALL])).toBe(false);
+  });
+
+  it('vice versa: a band for all methods that reaches the minimum and a low band for one method: listed', () => {
+    expect(judge([{ min: '100', max: '100', methodIds: ['ZELLE'] }, { min: '101', max: '10000', methodIds: null }])).toBe(false);
+  });
+
+  it('vice versa: a band for one method that reaches with neither method, and a low band for all: hidden', () => {
+    expect(judge([{ min: '100', max: '100', methodIds: ['ZELLE'] }, { min: '101', max: '131', methodIds: null }])).toBe(true);
   });
 });
 
