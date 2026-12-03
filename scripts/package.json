@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "NOT PART OF THE PRODUCT: operator scripts run from the repo root (npm run smoke:android-staging). Not a workspace."
+}

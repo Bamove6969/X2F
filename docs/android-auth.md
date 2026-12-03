@@ -58,3 +58,7 @@ This is an audit of the current behaviour (trader API, `apps/api/src/app.ts`). N
 **C. Add `android:apk-key-hash:` values to the request-`Origin` allowlist.** Rejected. It loosens the CSRF check, and `requestOrigin` builds a `URL` and signs `host` from it, so it would break PGP login messages and session proofs.
 
 **Recommendation: A**, together with device-bound sessions turned on for the app (Keystore P-256 key, `X2F-Session-Key` at login, proof renewal). A copied cookie jar then dies within 10 minutes. Revisit B only if a non-browser client that cannot keep cookies appears. Whichever option is chosen, a follow-up should add an API test that drives a full native-style login (cookie jar, `Origin` header, Android `clientDataJSON` origin) end to end.
+
+## 4. Checking a staging API
+
+`npm run smoke:android-staging` logs the seeded accounts in the way option A describes, with a cookie jar and a fixed `Origin`. It runs the app's read endpoints and the event stream, then prints a pass/fail table. See `docs/android-staging-smoke.md`.
