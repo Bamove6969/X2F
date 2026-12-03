@@ -55,6 +55,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run copy-lint
       - run: npm run copy-inventory -- --check
+      # Builds both APIs on a stand-in database (no Postgres) and diffs docs/android-api-contract.md.
+      - run: npm run api-contract -- --check
       - run: npm run separation-check
 
   unit:

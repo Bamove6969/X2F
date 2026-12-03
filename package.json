@@ -11,6 +11,7 @@
   },
   "scripts": {
     "copy-inventory": "tsx tools/copy-inventory.ts",
+    "api-contract": "tsx tools/android-api-contract.ts",
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "tokens": "tsx tools/tokens-to-css.ts",
