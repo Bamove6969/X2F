@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import * as openpgp from 'openpgp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
+import type { MarketPrices, MarketQuote } from '../src/price/market.js';
 import { PURPOSE_NOTATION, RECORD_HEADER, RECORD_PURPOSE } from '../src/reputation/record.js';
 import { insertReview } from '../src/reviews/store.js';
 import { traderSummaries } from '../src/traders/summary.js';
@@ -25,8 +26,26 @@ type Who = Awaited<ReturnType<typeof trader>>;
 
 const START = new Date('2026-10-17T12:00:00Z');
 
+/**
+ * A US dollar market at $330.00 / XMR while `priced` (item 44: an offer in a currency with no
+ * market price is on no list, so the profile does not count it).
+ */
+let priced = true;
+function quote(currency: string): MarketQuote | null {
+  if (!priced || currency !== 'USD') return null;
+  return { price: { currency, centsPerXmr: 33_000n }, at: START, sources: 3, exponent: 2, usdCentsPerXmr: 33_000n, fx: null };
+}
+const prices: MarketPrices = {
+  current: (c) => quote(c)?.price ?? null,
+  quote,
+  health: () => ({}) as unknown as ReturnType<MarketPrices['health']>,
+  poll: async () => {},
+  start: () => {},
+  stop: async () => {},
+};
+
 beforeAll(async () => {
-  ({ app, deps, trader, setNow } = await tradeApp({}, { db: await testDb() }));
+  ({ app, deps, trader, setNow } = await tradeApp({}, { db: await testDb(), prices }));
   setNow(START);
 });
 afterAll(async () => {
@@ -116,6 +135,13 @@ describe('GET /v1/traders/:name', () => {
     const viewer = await trader();
     await postOffer(p);
     expect((await profile(viewer, p.tradeTag)).json()).toMatchObject({ offers: 1 });
+    // Item 44: while its only currency has no market price, no list shows it, so neither does the count.
+    priced = false;
+    try {
+      expect((await profile(viewer, p.tradeTag)).json()).toMatchObject({ offers: 0 });
+    } finally {
+      priced = true;
+    }
   });
 
   // Lead call 18 Nov on OQ1: disabled (a ban, a staff switch-off) and closed accounts answer exactly as

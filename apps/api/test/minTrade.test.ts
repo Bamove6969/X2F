@@ -1,10 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { atomicForFiat, fiatCents } from '@x2f/trade';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import type { MarketPrices, MarketQuote } from '../src/price/market.js';
+import { LIST_LIMIT, belowMinTradeEverywhere, type Flex } from '../src/offers/routes.js';
 import { offerMinTradeRefusal, readMinTradeAtomic } from '../src/trades/minTrade.js';
 import { makeVendor, seedAccount } from './helpers/accounts.js';
+import { approvedLimit } from './helpers/limits.js';
+import { insertOffer } from './helpers/offers.js';
 import { tradeApp } from './helpers/tradeApp.js';
 import { XMR, fakeAddress, seedReviews, seedTrade } from './helpers/trades.js';
 
@@ -278,6 +282,186 @@ describe('GET /v1/methods (the counts and best rates match the lists)', () => {
     expect(list).toHaveLength(1);
     // The poster still counts their own, as they see them on the list.
     expect(await venmo(p)).toMatchObject({ offers: 2 });
+  });
+});
+
+describe('belowMinTradeEverywhere (a band counts only for the methods it is offered with)', () => {
+  type Band = { min: string; max: string; methodIds: string[] | null };
+  /** A fiat USD offer (cents) with ZELLE at the market ($330.00) and PAYPAL at +2% ($336.60). */
+  function flex(bands: Band[]): Flex {
+    return {
+      currencies: [{ currency: 'USD', tiers: bands.map((b) => ({ ...b, marginBps: 0, minTrades: null })) }],
+      methods: [
+        { methodId: 'ZELLE', instructions: '', adjustBps: 0, currencies: ['USD'], byCurrency: {} },
+        { methodId: 'PAYPAL', instructions: '', adjustBps: 200, currencies: ['USD'], byCurrency: {} },
+      ],
+    };
+  }
+  const judge = (bands: Band[]) => belowMinTradeEverywhere('fiat', flex(bands), prices, DEFAULT_MIN);
+  // $1.33 buys 0.00403 XMR at ZELLE's $330.00 (reaches 0.004 XMR) but 0.00395 at PAYPAL's $336.60
+  // (does not); $1 buys 0.00303 at either (never reaches).
+  const LOW_ALL: Band = { min: '100', max: '100', methodIds: null };
+
+  it("a band only for PAYPAL that reaches the minimum at ZELLE's rate (not its own) and a low band for all: hidden", () => {
+    // Were the band judged for ZELLE, its reach at ZELLE's rate would wrongly list the offer.
+    expect(judge([{ min: '101', max: '133', methodIds: ['PAYPAL'] }, LOW_ALL])).toBe(true);
+  });
+
+  it('a band only for ZELLE that reaches the minimum with ZELLE, and a low band for all: listed (for ZELLE)', () => {
+    expect(judge([{ min: '101', max: '133', methodIds: ['ZELLE'] }, LOW_ALL])).toBe(false);
+  });
+
+  it('vice versa: a band for all methods that reaches the minimum and a low band for one method: listed', () => {
+    expect(judge([{ min: '100', max: '100', methodIds: ['ZELLE'] }, { min: '101', max: '10000', methodIds: null }])).toBe(false);
+  });
+
+  it('vice versa: a band for one method that reaches with neither method, and a low band for all: hidden', () => {
+    expect(judge([{ min: '100', max: '100', methodIds: ['ZELLE'] }, { min: '101', max: '131', methodIds: null }])).toBe(true);
+  });
+});
+
+describe('GET /v1/offers: the limit and the order count only the bands shown (item 43)', () => {
+  // Buying offers: no other test in this file posts one, so these lists hold only this block's offers.
+  type Band = { min: bigint; max: bigint; marginBps: number };
+  type Spec = { unit: 'xmr' | 'fiat'; bands: Band[]; at: Date };
+  const XMR_LOW: Band = { min: 1_000_000_000n, max: 2_000_000_000n, marginBps: 0 }; // wholly below 0.004 XMR
+  const xmrOk = (marginBps: number): Band => ({ min: DEFAULT_MIN, max: XMR, marginBps });
+
+  /** Live buying offers of `accountId` in USD for `method`, written straight to the tables (as posted); their ids in order. */
+  async function bulk(accountId: string, method: string, specs: Spec[]): Promise<string[]> {
+    const ids = specs.map(() => randomUUID());
+    await deps.db.query(
+      `insert into offers (id, account_id, side, price_mode, amount_unit, terms, status, created_at, updated_at)
+       select id, $1, 'buy', 'market', u, '', 'live', at, at from unnest($2::uuid[], $3::text[], $4::timestamptz[]) as x(id, u, at)`,
+      [accountId, ids, specs.map((s) => s.unit), specs.map((s) => s.at)],
+    );
+    await deps.db.query(`insert into offer_currencies (offer_id, position, currency) select id, 0, 'USD' from unnest($1::uuid[]) as x(id)`, [ids]);
+    const tiers = specs.flatMap((s, i) => s.bands.map((b, position) => ({ id: ids[i]!, position, ...b })));
+    await deps.db.query(
+      `insert into offer_tiers (offer_id, currency, position, min_amount, max_amount, margin_bps)
+       select o, 'USD', p, mn, mx, mg from unnest($1::uuid[], $2::int[], $3::numeric[], $4::numeric[], $5::int[]) as x(o, p, mn, mx, mg)`,
+      [tiers.map((t) => t.id), tiers.map((t) => t.position), tiers.map((t) => t.min.toString()), tiers.map((t) => t.max.toString()), tiers.map((t) => t.marginBps)],
+    );
+    await deps.db.query(`insert into offer_methods (offer_id, position, method_id, instructions, adjust_bps) select id, 0, $2, '', 0 from unnest($1::uuid[]) as x(id)`, [ids, method]);
+    await deps.db.query(`insert into offer_method_currencies (offer_id, method_id, currency) select id, $2, 'USD' from unnest($1::uuid[]) as x(id)`, [ids, method]);
+    // Fresh statistics, as autovacuum keeps them: planned on none, a thousand new rows make the list's
+    // query a nested loop over every pair of them.
+    await deps.db.query('analyze offers, offer_currencies, offer_tiers, offer_methods, offer_method_currencies');
+    return ids;
+  }
+
+  type Card = { id: string; rate: string };
+  async function list(who: Who, method: string, sort = 'best'): Promise<Card[]> {
+    const res = await who.browser.get(`/v1/offers?side=buy&method=${method}&currency=USD&sort=${sort}`);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json() as Card[];
+  }
+  /** The rate a card shows at a margin (the market's $330.00, rounded half up). */
+  const rateAt = (bps: number) => ((MARKET * BigInt(10_000 + bps) * 2n + 10_000n) / 20_000n).toString();
+
+  it('a full page of LIST_LIMIT whatever the minimum and account limits hide, in the order of the rates shown, each offer once', async () => {
+    const poster = await person();
+    const limited = await person();
+    await approvedLimit(deps, limited.id, { capUsd: 300 });
+    const t0 = deps.clock().getTime();
+    const at = (n: number) => new Date(t0 - DAY - n * 1000);
+    // 520 listed offers at −10.00% … −4.81% (one basis point apart: one rate each); every tenth also
+    // has a band the minimum hides at +30%, which the database's order cannot leave out.
+    const visible = Array.from({ length: 520 }, (_, i): Spec => ({
+      unit: 'xmr', at: at(i), bands: i % 10 === 0 ? [{ ...XMR_LOW, marginBps: 3000 }, xmrOk(-1000 + i)] : [xmrOk(-1000 + i)],
+    }));
+    const shownIds = await bulk(poster.id, 'VENMO', visible);
+    // Hidden from everyone else and better priced than any listed offer: 400 wholly below the
+    // minimum (+20%) and 300 wholly above their poster's $300 limit ($500 to $900 at +25%), more than
+    // the first read of the database, then 600 listed below them all (−40%).
+    await bulk(poster.id, 'VENMO', Array.from({ length: 400 }, (_, i) => ({ unit: 'xmr', at: at(i), bands: [{ ...XMR_LOW, marginBps: 2000 }] })));
+    await bulk(limited.id, 'VENMO', Array.from({ length: 300 }, (_, i) => ({ unit: 'fiat', at: at(i), bands: [{ min: 50_000n, max: 90_000n, marginBps: 2500 }] })));
+    await bulk(poster.id, 'VENMO', Array.from({ length: 600 }, (_, i) => ({ unit: 'xmr', at: at(i), bands: [xmrOk(-4000)] })));
+
+    // Buying offers: the highest rate first, so −4.81% down to −9.80%.
+    const expected = shownIds.map((id, i) => ({ id, rate: rateAt(-1000 + i) })).reverse().slice(0, LIST_LIMIT);
+    for (const sort of ['best', 'online', 'trades']) {
+      const cards = await list(viewer, 'VENMO', sort);
+      expect(cards, sort).toHaveLength(LIST_LIMIT);
+      expect(new Set(cards.map((c) => c.id)).size, sort).toBe(LIST_LIMIT);
+      expect(cards.map((c) => ({ id: c.id, rate: c.rate })), sort).toEqual(expected);
+    }
+    // The poster's own list hides nothing (as before): their 52 offers at +30% first, the 400 at +20%,
+    // then the rest of the listed ones from −4.81%.
+    const own = (await list(poster, 'VENMO')).map((c) => c.rate);
+    const rest = shownIds.map((_, i) => i).filter((i) => i % 10 !== 0).reverse().slice(0, LIST_LIMIT - 452).map((i) => rateAt(-1000 + i));
+    expect(own).toEqual([...Array(52).fill(rateAt(3000)), ...Array(400).fill(rateAt(2000)), ...rest]);
+  });
+
+  it('a page is closed only once no offer still unread could come before a card on it', async () => {
+    const poster = await person();
+    const t0 = deps.clock().getTime();
+    const at = (n: number) => new Date(t0 - DAY - n * 1000);
+    // 520 offers read first for a hidden band at +30%, shown at −10.00% … −4.81%; then 100 at
+    // +1.00% … +0.01%, more than the first read has room for.
+    const behind = await bulk(poster.id, 'ZELLE', Array.from({ length: 520 }, (_, i): Spec => ({
+      unit: 'xmr', at: at(i), bands: [{ ...XMR_LOW, marginBps: 3000 }, xmrOk(-1000 + i)],
+    })));
+    const ahead = await bulk(poster.id, 'ZELLE', Array.from({ length: 100 }, (_, i): Spec => ({ unit: 'xmr', at: at(i), bands: [xmrOk(100 - i)] })));
+    const expected = [
+      ...ahead.map((id, i) => ({ id, rate: rateAt(100 - i) })),
+      ...behind.map((id, i) => ({ id, rate: rateAt(-1000 + i) })).reverse(),
+    ].slice(0, LIST_LIMIT);
+    expect((await list(viewer, 'ZELLE')).map((c) => ({ id: c.id, rate: c.rate }))).toEqual(expected);
+  });
+
+  it("an offer is placed by the rate its card shows, not by a band the minimum or the poster's limit hides", async () => {
+    const plain = await person();
+    const limited = await person();
+    await approvedLimit(deps, limited.id, { capUsd: 300 });
+    const at = deps.clock();
+    // $50 to $100 at +1%, and $500 to $900 at +30%: wholly above the $300 limit, so the card shows +1%.
+    const [capped] = await bulk(limited.id, 'PAYPAL', [{ unit: 'fiat', at, bands: [{ min: 5_000n, max: 10_000n, marginBps: 100 }, { min: 50_000n, max: 90_000n, marginBps: 3000 }] }]);
+    // A band below the minimum at +40%, and one that reaches it at +2%: the card shows +2%.
+    const [low] = await bulk(plain.id, 'PAYPAL', [{ unit: 'xmr', at, bands: [{ ...XMR_LOW, marginBps: 4000 }, xmrOk(200)] }]);
+    const [mid] = await bulk(plain.id, 'PAYPAL', [{ unit: 'xmr', at, bands: [xmrOk(150)] }]);
+    expect((await list(viewer, 'PAYPAL')).map((c) => ({ id: c.id, rate: c.rate }))).toEqual([
+      { id: low, rate: rateAt(200) }, { id: mid, rate: rateAt(150) }, { id: capped, rate: rateAt(100) },
+    ]);
+  });
+});
+
+describe("the profile's Offers (n) counts only the offers another trader is shown (item 44)", () => {
+  async function offersOn(who: Who, of: Who): Promise<number> {
+    const res = await who.browser.get(`/v1/traders/${encodeURIComponent(of.tradeTag)}`);
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { offers: number }).offers;
+  }
+  const raw = (p: Who, o: Partial<Parameters<typeof insertOffer>[1]>) =>
+    insertOffer(deps.db, { accountId: p.id, side: 'sell', methodId: 'ZELLE', currency: 'USD', amountUnit: 'xmr', min: DEFAULT_MIN, max: XMR, ...o });
+
+  it('not one no band of which can reach the minimum trade size; the poster sees the same count', async () => {
+    const p = await person();
+    await setMin(1n);
+    await posted(p, offer('xmr', '1000000000', '2000000000'));
+    await posted(p, offer('xmr', '1000000000', XMR.toString()));
+    expect(await offersOn(viewer, p)).toBe(2);
+    await setMin(null);
+    expect(await offersOn(viewer, p)).toBe(1);
+    expect(await offersOn(p, p)).toBe(1);
+  });
+
+  it("not one wholly above the poster's account limit", async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // $500 to $900, and $50 to $100.
+    await raw(p, { amountUnit: 'fiat', min: 50_000, max: 90_000 });
+    await raw(p, { amountUnit: 'fiat', min: 5_000, max: 10_000 });
+    expect(await offersOn(viewer, p)).toBe(1);
+  });
+
+  it('not one listed only in a currency with no market price now, or only with a method that may not be offered now', async () => {
+    const p = await person();
+    await raw(p, { currency: 'EUR' }); // this file's market prices only USD
+    await raw(p, { methodId: 'SBP' }); // banned (owner 12 Nov): never available
+    expect(await offersOn(viewer, p)).toBe(0);
+    await raw(p, {});
+    expect(await offersOn(viewer, p)).toBe(1);
   });
 });
 
