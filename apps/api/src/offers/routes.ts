@@ -257,10 +257,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  */
 export const BAD_TERMS_CHAR = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/u;
 /**
- * At most this many cards per list (a backstop: the per-account caps below keep lists short, and
- * the list is sorted by the database before the limit).
+ * At most this many cards per list (a backstop: the per-account caps below keep lists short). The
+ * limit counts only cards another trader is shown (item 43): see GET /v1/offers. Exported for tests.
  */
-const LIST_LIMIT = 500;
+export const LIST_LIMIT = 500;
+/** GET /v1/offers reads candidates in batches of this many, doubling each time (item 43). */
+const LIST_BATCH = LIST_LIMIT + 100;
 
 /**
  * Per-account offer caps (review I1; owner 6 Nov 2026, Q31): at most this many buying and this many
@@ -1021,6 +1023,30 @@ async function markOpensAt(deps: Deps, viewerId: string, rows: readonly OfferRow
   });
 }
 
+/** Where a card stands in GET /v1/offers: the database's own order, with the rate the card shows (item 43). */
+interface ListKey {
+  online: boolean;
+  completed: bigint;
+  /** The card's rate (null last); while reading, a candidate's best possible rate stands in for it. */
+  rate: bigint | null;
+  /** created_at in microseconds (newest first), then id: the database's tie-breakers exactly. */
+  createdUs: bigint;
+  id: string;
+}
+
+/** The list order (`order by …, o.created_at desc, o.id` in GET /v1/offers) in JS: negative when `a` comes first. */
+function compareListKeys(sort: Sort, side: Side, a: ListKey, b: ListKey): number {
+  if (sort === 'online' && a.online !== b.online) return a.online ? -1 : 1;
+  if (sort === 'trades' && a.completed !== b.completed) return a.completed > b.completed ? -1 : 1;
+  if (a.rate !== b.rate) {
+    if (a.rate === null) return 1;
+    if (b.rate === null) return -1;
+    return (side === 'buy' ? a.rate > b.rate : a.rate < b.rate) ? -1 : 1;
+  }
+  if (a.createdUs !== b.createdUs) return a.createdUs > b.createdUs ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
 export function offerRoutes(app: FastifyInstance): void {
   app.post('/v1/offers', { preHandler: [requireTrader] }, async (req, reply) => {
     const deps = req.server.deps;
@@ -1190,12 +1216,15 @@ export function offerRoutes(app: FastifyInstance): void {
     const market = deps.prices.current(currency)?.centsPerXmr ?? null;
     if (market === null) return [];
 
-    // Sorted by the database before the limit (review I1): the rate from the bound market price,
+    // Item 43: a band the minimum trade size or the poster's account limit hides (toCard) is left off
+    // a card, and a card with no band left is not listed, so neither can count toward the limit or
+    // the order. The database reads the candidates in order of the best rate any of their bands for
+    // this method could show (holding the amount, for a fiat offer with one), never worse than the
+    // card's own rate (a subset of those bands, by the viewer's qualification: headlineTier), with
     // online from the newest live session (as traderSummaries: by bucket, hidden from someone the
-    // poster blocked), trades from the completed count; ties newest first. The offers taking this
-    // method in this currency; the sort rate is the best of that currency's bands for this method
-    // that the viewer qualifies for (or the lowest rule's) and, for a fiat offer with an amount,
-    // that hold it. A card's own rate is then worked out exactly (priceFor).
+    // poster blocked), trades from the completed count, ties newest first. The cards are built a
+    // batch at a time and ordered the same way by the rate they show (priceFor); a card is placed
+    // once no candidate not yet read could come before it, and reading stops when LIST_LIMIT are.
     const now = deps.clock();
     const viewerId = req.auth!.accountId;
     const completed = await viewerCompleted(deps.db, viewerId);
@@ -1206,42 +1235,62 @@ export function offerRoutes(app: FastifyInstance): void {
       : sort === 'trades' ? `ct.completed desc, ${byRate}`
       : byRate;
     const forMethod = `t.offer_id = o.id and t.currency = $3 and (t.method_ids is null or $2 = any(t.method_ids))`;
-    const { rows } = await deps.db.query<OfferRow>(
-      `select ${OFFER_COLUMNS} from offers o join accounts a on a.id = o.account_id
-         join offer_method_currencies mc on mc.offer_id = o.id and mc.currency = $3 and mc.method_id = $2
-         join offer_methods m on m.offer_id = o.id and m.method_id = $2
-         cross join lateral (select ${best}(${finalRateSql('$4', 't', 'm')}) as rate from offer_tiers t
-                              where ${forMethod}
-                                and coalesce(t.min_trades, 0) <= greatest($8::int, (select min(coalesce(t2.min_trades, 0)) from offer_tiers t2
-                                      where t2.offer_id = o.id and t2.currency = $3 and (t2.method_ids is null or $2 = any(t2.method_ids))))
-                                and ($7::numeric is null or o.amount_unit = 'xmr' or $7::numeric between t.min_amount and t.max_amount)) r
-         cross join lateral (select coalesce(${lastSeenSql('a.id', '$6::uuid')} >= $5::timestamptz, false) as online) ls
-         cross join lateral (select ${COMPLETED_TRADES_SQL} as completed) ct
-        where ${LISTED} and ${posterRated('$9::timestamptz')} and o.side = $1
-          and exists (select 1 from offer_tiers t where ${forMethod})
-          and not ${blockedEitherWaySql('o.account_id', '$6::uuid')}
-        order by ${order}, o.created_at desc, o.id limit ${LIST_LIMIT}`,
-      [side, method, currency, market.toString(), onlineSince(now), viewerId, amount === null ? null : amount.toString(), completed, now],
-    );
+    type Candidate = OfferRow & { bound: string | null; online: boolean; completed: string; created_us: string };
+    const keyOf = (r: Candidate, rate: bigint | null): ListKey => ({
+      online: r.online, completed: BigInt(r.completed), rate, createdUs: BigInt(r.created_us), id: r.id,
+    });
     // A sell ad's poster releases; a buy ad's poster pays (the card's typical time, P5-A8).
     const role = side === 'sell' ? 'seller' : 'buyer';
-    const posters = await traderSummaries(deps.db, rows.map((r) => r.account_id), now, viewerId, undefined, new Map(rows.map((r) => [r.account_id, role])));
-    const flex = await loadFlex(deps.db, rows.map((r) => r.id));
-    // Review m7: the starter settings once per list. Review M1: posters held by an account limit.
+    // Review m7: the starter settings once per list.
     const settings = await loadStarterSettings(deps.db);
-    const caps = await limitedPosters(deps.db, rows.map((r) => r.account_id), now, settings);
     // Owner 2 Dec 2026: a band that can never reach the minimum trade size is left off a card.
     const minAtomic = await readMinTradeAtomic(deps.db);
-    const listed: OfferRow[] = [];
-    const cards: OfferCard[] = [];
-    for (const r of rows) {
-      const f = flex.get(r.id)!;
-      const own = r.account_id === viewerId;
-      const card = toCard(r, posters.get(r.account_id)!, f, currency, f.methods.find((x) => x.methodId === method)!, amount, deps.prices, publicMethods(f, currency), completed, own ? null : (caps.get(r.account_id) ?? null), own ? null : minAtomic);
-      if (card === null) continue;
-      listed.push(r);
-      cards.push(card);
+    const shown: { row: OfferRow; card: OfferCard; key: ListKey }[] = [];
+    const flex = new Map<string, Flex>();
+    const seen = new Set<string>();
+    for (let offset = 0, batch = LIST_BATCH; ; offset += batch, batch *= 2) {
+      const { rows } = await deps.db.query<Candidate>(
+        `select ${OFFER_COLUMNS}, r.rate::text as bound, ls.online, ct.completed::text as completed,
+                (extract(epoch from o.created_at) * 1000000)::bigint::text as created_us
+           from offers o join accounts a on a.id = o.account_id
+           join offer_method_currencies mc on mc.offer_id = o.id and mc.currency = $3 and mc.method_id = $2
+           join offer_methods m on m.offer_id = o.id and m.method_id = $2
+           cross join lateral (select ${best}(${finalRateSql('$4', 't', 'm')}) as rate from offer_tiers t
+                                where ${forMethod}
+                                  and ($7::numeric is null or o.amount_unit = 'xmr' or $7::numeric between t.min_amount and t.max_amount)) r
+           cross join lateral (select coalesce(${lastSeenSql('a.id', '$6::uuid')} >= $5::timestamptz, false) as online) ls
+           cross join lateral (select ${COMPLETED_TRADES_SQL} as completed) ct
+          where ${LISTED} and ${posterRated('$8::timestamptz')} and o.side = $1
+            and exists (select 1 from offer_tiers t where ${forMethod})
+            and not ${blockedEitherWaySql('o.account_id', '$6::uuid')}
+          order by ${order}, o.created_at desc, o.id limit $9 offset $10`,
+        [side, method, currency, market.toString(), onlineSince(now), viewerId, amount === null ? null : amount.toString(), now, batch, offset],
+      );
+      // A row read twice (an offer posted or removed between two batches moves the rest) is built once.
+      const fresh = rows.filter((r) => !seen.has(r.id));
+      for (const r of fresh) seen.add(r.id);
+      const posters = await traderSummaries(deps.db, fresh.map((r) => r.account_id), now, viewerId, undefined, new Map(fresh.map((r) => [r.account_id, role])));
+      for (const [id, f] of await loadFlex(deps.db, fresh.map((r) => r.id))) flex.set(id, f);
+      // Review M1: posters held by an account limit.
+      const caps = await limitedPosters(deps.db, fresh.filter((r) => r.account_id !== viewerId).map((r) => r.account_id), now, settings);
+      for (const r of fresh) {
+        const f = flex.get(r.id)!;
+        const own = r.account_id === viewerId;
+        const card = toCard(r, posters.get(r.account_id)!, f, currency, f.methods.find((x) => x.methodId === method)!, amount, deps.prices, publicMethods(f, currency), completed, own ? null : (caps.get(r.account_id) ?? null), own ? null : minAtomic);
+        if (card === null) continue;
+        shown.push({ row: r, card, key: keyOf(r, card.rate === null ? null : BigInt(card.rate)) });
+      }
+      if (rows.length < batch) break;
+      // Every candidate not read yet comes after the last one read, by its best possible rate, so
+      // after it by the rate its card could show too.
+      const last = rows[rows.length - 1]!;
+      const edge = keyOf(last, last.bound === null ? null : BigInt(last.bound));
+      if (shown.filter((s) => compareListKeys(sort, side, s.key, edge) <= 0).length >= LIST_LIMIT) break;
     }
+    shown.sort((a, b) => compareListKeys(sort, side, a.key, b.key));
+    const page = shown.slice(0, LIST_LIMIT);
+    const listed = page.map((s) => s.row);
+    const cards = page.map((s) => s.card);
     if (viewerId !== null) {
       await markOpensAt(deps, viewerId, listed, flex, cards, settings);
       for (const c of cards) c.viewerTrades = completed;
