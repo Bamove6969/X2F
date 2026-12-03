@@ -10,6 +10,7 @@ import { methodRoutes } from './auth/methods.js';
 import { originHook } from './auth/origin.js';
 import { nameCheckRoutes } from './auth/nameCheck.js';
 import { pgpRoutes, type PgpSigner } from './auth/pgp.js';
+import { assetLinksRoute } from './auth/assetLinks.js';
 import { badgeRoutes } from './reputation/badgeRoutes.js';
 import { profileRoutes } from './reputation/profile.js';
 import { recordRoutes } from './reputation/record.js';
@@ -334,6 +335,8 @@ export async function buildApi(deps: Deps, options: BuildOptions = {}): Promise<
   });
 
   app.get('/healthz', async () => ({ ok: true }));
+  // Native Android passkeys: the Digital Asset Links file (404 unless X2F_ANDROID_PACKAGE is set).
+  assetLinksRoute(app);
   // Plan 4, Task 8: the banner, the emergency stop and maintenance. Only an inside session (requireInside)
   // sees them in full; anyone else gets only whether maintenance is on, and its kind (front door, 8 Nov 2026).
   siteRoutes(app);

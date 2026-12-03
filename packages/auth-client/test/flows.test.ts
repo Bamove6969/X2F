@@ -58,6 +58,7 @@ const NOT_AUTH_CLIENT = [
   'DELETE /v1/account/past-rep/:id',
   'DELETE /v1/account/push',
   'DELETE /v1/escrow-keys/trades/:code', // escrow-key sync (owner, 26 Nov 2026): apps/web/src/escrow/keySync.ts
+  'GET /.well-known/assetlinks.json', // read by Android itself (Digital Asset Links), never by a web client
   'GET /.well-known/x2f-signing-key.asc',
   'GET /v1/account/badges',
   // Plan 4 Task 27: the ban notice's own read, apps/web/src/screens/account/AccountBanned.tsx.
