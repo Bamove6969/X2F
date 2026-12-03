@@ -25,3 +25,6 @@ apps/staff-web/dist-demo*/
 apps/web/public/ocr/
 # Gap 1: monero-ts's own wallet worker, copied and checked at build (tools/copy-monero-worker.ts)
 apps/web/public/monero/
+
+# npm run seed:android-staging: the seeded logins' throwaway keys and secrets
+.seed-android-staging/
