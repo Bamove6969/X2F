@@ -14,7 +14,8 @@
     "rewrap-jabber": "tsx src/tools/rewrap-jabber.ts",
     "rewrap-tickets": "tsx src/tools/rewrap-tickets.ts",
     "tag-login-names": "tsx src/tools/tag-login-names.ts",
-    "news": "tsx src/tools/news.ts"
+    "news": "tsx src/tools/news.ts",
+    "seed:android-staging": "tsx scripts/seed-android-staging.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.5",
@@ -41,6 +42,7 @@
     "@types/pg": "8.23.1",
     "@types/web-push": "3.6.4",
     "@x2f/protocol": "0.0.0",
-    "@x2f/regtest": "0.0.0"
+    "@x2f/regtest": "0.0.0",
+    "pg-connection-string": "2.14.1"
   }
 }
