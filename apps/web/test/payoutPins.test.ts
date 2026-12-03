@@ -219,9 +219,10 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
     });
   }
 
-  // A disputed trade with a final ruling for the seller pays the buyer nothing, so it stops asking;
-  // only the statement this device verified counts (the pinned moderation key, this trade and
-  // escrow), and only round 2 (the appeal's ruling, never appealed again).
+  // A disputed trade with a verified ruling for the seller pays the buyer nothing, so it stops
+  // asking (both round 1 and round 2: round 1 takes effect at once, and loadRuling never switches
+  // to another winner); only the statement this device verified counts (the pinned moderation key,
+  // this trade and escrow), never the API view.
   describe('disputed: a ruling for the seller', () => {
     const disputedView = (over: Record<string, unknown> = {}) => tradeView({ state: 'disputed', dispute: { by: 'seller', at: '2026-10-23T13:00:00.000Z' }, ...over });
     async function rulingStatement(secret: Uint8Array, winner: 'buyer' | 'seller', round: 1 | 2, payouts?: RulingStatement['payouts']) {
@@ -241,10 +242,12 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
       expect(t.buyer.last()?.refusal).toBe('payout-not-confirmed');
     };
 
-    it('a final (round 2) verified seller ruling: no prompt and no payout-not-confirmed', async () => {
+    it.each([1, 2] as const)('a round-%i verified seller ruling: no prompt and no payout-not-confirmed', async (round) => {
       const t = await disputedAsking();
-      t.state.rulingStatement = await rulingStatement(t.mod.secret, 'seller', 2);
+      t.state.rulingStatement = await rulingStatement(t.mod.secret, 'seller', round);
       t.state.view = disputedView();
+      // Verified: the buyer co-signs the seller's mod-built set (cosignPolicy needs no pin for it).
+      await until(() => t.parties.settles.some((x) => x.role === 'buyer' && x.o.builder === 'mod'));
       await t.buyer.status((x) => (x.payoutToConfirm ?? null) === null);
       await t.parties.ticks('buyer', 3);
       expect(t.buyer.last()?.payoutToConfirm ?? null).toBeNull();
@@ -253,8 +256,8 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
 
     it('API-only: a seller ruling the device cannot verify (another key) still asks', async () => {
       const t = await disputedAsking();
-      t.state.rulingStatement = await rulingStatement((await modKey()).secret, 'seller', 2);
-      t.state.view = disputedView({ ruling: { winner: 'seller', round: 2, outcome: 'refund-to-seller' } });
+      t.state.rulingStatement = await rulingStatement((await modKey()).secret, 'seller', 1);
+      t.state.view = disputedView({ ruling: { winner: 'seller', round: 1, outcome: 'refund-to-seller' } });
       await until(() => (t.state.rulingReads?.buyer ?? 0) >= 1);
       await t.parties.ticks('buyer', 4);
       stillAsks(t);
@@ -268,19 +271,19 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
       stillAsks(t);
     });
 
-    it('an appealable (round 1) verified seller ruling still asks, though the device verified it', async () => {
+    it('a verified seller ruling whose payouts include the buyer address still asks', async () => {
       const t = await disputedAsking();
-      t.state.rulingStatement = await rulingStatement(t.mod.secret, 'seller', 1);
+      t.state.rulingStatement = await rulingStatement(t.mod.secret, 'seller', 1, [{ address: ADDR.buyer, amountAtomic: funded().balance.toString() }]);
       t.state.view = disputedView();
-      // Verified: the buyer co-signs the seller's mod-built set (cosignPolicy needs no pin for it).
-      await until(() => t.parties.settles.some((x) => x.role === 'buyer' && x.o.builder === 'mod'));
-      await t.parties.ticks('buyer', 3);
+      await until(async () => (await t.buyer.store.load(CODE))?.rulingWinner === 'seller');
+      await t.parties.ticks('buyer', 4);
       stillAsks(t);
+      expect(buyerSettles(t.parties)).toEqual([]);
     });
 
-    it('a final (round 2) verified ruling for the buyer still asks, and co-signs nothing unconfirmed', async () => {
+    it.each([1, 2] as const)('a round-%i verified ruling for the buyer still asks, and co-signs nothing unconfirmed', async (round) => {
       const t = await disputedAsking();
-      t.state.rulingStatement = await rulingStatement(t.mod.secret, 'buyer', 2);
+      t.state.rulingStatement = await rulingStatement(t.mod.secret, 'buyer', round);
       t.state.view = disputedView();
       await until(() => (t.state.rulingReads?.buyer ?? 0) >= 1);
       await t.parties.ticks('buyer', 4);
@@ -288,7 +291,7 @@ describe('the escrow runtime pays the buyer only at a pinned address', () => {
       expect(buyerSettles(t.parties)).toEqual([]);
     });
 
-    it('a final (round 2) verified ruling naming the buyer as winner still asks even when its payouts omit the buyer address', async () => {
+    it('a verified ruling naming the buyer as winner still asks even when its payouts omit the buyer address', async () => {
       const t = await disputedAsking();
       t.state.rulingStatement = await rulingStatement(t.mod.secret, 'buyer', 2, [{ address: ADDR.seller, amountAtomic: funded().balance.toString() }]);
       t.state.view = disputedView();
