@@ -811,6 +811,12 @@ export const MY_OFFERS_HIDDEN = {
   // COPY-UNSIGNED (owner 2 Dec 2026, minimum trade size; DESIGN: wording): no band can reach the
   // minimum, so the lists leave it off for everyone else. With the minimum known, `myOffersBelowMinLine`.
   'below-min-trade': 'On, hidden from others: below the smallest trade on X2F',
+  // COPY-UNSIGNED (DESIGN: wording): it has a payment method available now and a currency with a
+  // market price, but never together, so no list shows it.
+  'no-priced-method': 'On, hidden: no available payment method in a currency with a market price right now',
+  // COPY-UNSIGNED (Plan 4 Task 26; DESIGN: wording): the poster's own account limit leaves no band
+  // that could otherwise be shown (the cap itself is not sent).
+  'over-account-limit': "On, hidden from others: its amounts are above your account's limit per trade",
 } as const;
 export type MyOffersHidden = keyof typeof MY_OFFERS_HIDDEN;
 
