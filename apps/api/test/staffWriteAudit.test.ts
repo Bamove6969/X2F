@@ -18,19 +18,27 @@
 //    References are followed through the whole call graph of apps/api/src: local functions and
 //    consts (innermost lexical scope first, so nested `const log = (...) => appendLog(...)` helpers
 //    resolve), named and namespace imports, re-exports, and functions passed as values (callbacks
-//    such as `withTx(db, async (c) => ...)`). Type positions (`typeof appendLog`) never count.
+//    such as `withTx(db, async (c) => ...)`). Type positions (`typeof appendLog`) never count. Any
+//    `.appendLog` member access counts as the writer (`o.appendLog ?? appendLog`, `deps.appendLog`:
+//    the injectable writer), whatever object it is read from.
+//    A system-actor entry never counts: a call whose second argument is `{ actor: { kind: 'system' } }`
+//    (or `actor: system`, a local const of that) records a side effect (`account.reinstated` when a
+//    ban makes room, `dispute.unassigned`, lien and owed-fee entries), not the staff action itself.
 //    Comments and strings are never read: it is an AST walk, not a text grep.
 //    When a shared factory registers the route (`pgpAddKeyRoutesAt(app, base, { inTx })`,
 //    `pushRoutesAt(..., { onDelete })`), the step that logs is the caller's option: the next stack
 //    frame is the factory's call, and only the options the handler itself uses are checked there.
-//    NOT_FOLLOWED names helpers whose entries are a side effect (lien entries inside `withDispute`,
-//    `dispute.unassigned`, `dispute.lock-override`), so calling them never counts as logging.
+//    NOT_FOLLOWED names helpers whose staff-actor entries are still a side effect (`assertNotPaused`'s
+//    `dispute.lock-override`), so calling them never counts as logging.
 // The static half proves the handler CAN reach the log writer, not that every success path does
 // (a handler that logs on one branch and returns early on another still passes); the per-feature
 // tests that assert `logEntries(...)` cover the branches. What this test guarantees is that no
 // state-changing route is added with no log call at all, which is the mistake that goes unnoticed.
 // The analyzer is self-tested on small in-memory modules (positive and negative cases) so a broken
 // resolver fails loudly instead of passing everything.
+//
+// FOLLOW-UP (not fixed here): staff login is the clock-in (src/staff/pay.ts; migration 420's trigger
+// opens the shift), and `shift.clocked-in` is declared in src/log/actions.ts but never written.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,7 +95,9 @@ vi.mock('fastify', async (importOriginal) => {
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const key = (method: string, url: string): string => `${method} ${url}`;
 
-const LOGIN_REASON = 'opens a session (the sessions table records it); the activity log has no login actions';
+// Staff login is also the clock-in (src/staff/pay.ts): migration 420's trigger opens a shift row for
+// the session. FOLLOW-UP: `shift.clocked-in` is declared in src/log/actions.ts but nothing writes it.
+const LOGIN_REASON = 'logging in is not an activity-log action; the clock-in it starts is recorded in the shifts table (shift.clocked-in is declared but unwritten: follow-up)';
 /**
  * State-changing routes that need no activity-log row, each with why. The activity log records
  * actions on trades, accounts, staff, settings and the site (src/log/actions.ts); a member's own
@@ -132,7 +142,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
  * entry off when the route logs, and the test fails until you do.
  */
 const KNOWN_MISSING_LOG: Readonly<Record<string, string>> = {
-  // None found on main at 3053ee828: every state-changing staff route not EXEMPT reaches appendLog.
+  // None found when this audit was added: every state-changing staff route not EXEMPT reaches appendLog.
 };
 
 /**
@@ -141,10 +151,6 @@ const KNOWN_MISSING_LOG: Readonly<Record<string, string>> = {
  * walked through: the callback a route passes them is part of the route's own handler).
  */
 const NOT_FOLLOWED: Readonly<Record<string, string>> = {
-  'disputes/store.ts#withDispute':
-    "appends only the lien and owed-fee entries a change brings (applyLienRules); its contract is that `fn` appends the action's own entry",
-  'staff/members.ts#unassignOpenCases':
-    "appends a system `dispute.unassigned` per open case, none when the member has no open case; the member action logs its own entry",
   'disputes/rulings.ts#assertNotPaused':
     'appends `dispute.lock-override` only when a senior rules on a lock-held trade; each ruling step logs its own entry',
 };
@@ -338,6 +344,17 @@ class LogReach {
         case 'VariableDeclarator':
           if (n.init) walk(n.init as Node);
           return;
+        case 'CallExpression': {
+          // A system-actor entry (`appendLog(c, { actor: { kind: 'system' }, ... })`, or `actor: system`
+          // with `const system = { kind: 'system' }`) is a side effect the system records, never the
+          // staff member's own action: its callee does not count. The arguments are still walked.
+          const args = n.arguments as Node[];
+          if (args[1] && this.systemEntry(m, args[1])) {
+            for (const a of args) walk(a);
+            return;
+          }
+          break;
+        }
         case 'ImportDeclaration':
         case 'LabeledStatement':
         case 'BreakStatement':
@@ -362,14 +379,62 @@ class LogReach {
     return found;
   }
 
-  /** A name used at `pos` in `m`: its innermost visible declaration, else its import. */
-  private name(m: Module, name: string, pos: number): boolean {
+  /** The innermost declaration of `name` visible at `pos` (a function's own body skipped: recursion). */
+  private declAt(m: Module, name: string, pos: number): Decl | undefined {
     let best: Decl | undefined;
     for (const d of m.decls) {
       if (d.name !== name || pos < d.scope[0] || pos > d.scope[1]) continue;
-      if (d.node.start <= pos && pos < d.node.end && FUNCS.has(d.node.type)) continue; // its own body: recursion
+      if (d.node.start <= pos && pos < d.node.end && FUNCS.has(d.node.type)) continue;
       if (!best || d.scope[1] - d.scope[0] < best.scope[1] - best.scope[0]) best = d;
     }
+    return best;
+  }
+
+  /** `expr` unwrapped from `as`/`!`/`satisfies`, and an identifier resolved to its local const's value. */
+  private valueOf(m: Module, expr: Node, depth = 0): Node {
+    let e = expr;
+    while (TS_EXPR.has(e.type) || e.type === 'ParenthesizedExpression') e = e.expression as Node;
+    if (e.type === 'Identifier' && depth < 4) {
+      const d = this.declAt(m, nameOf(e), e.start);
+      if (d && !d.opaque && !FUNCS.has(d.node.type) && d.node.type !== 'ClassDeclaration') return this.valueOf(m, d.node, depth + 1);
+    }
+    return e;
+  }
+
+  /** Whether `arg` is a log entry `{ ..., actor: <{ kind: 'system' }> }`. */
+  private systemEntry(m: Module, arg: Node): boolean {
+    const entry = this.valueOf(m, arg);
+    if (entry.type !== 'ObjectExpression') return false;
+    const actor = (entry.properties as Node[]).find((p) => p.type === 'Property' && !p.computed && nameOf(p.key) === 'actor');
+    if (!actor) return false;
+    const v = this.valueOf(m, actor.value as Node);
+    if (v.type !== 'ObjectExpression') return false;
+    const kind = (v.properties as Node[]).find((p) => p.type === 'Property' && !p.computed && nameOf(p.key) === 'kind');
+    const k = kind && this.valueOf(m, kind.value as Node);
+    return k?.type === 'Literal' && k.value === 'system';
+  }
+
+  /**
+   * Where property `prop` of an options argument comes from: the object literal's own property,
+   * else what its spreads carry (`...base`, `...(x ? { a } : {})`), resolved; [] when it cannot be.
+   */
+  private propValues(m: Module, expr: Node, prop: string, depth = 0): Node[] {
+    if (depth > 6) return [];
+    const e = this.valueOf(m, expr);
+    if (e.type === 'ConditionalExpression') return [...this.propValues(m, e.consequent as Node, prop, depth + 1), ...this.propValues(m, e.alternate as Node, prop, depth + 1)];
+    if (e.type === 'LogicalExpression') return [...this.propValues(m, e.left as Node, prop, depth + 1), ...this.propValues(m, e.right as Node, prop, depth + 1)];
+    if (e.type !== 'ObjectExpression') return [];
+    const out: Node[] = [];
+    for (const q of e.properties as Node[]) {
+      if (q.type === 'Property' && !q.computed && nameOf(q.key) === prop) out.push(q.value as Node);
+      else if (q.type === 'SpreadElement') out.push(...this.propValues(m, q.argument as Node, prop, depth + 1));
+    }
+    return out;
+  }
+
+  /** A name used at `pos` in `m`: its innermost visible declaration, else its import. */
+  private name(m: Module, name: string, pos: number): boolean {
+    const best = this.declAt(m, name, pos);
     if (best) {
       if (best.opaque) return false; // a parameter: whatever the caller passes, not followed
       if (this.isWriter(m.file, name)) return true;
@@ -543,14 +608,13 @@ class LogReach {
       for (const u of uses) {
         const arg = (fcall.arguments as Node[])[u.index];
         if (!arg) continue;
-        let target: Node | undefined = arg;
-        if (u.prop !== null && arg.type === 'ObjectExpression') {
-          target = (arg.properties as Node[]).find((q) => q.type === 'Property' && nameOf(q.key) === u.prop)?.value as Node | undefined;
-          // A spread may carry it: count the spreads then.
-          if (!target) target = (arg.properties as Node[]).find((q) => q.type === 'SpreadElement');
-        }
-        if (target && this.reaches(cm, target)) {
-          return { logs: true, trail: [`${where(m, call.start)} ${top.name}(…${u.prop ?? `arg ${u.index}`}) from ${where(cm, fcall.start)}`, ...this.explain(cm, target)] };
+        // The option the handler uses: the property itself, resolved through spreads and local
+        // consts; one that cannot be resolved does not count.
+        const targets = u.prop === null ? [arg] : this.propValues(cm, arg, u.prop);
+        for (const target of targets) {
+          if (this.reaches(cm, target)) {
+            return { logs: true, trail: [`${where(m, call.start)} ${top.name}(…${u.prop ?? `arg ${u.index}`}) from ${where(cm, fcall.start)}`, ...this.explain(cm, target)] };
+          }
         }
       }
       return none;
@@ -618,9 +682,13 @@ describe('the log-reach analyzer (self-test on in-memory modules)', () => {
       "  app.route({ method: 'DELETE', url: '/route', handler: async () => { await log(1, 2); } });",
       "  app.post('/shadow', async () => { const log = (x: number) => x; return log(1); });",
       "  app.post('/param', async (appendLog: () => void) => { appendLog(); });",
+      "  app.post('/system', async () => { await appendLog(1, { actor: { kind: 'system' }, action: 'x' }); });",
+      "  app.post('/system-const', async () => { const system = { kind: 'system' as const }; await log(1, { actor: system }); });",
+      "  app.post('/system-helper', async () => store.sweep());",
+      "  app.post('/system-and-own', async () => { await appendLog(1, { actor: { kind: 'system' } }); await appendLog(1, { actor: { kind: 'staff' } }); });",
       '}',
     ].join('\n'),
-    '/v/src/store.ts': "import { appendLog } from './log/append.js';\nexport const write = () => appendLog(1, 2);\nexport function read() { return 1; }",
+    '/v/src/store.ts': "import { appendLog } from './log/append.js';\nexport const write = () => appendLog(1, 2);\nexport function read() { return 1; }\nexport const sweep = () => appendLog(1, { actor: { kind: 'system' } as const });",
     '/v/src/helper.ts': "export { write as helper } from './store.js';",
   };
   const r = new LogReach((f) => files[f] ?? null, { file: W, name: 'appendLog' });
@@ -631,8 +699,8 @@ describe('the log-reach analyzer (self-test on in-memory modules)', () => {
     expect(call, url).not.toBeNull();
     return r.routeLogs('/v/src/a.ts', call!).logs;
   };
-  it.each(['/direct', '/alias', '/ns', '/reexport', '/callback', '/route'])('%s logs', (url) => expect(at(url)).toBe(true));
-  it.each(['/ns-quiet', '/quiet', '/shadow', '/param'])('%s does not', (url) => expect(at(url)).toBe(false));
+  it.each(['/direct', '/alias', '/ns', '/reexport', '/callback', '/route', '/system-and-own'])('%s logs', (url) => expect(at(url)).toBe(true));
+  it.each(['/ns-quiet', '/quiet', '/shadow', '/param', '/system', '/system-const', '/system-helper'])('%s does not', (url) => expect(at(url)).toBe(false));
 });
 
 describe('every state-changing staff route writes an activity_log row', () => {
