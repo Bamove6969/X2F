@@ -132,6 +132,16 @@ describe('the model', () => {
     expect(offers.map((o) => o.minTrades)).toEqual([0, 5, 0, 0]);
     expect(() => parseMyOffers([{ ...RAW[0], minTrades: '5' }])).toThrow();
     expect(() => parseMyOffers([{ ...RAW[0], hidden: 'nope' }])).toThrow();
+    // Owner 2 Dec 2026: below the minimum trade size, with the minimum beside it (and only there).
+    const low = parseMyOffers([{ ...RAW[0], hidden: 'below-min-trade', minTradeAtomic: '4000000000' }])[0]!;
+    expect([low.hidden, low.minTradeAtomic]).toEqual(['below-min-trade', 4_000_000_000n]);
+    expect(statusLine(low)).toEqual({ text: 'On, hidden from others: below the smallest trade on X2F (0.004 XMR)', tone: 'caution' });
+    const bare = parseMyOffers([{ ...RAW[0], hidden: 'below-min-trade' }])[0]!;
+    expect(bare.minTradeAtomic).toBeUndefined();
+    expect(statusLine(bare)).toEqual({ text: 'On, hidden from others: below the smallest trade on X2F', tone: 'caution' });
+    for (const bad of ['0', '-1', '0.004', 4000000000, null]) expect(() => parseMyOffers([{ ...RAW[0], hidden: 'below-min-trade', minTradeAtomic: bad }]), String(bad)).toThrow();
+    expect(() => parseMyOffers([{ ...RAW[0], minTradeAtomic: '4000000000' }])).toThrow();
+    expect(() => parseMyOffers([{ ...RAW[0], hidden: 'no-price', minTradeAtomic: '4000000000' }])).toThrow();
     expect(() => parseMyOffers([{ ...RAW[0], status: 'removed' }])).toThrow();
     expect(() => parseMyOffers([{ ...RAW[0], minFiatCents: 5000 }])).toThrow();
     expect(() => parseMyOffers({})).toThrow();
@@ -472,6 +482,16 @@ describe('the My offers screen', () => {
     const host = await mount();
     expect(isOn(host, A)).toBe(true);
     expect(row(host, A).querySelector('[data-part="status"]')!.textContent).toBe('On, hidden while trading is paused');
+  });
+
+  it('owner 2 Dec 2026: a live offer below the minimum trade size says it is hidden from others, with the minimum', async () => {
+    list[0] = { ...list[0]!, hidden: 'below-min-trade', minTradeAtomic: '4000000000' };
+    const host = await mount();
+    expect(isOn(host, A)).toBe(true);
+    const status = row(host, A).querySelector('[data-part="status"]')!;
+    expect(status.textContent).toBe('On, hidden from others: below the smallest trade on X2F (0.004 XMR)');
+    expect(status.getAttribute('data-tone')).toBe('caution');
+    expect(row(host, B).querySelector('[data-part="status"]')!.textContent).toBe('Off · hidden from everyone');
   });
 
   it('a live offer hidden by a hold puts the whole screen in the hold state on load', async () => {

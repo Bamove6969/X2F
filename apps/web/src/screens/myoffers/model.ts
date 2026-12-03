@@ -2,7 +2,7 @@
 // React so the unit tests can read them. Words follow Claude Design's MyOffers board
 // (origin/wip/design-brief docs/design-boards/MyOffers.dc.html, 2026-10-29); anything the board does
 // not give is lead wording until the owner signs it off (COPY-UNSIGNED).
-import { CANT_DO_CODES, MY_OFFERS_HIDDEN, OFFER_CAP_LINE, TRADING_HOLD_CODE, isCantDoCode, myOffersRowText, type CantDoCode, type MyOffersHidden } from '../../ui/cantDoCodes.js';
+import { CANT_DO_CODES, MY_OFFERS_HIDDEN, OFFER_CAP_LINE, TRADING_HOLD_CODE, isCantDoCode, myOffersBelowMinLine, myOffersRowText, type CantDoCode, type MyOffersHidden } from '../../ui/cantDoCodes.js';
 import { marginWords } from '../../ui/margin.js';
 import { formatAmount } from '../post/offerForm.js';
 import { xmrRangeText } from '../browse/offerAmounts.js';
@@ -124,6 +124,8 @@ export function statusLine(o: MyOffer, held = false): { text: string; tone: Stat
   // COPY-UNSIGNED (design session 2 Nov 2026: one caution chip on every offer, on or off)
   if (held) return { text: 'Paused · trading hold', tone: 'caution' };
   if (o.status === 'paused') return { text: 'Off · hidden from everyone', tone: 'off' };
+  // not-a-refusal: a hidden reason (GET /v1/account/offers), said in this status line
+  if (o.hidden === 'below-min-trade' && o.minTradeAtomic !== undefined) return { text: myOffersBelowMinLine(o.minTradeAtomic), tone: 'caution' };
   return o.hidden !== undefined ? { text: MY_OFFERS_HIDDEN[o.hidden], tone: 'caution' } : { text: 'On · people can see and take it', tone: 'on' };
 }
 
