@@ -7,6 +7,7 @@ import { Button, CantDoThat, Notice } from '../ui/kit.js';
 import { KeyTapDialog } from '../ui/KeyTapDialog.js';
 import { PageTitle } from '../ui/StaffShell.js';
 import { AutoAssignSection } from './settings/AutoAssignSection.js';
+import { MinTradeSection } from './settings/MinTradeSection.js';
 import { FeeSweepSection } from './settings/FeeSweepSection.js';
 import { LinksSection } from './settings/LinksSection.js';
 import { StarterLimitsSection } from './settings/StarterLimitsSection.js';
@@ -187,6 +188,7 @@ export function StaffSettings() {
       </div>
       {/* Spec 6.6 "Settings": each section below loads and saves on its own (no board draws them). */}
       <AutoAssignSection />
+      <MinTradeSection />
       <StarterLimitsSection />
       <LinksSection />
       <FeeSweepSection />

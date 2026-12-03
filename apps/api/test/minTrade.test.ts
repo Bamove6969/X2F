@@ -1,0 +1,302 @@
+import type { FastifyInstance } from 'fastify';
+import { atomicForFiat, fiatCents } from '@x2f/trade';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Deps } from '../src/app.js';
+import type { MarketPrices, MarketQuote } from '../src/price/market.js';
+import { offerMinTradeRefusal, readMinTradeAtomic } from '../src/trades/minTrade.js';
+import { makeVendor, seedAccount } from './helpers/accounts.js';
+import { tradeApp } from './helpers/tradeApp.js';
+import { XMR, fakeAddress, seedReviews, seedTrade } from './helpers/trades.js';
+
+// Owner decision (Jess, 2 Dec 2026): a minimum trade size, the owner's setting (migration 997,
+// lead default 0.004 XMR). The API refuses posting or relisting an offer whose band starts below it
+// at the rate a take would lock now, and taking a trade below it (409 `below-min-trade`
+// `{ minAtomic }`); a band that can never reach it is left off the lists. Real Postgres (one
+// database per file), a fake USD market at $330.00 / XMR.
+
+const DAY = 86_400_000;
+const MARKET = 33_000n;
+const DEFAULT_MIN = 4_000_000_000n;
+
+function quote(currency: string): MarketQuote | null {
+  if (currency !== 'USD') return null;
+  return { price: { currency, centsPerXmr: MARKET }, at: new Date('2026-10-17T11:59:00Z'), sources: 3, exponent: 2, usdCentsPerXmr: MARKET, fx: null };
+}
+
+const prices: MarketPrices = {
+  current: (c) => quote(c)?.price ?? null,
+  quote,
+  health: () => ({}) as unknown as ReturnType<MarketPrices['health']>,
+  poll: async () => {},
+  start: () => {},
+  stop: async () => {},
+};
+
+let app: FastifyInstance;
+let deps: Deps;
+let trader: Awaited<ReturnType<typeof tradeApp>>['trader'];
+type Who = Awaited<ReturnType<typeof trader>> & { wallet: string };
+let viewer: Who;
+
+beforeAll(async () => {
+  ({ app, deps, trader } = await tradeApp({}, { prices }));
+  // Graduated (no starter caps) at 2 completed trades, as take.test.ts.
+  await deps.db.query(
+    `insert into owner_settings (key, value, updated_at) values ('building_min_trades', 1, now()), ('graduated_min_trades', 2, now())`,
+  );
+  viewer = await person();
+});
+afterAll(async () => {
+  await app.close();
+});
+beforeEach(async () => {
+  await setMin(null);
+});
+
+/** The owner's minimum, as the staff route writes it (null: the column's default). */
+async function setMin(v: bigint | null): Promise<void> {
+  if (v === null) await deps.db.query('update settings set min_trade_atomic = default');
+  else await deps.db.query('update settings set min_trade_atomic = $1', [v.toString()]);
+}
+
+/** A Graduated trader (40 days, 2 released trades) with one usable wallet. */
+async function person(): Promise<Who> {
+  const t = await trader();
+  const now = deps.clock();
+  const { rows } = await deps.db.query<{ id: string }>(
+    `insert into wallets (account_id, app, label, address, created_at, usable_from) values ($1, 'feather', 'Main', $2, $3, $4) returning id`,
+    [t.id, fakeAddress(), new Date(now.getTime() - 2 * DAY), new Date(now.getTime() - DAY)],
+  );
+  await deps.db.query('update accounts set created_at = $2 where id = $1', [t.id, new Date(now.getTime() - 40 * DAY)]);
+  for (let i = 0; i < 2; i++) {
+    const other = await seedAccount(deps, { loginName: `mt${Math.random().toString(36).slice(2, 12)}` });
+    const { code } = await seedTrade(deps, { sellerId: t.id, buyerId: other, poster: 'seller' });
+    await deps.db.query(`update trades set state = 'released', closed_at = $2 where code = $1`, [code, now]);
+    await seedReviews(deps, code);
+  }
+  await makeVendor(deps, t.id);
+  return { ...t, wallet: rows[0]!.id };
+}
+
+const ZELLE = { methodId: 'ZELLE', adjustBps: 0, instructions: '' };
+const PAYPAL_PLUS_2 = { methodId: 'PAYPAL', adjustBps: 200, instructions: '' };
+
+/** A sell offer in USD at the market (margin 0): `min`/`max` atomic units (XMR) or whole dollars (fiat). */
+function offer(unit: 'xmr' | 'fiat', min: string, max: string, methods: unknown[] = [ZELLE]): Record<string, unknown> {
+  return { side: 'sell', amountUnit: unit, terms: '', currencies: [{ currency: 'USD', bands: [{ min, max, marginBps: 0, minTrades: null }] }], methods };
+}
+
+const refusal = (res: { statusCode: number; json(): unknown }) => {
+  const b = res.json() as { error?: string; minAtomic?: string };
+  return { status: res.statusCode, error: b.error, minAtomic: b.minAtomic };
+};
+const BELOW = (min = DEFAULT_MIN) => ({ status: 409, error: 'below-min-trade', minAtomic: min.toString() });
+
+async function posted(who: Who, body: Record<string, unknown>): Promise<string> {
+  const res = await who.browser.post('/v1/offers', body);
+  expect(res.statusCode, res.body).toBe(201);
+  return (res.json() as { id: string }).id;
+}
+
+/** A take at the market rate (margin 0). */
+function takeBody(who: Who, amountAtomic: bigint): Record<string, unknown> {
+  return {
+    amountAtomic: amountAtomic.toString(), walletId: who.wallet, centsPerXmr: MARKET.toString(),
+    fiatCents: fiatCents(amountAtomic, { currency: 'USD', centsPerXmr: MARKET }).toString(), methodId: 'ZELLE', currency: 'USD',
+  };
+}
+
+describe('the setting', () => {
+  it('defaults to 0.004 XMR (migration 997) and the column keeps it within 1 atomic unit to 1 XMR', async () => {
+    expect(await readMinTradeAtomic(deps.db)).toBe(DEFAULT_MIN);
+    await expect(deps.db.query('update settings set min_trade_atomic = 0')).rejects.toThrow(/check/);
+    await expect(deps.db.query('update settings set min_trade_atomic = 1000000000001')).rejects.toThrow(/check/);
+  });
+
+  it('GET /v1/site carries it for a signed-in trader', async () => {
+    expect((await viewer.browser.get('/v1/site')).json()).toMatchObject({ minTradeAtomic: '4000000000' });
+    await setMin(10_000_000_000n);
+    expect((await viewer.browser.get('/v1/site')).json()).toMatchObject({ minTradeAtomic: '10000000000' });
+  });
+});
+
+describe('posting an offer', () => {
+  it('XMR: a band starting below the minimum is refused; at it and above it posts', async () => {
+    const p = await person();
+    const count = async () => (await deps.db.query<{ n: number }>('select count(*)::int as n from offers where account_id = $1', [p.id])).rows[0]!.n;
+    const before = await count();
+    expect(refusal(await p.browser.post('/v1/offers', offer('xmr', (DEFAULT_MIN - 1n).toString(), XMR.toString())))).toEqual(BELOW());
+    // Nothing was written for the refused one.
+    expect(await count()).toBe(before);
+    await posted(p, offer('xmr', DEFAULT_MIN.toString(), XMR.toString()));
+    await posted(p, offer('xmr', (DEFAULT_MIN + 1n).toString(), XMR.toString()));
+    expect(await count()).toBe(before + 2);
+  });
+
+  it('fiat: the band start is converted to XMR at the rate a take would lock (floored); at, below and above', async () => {
+    // $2.00 buys 6,060,606,060 atomic units at $330 (floored): make that exactly the minimum.
+    const at = atomicForFiat(200n, { currency: 'USD', centsPerXmr: MARKET });
+    expect(at).toBe(6_060_606_060n);
+    const p = await person();
+    await setMin(at + 1n);
+    expect(refusal(await p.browser.post('/v1/offers', offer('fiat', '2', '100')))).toEqual(BELOW(at + 1n));
+    await setMin(at);
+    await posted(p, offer('fiat', '2', '100'));
+    await setMin(at - 1n);
+    await posted(p, offer('fiat', '2', '100'));
+  });
+
+  it('fiat: a method that raises the price makes the same start buy less XMR, so it is refused', async () => {
+    const at = atomicForFiat(200n, { currency: 'USD', centsPerXmr: MARKET });
+    await setMin(at);
+    const p = await person();
+    expect(refusal(await p.browser.post('/v1/offers', offer('fiat', '2', '100', [ZELLE, PAYPAL_PLUS_2])))).toEqual(BELOW(at));
+    // A band for Zelle only is judged at Zelle's price.
+    const body = offer('fiat', '2', '100', [ZELLE, PAYPAL_PLUS_2]);
+    (body.currencies as { bands: Record<string, unknown>[] }[])[0]!.bands = [
+      { min: '2', max: '100', marginBps: 0, minTrades: null, methodIds: ['ZELLE'] },
+      { min: '3', max: '100', marginBps: 0, minTrades: null, methodIds: ['PAYPAL'] },
+    ];
+    await posted(p, body);
+  });
+
+  it('a currency with no market price is not judged at post (the take checks every trade); an XMR band needs no price', () => {
+    const none = { current: () => null };
+    const cur = [{ currency: 'EUR', tiers: [{ min: '100', marginBps: 0, methodIds: null }] }];
+    expect(offerMinTradeRefusal('fiat', cur, [{ ...ZELLE, currencies: ['EUR'] }], none, DEFAULT_MIN)).toBeNull();
+    expect(offerMinTradeRefusal('xmr', [{ currency: 'EUR', tiers: [{ min: '1', marginBps: 0, methodIds: null }] }], [{ ...ZELLE, currencies: ['EUR'] }], none, DEFAULT_MIN)).toBe('below-min-trade');
+  });
+});
+
+describe('an offer from before the minimum (or before it was raised)', () => {
+  /** Posted while the minimum was 1 atomic unit: 0.001 to 0.002 XMR, wholly below today's default. */
+  async function oldOffer(p: Who): Promise<string> {
+    await setMin(1n);
+    const id = await posted(p, offer('xmr', '1000000000', '2000000000'));
+    await setMin(null);
+    return id;
+  }
+
+  it('is not deleted or changed; it is left off the lists, and only its poster sees it', async () => {
+    const p = await person();
+    const id = await oldOffer(p);
+    expect((await deps.db.query('select status from offers where id = $1', [id])).rows[0]).toEqual({ status: 'live' });
+    const list = (await viewer.browser.get('/v1/offers?side=sell&method=ZELLE&currency=USD')).json() as { id: string }[];
+    expect(list.map((c) => c.id)).not.toContain(id);
+    expect((await viewer.browser.get(`/v1/offers/${id}`)).statusCode).toBe(404);
+    expect((await p.browser.get(`/v1/offers/${id}`)).statusCode).toBe(200);
+  });
+
+  it('a band that still reaches the minimum stays listed, with its own range', async () => {
+    const p = await person();
+    await setMin(1n);
+    const id = await posted(p, offer('xmr', '1000000000', XMR.toString()));
+    await setMin(null);
+    const list = (await viewer.browser.get('/v1/offers?side=sell&method=ZELLE&currency=USD')).json() as { id: string; minAtomic: string }[];
+    expect(list.find((c) => c.id === id)).toMatchObject({ minAtomic: '1000000000' });
+  });
+
+  it('is refused at take below the minimum; at it and above it the take goes through', async () => {
+    const p = await person();
+    await setMin(1n);
+    const id = await posted(p, offer('xmr', '1000000000', XMR.toString()));
+    await setMin(null);
+    const low = await person();
+    expect(refusal(await low.browser.post(`/v1/offers/${id}/take`, takeBody(low, DEFAULT_MIN - 1n)))).toEqual(BELOW());
+    expect((await deps.db.query<{ n: number }>('select count(*)::int as n from trades where offer_id = $1', [id])).rows[0]!.n).toBe(0);
+    const atMin = await person();
+    const res = await atMin.browser.post(`/v1/offers/${id}/take`, takeBody(atMin, DEFAULT_MIN));
+    expect(res.statusCode, res.body).toBe(200);
+    const above = await person();
+    const res2 = await above.browser.post(`/v1/offers/${id}/take`, takeBody(above, DEFAULT_MIN + 1n));
+    expect(res2.statusCode, res2.body).toBe(200);
+  });
+
+  it('a fiat take is judged by its XMR: $1.31 at $330 is under 0.004 XMR, $1.32 is exactly it', async () => {
+    const p = await person();
+    // $1 buys 0.00303 XMR: refused at today's minimum, so it is posted under a lower one.
+    expect(refusal(await p.browser.post('/v1/offers', offer('fiat', '1', '100')))).toEqual(BELOW());
+    await setMin(1n);
+    const fiatId = await posted(p, offer('fiat', '1', '100'));
+    await setMin(null);
+    const t1 = await person();
+    const below = atomicForFiat(131n, { currency: 'USD', centsPerXmr: MARKET });
+    expect(refusal(await t1.browser.post(`/v1/offers/${fiatId}/take`, takeBody(t1, below)))).toEqual(BELOW());
+    const t2 = await person();
+    const exact = atomicForFiat(132n, { currency: 'USD', centsPerXmr: MARKET });
+    expect(exact).toBe(DEFAULT_MIN);
+    const res = await t2.browser.post(`/v1/offers/${fiatId}/take`, takeBody(t2, exact));
+    expect(res.statusCode, res.body).toBe(200);
+  });
+
+  it('turning it back on is refused (PATCH and My offers), and turning it off always works', async () => {
+    const p = await person();
+    const id = await oldOffer(p);
+    expect((await p.browser.patch(`/v1/offers/${id}`, { status: 'paused' })).statusCode).toBe(200);
+    expect(refusal(await p.browser.patch(`/v1/offers/${id}`, { status: 'live' }))).toEqual(BELOW());
+    const bulk = await p.browser.post('/v1/account/offers/status', { ids: [id], status: 'live' });
+    expect(bulk.statusCode, bulk.body).toBe(200);
+    expect((bulk.json() as { results: unknown[] }).results).toEqual([{ id, status: 'paused', refused: 'below-min-trade' }]);
+    expect((await deps.db.query('select status from offers where id = $1', [id])).rows[0]).toEqual({ status: 'paused' });
+    // With the minimum lowered again (the owner's call), it turns on.
+    await setMin(1n);
+    expect((await p.browser.patch(`/v1/offers/${id}`, { status: 'live' })).statusCode).toBe(200);
+  });
+});
+
+describe('GET /v1/methods (the counts and best rates match the lists)', () => {
+  const VENMO = { methodId: 'VENMO', adjustBps: 0, instructions: '' };
+
+  async function venmo(who: Who): Promise<{ offers: number; bestRate: string | null } | undefined> {
+    const res = await who.browser.get('/v1/methods?side=sell&currency=USD');
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { live: { id: string; offers: number; bestRate: string | null }[] }).live.find((m) => m.id === 'VENMO');
+  }
+
+  it('an offer the minimum hides is not counted, and a hidden band gives no best rate', async () => {
+    const p = await person();
+    const looker = await person();
+    const MIN = 10_000_000_000n; // 0.01 XMR: $3.30 at the market
+    await setMin(1n);
+    // 0.001 to 0.002 XMR: wholly below 0.01 XMR, so hidden.
+    await posted(p, offer('xmr', '1000000000', '2000000000', [VENMO]));
+    // $1 to $1.99 at 10% under the market ($297.00) never reaches 0.01 XMR; $2 to $100 at 5% over
+    // ($346.50) does.
+    const body = offer('fiat', '1', '1', [VENMO]);
+    (body.currencies as { bands: Record<string, unknown>[] }[])[0]!.bands = [
+      { min: '1', max: '1', marginBps: -1000, minTrades: null },
+      { min: '2', max: '100', marginBps: 500, minTrades: null },
+    ];
+    await posted(p, body);
+    // Under a minimum of 1 atomic unit both are listed, the best at the cheap band.
+    expect(await venmo(looker)).toMatchObject({ offers: 2, bestRate: '29700' });
+    // Under 0.01 XMR: only the second, at its reachable band.
+    await setMin(MIN);
+    expect(await venmo(looker)).toMatchObject({ offers: 1, bestRate: '34650' });
+    // The list agrees.
+    const list = (await looker.browser.get('/v1/offers?side=sell&method=VENMO&currency=USD')).json() as unknown[];
+    expect(list).toHaveLength(1);
+    // The poster still counts their own, as they see them on the list.
+    expect(await venmo(p)).toMatchObject({ offers: 2 });
+  });
+});
+
+describe('Away', () => {
+  it('turning Away off leaves an offer below the minimum paused, and says why', async () => {
+    const p = await person();
+    await setMin(1n);
+    const low = await posted(p, offer('xmr', '1000000000', '2000000000'));
+    const ok = await posted(p, offer('xmr', DEFAULT_MIN.toString(), XMR.toString()));
+    await setMin(null);
+    const on = await p.browser.put('/v1/account/away', { away: true });
+    expect(on.statusCode, on.body).toBe(200);
+    const off = await p.browser.put('/v1/account/away', { away: false });
+    expect(off.statusCode, off.body).toBe(200);
+    const resumed = (off.json() as { resumed: { id: string; status: string; refused?: string }[] }).resumed;
+    expect([...resumed].sort((x, y) => x.id.localeCompare(y.id))).toEqual(
+      [{ id: low, status: 'paused', refused: 'below-min-trade' }, { id: ok, status: 'live' }].sort((x, y) => x.id.localeCompare(y.id)),
+    );
+    const { rows } = await deps.db.query<{ id: string; status: string }>('select id, status from offers where id = any($1)', [[low, ok]]);
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({ [low]: 'paused', [ok]: 'live' });
+  });
+});

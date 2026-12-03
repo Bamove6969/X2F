@@ -45,9 +45,15 @@ export interface SiteInfo {
   maintenance: SiteMaintenance | null;
   plannedMaintenance: PlannedMaintenanceInfo | null;
   communityLinks: CommunityLinks;
+  /**
+   * Owner Jess, 2 Dec 2026: the smallest trade X2F takes, XMR atomic units (the owner's setting);
+   * null until the site state has loaded, or outside the door. The offer form and the quote say it
+   * and stop below it; the API's own check is the one that counts.
+   */
+  minTradeAtomic: bigint | null;
 }
 
-export const SITE_OFF: SiteInfo = { banner: null, tradingPaused: false, maintenance: null, plannedMaintenance: null, communityLinks: { matrix: null, telegram: null } };
+export const SITE_OFF: SiteInfo = { banner: null, tradingPaused: false, maintenance: null, plannedMaintenance: null, communityLinks: { matrix: null, telegram: null }, minTradeAtomic: null };
 
 /**
  * Plan 4 Task 29: the site state for the screens under the shell (App.tsx provides `useSite`'s), so
@@ -79,6 +85,8 @@ export function parseSite(raw: unknown): SiteInfo {
     maintenance: m ? { message: text(m.message), kind: m.kind === 'planned' ? 'planned' : 'unplanned', since: isoTime(m.since), backBy: isoTime(m.backBy) } : null,
     plannedMaintenance: p && startsAt !== null && endsAt !== null ? { startsAt, endsAt, message: text(p.message) } : null,
     communityLinks: { matrix: httpsUrl(c?.matrix), telegram: httpsUrl(c?.telegram) },
+    // At most 1 XMR (the API's bounds); anything else reads as not known.
+    minTradeAtomic: typeof r.minTradeAtomic === 'string' && /^[1-9]\d{0,12}$/.test(r.minTradeAtomic) && BigInt(r.minTradeAtomic) <= 1_000_000_000_000n ? BigInt(r.minTradeAtomic) : null,
   };
 }
 

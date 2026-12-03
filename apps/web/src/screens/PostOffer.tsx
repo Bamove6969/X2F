@@ -36,6 +36,7 @@ import {
   POST_CURRENCIES,
   PRICE_UNAVAILABLE,
   UNIT_HELP,
+  minTradeHelp,
   addBand,
   addCurrency,
   addMethod,
@@ -257,7 +258,7 @@ export function missingParts(all: FormErrors): string[] {
 export const POST_MISSING = (parts: readonly string[]): string => `To post this offer, finish ${parts.join(', ')}.`;
 
 function PostOfferForm() {
-  const { tradingPaused } = useSiteInfo();
+  const { tradingPaused, minTradeAtomic } = useSiteInfo();
   const location = useLocation();
   const navigate = useNavigate();
   const [form, setForm] = useState<FormState>(() => initialForm(location.search));
@@ -315,7 +316,9 @@ function PostOfferForm() {
   const optionOf = (c: string) => options.find((o) => o.code === c);
   const giftCard = form.methods.some((m) => list?.find((x) => x.id === m.methodId)?.giftCard === true);
   // Owner demo note #219: the form is checked as it is filled in, and Post offer stays dimmed until it passes.
-  const live = validate(form, { giftCard: (id) => list?.find((m) => m.id === id)?.giftCard === true, giftCardTicked: giftTicked });
+  // Owner 2 Dec 2026: the minimum trade size from GET /v1/site (the API checks it again at post).
+  const minTrade = minTradeAtomic === null ? {} : { minTrade: { minAtomic: minTradeAtomic, market: marketOf } };
+  const live = validate(form, { giftCard: (id) => list?.find((m) => m.id === id)?.giftCard === true, giftCardTicked: giftTicked, ...minTrade });
   const errors = shownErrors(live.errors, form, left);
   const missing = live.body ? [] : missingParts(live.errors);
   const missingId = `${ids}-missing`;
@@ -751,6 +754,11 @@ function PostOfferForm() {
           <span className="x2f-section-title">Trade sizes and prices</span>
           <span className="post-muted">{POST_COPY.bandsHelp}</span>
           <span className="post-muted post-unit-help">{UNIT_HELP}</span>
+          {minTradeAtomic !== null ? (
+            <span className="post-muted" data-part="min-trade-help">
+              {minTradeHelp(minTradeAtomic)}
+            </span>
+          ) : null}
           {xmrBlocked ? <span className="post-muted">{POST_COPY.noXmrWithBands}</span> : null}
         </div>
         {form.currencies.map(currencyCard)}

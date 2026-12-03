@@ -1,7 +1,7 @@
 // PostOffer's form logic (Task 21; board PostOffer.dc.html; spec 2.2 step 5, 2.3, 11.6). Fiat is
 // bigint minor units; the form takes only two-decimal currencies until formatFiat takes the
 // currency's exponent (Revision 2026-10-20).
-import { CANT_DO_TITLE, isCantDoCode, offerCapsOf, postCantDoText, tradeBanOf, type CantDoCode } from '../../ui/cantDoCodes.js';
+import { CANT_DO_TITLE, isCantDoCode, minTradeOf, offerCapsOf, postCantDoText, tradeBanOf, type CantDoCode } from '../../ui/cantDoCodes.js';
 import {
   ADJUST_MAX_BPS,
   ADJUST_MIN_BPS,
@@ -10,7 +10,11 @@ import {
   MAX_BANDS,
   MAX_CURRENCIES,
   MAX_METHODS,
+  bandBelowMinTrade,
   checkBands,
+  minTradeFiat,
+  minTradeXmrText,
+  rateFor,
   currencyChoices,
   giftCardCurrencyOk,
   giftCardRole,
@@ -21,6 +25,7 @@ import {
   type GiftCardRole,
 } from '@x2f/trade';
 import { CURRENCIES } from '../browse/api.js';
+import { currencyExponent } from '../quote/quoteModel.js';
 import type { PostOfferBody, PriceQuote, Side } from './api.js';
 import { isCountryCode } from './countries.js';
 
@@ -556,7 +561,73 @@ function textError(t: string, max: number, bad: string, long: string): string | 
   return null;
 }
 
+/**
+ * Owner Jess, 2 Dec 2026: the minimum trade size, in XMR (`GET /v1/site` `minTradeAtomic`, the
+ * owner's setting). The API refuses an offer whose band starts below it (409 `below-min-trade`), so
+ * the form stops it first, judging a fiat band at the price a trade of it would lock (the band's
+ * margin with each payment method's change; @x2f/trade bandBelowMinTrade).
+ */
+export interface MinTradeContext {
+  minAtomic: bigint;
+  /** The currency's market price now (minor units per XMR), or null without one (the API then fails closed). */
+  market: (currency: string) => bigint | null;
+}
+
+/** "0.004 XMR": the minimum with no trailing zeros. */
+export function minTradeXmr(atomic: bigint): string {
+  return `${minTradeXmrText(atomic)} XMR`;
+}
+
+/** COPY-UNSIGNED (owner 2 Dec 2026, minimum trade size; DESIGN: wording): the line under Trade sizes and prices. */
+export const minTradeHelp = (atomic: bigint): string => `The smallest trade on X2F is ${minTradeXmr(atomic)}.`;
+
+/**
+ * COPY-UNSIGNED (owner 2 Dec 2026; DESIGN: wording): a band that starts below the minimum. In XMR
+ * the minimum itself; in fiat the smallest whole amount that reaches it at the band's price (null
+ * when there is none to say).
+ */
+export function minTradeBandError(atomic: bigint, start: string | null): string {
+  return start === null ? `The smallest trade on X2F is ${minTradeXmr(atomic)}. Start this band at that or more.` : `The smallest trade on X2F is ${minTradeXmr(atomic)}, so start this band at ${start} or more.`;
+}
+
+/**
+ * A valid band of `currency` that starts below the minimum: its error, else null. A fiat band with
+ * no market price now is not judged (the API refuses it with `price-unavailable` anyway).
+ */
+function minTradeError(band: PostBand, unit: AmountUnit, currency: string, methods: readonly MethodDraft[], ctx: MinTradeContext): string | null {
+  // The form offers every method in every currency; with none picked yet, the band's own price.
+  const changes = methods.length > 0 ? methods.map((m) => ({ methodId: m.methodId, adjustBps: m.adjustBps })) : [{ methodId: '', adjustBps: 0 }];
+  if (unit === 'xmr') {
+    return BigInt(band.min) < ctx.minAtomic ? minTradeBandError(ctx.minAtomic, minTradeXmr(ctx.minAtomic)) : null;
+  }
+  const market = ctx.market(currency);
+  if (market === null || market <= 0n) return null;
+  const price = { currency, centsPerXmr: market };
+  // The band's whole units in the currency's minor units (its ISO 4217 exponent, as the API's bandsToTiers).
+  const unitMinor = 10n ** BigInt(currencyExponent(currency));
+  const minor = BigInt(band.min) * unitMinor;
+  if (bandBelowMinTrade('fiat', [{ min: minor, marginBps: band.marginBps }], changes, price, ctx.minAtomic) === -1) return null;
+  // The highest price among the methods buys the least XMR: the start has to reach the minimum there.
+  let top: bigint | null = null;
+  for (const c of changes) {
+    try {
+      const r = rateFor(price, band.marginBps + c.adjustBps).centsPerXmr;
+      if (top === null || r > top) top = r;
+    } catch {
+      // A margin past rateFor's range is the margin check's error.
+    }
+  }
+  if (top === null) return minTradeBandError(ctx.minAtomic, null);
+  const cents = minTradeFiat(ctx.minAtomic, { currency, centsPerXmr: top });
+  // Up to the next whole unit (bands are whole units); formatAmount takes hundredths, and a whole
+  // amount shows with no decimals in any currency.
+  const whole = (cents + unitMinor - 1n) / unitMinor;
+  return minTradeBandError(ctx.minAtomic, formatAmount(whole * 100n, currency));
+}
+
 export interface ValidateContext {
+  /** Owner 2 Dec 2026: the minimum trade size; absent until the site state has loaded (the API still checks). */
+  minTrade?: MinTradeContext;
   /** Whether a method is a gift card (the card's country is then required and sent). */
   giftCard?: (methodId: string) => boolean;
   /** J-17 (F13): the gift-card terms the poster has ticked (GiftCardTerms). */
@@ -618,7 +689,9 @@ export function validate(f: FormState, ctx: ValidateContext = {}): { errors: For
     const posted: PostBand[] = [];
     for (const b of f.bands[currency] ?? []) {
       const r = checkBand(b, f.unit);
-      if (r.band) posted.push(r.band);
+      const low = r.band && ctx.minTrade ? minTradeError(r.band, f.unit, currency, f.methods, ctx.minTrade) : null;
+      if (low !== null) rows[b.key] = { min: low };
+      else if (r.band) posted.push(r.band);
       else rows[b.key] = r.errors;
     }
     if (Object.keys(rows).length > 0) {
@@ -677,7 +750,7 @@ export function postCantDo(code: string): CantDoCode | null {
  * inline. `extra` is the refusal's other fields (the cap on `too-many-offers`, review M2).
  */
 export function refusalText(code: string, extra?: Record<string, unknown>): string {
-  if (isCantDoCode(code)) return postCantDoText(code, offerCapsOf(extra), tradeBanOf(extra));
+  if (isCantDoCode(code)) return postCantDoText(code, offerCapsOf(extra), tradeBanOf(extra), minTradeOf(extra));
   switch (code) {
     case 'trading-paused':
       return 'Trading is paused for maintenance. Your offer was not posted. Try again soon.';

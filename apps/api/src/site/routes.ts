@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Queryable } from '../db/pool.js';
 import { insideAccount } from '../auth/frontDoor.js';
+import { MIN_TRADE_DEFAULT_ATOMIC } from '@x2f/trade';
 import { ApiError } from '../errors.js';
+import { readMinTradeAtomic } from '../trades/minTrade.js';
 
 /**
  * The two kinds of maintenance (owner G19, 7 Nov: "Maintenance notices do not default to emergency
@@ -41,6 +43,12 @@ export interface PublicSite {
    * offer lists. Null when not set: the message leaves that link out.
    */
   communityLinks: CommunityLinks;
+  /**
+   * Owner Jess, 2 Dec 2026: the smallest trade X2F takes, XMR atomic units as a decimal string (the
+   * owner's setting, migration 997), so the offer form and the quote can say it and stop below it.
+   * The API's own checks (trades/minTrade.ts) are what count.
+   */
+  minTradeAtomic: string;
 }
 
 export interface CommunityLinks {
@@ -94,13 +102,19 @@ export async function readSiteState(db: Queryable): Promise<SiteState> {
   };
 }
 
-export function publicSite(s: SiteState, now: Date, communityLinks: CommunityLinks = { matrix: null, telegram: null }): PublicSite {
+export function publicSite(
+  s: SiteState,
+  now: Date,
+  communityLinks: CommunityLinks = { matrix: null, telegram: null },
+  minTradeAtomic: bigint = MIN_TRADE_DEFAULT_ATOMIC,
+): PublicSite {
   return {
     banner: s.banner,
     tradingPaused: s.tradingPaused,
     maintenance: s.maintenance ? { message: s.maintenance.message, kind: s.maintenance.kind, since: s.maintenance.since, backBy: s.maintenance.backBy } : null,
     plannedMaintenance: s.planned !== null && Date.parse(s.planned.endsAt) > now.getTime() ? s.planned : null,
     communityLinks,
+    minTradeAtomic: minTradeAtomic.toString(),
   };
 }
 
@@ -142,7 +156,7 @@ export async function maintenanceGate(req: FastifyRequest, _reply: FastifyReply)
 }
 
 /**
- * `GET /v1/site`: `{ banner, tradingPaused, maintenance, plannedMaintenance, communityLinks }` for a session that passes
+ * `GET /v1/site`: `{ banner, tradingPaused, maintenance, plannedMaintenance, communityLinks, minTradeAtomic }` for a session that passes
  * `requireInside`, `{ maintenance: { kind } | null, plannedMaintenance }` for anyone else (the front door;
  * lead default, owner p11-120: the announced plan is shown to everyone). It answers during maintenance
  * (`MAINTENANCE_OPEN`). Never cached. The session check never touches the session (the shell polls it).
@@ -152,6 +166,6 @@ export function siteRoutes(app: FastifyInstance): void {
     const inside = (await insideAccount(app, req, reply)) !== null;
     const state = await readSiteState(app.deps.db);
     const now = app.deps.clock();
-    return inside ? publicSite(state, now, await readCommunityLinks(app.deps.db)) : outsideSite(state, now);
+    return inside ? publicSite(state, now, await readCommunityLinks(app.deps.db), await readMinTradeAtomic(app.deps.db)) : outsideSite(state, now);
   });
 }

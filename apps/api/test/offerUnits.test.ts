@@ -213,6 +213,8 @@ describe('the take checks the size in the poster\'s unit at the rate it locks', 
   });
 
   it('a tiny XMR minimum still never makes a trade with a zero fiat total', async () => {
+    // The owner's lowest minimum trade size (1 atomic unit; the default 0.004 XMR is minTrade.test.ts's).
+    await deps.db.query('update settings set min_trade_atomic = 1');
     const offer = await post(await person(), { ...XMR_OFFER, minAtomic: '1', maxAtomic: (5n * XMR).toString() });
     const buyer = await person();
     // 0.00001 XMR totals $0.00 (0.34 of a cent): refused before any trade is made.
@@ -224,5 +226,6 @@ describe('the take checks the size in the poster\'s unit at the rate it locks', 
     expect(res.statusCode, res.body).toBe(200);
     const row = (await loadTradeRow(deps.db, (res.json() as { code: string }).code))!;
     expect({ fiat: row.fiat_cents, min: row.min_fiat_cents }).toEqual({ fiat: '1', min: '1' });
+    await deps.db.query('update settings set min_trade_atomic = default');
   });
 });

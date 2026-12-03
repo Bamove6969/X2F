@@ -12,7 +12,7 @@
  * This file is the refusal text map: tools/copy-lint.ts judges refusal wording everywhere else
  * piece by piece, and passes it here. A plain module (no React, no CSS) so the lint can read it.
  */
-import { BAN_REASON_TEXT, LAUNCH_TRADE_CAP_USD_CENTS, type BanReasonCode } from '@x2f/trade';
+import { BAN_REASON_TEXT, LAUNCH_TRADE_CAP_USD_CENTS, minTradeXmrText, type BanReasonCode } from '@x2f/trade';
 import { formatDateTime } from './dates.js';
 
 /** The launch cap as words ("$5,000"), from the one constant the API enforces. */
@@ -29,6 +29,8 @@ export const CANT_DO_CODES = [
   'offer-busy',
   // Owner p11-6: the launch cap on one trade, at take and at post.
   'launch-cap',
+  // Owner Jess, 2 Dec 2026: below the owner's minimum trade size, at post, turn-on and take.
+  'below-min-trade',
   // Plan 3 Task 4 (post an offer).
   'trading-hold',
   'too-many-offers',
@@ -506,12 +508,28 @@ export function tradeBanText(ban: TradeBan | null): string {
     : `Your account is banned from trading until ${formatDateTime(new Date(ban.until))}. ${reason}`;
 }
 
+/**
+ * Owner Jess, 2 Dec 2026: the minimum a 409 `below-min-trade` carries (`minAtomic`, XMR atomic
+ * units, at most 1 XMR), as words ("0.004 XMR"); null when the API sent none (or nonsense).
+ */
+export function minTradeOf(extra: Record<string, unknown> | undefined): string | null {
+  const v = extra?.minAtomic;
+  if (typeof v !== 'string' || !/^[1-9]\d{0,12}$/.test(v) || BigInt(v) > 1_000_000_000_000n) return null;
+  return `${minTradeXmrText(BigInt(v))} XMR`;
+}
+
+/** COPY-UNSIGNED (owner 2 Dec 2026; DESIGN: wording): the minimum trade size's sentence, with the figure when known. */
+const minTradeLine = (min: string | null): string => (min === null ? "This is below X2F's smallest trade size." : `The smallest trade on X2F is ${min}.`);
+
 /** What a refused take says (spec 2.3: a starter-limit names only the caller's own stage and cap). */
 export function takeCantDoText(
   code: CantDoCode,
-  o: { stageName: string | null; capText: string | null; maxOpen: number | null; minTrades: number; ban?: TradeBan | null },
+  o: { stageName: string | null; capText: string | null; maxOpen: number | null; minTrades: number; ban?: TradeBan | null; minTrade?: string | null },
 ): string {
   switch (code) {
+    case 'below-min-trade':
+      // COPY-UNSIGNED (owner 2 Dec 2026: the minimum trade size; DESIGN: wording).
+      return `${minTradeLine(o.minTrade ?? null)} Enter a larger amount.`;
     case 'starter-limit':
       // No stage: the limit is the other side's, which is never named (Task 5 sends nothing about it).
       if (o.stageName === null) return 'This trade is above a trading limit right now. Try a smaller amount or another offer.';
@@ -610,8 +628,11 @@ export function offerLimitLine(caps: OfferCaps | null): string {
 }
 
 /** What a refused Post offer says; `caps` from the API's refusal (offerCapsOf). */
-export function postCantDoText(code: CantDoCode, caps: OfferCaps | null = null, ban: TradeBan | null = null): string {
+export function postCantDoText(code: CantDoCode, caps: OfferCaps | null = null, ban: TradeBan | null = null, minTrade: string | null = null): string {
   switch (code) {
+    case 'below-min-trade':
+      // COPY-UNSIGNED (owner 2 Dec 2026: the minimum trade size, checked at today's price; DESIGN: wording).
+      return `${minTradeLine(minTrade)} One of your bands starts below it at today's price. Raise its start and post again.`;
     case 'trading-hold':
       return "Your account has a trading hold while a dispute is open, so you can't post offers until it's resolved.";
     case 'lien':
@@ -692,6 +713,11 @@ export const CANNOT_BLOCK = 'That trader cannot be blocked.';
  */
 export function myOffersCantDoText(code: CantDoCode, n: number): string {
   switch (code) {
+    // Owner 2 Dec 2026: an offer with a band that starts below the minimum trade size. COPY-UNSIGNED // DESIGN: wording
+    case 'below-min-trade':
+      return n === 1
+        ? "This offer has a band that starts below X2F's smallest trade size, so it stays off. Remove it and post it again with a larger start."
+        : "These offers have a band that starts below X2F's smallest trade size, so they stay off. Remove them and post them again with a larger start.";
     case 'not-vendor':
       return 'Only vendor accounts can turn offers on. Switch to a vendor account in Settings, Account type.';
     case 'trading-hold':
@@ -717,6 +743,8 @@ export function myOffersCantDoText(code: CantDoCode, n: number): string {
 /** The short line under each offer a CantDoThat refusal kept off (the popup gives the reason in full). COPY-UNSIGNED */
 export function myOffersCantDoRow(code: CantDoCode): string {
   switch (code) {
+    case 'below-min-trade':
+      return "Stayed off: starts below X2F's smallest trade size."; // Owner 2 Dec 2026. COPY-UNSIGNED // DESIGN: wording
     case 'not-vendor':
       return 'Stayed off: only vendor accounts can turn offers on.';
     case 'trading-hold':

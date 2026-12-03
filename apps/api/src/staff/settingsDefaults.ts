@@ -26,6 +26,11 @@ export interface Settings {
    */
   autoAssignMin: number;
   autoAssignOn: boolean;
+  /**
+   * Owner decision (Jess, 2 Dec 2026): the smallest trade, XMR atomic units as a decimal string
+   * (lead default 0.004 XMR; 1 to 10^12). Migration 997; enforced by trades/minTrade.ts.
+   */
+  minTradeAtomic: string;
 }
 
 export const SETTINGS_DEFAULTS: Readonly<Settings> = {
@@ -37,4 +42,5 @@ export const SETTINGS_DEFAULTS: Readonly<Settings> = {
   communityTelegramUrl: null,
   autoAssignMin: 15,
   autoAssignOn: true,
+  minTradeAtomic: '4000000000',
 };

@@ -42,6 +42,7 @@ import { currencyExponent } from '../price/currencies.js';
 import type { MarketPrices } from '../price/market.js';
 import { offerLaunchCapRefusal, throwLaunchCapRefusal } from '../trades/launchCap.js';
 import { largestAtomicWithin, largestTotalWithin } from '../trades/capValue.js';
+import { offerMinTradeRefusal, readMinTradeAtomic, throwMinTradeRefusal } from '../trades/minTrade.js';
 import { blockedEitherWaySql } from '../traders/blocks.js';
 import { COMPLETED_TRADES_SQL, loadStarterSettings, opensAt, tradeCap, usdCentsOf, type StarterSettings, type TradeCap } from '../traders/stage.js';
 import { hasPendingReview, pendingReviewSql } from '../reviews/gate.js';
@@ -208,10 +209,12 @@ export interface MyOfferMethod {
  * and the launch cap's `launch-cap`, or `price-unavailable` when none of the offer's currencies has
  * a price to count its bands with), a team member's `outside-trade-band` (J-20 review F2: turning on
  * an offer outside their band; turning off is never banded), or `not-found` for an id that is not
- * one of my live or paused offers.
+ * one of my live or paused offers. Owner 2 Dec 2026: `below-min-trade` for an offer with a band
+ * that starts below the owner's minimum trade size now (trades/minTrade.ts).
  */
 export type OfferSwitchRefusal =
   | 'not-vendor' | 'trading-paused' | 'trading-hold' | 'lien' | 'trade-ban' | 'no-wallet' | 'too-many-offers' | 'method-unavailable' | 'launch-cap' | 'price-unavailable'
+  | 'below-min-trade'
   | 'outside-trade-band' | 'not-found';
 
 /** One offer's outcome: its status after the call, and why it was not switched when it was refused. */
@@ -533,14 +536,39 @@ async function limitedPosters(db: Queryable, ids: readonly string[], now: Date, 
   return out;
 }
 
+/**
+ * Owner 2 Dec 2026 (minimum trade size, trades/minTrade.ts): the bands a taker can still reach,
+ * those whose top is at or above `minAtomic` at the band's own rate for this method (an XMR band by
+ * its own top). A band wholly below it can never be taken, so it is left off the card; the take
+ * refuses any amount under the minimum. Without a price the bands are left as posted (the take
+ * fails closed). Null when none is left. The offer itself is never changed.
+ */
+export function reachableTiers(
+  unit: AmountUnit, tiers: readonly Tier[], currency: string, method: Pick<FlexMethod, 'methodId' | 'adjustBps'>, prices: Pick<MarketPrices, 'current'>, minAtomic: bigint,
+): Tier[] | null {
+  const market = prices.current(currency);
+  const out = tiers.filter((t) => {
+    if (unit === 'xmr') return BigInt(t.max) >= minAtomic;
+    const rate = tierRate(currency, t, method, market);
+    return rate === null || atomicForFiat(BigInt(t.max), rate) >= minAtomic;
+  });
+  return out.length > 0 ? out : null;
+}
+
 function toCard(
   r: OfferRow, poster: TraderSummary, flex: Flex, currency: string, method: FlexMethod, amount: bigint | null,
-  prices: MarketPrices, methods: CardMethod[], completed: number | null, posterCapUsdCents: bigint | null = null,
+  prices: MarketPrices, methods: CardMethod[], completed: number | null, posterCapUsdCents: bigint | null = null, minAtomic: bigint | null = null,
 ): OfferCard | null {
   const posted = tiersOf(flex, currency)!;
   let tiers: readonly Tier[] = posted;
+  if (minAtomic !== null) {
+    const reachable = reachableTiers(r.amount_unit, posted, currency, method, prices, minAtomic);
+    // No band for this method can reach the minimum: not listed for it (as the poster's limit, below).
+    if (reachable === null || !reachable.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
+    tiers = reachable;
+  }
   if (posterCapUsdCents !== null) {
-    const clamped = clampTiers(r.amount_unit, posted, currency, method, prices, posterCapUsdCents);
+    const clamped = clampTiers(r.amount_unit, tiers, currency, method, prices, posterCapUsdCents);
     // No band for this method left: not listed for it (as the method counts).
     if (clamped === null || !clamped.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
     tiers = clamped;
@@ -893,19 +921,23 @@ export function liveOfferStats(deps: Pick<Deps, 'db' | 'prices' | 'clock'>): Liv
       [side, currency, market.toString(), viewerId, now],
     );
     const caps = await limitedPosters(deps.db, rows.filter((r) => r.account_id !== viewerId).map((r) => r.account_id), now, await loadStarterSettings(deps.db));
-    const flex = caps.size === 0 ? new Map<string, Flex>() : await loadFlex(deps.db, rows.filter((r) => caps.has(r.account_id)).map((r) => r.offer_id));
+    // Owner 2 Dec 2026: a band that can never reach the minimum trade size is left off the lists
+    // (toCard), so it is left out of the counts and best rates too; the viewer's own offers are not.
+    const minAtomic = await readMinTradeAtomic(deps.db);
+    const flex = await loadFlex(deps.db, [...new Set(rows.filter((r) => r.account_id !== viewerId).map((r) => r.offer_id))]);
     const byMethod = new Map<string, { offers: number; lo: bigint | null; hi: bigint | null }>();
     for (const r of rows) {
-      const cap = r.account_id === viewerId ? undefined : caps.get(r.account_id);
-      if (cap !== undefined) {
+      if (r.account_id !== viewerId) {
+        const cap = caps.get(r.account_id);
         const f = flex.get(r.offer_id);
         const method = f?.methods.find((x) => x.methodId === r.method_id);
         const tiers = f === undefined ? null : tiersOf(f, currency);
         if (method === undefined || tiers === null) continue;
         const forMethod = tiers.filter((t) => t.methodIds === null || t.methodIds.includes(r.method_id));
-        const left = forMethod.length === 0 ? null : clampTiers(r.amount_unit, forMethod, currency, method, deps.prices, cap);
+        const reachable = forMethod.length === 0 ? null : reachableTiers(r.amount_unit, forMethod, currency, method, deps.prices, minAtomic);
+        const left = reachable === null || cap === undefined ? reachable : clampTiers(r.amount_unit, reachable, currency, method, deps.prices, cap);
         if (left === null) continue;
-        // Review m9: the best rate only from the bands the limit leaves.
+        // Review m9: the best rate only from the bands the limit (and the minimum) leaves.
         const price = deps.prices.current(currency);
         const rates = price === null ? [] : left.map((t) => tierRate(currency, t, method, price)?.centsPerXmr ?? null).filter((x): x is bigint => x !== null);
         if (rates.length > 0) {
@@ -916,6 +948,9 @@ export function liveOfferStats(deps: Pick<Deps, 'db' | 'prices' | 'clock'>): Liv
             if (x > hi) hi = x;
           }
           [r.lo, r.hi] = [lo.toString(), hi.toString()];
+        } else {
+          // No rate from what is left: never the database's, which spans the hidden bands too.
+          [r.lo, r.hi] = [null, null];
         }
       }
       const m = byMethod.get(r.method_id) ?? { offers: 0, lo: null, hi: null };
@@ -993,6 +1028,10 @@ export function offerRoutes(app: FastifyInstance): void {
       // dollars at that currency's market rate now (trades/launchCap.ts); a currency with no price
       // now fails closed (409 price-unavailable). The take checks the trade itself again.
       throwLaunchCapRefusal(offerLaunchCapRefusal(o.unit, o.currencies, deps.prices, false));
+      // The minimum trade size (owner 2 Dec 2026, trades/minTrade.ts): every band starts at or above
+      // it at the rate a take would lock now (a fiat currency with no price is left to the take).
+      const minAtomic = await readMinTradeAtomic(client);
+      throwMinTradeRefusal(offerMinTradeRefusal(o.unit, o.currencies, o.methods, deps.prices, minAtomic), minAtomic);
       const { rows } = await client.query<{ id: string }>(
         `insert into offers (account_id, side, price_mode, amount_unit, terms, country, gift_card_terms, status, created_at, updated_at)
          values ($1, $2, 'market', $3, $4, $5, $6, 'live', $7, $7) returning id`,
@@ -1077,6 +1116,11 @@ export function offerRoutes(app: FastifyInstance): void {
         // (OWNER QUESTION p11-95, the lead's default; trades/launchCap.ts `offerLaunchCapRefusal`).
         const flex = (await loadFlex(client, [id])).get(id)!;
         throwLaunchCapRefusal(offerLaunchCapRefusal(m.amount_unit, flex.currencies, deps.prices, true));
+        // The minimum trade size (owner 2 Dec 2026), as posting checks it: an offer posted before the
+        // minimum, or whose fiat band has since drifted below it, does not go live again until edited
+        // (removed and posted again).
+        const minAtomic = await readMinTradeAtomic(client);
+        throwMinTradeRefusal(offerMinTradeRefusal(m.amount_unit, flex.currencies, flex.methods, deps.prices, minAtomic), minAtomic);
         if ((await update(client)).rowCount !== 1) throw new ApiError(404, 'not-found');
         await auditMember(client, req.auth, { action: 'offer-relisted', offerId: id }, now);
       });
@@ -1161,12 +1205,14 @@ export function offerRoutes(app: FastifyInstance): void {
     // Review m7: the starter settings once per list. Review M1: posters held by an account limit.
     const settings = await loadStarterSettings(deps.db);
     const caps = await limitedPosters(deps.db, rows.map((r) => r.account_id), now, settings);
+    // Owner 2 Dec 2026: a band that can never reach the minimum trade size is left off a card.
+    const minAtomic = await readMinTradeAtomic(deps.db);
     const listed: OfferRow[] = [];
     const cards: OfferCard[] = [];
     for (const r of rows) {
       const f = flex.get(r.id)!;
       const own = r.account_id === viewerId;
-      const card = toCard(r, posters.get(r.account_id)!, f, currency, f.methods.find((x) => x.methodId === method)!, amount, deps.prices, publicMethods(f, currency), completed, own ? null : (caps.get(r.account_id) ?? null));
+      const card = toCard(r, posters.get(r.account_id)!, f, currency, f.methods.find((x) => x.methodId === method)!, amount, deps.prices, publicMethods(f, currency), completed, own ? null : (caps.get(r.account_id) ?? null), own ? null : minAtomic);
       if (card === null) continue;
       listed.push(r);
       cards.push(card);
@@ -1216,7 +1262,7 @@ export function offerRoutes(app: FastifyInstance): void {
     // Review M5: the poster's own view prices every band; anyone else, the bands they qualify for.
     const settings = await loadStarterSettings(deps.db);
     const posterCap = mine ? null : ((await limitedPosters(deps.db, [r.account_id], now, settings)).get(r.account_id) ?? null);
-    const card = toCard(r, poster, f, currency, method, amount, deps.prices, shown, mine ? null : await viewerCompleted(deps.db, viewerId), posterCap);
+    const card = toCard(r, poster, f, currency, method, amount, deps.prices, shown, mine ? null : await viewerCompleted(deps.db, viewerId), posterCap, mine ? null : await readMinTradeAtomic(deps.db));
     // Review M1: an offer wholly above its poster's account limit is not listed, here as in the list.
     if (card === null) throw new ApiError(404, 'not-found');
     if (viewerId !== null && !mine) await markOpensAt(deps, viewerId, [r], new Map([[r.id, f]]), [card], settings);
@@ -1382,6 +1428,8 @@ export async function switchOfferStatus(
   const flex = status === 'live' ? await loadFlex(client, mine.map((o) => o.id)) : null;
   // J-20: a team member's trade-size band (turning on only; null for the owner or no band).
   const band = status === 'live' ? await memberBand(client, auth.memberId) : null;
+  // The minimum trade size (owner 2 Dec 2026; turning on only).
+  const minAtomic = status === 'live' ? await readMinTradeAtomic(client) : null;
   // A row stored as fixed (MARKET_PRICED) is never switched: not-found, as PATCH answers. The caps
   // still count it, as assertMayPost does (J-02 leaves the caps alone).
   const byId = new Map(mine.filter((o) => o.market).map((o) => [o.id, o]));
@@ -1414,6 +1462,8 @@ export async function switchOfferStatus(
       // Then the launch cap, as relisting checks it (launch-rules review F1): every band of every
       // currency; an unpriced currency is skipped and stays hidden (OWNER QUESTION p11-95).
       if (refused === null) refused = offerLaunchCapRefusal(o.amount_unit, flex!.get(id)!.currencies, deps.prices, true);
+      // Then the minimum trade size, as relisting checks it (owner 2 Dec 2026, trades/minTrade.ts).
+      if (refused === null) refused = offerMinTradeRefusal(o.amount_unit, flex!.get(id)!.currencies, flex!.get(id)!.methods, deps.prices, minAtomic!);
       // J-20 review F2: a member's band, per offer, so one offer outside it does not fail the batch.
       if (refused === null && !(await offerInsideBand(client, band, id))) refused = 'outside-trade-band';
       if (refused !== null) {
