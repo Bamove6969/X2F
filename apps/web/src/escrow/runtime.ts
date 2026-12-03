@@ -325,6 +325,11 @@ export interface RuntimeDeps {
    * RULING_POLL_MS); it has none for the whole open dispute before a ruling.
    */
   rulingPollMs?: number;
+  /**
+   * Gap 3: how long a tap that arrives before the run has loaded the trade's saved record (a
+   * reload: the run waits for the per-trade lock first) waits for it, default ACT_LOAD_WAIT_MS.
+   */
+  actLoadWaitMs?: number;
   onStatus(code: string, s: EscrowStatus): void;
 }
 
@@ -348,6 +353,11 @@ export interface EscrowRuntime {
 }
 
 const CLOSED: readonly TradeState[] = ['released', 'refunded', 'cancelled'];
+/**
+ * Gap 3: a tap that arrives right after a reload, before the run has loaded the saved record,
+ * waits this long for it, then is refused ('escrow not running') like a tap on a stopped run.
+ */
+export const ACT_LOAD_WAIT_MS = 30_000;
 /** Review m4: how often a disputed trade asks for the ruling statement until one verifies. */
 export const RULING_POLL_MS = 30_000;
 /** Gap 5, lead call 20 Nov: the trade states in which no chat is made or registered (every terminal one). */
@@ -461,6 +471,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
   const now = deps.now ?? (() => Date.now());
   const settledElsewhereMs = deps.settledElsewhereMs ?? 5 * 60 * 1000;
   const rulingPollMs = deps.rulingPollMs ?? RULING_POLL_MS;
+  const actLoadWaitMs = deps.actLoadWaitMs ?? ACT_LOAD_WAIT_MS;
   const lock = deps.lock ?? navigatorLock;
   const runs = new Map<string, TradeRun>();
 
@@ -555,6 +566,15 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     /** Resolves once the run has returned and every save it started is stored. */
     readonly ended: Promise<void>;
     markEnded!: () => void;
+    /**
+     * Gap 3: resolves once the run holds the trade's record (loaded from the store, or made and
+     * stored on a first start), so a tap that came in before it can act on it; rejects when the
+     * run stops or fails first. Only `act` waits on it: it never holds the lock or blocks halt().
+     */
+    private readonly loaded: Promise<void>;
+    private markLoaded!: () => void;
+    private loadFailed!: (e: Error) => void;
+    private loadSettled = false;
 
     constructor(
       readonly code: string,
@@ -562,6 +582,24 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
     ) {
       this.finished = new Promise((r) => (this.finish = r));
       this.ended = new Promise((r) => (this.markEnded = r));
+      this.loaded = new Promise<void>((resolve, reject) => {
+        this.markLoaded = () => {
+          this.loadSettled = true;
+          resolve();
+        };
+        this.loadFailed = (e) => {
+          this.loadSettled = true;
+          reject(e);
+        };
+      });
+      this.loaded.catch(() => undefined); // nobody may be waiting
+    }
+
+    /** The record is loaded (or the run ended without one): settles `loaded` once. */
+    private loadDone(e?: Error): void {
+      if (this.loadSettled) return;
+      if (e) this.loadFailed(e);
+      else this.markLoaded();
     }
 
     emit(): void {
@@ -652,6 +690,8 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       const integrity = e === 'participants-mismatch' || (e === 'escrow-failed' && o.integrity === true);
       this.error = e;
       this.retryable = e === 'escrow-failed' && !integrity;
+      // A run that fails before it loaded the record goes no further: a tap waiting for it is refused.
+      this.loadDone(new Error('escrow not running'));
       this.emit();
       if (integrity && this.rec && !this.stopped && this.rec.failed !== e) {
         this.rec.failed = e as NonNullable<EscrowRecord['failed']>;
@@ -793,6 +833,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         };
         await this.persist(); // the identity is stored before the API ever sees it
       }
+      // Gap 3: the record is in memory (any restored or dropped-failure form already stored): a tap
+      // that came in during the load acts on it from here.
+      this.loadDone();
       const password = await deps.store.createPassword(this.code);
       const me: Identity = { ...this.rec.identity };
 
@@ -2103,13 +2146,30 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
         return null;
       }
       if (v.state === 'lapsed') return 'lapse-refund';
+      // Settling anything but a release (a cancel, the seller's refund): the buyer builds a cancel
+      // only from its own tap (policy.ts ROUTE), so nothing is chosen for it here.
+      if (v.state === 'settling' && v.settling !== null && v.settling !== 'release') return null;
       if (BUYER_RELEASE_STATES.includes(v.state)) return 'release'; // co-signing a release only pays the buyer
       return null;
     }
 
     async act(a: EscrowAction): Promise<void> {
-      const r = this.rec;
-      if (!r || this.error) throw new Error('escrow not running');
+      // Gap 3: right after a reload the run may still wait for the lock or the store; the tap waits
+      // for the record (bounded), and is refused once the run stops or fails instead.
+      if (this.stopped) throw new Error('escrow not running');
+      if (!this.loadSettled) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            this.loaded,
+            new Promise<never>((_ok, no) => (timer = setTimeout(() => no(new Error('escrow not running')), actLoadWaitMs))),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      const r = this.rec as EscrowRecord | undefined;
+      if (!r || this.error || this.stopped) throw new Error('escrow not running');
       // A tap must fit the trade as the API shows it now: the page records the event with the
       // API first (propose or accept the cancel, start the release), then asks for the signature.
       const fresh = async (kind: SettleKind): Promise<void> => {
@@ -2264,6 +2324,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
      */
     async halt(wait = true): Promise<void> {
       this.stopped = true;
+      this.loadDone(new Error('escrow not running'));
       this.poke();
       this.signals?.stop();
       await this.party?.stop().catch(() => undefined);

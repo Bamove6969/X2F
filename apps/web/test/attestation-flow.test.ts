@@ -1636,6 +1636,68 @@ describe('settling', () => {
     await until(() => t.parties.settles.at(-1)?.role === 'buyer' && t.parties.settles.at(-1)?.o.builder === 'seller');
   });
 
+  // Gap 3 (regtest "mutual cancel after funding"): after a reload the run waits for the per-trade
+  // lock and the store before it holds the record, and a tap in that window was refused with
+  // 'escrow not running'. It now waits for the record (bounded), and is refused only once the run
+  // stops or the wait runs out.
+  describe('gap 3: a tap that arrives before the run has loaded the record', () => {
+    /** The buyer's device reloaded: a new runtime over the same store, whose lock opens on `open()`. */
+    async function reloaded(t: Awaited<ReturnType<typeof ready>>, extra: { actLoadWaitMs?: number } = {}) {
+      await t.buyer.runtime.stopAll();
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      const again = await t.mk('buyer', { idb: t.buyer.idb, lock: (_n, fn) => gate.then(fn), ...extra });
+      await again.runtime.start(CODE);
+      return { again, open };
+    }
+
+    it('waits for the load, then saves the choice', async () => {
+      const t = await ready();
+      t.parties.funds = funded();
+      t.state.view = tradeView({ state: 'secured', cancelProposedBy: 'seller' });
+      const { again, open } = await reloaded(t);
+      let settled: 'resolved' | 'rejected' | null = null;
+      const tap = again.runtime.act(CODE, { type: 'propose-cancel-sign' }).then(
+        () => void (settled = 'resolved'),
+        () => void (settled = 'rejected'),
+      );
+      await new Promise((r) => setTimeout(r, 40));
+      expect(settled).toBeNull(); // still waiting for the lock: neither refused nor taken
+      open();
+      await tap;
+      expect(settled).toBe('resolved');
+      expect((await again.store.load(CODE))?.intent).toMatchObject({ kind: 'mutual-cancel', auto: false });
+      expect(await again.status((s) => s.intentKind === 'mutual-cancel')).toMatchObject({ error: null });
+    });
+
+    it('is refused when the run stops before it loaded, and when the wait runs out', async () => {
+      const t = await ready();
+      t.state.view = tradeView({ state: 'secured', cancelProposedBy: 'seller' });
+      const { again } = await reloaded(t);
+      const tap = again.runtime.act(CODE, { type: 'propose-cancel-sign' });
+      await new Promise((r) => setTimeout(r, 20));
+      await again.runtime.stop(CODE); // never blocked by the waiting tap
+      await expect(tap).rejects.toThrow('escrow not running');
+      expect((await again.store.load(CODE))?.intent ?? null).not.toMatchObject({ kind: 'mutual-cancel' });
+      // A lock that never opens: the tap gives up after the bounded wait.
+      const late = await t.mk('buyer', { idb: t.buyer.idb, lock: () => new Promise<void>(() => undefined), actLoadWaitMs: 30 });
+      await late.runtime.start(CODE);
+      await expect(late.runtime.act(CODE, { type: 'propose-cancel-sign' })).rejects.toThrow('escrow not running');
+    });
+  });
+
+  it("gap 3 tidy: settling a cancel, the buyer's automatic choice is nothing (no release); its own tap builds the cancel", async () => {
+    const t = await ready();
+    t.parties.funds = funded();
+    t.state.view = tradeView({ state: 'settling', settling: 'mutual-cancel', cancelProposedBy: 'seller' });
+    await t.parties.ticks('buyer', 3);
+    expect((await t.buyer.store.load(CODE))?.intent ?? null).toBeNull();
+    expect(t.parties.settles.some((s) => s.role === 'buyer')).toBe(false);
+    await t.buyer.runtime.act(CODE, { type: 'propose-cancel-sign' });
+    await until(() => t.parties.settles.some((s) => s.role === 'buyer' && s.o.builder === 'buyer' && s.o.cosigner === 'seller'));
+    expect((await t.buyer.store.load(CODE))?.intent).toMatchObject({ kind: 'mutual-cancel', auto: false });
+  });
+
   it('a tap the trade view does not support is refused and changes nothing', async () => {
     const t = await ready();
     t.parties.funds = funded();

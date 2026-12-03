@@ -789,12 +789,55 @@ describe('buyer cancel (spec 2.3; owner G56, g67)', () => {
     expect(calls).toEqual([]);
   });
 
-  it("the seller's proposal shows an accept/decline card; Accept posts accept-cancel then signs the mutual cancel", async () => {
+  // Gap 3: the buyer builds the cancel's refund only from its own tap, so the tap is saved on this
+  // device before the API moves the trade to settling (the regtest reload lost it the other way).
+  it("the seller's proposal shows an accept/decline card; Accept signs the mutual cancel on this device first, then posts accept-cancel", async () => {
     mount(props({ view: tradeView({ ...SECURED, cancelProposedBy: 'seller' }) }));
     expect(text()).toContain('satoshi_ghost proposed cancelling this trade.');
     await click(byText('Accept', 'button'));
     await flush();
-    expect(calls).toEqual([`POST /v1/trades/${CODE}/events {"type":"accept-cancel"}`, 'escrow:proposeCancelSign', 'refresh']);
+    expect(calls).toEqual(['escrow:proposeCancelSign', `POST /v1/trades/${CODE}/events {"type":"accept-cancel"}`, 'refresh']);
+  });
+
+  it.each([
+    ['escrow not running', 'Your device is still starting the escrow. Wait a moment, then try again.'],
+    ['escrow: the trade does not allow mutual-cancel now', "The trade has moved on. It can't do that now."],
+    ['escrow action refused', "Your device couldn't sign the cancel, so nothing was sent. Try again."],
+  ])('gap 3: an escrow refusal (%s) posts nothing and says why on the same screen', async (reason, sentence) => {
+    const proposeCancelSign = vi.fn(async () => {
+      calls.push('escrow:proposeCancelSign');
+      throw new Error(reason);
+    });
+    mount(props({ view: tradeView({ ...SECURED, cancelProposedBy: 'seller' }), escrow: fakeEscrow({ proposeCancelSign }) }));
+    await click(byText('Accept', 'button'));
+    await flush();
+    expect(calls).toEqual(['escrow:proposeCancelSign']);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(text()).toContain(sentence);
+    expect(text()).toContain('satoshi_ghost proposed cancelling this trade.');
+    expect((byText('Accept', 'button') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('gap 3: Accept stays disabled until the escrow is ready on this device', async () => {
+    for (const phase of ['idle', 'registering', 'verifying', 'setting-up'] as const) {
+      const r = mount(props({ view: tradeView({ ...SECURED, cancelProposedBy: 'seller' }), escrow: fakeEscrow({ phase }) }));
+      const accept = byText('Accept', 'button') as HTMLButtonElement;
+      expect(accept.disabled).toBe(true);
+      await click(accept);
+      await flush();
+      r.unmount();
+    }
+    expect(calls).toEqual([]);
+    // Signing anything but this cancel keeps it closed; signing this cancel (an earlier Accept whose
+    // post failed) opens it again so the post can be sent.
+    let r = mount(props({ view: tradeView({ ...SECURED, cancelProposedBy: 'seller' }), escrow: fakeEscrow({ phase: 'signing', intentKind: 'release' }) }));
+    expect((byText('Accept', 'button') as HTMLButtonElement).disabled).toBe(true);
+    r.unmount();
+    r = mount(props({ view: tradeView({ ...SECURED, cancelProposedBy: 'seller' }), escrow: fakeEscrow({ phase: 'signing', intentKind: 'mutual-cancel' }) }));
+    expect((byText('Accept', 'button') as HTMLButtonElement).disabled).toBe(false);
+    r.unmount();
+    mount(props({ view: tradeView({ ...SECURED, cancelProposedBy: 'seller' }), escrow: fakeEscrow({ phase: 'ready' }) }));
+    expect((byText('Accept', 'button') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('Decline hides the card and sends nothing (the API has no decline; paying clears it)', async () => {
@@ -1334,6 +1377,42 @@ describe('review round 2 (2026-10-28): fix round 3', () => {
     // A saved intent of another kind is not this refund: Try again is offered.
     mount(props({ view: settling('mutual-cancel'), escrow: fakeEscrow({ phase: 'ready', intentKind: 'buyer-cancel' }) }), BuyerCancelling);
     expect(maybe('Try again')).toBeDefined();
+  });
+
+  it('gap 3: a cancel not signed on this device says to tap Try again, with the time left before settleBy', () => {
+    const settling = (settleBy: string | null) => tradeView({ ...SECURED, state: 'settling', settling: 'mutual-cancel', settleBy });
+    let r = mount(props({ view: settling(at(12)), escrow: fakeEscrow({ phase: 'ready', intentKind: null }) }), BuyerCancelling);
+    const note = document.querySelector('[data-cancel-unsigned]');
+    expect(note?.textContent).toMatch(/^Your device hasn't signed this cancel yet\. Tap Try again to sign it in the next .*12.*, or the cancel lapses\.$/);
+    expect(maybe('Try again')).toBeDefined();
+    r.unmount();
+    // Past settleBy (or none): no time, still the step.
+    r = mount(props({ view: settling(at(-1)), escrow: fakeEscrow({ phase: 'ready', intentKind: null }) }), BuyerCancelling);
+    expect(document.querySelector('[data-cancel-unsigned]')?.textContent).toBe("Your device hasn't signed this cancel yet. Tap Try again to sign it now.");
+    r.unmount();
+    // Saved here, signing, done or stopped: no such line.
+    for (const escrow of [
+      fakeEscrow({ phase: 'ready', intentKind: 'mutual-cancel' }),
+      fakeEscrow({ phase: 'signing', intentKind: 'mutual-cancel' }),
+      fakeEscrow({ phase: 'done' }),
+      fakeEscrow({ phase: 'error', error: 'escrow-failed', retryable: true }),
+    ]) {
+      r = mount(props({ view: settling(at(12)), escrow }), BuyerCancelling);
+      expect(document.querySelector('[data-cancel-unsigned]')).toBeNull();
+      r.unmount();
+    }
+  });
+
+  it("gap 3: Try again's escrow refusal says why (the worker's reason), posting nothing", async () => {
+    const proposeCancelSign = vi.fn(async () => {
+      calls.push('escrow:proposeCancelSign');
+      throw new Error('escrow not running');
+    });
+    mount(props({ view: tradeView({ ...SECURED, state: 'settling', settling: 'mutual-cancel' }), escrow: fakeEscrow({ proposeCancelSign }) }), BuyerCancelling);
+    await click(byText('Try again', 'button'));
+    await flush();
+    expect(text()).toContain('Your device is still starting the escrow. Wait a moment, then try again.');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('Minor 3: with no chat installed, the wide seller room disables Chat and says why', async () => {

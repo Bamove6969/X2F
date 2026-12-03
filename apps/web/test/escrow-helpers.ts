@@ -427,6 +427,8 @@ export async function device(
      */
     pins?: PayoutPins;
     pinBuyer?: boolean;
+    /** Gap 3: how long a tap waits for the run to load the record (the runtime's default: 30 s). */
+    actLoadWaitMs?: number;
   },
 ): Promise<Device> {
   const idb = o.idb ?? new IDBFactory();
@@ -470,6 +472,7 @@ export async function device(
     ...(o.settledElsewhereMs !== undefined ? { settledElsewhereMs: o.settledElsewhereMs } : {}),
     ...(o.prepareChat ? { prepareChat: o.prepareChat } : {}),
     rulingPollMs: o.rulingPollMs ?? 0,
+    ...(o.actLoadWaitMs !== undefined ? { actLoadWaitMs: o.actLoadWaitMs } : {}),
     onStatus: (_c, s) => onStatus(s),
   });
   const rawStart = runtime.start.bind(runtime);
