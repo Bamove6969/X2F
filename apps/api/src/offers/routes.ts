@@ -179,9 +179,13 @@ export interface MyOffer {
    * methods under legal review, or none of its currencies with a market price now (Task 34 review
    * M4). Owner 2 Dec 2026: `below-min-trade` when no band of it can reach the minimum trade size
    * with any method in any priced currency, so the lists leave it off for everyone else
-   * (`belowMinTradeEverywhere`, as toCard trims). Absent when the offer is listed or paused.
+   * (`belowMinTradeEverywhere`, as toCard trims). `no-priced-method` when it has both an available
+   * method and a priced currency but never together; `over-account-limit` when the poster's own
+   * account limit (`clampTiers`) leaves no band that could otherwise be shown. Present exactly when
+   * another trader is shown it in no list (`shownToOthers`); the order is `offerHiddenReason`'s.
+   * Absent when the offer is listed or paused.
    */
-  hidden?: 'trading-paused' | 'trading-hold' | 'lien' | 'trade-ban' | 'review-pending' | 'method-unavailable' | 'no-price' | 'below-min-trade';
+  hidden?: 'trading-paused' | 'trading-hold' | 'lien' | 'trade-ban' | 'review-pending' | OfferHiddenReason;
   /** With `hidden: 'below-min-trade'` only: the minimum trade size now, XMR atomic units (as 409 `below-min-trade`'s `minAtomic`). */
   minTradeAtomic?: string;
   createdAt: string;
@@ -591,7 +595,8 @@ export function belowMinTradeEverywhere(unit: AmountUnit, flex: Flex, prices: Pi
 /**
  * The bands of `currency` a card shows for `method`: with `minAtomic`, those that can reach the
  * minimum trade size (`reachableTiers`); with `posterCapUsdCents`, each up to the poster's account
- * limit (`clampTiers`). Null when either leaves no band for this method: not listed for it.
+ * limit (`clampTiers`), then again only those that still reach the minimum. Null when either leaves
+ * no band for this method: not listed for it.
  */
 function shownTiers(
   unit: AmountUnit, posted: readonly Tier[], currency: string, method: FlexMethod, prices: MarketPrices,
@@ -609,6 +614,13 @@ function shownTiers(
     // No band for this method left: not listed for it (as the method counts).
     if (clamped === null || !clamped.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
     tiers = clamped;
+    // A band the limit cut back below the minimum can no longer be taken either: a poster's cap
+    // under the minimum trade size hides the offer, as the take would refuse every amount left.
+    if (minAtomic !== null) {
+      const still = reachableTiers(unit, tiers, currency, method, prices, minAtomic);
+      if (still === null || !still.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
+      tiers = still;
+    }
   }
   return tiers;
 }
@@ -629,6 +641,40 @@ function shownToOthers(unit: AmountUnit, flex: Flex, prices: MarketPrices, poste
     }
   }
   return false;
+}
+
+/** Why one live offer (of a poster with no account-wide reason) is shown in no list: `offerHiddenReason`. */
+export type OfferHiddenReason = 'method-unavailable' | 'no-price' | 'no-priced-method' | 'below-min-trade' | 'over-account-limit';
+
+/**
+ * My offers: why no list shows the offer to another trader, or null exactly when `shownToOthers`
+ * says some list does. The first that holds, broadest first:
+ *   1. `method-unavailable`: none of its methods may be offered now (legal review, P3-I20);
+ *   2. `no-price`: none of its currencies has a market price now (owner Q5);
+ *   3. `no-priced-method`: it has both, but no available method is offered in a priced currency
+ *      with a band for it (the list's `exists`), so no list is ever asked for it;
+ *   4. `below-min-trade`: in every such currency and method no band reaches the minimum trade size
+ *      (`reachableTiers`), whatever the poster's limit;
+ *   5. `over-account-limit`: some band would reach the minimum, but the poster's own account limit
+ *      (`clampTiers`, as `shownTiers` applies it after the minimum) leaves none of those, or cuts
+ *      every one back below the minimum.
+ * A pair hidden by the minimum and another by the limit says 5: the limit is what hides the bands
+ * that could otherwise be shown.
+ */
+export function offerHiddenReason(
+  unit: AmountUnit, flex: Flex, prices: MarketPrices, posterCapUsdCents: bigint | null, minAtomic: bigint,
+): OfferHiddenReason | null {
+  if (shownToOthers(unit, flex, prices, posterCapUsdCents, minAtomic)) return null;
+  if (!flex.methods.some((m) => isAvailable(m.methodId))) return 'method-unavailable';
+  if (flex.currencies.every((c) => prices.current(c.currency) === null)) return 'no-price';
+  const listable = flex.currencies.some((c) => prices.current(c.currency) !== null && flex.methods.some((m) =>
+    m.currencies.includes(c.currency) && isAvailable(m.methodId) && c.tiers.some((t) => t.methodIds === null || t.methodIds.includes(m.methodId))));
+  // Also an available method in a priced currency with no band for it (every band there is for
+  // other methods): the list's `exists` leaves it out, so none of its amounts can be shown.
+  if (!listable) return 'no-priced-method';
+  // Not shown, yet some band reaches the minimum: only the poster's limit can have left it off
+  // (wholly above it, or cut back below the minimum by it).
+  return belowMinTradeEverywhere(unit, flex, prices, minAtomic) ? 'below-min-trade' : 'over-account-limit';
 }
 
 function toCard(
@@ -998,8 +1044,9 @@ export function liveOfferStats(deps: Pick<Deps, 'db' | 'prices' | 'clock'>): Liv
         const tiers = f === undefined ? null : tiersOf(f, currency);
         if (method === undefined || tiers === null) continue;
         const forMethod = tiers.filter((t) => t.methodIds === null || t.methodIds.includes(r.method_id));
-        const reachable = forMethod.length === 0 ? null : reachableTiers(r.amount_unit, forMethod, currency, method, deps.prices, minAtomic);
-        const left = reachable === null || cap === undefined ? reachable : clampTiers(r.amount_unit, reachable, currency, method, deps.prices, cap);
+        // The bands its card shows, by the list's own rule (minimum, then the poster's limit, then the
+        // minimum again); none left: not counted, as not listed.
+        const left = forMethod.length === 0 ? null : shownTiers(r.amount_unit, forMethod, currency, method, deps.prices, cap ?? null, minAtomic);
         if (left === null) continue;
         // Review m9: the best rate only from the bands the limit (and the minimum) leaves.
         const price = deps.prices.current(currency);
@@ -1413,7 +1460,10 @@ export function offerRoutes(app: FastifyInstance): void {
     const flex = await loadFlex(deps.db, rows.map((r) => r.id));
     // Owner 2 Dec 2026: a live offer whose bands can never reach the minimum trade size is left off
     // every other trader's list; say so here (read once, only when there is a live offer to judge).
-    const minAtomic = rows.some((r) => r.status === 'live') ? await readMinTradeAtomic(deps.db) : null;
+    const judge = accountHidden === null && rows.some((r) => r.status === 'live');
+    const minAtomic = judge ? await readMinTradeAtomic(deps.db) : null;
+    // The poster's own account limit, as the lists clamp their bands with it (null: not limited).
+    const cap = judge ? ((await limitedPosters(deps.db, [accountId], deps.clock(), await loadStarterSettings(deps.db))).get(accountId) ?? null) : null;
     return rows.map((r) => {
       const f = flex.get(r.id)!;
       const first = f.methods[0]!;
@@ -1440,13 +1490,8 @@ export function offerRoutes(app: FastifyInstance): void {
       };
       if (r.country !== null) out.country = r.country;
       if (r.status === 'live') {
-        // Task 34 review M4: none of its currencies has a market price now, so no list shows it (owner Q5).
-        const hidden =
-          accountHidden ??
-          (!f.methods.some((m) => isAvailable(m.methodId)) ? 'method-unavailable'
-          : f.currencies.every((c) => deps.prices.current(c.currency) === null) ? 'no-price'
-          : belowMinTradeEverywhere(r.amount_unit, f, deps.prices, minAtomic!) ? 'below-min-trade'
-          : null);
+        // Task 34 review M4: hidden exactly when no list shows it to another trader, and why.
+        const hidden = accountHidden ?? offerHiddenReason(r.amount_unit, f, deps.prices, cap, minAtomic!);
         if (hidden !== null) out.hidden = hidden;
         if (hidden === 'below-min-trade') out.minTradeAtomic = minAtomic!.toString();
       }

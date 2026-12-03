@@ -522,6 +522,151 @@ describe('My offers (GET /v1/account/offers)', () => {
     expect(after.minTradeAtomic).toBeUndefined();
   });
 
+  const raw = (p: Who, o: Partial<Parameters<typeof insertOffer>[1]>) =>
+    insertOffer(deps.db, { accountId: p.id, side: 'sell', methodId: 'ZELLE', currency: 'USD', amountUnit: 'xmr', min: DEFAULT_MIN, max: XMR, ...o });
+  /** Adds `currency` to offer `id` with one band (atomic units) and `methodId` offered in it (added to the offer if new). */
+  async function addPair(id: string, currency: string, methodId: string, min: bigint, max: bigint): Promise<void> {
+    await deps.db.query(`insert into offer_currencies (offer_id, position, currency) values ($1, 1, $2)`, [id, currency]);
+    await deps.db.query(`insert into offer_tiers (offer_id, currency, position, min_amount, max_amount, margin_bps) values ($1, $2, 0, $3, $4, 0)`, [id, currency, min.toString(), max.toString()]);
+    await deps.db.query(`insert into offer_methods (offer_id, position, method_id, instructions, adjust_bps) values ($1, 1, $2, '', 0) on conflict do nothing`, [id, methodId]);
+    await deps.db.query(`insert into offer_method_currencies (offer_id, method_id, currency) values ($1, $2, $3)`, [id, methodId, currency]);
+  }
+  /** Whether another trader is shown `id` in any list it could be in (sell, USD/EUR, ZELLE/SBP/PAYPAL). */
+  async function seenByOthers(id: string): Promise<boolean> {
+    for (const currency of ['USD', 'EUR']) {
+      for (const method of ['ZELLE', 'SBP', 'PAYPAL']) {
+        const res = await viewer.browser.get(`/v1/offers?side=sell&method=${method}&currency=${currency}`);
+        if (res.statusCode === 200 && (res.json() as { id: string }[]).some((c) => c.id === id)) return true;
+      }
+    }
+    return false;
+  }
+
+  it('says `no-priced-method` when its available method is only in an unpriced currency and its priced one only has an unavailable method', async () => {
+    const p = await person();
+    // EUR (no market price here) with ZELLE, and USD (priced) with SBP (banned: never available).
+    const split = await raw(p, { currency: 'EUR' });
+    await addPair(split, 'USD', 'SBP', DEFAULT_MIN, XMR);
+    // The same with ZELLE in USD too: shown in USD/ZELLE, so no reason.
+    const fine = await raw(p, { currency: 'EUR' });
+    await addPair(fine, 'USD', 'ZELLE', DEFAULT_MIN, XMR);
+    const all = await mine(p);
+    expect(all.get(split)).toMatchObject({ status: 'live', hidden: 'no-priced-method' });
+    expect(all.get(split)!.minTradeAtomic).toBeUndefined();
+    expect(all.get(fine)!.hidden).toBeUndefined();
+    expect([await seenByOthers(split), await seenByOthers(fine)]).toEqual([false, true]);
+  });
+
+  it('an available method in a priced currency with no band for it (its only band is for a method now unavailable) says `no-priced-method`', async () => {
+    const p = await person();
+    const id = await raw(p, { currency: 'EUR' });
+    await deps.db.query(`insert into offer_currencies (offer_id, position, currency) values ($1, 1, 'USD')`, [id]);
+    await deps.db.query(`insert into offer_methods (offer_id, position, method_id, instructions, adjust_bps) values ($1, 1, 'SBP', '', 0)`, [id]);
+    await deps.db.query(`insert into offer_method_currencies (offer_id, method_id, currency) values ($1, 'SBP', 'USD'), ($1, 'ZELLE', 'USD')`, [id]);
+    await deps.db.query(`insert into offer_tiers (offer_id, currency, position, min_amount, max_amount, margin_bps, method_ids) values ($1, 'USD', 0, $2, $3, 0, array['SBP'])`, [id, DEFAULT_MIN.toString(), XMR.toString()]);
+    const got = (await mine(p)).get(id)!;
+    expect(got).toMatchObject({ status: 'live', hidden: 'no-priced-method' });
+    expect(got.minTradeAtomic).toBeUndefined();
+    expect(await seenByOthers(id)).toBe(false);
+  });
+
+  it("says `over-account-limit` when the poster's own limit leaves no band, and `below-min-trade` when the minimum already does", async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // $500 to $900: wholly above the $300 limit, every band reaching the minimum.
+    const over = await raw(p, { amountUnit: 'fiat', min: 50_000, max: 90_000 });
+    // $50 to $100: within it.
+    const within = await raw(p, { amountUnit: 'fiat', min: 5_000, max: 10_000 });
+    // $1 to $1 (below the minimum) and nothing else: the minimum says why, not the limit.
+    const low = await raw(p, { amountUnit: 'fiat', min: 100, max: 100 });
+    const all = await mine(p);
+    expect(all.get(over)).toMatchObject({ status: 'live', hidden: 'over-account-limit' });
+    expect(all.get(over)!.minTradeAtomic).toBeUndefined();
+    expect(all.get(within)!.hidden).toBeUndefined();
+    expect(all.get(low)).toMatchObject({ hidden: 'below-min-trade', minTradeAtomic: DEFAULT_MIN.toString() });
+    expect([await seenByOthers(over), await seenByOthers(within), await seenByOthers(low)]).toEqual([false, true, false]);
+  });
+
+  it("a poster's limit below the minimum trade size hides an offer whose bands reach it only above the limit: `over-account-limit`", async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // 0.5 to 2 XMR reaches a 1 XMR minimum, but the $300 limit cuts it to about 0.909 XMR ($330 / XMR).
+    const cut = await raw(p, { min: XMR / 2n, max: 2n * XMR });
+    // Without the limit the same offer is shown.
+    const free = await raw(viewer, { min: XMR / 2n, max: 2n * XMR });
+    await setMin(XMR);
+    expect((await mine(p)).get(cut)).toMatchObject({ status: 'live', hidden: 'over-account-limit' });
+    expect((await mine(viewer)).get(free)!.hidden).toBeUndefined();
+    expect(await seenByOthers(cut)).toBe(false);
+    const other = await person();
+    const list = (await other.browser.get('/v1/offers?side=sell&method=ZELLE&currency=USD')).json() as { id: string }[];
+    expect(list.some((c) => c.id === free)).toBe(true);
+  });
+
+  type MethodRow = { id: string; offers: number; bestRate: string | null };
+  async function methodStats(who: Who, method: string): Promise<MethodRow | undefined> {
+    const res = await who.browser.get('/v1/methods?side=sell&currency=USD');
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { live: MethodRow[] }).live.find((m) => m.id === method);
+  }
+  async function cards(who: Who, method: string): Promise<{ id: string; rate: string | null }[]> {
+    const res = await who.browser.get(`/v1/offers?side=sell&method=${method}&currency=USD`);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json() as { id: string; rate: string | null }[];
+  }
+
+  it('/v1/methods agrees with the list for a limit that cuts every band below the minimum: not counted, no best rate', async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // CASH_APP is this test's alone: 0.5 to 2 XMR, cut to about 0.909 XMR by the $300 limit, under 1 XMR.
+    const cut = await raw(p, { methodId: 'CASH_APP', min: XMR / 2n, max: 2n * XMR });
+    await setMin(XMR);
+    const other = await person();
+    expect((await cards(other, 'CASH_APP')).some((c) => c.id === cut)).toBe(false);
+    const stats = await methodStats(other, 'CASH_APP');
+    expect(stats?.offers ?? 0, JSON.stringify(stats)).toBe(0);
+    expect(stats?.bestRate ?? null).toBeNull();
+  });
+
+  it('/v1/methods counts a card that keeps only some bands, at the best rate of the bands it keeps', async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // REVOLUT is this test's alone. $1 to $1 at 10% under (below the minimum), $50 to $100 at 1% over
+    // (kept), $500 to $900 at 5% under (wholly above the $300 limit): the card shows 1% over.
+    const id = await raw(p, { methodId: 'REVOLUT', amountUnit: 'fiat', min: 100, max: 100, marginBps: -1000 });
+    await deps.db.query(
+      `insert into offer_tiers (offer_id, currency, position, min_amount, max_amount, margin_bps) values ($1, 'USD', 1, 5000, 10000, 100), ($1, 'USD', 2, 50000, 90000, -500)`,
+      [id],
+    );
+    const rate = ((MARKET * 10_100n * 2n + 10_000n) / 20_000n).toString();
+    const other = await person();
+    expect((await cards(other, 'REVOLUT')).map((c) => ({ id: c.id, rate: c.rate }))).toEqual([{ id, rate }]);
+    expect(await methodStats(other, 'REVOLUT')).toMatchObject({ offers: 1, bestRate: rate });
+    expect((await mine(p)).get(id)!.hidden).toBeUndefined();
+  });
+
+  it('one band below the minimum and the other over the limit: the limit is what hides it', async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // $1 to $1 (below the minimum) and $500 to $900 (reaches it, but wholly above the $300 limit).
+    const both = await raw(p, { amountUnit: 'fiat', min: 100, max: 100 });
+    await deps.db.query(`insert into offer_tiers (offer_id, currency, position, min_amount, max_amount, margin_bps) values ($1, 'USD', 1, 50000, 90000, 0)`, [both]);
+    expect((await mine(p)).get(both)).toMatchObject({ hidden: 'over-account-limit' });
+    expect(await seenByOthers(both)).toBe(false);
+  });
+
+  it('a listed offer (in more than one currency, with an unavailable method beside) carries no reason, and neither does an unlimited poster', async () => {
+    const p = await person();
+    const plain = await raw(p, { amountUnit: 'fiat', min: 50_000, max: 90_000 });
+    const mixed = await raw(p, {});
+    await addPair(mixed, 'EUR', 'SBP', DEFAULT_MIN, XMR);
+    const all = await mine(p);
+    for (const id of [plain, mixed]) {
+      expect(all.get(id)!.hidden, id).toBeUndefined();
+      expect(await seenByOthers(id), id).toBe(true);
+    }
+  });
+
   it('an account-wide reason comes first', async () => {
     const p = await person();
     await setMin(1n);
