@@ -29,9 +29,10 @@ const uses = (re: RegExp) => files.filter((f) => re.test(f.text)).map((f) => f.p
 // fingerprint it shows before the tap (the owner taps both keys, owner G4).
 const KEY_TAP_CALLERS: string[] = [
   'screens/AccountActions.tsx', 'screens/Compromised.tsx', 'screens/LimitRecommendations.tsx', 'screens/ModCase.tsx', 'screens/MyPay.tsx', 'screens/MySecurity.tsx', 'screens/NewsEditor.tsx', 'screens/PlannedMaintenance.tsx', 'screens/StaffGrants.tsx',
-  'screens/StaffList.tsx', 'screens/StaffOverview.tsx', 'screens/StaffPaySetup.tsx', 'screens/StaffSettings.tsx', 'screens/TradeStatus.tsx', 'screens/settings/FeeSweepSection.tsx', 'screens/settings/StaffPaySection.tsx', 'screens/settings/StarterLimitsSection.tsx',
+  'screens/StaffList.tsx', 'screens/StaffOverview.tsx', 'screens/StaffPaySetup.tsx', 'screens/StaffSettings.tsx', 'screens/TradeStatus.tsx', 'screens/settings/FeeOwedRatesSection.tsx', 'screens/settings/FeeSweepSection.tsx', 'screens/settings/StaffPaySection.tsx', 'screens/settings/StarterLimitsSection.tsx',
   'ui/ClockOut.tsx', 'ui/DeviceCard.tsx',
 ];
+// Fees owed (2 Dec 2026): FeeOwedRatesSection taps `fee-owed-rates` with the three numbers it then saves.
 // Chat membership design task 8: DeviceCard taps `certify-device` with every signed field labelled (X3).
 // Plan 4 Task 26: LimitRecommendations taps `account-limit` (approve or decline), every field shown; reviewed in
 // comms review-lead-p4t26-limits-2026-11-20.md (tap binding, rounds 1-3).
