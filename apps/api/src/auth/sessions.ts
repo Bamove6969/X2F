@@ -2,13 +2,15 @@ import { createHash, randomBytes } from 'node:crypto';
 import { FEW_METHODS_SQL, setupOnlyAllows, shortOfMethodsNow } from './setupOnly.js';
 import { siteBanAllows } from '../banState.js';
 import { UNCHOSEN_SESSION_HOURS, type AccountKind } from '@x2f/accounts';
-import type { BanReasonCode } from '@x2f/staff';
+import type { BanReasonCode, StaffRole } from '@x2f/staff';
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
+import type pg from 'pg';
 import type { Deps } from '../app.js';
 import { addAlert } from '../alerts.js';
 import type { Queryable } from '../db/pool.js';
 import type { EventBus } from '../events/bus.js';
 import { ApiError } from '../errors.js';
+import { appendLog } from '../log/append.js';
 import { hasAbility, memberRefusal } from '../team/abilities.js';
 import { insideHours } from '../team/limits.js';
 import type { MemberAccess } from '../team/perms.js';
@@ -199,7 +201,7 @@ export interface NewSession {
  * other devices and sets the cookie (nothing reaches the browser if the transaction rolls back).
  */
 export async function openSession(
-  db: Queryable,
+  db: pg.PoolClient,
   deps: Pick<Deps, 'clock'>,
   req: FastifyRequest,
   reply: FastifyReply,
@@ -307,6 +309,26 @@ export async function openSession(
       await addAlert(db, a.accountId, 'recovery-login', { method: a.method, deviceLabel: label }, now);
     } else {
       await addAlert(db, a.accountId, 'new-login', { method: a.method, deviceLabel: label }, now);
+    }
+  }
+  // A staff session opens a shift via migration 420's trigger; log the clock-in last in the
+  // transaction (the log lock rule).
+  if (realm.app === 'staff') {
+    const shift = (await db.query<{ id: string; role: StaffRole }>(
+      `select sh.id::text as id, m.role
+         from staff_shifts sh
+         join staff_members m on m.account_id = sh.staff_id
+        where sh.session_id = $1`,
+      [sessionId],
+    )).rows[0];
+    if (shift !== undefined) {
+      await appendLog(db, {
+        at: now,
+        actor: { kind: 'staff', id: a.accountId, role: shift.role },
+        tradeCode: null,
+        action: 'shift.clocked-in',
+        detail: { shiftId: shift.id },
+      });
     }
   }
   const after = () => {

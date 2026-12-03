@@ -40,9 +40,6 @@
 // state-changing route is added with no log call at all, which is the mistake that goes unnoticed.
 // The analyzer is self-tested on small in-memory modules (positive and negative cases) so a broken
 // resolver fails loudly instead of passing everything.
-//
-// FOLLOW-UP (not fixed here): staff login is the clock-in (src/staff/pay.ts; migration 420's trigger
-// opens the shift), and `shift.clocked-in` is declared in src/log/actions.ts but never written.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,9 +96,6 @@ vi.mock('fastify', async (importOriginal) => {
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const key = (method: string, url: string): string => `${method} ${url}`;
 
-// Staff login is also the clock-in (src/staff/pay.ts): migration 420's trigger opens a shift row for
-// the session. FOLLOW-UP: `shift.clocked-in` is declared in src/log/actions.ts but nothing writes it.
-const LOGIN_REASON = 'logging in is not an activity-log action; the clock-in it starts is recorded in the shifts table (shift.clocked-in is declared but unwritten: follow-up)';
 /**
  * State-changing routes that need no activity-log row, each with why. The activity log records
  * actions on trades, accounts, staff, settings and the site (src/log/actions.ts); a member's own
@@ -109,11 +103,9 @@ const LOGIN_REASON = 'logging in is not an activity-log action; the clock-in it 
  * that only reads or starts a challenge.
  */
 const EXEMPT: Readonly<Record<string, string>> = {
-  // Login and logout: a member's own session, not an action the log records.
+  // Login challenges and logout: login finish logs shift.clocked-in; start only issues a challenge.
   'POST /staff/v1/login/security-key/start': 'issues a login challenge; nothing changes until a login finishes',
-  'POST /staff/v1/login/security-key/finish': LOGIN_REASON,
   'POST /staff/v1/login/pgp/start': 'issues a login challenge; nothing changes until a login finishes',
-  'POST /staff/v1/login/pgp/finish': LOGIN_REASON,
   'POST /staff/v1/logout': "ends the caller's own session (ending another session is logged: staff.session-ended)",
   // Challenges and key taps: the action they authorize logs itself.
   'POST /staff/v1/account/pgp/start': 'issues the add-key challenge; /account/pgp/finish logs staff.method-added',

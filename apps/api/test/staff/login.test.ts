@@ -26,6 +26,7 @@ import { seedAccount } from '../helpers/accounts.js';
 import { insertPgpKey } from '../../src/auth/pgp.js';
 import { DEVICE_COOKIE } from '../../src/auth/device.js';
 import { codeOf, decrypt, genKey } from '../helpers/pgpKeys.js';
+import { verifyLogChain } from '../../src/log/verify.js';
 
 const MIN = 60_000;
 /** Mon–Fri 09:00–17:00 in UTC. 2026-11-02 is a Monday. */
@@ -968,4 +969,94 @@ describe('migration 202 (staff_members)', () => {
     expect(rows).toEqual([{ confdeltype: 'r' }]);
   });
 });
+
+describe('shift.clocked-in activity log', () => {
+  it('writes shift.clocked-in with the shift id on staff login (security-key and pgp) and keeps the log chain valid', async () => {
+    const mod = await seedStaff(deps, { role: 'mod', hours: OFFICE });
+    const key = await addKey(mod.id);
+    const pgp = await genKey();
+    await insertPgpKey(deps.db, deps.config, { accountId: mod.id, fingerprint: pgp.fingerprint, armored: pgp.publicKey, now: deps.clock() });
+
+    const b1 = new StaffBrowser(app);
+    // First factor alone (incomplete login) writes no shift.clocked-in entry.
+    const beforeStep1 = (await logEntries(deps, 'shift.clocked-in')).length;
+    const step1 = await keyFirstStep(b1, mod.loginName, key);
+    expect(step1.statusCode).toBe(200);
+    expect(step1.json()).toMatchObject({ status: 'second-factor' });
+    expect((await logEntries(deps, 'shift.clocked-in')).length).toBe(beforeStep1);
+
+    // Finish login with PGP as second factor -> opens shift and logs shift.clocked-in.
+    const pendingId = (step1.json() as { pendingId: string }).pendingId;
+    const pgpStartRes = await b1.post('/staff/v1/login/pgp/start', { key: pgp.publicKey, pendingId });
+    expect(pgpStartRes.statusCode, pgpStartRes.body).toBe(200);
+    const pgpStart = pgpStartRes.json() as { challengeId: string; encryptedMessage: string };
+    const pgpCode = codeOf(await decrypt(pgpStart.encryptedMessage, pgp.privateKey, undefined, deps.clock()));
+    const pgpFinish = await b1.post('/staff/v1/login/pgp/finish', { challengeId: pgpStart.challengeId, code: pgpCode, deviceLabel: 'Desk', pendingId });
+    expect(pgpFinish.statusCode, pgpFinish.body).toBe(200);
+    expect(pgpFinish.json()).toEqual({ status: 'ok' });
+
+    const shiftsAfterFirst = (await deps.db.query<{ id: string }>(
+      'select id::text from staff_shifts where staff_id = $1 order by clocked_in_at asc, id asc',
+      [mod.id],
+    )).rows;
+    expect(shiftsAfterFirst).toHaveLength(1);
+    const firstShiftId = shiftsAfterFirst[0]!.id;
+
+    const rowsAfterFirst = (await deps.db.query<{ actor_kind: string; actor_id: string; actor_role: string; trade_code: string | null; detail: string }>(
+      `select actor_kind, actor_id::text, actor_role, trade_code, detail
+         from activity_log
+        where action = 'shift.clocked-in' and actor_id = $1
+        order by id asc`,
+      [mod.id],
+    )).rows;
+    expect(rowsAfterFirst).toEqual([
+      { actor_kind: 'staff', actor_id: mod.id, actor_role: 'mod', trade_code: null, detail: JSON.stringify({ shiftId: firstShiftId }) },
+    ]);
+
+    // A second login (via security-key finish) opens a distinct shift and writes a second shift.clocked-in
+    // without duplicating the first shiftId.
+    setNow(new Date(MON_NOON.getTime() + 5 * MIN));
+    const secondLogin = await fullLogin(b1, mod.id, mod.loginName, key);
+    expect(secondLogin.statusCode, secondLogin.body).toBe(200);
+
+    const shiftsAfterSecond = (await deps.db.query<{ id: string }>(
+      'select id::text from staff_shifts where staff_id = $1 order by clocked_in_at asc, id asc',
+      [mod.id],
+    )).rows;
+    expect(shiftsAfterSecond).toHaveLength(2);
+    const secondShiftId = shiftsAfterSecond[1]!.id;
+    expect(secondShiftId).not.toBe(firstShiftId);
+
+    const rowsAfterSecond = (await deps.db.query<{ actor_kind: string; actor_id: string; actor_role: string; trade_code: string | null; detail: string }>(
+      `select actor_kind, actor_id::text, actor_role, trade_code, detail
+         from activity_log
+        where action = 'shift.clocked-in' and actor_id = $1
+        order by id asc`,
+      [mod.id],
+    )).rows;
+    expect(rowsAfterSecond).toEqual([
+      { actor_kind: 'staff', actor_id: mod.id, actor_role: 'mod', trade_code: null, detail: JSON.stringify({ shiftId: firstShiftId }) },
+      { actor_kind: 'staff', actor_id: mod.id, actor_role: 'mod', trade_code: null, detail: JSON.stringify({ shiftId: secondShiftId }) },
+    ]);
+
+    expect(await verifyLogChain(deps.db)).toMatchObject({ ok: true });
+  });
+
+  it('does not write shift.clocked-in when login is refused outside hours', async () => {
+    const mod = await seedStaff(deps, { role: 'mod', hours: OFFICE });
+    const key = await addKey(mod.id);
+    setNow(MON_1701);
+    const b = new StaffBrowser(app);
+    const res = await fullLogin(b, mod.id, mod.loginName, key);
+    expect(res.statusCode).toBe(403);
+    expect(errorOf(res)).toBe('outside-login-hours');
+
+    const rows = (await deps.db.query(
+      `select 1 from activity_log where action = 'shift.clocked-in' and actor_id = $1`,
+      [mod.id],
+    )).rows;
+    expect(rows).toHaveLength(0);
+  });
+});
+
 
