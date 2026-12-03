@@ -521,11 +521,14 @@ export function throwawayAddresses(network: Config['moneroNetwork']): () => Prom
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', 'host.docker.internal', 'postgres', 'db']);
 const STAGING_WORD = /(?:^|[^a-z])(?:staging|stage|stg|dev|test|local|sandbox)(?:[^a-z]|$)/i;
 
-/** Why the seed refuses this environment, or null when it may run. */
+/**
+ * Why the seed refuses this environment, or null when it may run. NODE_ENV=production and a mainnet
+ * API always refuse; `iKnow` (`--i-know`) overrides only the database-URL heuristic below.
+ */
 export function seedRefusal(env: Record<string, string | undefined>, network: string, iKnow: boolean): string | null {
+  if ((env.NODE_ENV ?? '').trim().toLowerCase() === 'production') return 'NODE_ENV is production (--i-know does not override this)';
+  if (network.trim().toLowerCase() === 'mainnet') return 'X2F_MONERO_NETWORK is mainnet (--i-know does not override this)';
   if (iKnow) return null;
-  if ((env.NODE_ENV ?? '').trim().toLowerCase() === 'production') return 'NODE_ENV is production';
-  if (network === 'mainnet') return 'X2F_MONERO_NETWORK is mainnet';
   const raw = env.DATABASE_URL ?? '';
   let url: URL;
   try {

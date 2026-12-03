@@ -179,11 +179,23 @@ describe('the environment guard', () => {
     expect(seedRefusal(env({ DATABASE_URL: 'postgres://u:p@db.staging.example.org/x2f' }), 'stagenet', false)).toBeNull();
     expect(seedRefusal(env({ DATABASE_URL: 'postgres://u:p@10.0.0.5/x2f_staging' }), 'testnet', false)).toBeNull();
   });
-  it('refuses production unless --i-know', () => {
-    expect(seedRefusal(env({ NODE_ENV: 'production' }), 'stagenet', false)).toMatch(/NODE_ENV/);
-    expect(seedRefusal(env({}), 'mainnet', false)).toMatch(/mainnet/);
-    expect(seedRefusal(env({ DATABASE_URL: 'postgres://u:p@db.x2f.example.org/x2f' }), 'stagenet', false)).toMatch(/does not look local/);
+  it('refuses a database that does not look local or staging, unless --i-know', () => {
+    const remote = env({ DATABASE_URL: 'postgres://u:p@db.x2f.example.org/x2f' });
+    expect(seedRefusal(remote, 'stagenet', false)).toMatch(/does not look local/);
     expect(seedRefusal(env({ DATABASE_URL: 'not a url' }), 'stagenet', false)).toMatch(/malformed/);
-    expect(seedRefusal(env({ NODE_ENV: 'production', DATABASE_URL: 'postgres://u:p@db.x2f.example.org/x2f' }), 'mainnet', true)).toBeNull();
+    expect(seedRefusal(remote, 'stagenet', true)).toBeNull();
+  });
+  it('always refuses NODE_ENV=production, --i-know or not', () => {
+    for (const NODE_ENV of ['production', ' Production ']) {
+      expect(seedRefusal(env({ NODE_ENV }), 'stagenet', false)).toMatch(/NODE_ENV is production/);
+      expect(seedRefusal(env({ NODE_ENV }), 'stagenet', true)).toMatch(/NODE_ENV is production/);
+    }
+  });
+  it('always refuses a mainnet API, --i-know or not', () => {
+    for (const network of ['mainnet', 'MAINNET ']) {
+      expect(seedRefusal(env({}), network, false)).toMatch(/mainnet/);
+      expect(seedRefusal(env({}), network, true)).toMatch(/mainnet/);
+    }
+    expect(seedRefusal(env({ DATABASE_URL: 'postgres://u:p@db.x2f.example.org/x2f' }), 'mainnet', true)).toMatch(/mainnet/);
   });
 });

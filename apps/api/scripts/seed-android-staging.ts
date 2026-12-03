@@ -7,16 +7,17 @@
  * under the API's keys, so a seed made with other keys cannot be logged in to. The database must
  * be migrated (`npm run migrate -w @x2f/api`).
  *
- * It refuses NODE_ENV=production, X2F_MONERO_NETWORK=mainnet and a DATABASE_URL whose host or
- * database name does not look local or staging (localhost, 127.0.0.1, ...; or a name with
- * staging, stage, dev, test, local or sandbox in it) unless `--i-know` is given.
+ * It always refuses NODE_ENV=production and X2F_MONERO_NETWORK=mainnet. It also refuses a
+ * DATABASE_URL whose host or database name does not look local or staging (localhost, 127.0.0.1,
+ * ...; or a name with staging, stage, dev, test, local or sandbox in it) unless `--i-know` is given;
+ * `--i-know` overrides that check only.
  *
  * Flags:
  *   --out <file>      the logins file (default .seed-android-staging/logins.json under the current
  *                     directory; gitignored, written 0600). It holds the throwaway private keys and
  *                     authenticator secrets, and lets a later run finish what an earlier one left.
  *   --fixed-prices    use fixed market prices (XMR $330) instead of the API's price sources.
- *   --i-know          run against a database the guard would refuse.
+ *   --i-know          run against a database whose URL the guard would refuse (never production or mainnet).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -91,10 +92,10 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const refused = seedRefusal(process.env, (process.env.X2F_MONERO_NETWORK ?? '').trim(), args.iKnow);
   if (refused !== null) {
-    console.error(`seed: refused: ${refused}. Use --i-know only if this really is a throwaway database.`);
+    console.error(`seed: refused: ${refused}.`);
     process.exit(1);
   }
-  if (args.iKnow) console.error('seed: --i-know given: the environment guard is off.');
+  if (args.iKnow) console.error('seed: --i-know given: the database-URL check is off.');
 
   const config = loadConfig(process.env);
   await assertSigningKeyFile(config.pgpSigningKeyPath);
