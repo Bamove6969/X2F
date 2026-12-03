@@ -333,8 +333,8 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4655** across **231** source
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/termsText.ts:68` | `Disputes: closed disputes and appeals may be sanitized with our internal privacy tool and used for moderator training; their records are permanently deleted 90 days after the dispute closes, including any appeal.` |
-| `apps/web/src/screens/setup/termsText.ts:70` | `Privacy: a disputed trade’s chat is kept for 90 days after the dispute closes, including any appeal.` |
+| `apps/web/src/screens/setup/termsText.ts:68` | `Disputes: closed disputes and appeals may be sanitized with our internal privacy tool and used for moderator training; their records are permanently deleted 90 days after the last dispute on the trade closes, including any appeal.` |
+| `apps/web/src/screens/setup/termsText.ts:70` | `Privacy: a disputed trade’s chat is kept for 90 days after the last dispute on the trade closes, including any appeal.` |
 
 **Marker (line 75):** COPY-UNSIGNED: draft one-liners for owner demo note #189 (25 Nov), replacing notes #109-#185's
 
