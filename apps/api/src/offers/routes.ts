@@ -1044,8 +1044,9 @@ export function liveOfferStats(deps: Pick<Deps, 'db' | 'prices' | 'clock'>): Liv
         const tiers = f === undefined ? null : tiersOf(f, currency);
         if (method === undefined || tiers === null) continue;
         const forMethod = tiers.filter((t) => t.methodIds === null || t.methodIds.includes(r.method_id));
-        const reachable = forMethod.length === 0 ? null : reachableTiers(r.amount_unit, forMethod, currency, method, deps.prices, minAtomic);
-        const left = reachable === null || cap === undefined ? reachable : clampTiers(r.amount_unit, reachable, currency, method, deps.prices, cap);
+        // The bands its card shows, by the list's own rule (minimum, then the poster's limit, then the
+        // minimum again); none left: not counted, as not listed.
+        const left = forMethod.length === 0 ? null : shownTiers(r.amount_unit, forMethod, currency, method, deps.prices, cap ?? null, minAtomic);
         if (left === null) continue;
         // Review m9: the best rate only from the bands the limit (and the minimum) leaves.
         const price = deps.prices.current(currency);

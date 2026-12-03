@@ -603,6 +603,48 @@ describe('My offers (GET /v1/account/offers)', () => {
     expect(list.some((c) => c.id === free)).toBe(true);
   });
 
+  type MethodRow = { id: string; offers: number; bestRate: string | null };
+  async function methodStats(who: Who, method: string): Promise<MethodRow | undefined> {
+    const res = await who.browser.get('/v1/methods?side=sell&currency=USD');
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { live: MethodRow[] }).live.find((m) => m.id === method);
+  }
+  async function cards(who: Who, method: string): Promise<{ id: string; rate: string | null }[]> {
+    const res = await who.browser.get(`/v1/offers?side=sell&method=${method}&currency=USD`);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json() as { id: string; rate: string | null }[];
+  }
+
+  it('/v1/methods agrees with the list for a limit that cuts every band below the minimum: not counted, no best rate', async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // CASH_APP is this test's alone: 0.5 to 2 XMR, cut to about 0.909 XMR by the $300 limit, under 1 XMR.
+    const cut = await raw(p, { methodId: 'CASH_APP', min: XMR / 2n, max: 2n * XMR });
+    await setMin(XMR);
+    const other = await person();
+    expect((await cards(other, 'CASH_APP')).some((c) => c.id === cut)).toBe(false);
+    const stats = await methodStats(other, 'CASH_APP');
+    expect(stats?.offers ?? 0, JSON.stringify(stats)).toBe(0);
+    expect(stats?.bestRate ?? null).toBeNull();
+  });
+
+  it('/v1/methods counts a card that keeps only some bands, at the best rate of the bands it keeps', async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // REVOLUT is this test's alone. $1 to $1 at 10% under (below the minimum), $50 to $100 at 1% over
+    // (kept), $500 to $900 at 5% under (wholly above the $300 limit): the card shows 1% over.
+    const id = await raw(p, { methodId: 'REVOLUT', amountUnit: 'fiat', min: 100, max: 100, marginBps: -1000 });
+    await deps.db.query(
+      `insert into offer_tiers (offer_id, currency, position, min_amount, max_amount, margin_bps) values ($1, 'USD', 1, 5000, 10000, 100), ($1, 'USD', 2, 50000, 90000, -500)`,
+      [id],
+    );
+    const rate = ((MARKET * 10_100n * 2n + 10_000n) / 20_000n).toString();
+    const other = await person();
+    expect((await cards(other, 'REVOLUT')).map((c) => ({ id: c.id, rate: c.rate }))).toEqual([{ id, rate }]);
+    expect(await methodStats(other, 'REVOLUT')).toMatchObject({ offers: 1, bestRate: rate });
+    expect((await mine(p)).get(id)!.hidden).toBeUndefined();
+  });
+
   it('one band below the minimum and the other over the limit: the limit is what hides it', async () => {
     const p = await person();
     await approvedLimit(deps, p.id, { capUsd: 300 });
