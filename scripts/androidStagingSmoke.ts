@@ -18,13 +18,17 @@ import { stepOf, totpCode } from '../tools/regtest/totp.js';
 
 // ── the guard ────────────────────────────────────────────────────────────────
 
-/** This machine, by name. */
+/** This machine, by name: `localhost` itself and IPv6 `::1` (bracketed as `URL.hostname` writes it). */
 const LOOPBACK_HOSTS = new Set(['localhost', '::1', '[::1]']);
 /** Whole words that mark a staging or development host label (as the seed's guard, androidSeed.ts). */
 export const STAGING_WORDS = new Set(['staging', 'stage', 'stg', 'dev', 'test', 'sandbox', 'local']);
 
+/**
+ * Only `localhost`, `127.0.0.0/8` and `::1`. A `*.localhost` name is not counted: nothing here
+ * proves it resolves to this machine (a proxy or resolver may send it anywhere).
+ */
 const isLoopback = (host: string): boolean =>
-  LOOPBACK_HOSTS.has(host) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || host.endsWith('.localhost');
+  LOOPBACK_HOSTS.has(host) || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
 
 /**
  * Why `raw` (the setting `name`) may not be smoke-tested, or null when it may. The value must be a
@@ -74,12 +78,14 @@ function originRefusal(name: string, raw: string | undefined, iKnow: boolean): s
   return new URL(value).origin === value ? null : `${name} must be written exactly as an Origin header (scheme://host[:port], lower case, no trailing slash)`;
 }
 
-const trimSlash = (s: string): string => s.trim().replace(/\/+$/, '');
+/** A base URL `urlRefusal` accepted, as its origin (scheme, lower-case host, port; no trailing slash). */
+const originOf = (s: string): string => new URL(s.trim()).origin;
 
 /**
  * Why the smoke test refuses this environment (a reason), or the target it runs against.
- * `NODE_ENV=production` and `X2F_MONERO_NETWORK=mainnet` always refuse; `iKnow` only waives the
- * "looks like staging" host check of `urlRefusal`.
+ * `NODE_ENV=production` and `X2F_MONERO_NETWORK=mainnet` in the script's own environment always
+ * refuse (a production shell, not a fact about the target; `runSmoke` checks the target's wallets);
+ * `iKnow` only waives the "looks like staging" host check of `urlRefusal`.
  */
 export function smokeRefusal(env: Record<string, string | undefined>, iKnow: boolean): { refused: string } | { target: SmokeTarget } {
   if ((env.NODE_ENV ?? '').trim().toLowerCase() === 'production') return { refused: 'NODE_ENV is production (--i-know does not override this)' };
@@ -92,9 +98,9 @@ export function smokeRefusal(env: Record<string, string | undefined>, iKnow: boo
   if (staffUrl !== '' || staffOrigin !== '') {
     const s = urlRefusal('X2F_STAGING_STAFF_URL', staffUrl, iKnow) ?? originRefusal('X2F_STAGING_STAFF_ORIGIN', staffOrigin, iKnow);
     if (s !== null) return { refused: s };
-    staff = { baseUrl: trimSlash(staffUrl), origin: staffOrigin };
+    staff = { baseUrl: originOf(staffUrl), origin: staffOrigin };
   }
-  return { target: { baseUrl: trimSlash(env.X2F_STAGING_URL!), origin: env.X2F_STAGING_ORIGIN!.trim(), staff } };
+  return { target: { baseUrl: originOf(env.X2F_STAGING_URL!), origin: env.X2F_STAGING_ORIGIN!.trim(), staff } };
 }
 
 // ── results ──────────────────────────────────────────────────────────────────
@@ -465,6 +471,13 @@ export function failure(e: unknown): string {
   return e instanceof Error ? e.name : 'error';
 }
 
+/**
+ * A full-length Monero mainnet address: base58, starting with 4 (standard, 95 characters; integrated,
+ * 106) or 8 (subaddress, 95). Stagenet starts with 5 or 7 and testnet with 9, A or B.
+ */
+const MAINNET_ADDRESS = /^(?:[48][1-9A-HJ-NP-Za-km-z]{94}|4[1-9A-HJ-NP-Za-km-z]{105})$/;
+export const isMainnetAddress = (a: unknown): boolean => typeof a === 'string' && MAINNET_ADDRESS.test(a.trim());
+
 const isArray = (x: unknown): x is unknown[] => Array.isArray(x);
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
@@ -558,8 +571,14 @@ export async function runSmoke(o: SmokeOptions): Promise<CheckResult[]> {
       }
       const wallets = await read(c, who, '/v1/wallets', list('wallet'));
       if (wallets !== null) {
-        const n = (wallets.json as unknown[]).length;
-        add(who, 'has a seeded wallet', n > 0 ? 'PASS' : 'FAIL', `${n} wallets`);
+        const ws = wallets.json as Array<{ address?: unknown } | null>;
+        // The target check the environment cannot make: a staging API holds stagenet addresses only.
+        // The address itself is never printed.
+        const onMainnet = ws.filter((w) => isMainnetAddress(w?.address)).length;
+        add(who, 'wallets are not on mainnet', onMainnet === 0 ? 'PASS' : 'FAIL', onMainnet === 0 ? `${ws.length} wallets` : `${onMainnet} mainnet addresses: not a staging API, run stopped`);
+        // Stop here: the finally below still logs this session out, then nothing else runs.
+        if (onMainnet > 0) return results;
+        add(who, 'has a seeded wallet', ws.length > 0 ? 'PASS' : 'FAIL', `${ws.length} wallets`);
       }
       await read(c, who, '/v1/account/liens', (j) => (isObject(j) || isArray(j) ? null : '200 but not JSON'));
       await read(c, who, '/v1/account/alerts', list('alert'));
