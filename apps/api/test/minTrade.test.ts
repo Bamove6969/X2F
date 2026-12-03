@@ -8,6 +8,7 @@ import { LIST_LIMIT, belowMinTradeEverywhere, type Flex } from '../src/offers/ro
 import { offerMinTradeRefusal, readMinTradeAtomic } from '../src/trades/minTrade.js';
 import { makeVendor, seedAccount } from './helpers/accounts.js';
 import { approvedLimit } from './helpers/limits.js';
+import { insertOffer } from './helpers/offers.js';
 import { tradeApp } from './helpers/tradeApp.js';
 import { XMR, fakeAddress, seedReviews, seedTrade } from './helpers/trades.js';
 
@@ -422,6 +423,45 @@ describe('GET /v1/offers: the limit and the order count only the bands shown (it
     expect((await list(viewer, 'PAYPAL')).map((c) => ({ id: c.id, rate: c.rate }))).toEqual([
       { id: low, rate: rateAt(200) }, { id: mid, rate: rateAt(150) }, { id: capped, rate: rateAt(100) },
     ]);
+  });
+});
+
+describe("the profile's Offers (n) counts only the offers another trader is shown (item 44)", () => {
+  async function offersOn(who: Who, of: Who): Promise<number> {
+    const res = await who.browser.get(`/v1/traders/${encodeURIComponent(of.tradeTag)}`);
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { offers: number }).offers;
+  }
+  const raw = (p: Who, o: Partial<Parameters<typeof insertOffer>[1]>) =>
+    insertOffer(deps.db, { accountId: p.id, side: 'sell', methodId: 'ZELLE', currency: 'USD', amountUnit: 'xmr', min: DEFAULT_MIN, max: XMR, ...o });
+
+  it('not one no band of which can reach the minimum trade size; the poster sees the same count', async () => {
+    const p = await person();
+    await setMin(1n);
+    await posted(p, offer('xmr', '1000000000', '2000000000'));
+    await posted(p, offer('xmr', '1000000000', XMR.toString()));
+    expect(await offersOn(viewer, p)).toBe(2);
+    await setMin(null);
+    expect(await offersOn(viewer, p)).toBe(1);
+    expect(await offersOn(p, p)).toBe(1);
+  });
+
+  it("not one wholly above the poster's account limit", async () => {
+    const p = await person();
+    await approvedLimit(deps, p.id, { capUsd: 300 });
+    // $500 to $900, and $50 to $100.
+    await raw(p, { amountUnit: 'fiat', min: 50_000, max: 90_000 });
+    await raw(p, { amountUnit: 'fiat', min: 5_000, max: 10_000 });
+    expect(await offersOn(viewer, p)).toBe(1);
+  });
+
+  it('not one listed only in a currency with no market price now, or only with a method that may not be offered now', async () => {
+    const p = await person();
+    await raw(p, { currency: 'EUR' }); // this file's market prices only USD
+    await raw(p, { methodId: 'SBP' }); // banned (owner 12 Nov): never available
+    expect(await offersOn(viewer, p)).toBe(0);
+    await raw(p, {});
+    expect(await offersOn(viewer, p)).toBe(1);
   });
 });
 

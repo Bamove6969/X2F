@@ -181,7 +181,7 @@ describe('Task 11: GET /staff/v1/past-rep and the decisions', () => {
   it('approve sets approved and verified_trades; the profile\'s own counts and milestones do not move; one log entry, no link or fingerprint', async () => {
     const { traderProfile } = await import('../../src/reputation/profile.js');
     const c = await signedClaim({ claimed: 1300 });
-    const before = await traderProfile(deps.db, c.account, c.account, deps.clock());
+    const before = await traderProfile(deps.db, c.account, c.account, deps.clock(), deps.prices);
     const mod = await seedStaff(deps, { role: 'mod' });
     const b = new StaffBrowser(app).withSession((await insertSession(deps, mod.id, 'staff')).token);
     const res = await approve(b, c.id, { fingerprintSeen: true, profileSeen: true, tradesSeen: 1240 });
@@ -193,7 +193,7 @@ describe('Task 11: GET /staff/v1/past-rep and the decisions', () => {
     const own = await deps.db.query('select verified_trades, status from past_reputation where account_id = $1', [c.account]);
     expect(own.rows).toEqual([{ verified_trades: 1240, status: 'approved' }]);
     // Past reputation never feeds X2F's own counts (spec 5.5, R-024).
-    const after = await traderProfile(deps.db, c.account, c.account, deps.clock());
+    const after = await traderProfile(deps.db, c.account, c.account, deps.clock(), deps.prices);
     expect(after.stats).toEqual(before.stats);
     expect(after.badges).toEqual(before.badges);
     const log = await pastrepLog(c.id);

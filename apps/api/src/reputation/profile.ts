@@ -3,6 +3,7 @@ import { requireInside } from '../auth/frontDoor.js';
 import type { Queryable } from '../db/pool.js';
 import { ApiError } from '../errors.js';
 import { listedOfferCount } from '../offers/routes.js';
+import type { MarketPrices } from '../price/market.js';
 import { reviewShownSql } from '../reviews/disputes.js';
 import { REVIEW_COLUMNS, toPublicReview, type PublicReview, type ReviewRow } from '../reviews/store.js';
 import { displayKeyOf } from '../nudge/names.js';
@@ -67,7 +68,7 @@ export interface TraderProfile {
    * Nobody else ever gets a review's id.
    */
   reviews: (PublicReview & { id?: string; disputable?: boolean })[];
-  /** Live offers anyone may see right now. */
+  /** Live offers another trader is shown in some list right now (item 44: not those the minimum trade size, an account limit, the price feed or the methods hide). */
   offers: number;
   /** The trader turned on Away in Settings (migration 856): the profile shows "Away" while it is on. */
   away: boolean;
@@ -124,7 +125,7 @@ export async function shownReviews(q: Queryable, accountId: string, limit: numbe
   return { count: Number(count[0]!.n), latest };
 }
 
-export async function traderProfile(q: Queryable, accountId: string, viewerId: string, now: Date): Promise<TraderProfile> {
+export async function traderProfile(q: Queryable, accountId: string, viewerId: string, now: Date, prices: MarketPrices): Promise<TraderProfile> {
   // The payment time, as the board's "typical payment time" says (P5-A8).
   const f = (await traderFacts(q, [accountId], now, viewerId, undefined, new Map([[accountId, 'buyer']]))).get(accountId);
   if (!f) throw new ApiError(404, 'not-found');
@@ -136,7 +137,7 @@ export async function traderProfile(q: Queryable, accountId: string, viewerId: s
       [accountId],
     ),
     shownReviews(q, accountId, PROFILE_REVIEWS),
-    listedOfferCount(q, accountId, now),
+    listedOfferCount(q, accountId, now, prices),
   ]);
   const s = f.summary;
   return {
@@ -169,6 +170,6 @@ export function profileRoutes(app: FastifyInstance): void {
   app.get('/v1/traders/:name', { preHandler: requireInside }, async (req) => {
     const db = req.server.deps.db;
     const id = await visibleTrader(db, req);
-    return traderProfile(db, id, req.auth.accountId, req.server.deps.clock());
+    return traderProfile(db, id, req.auth.accountId, req.server.deps.clock(), req.server.deps.prices);
   });
 }

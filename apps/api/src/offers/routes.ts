@@ -320,15 +320,21 @@ const posterRated = (now: string): string => `not ${pendingReviewSql('o.account_
 
 /**
  * Plan 5 Task 5: how many of `accountId`'s offers anyone may see now (the profile's "Offers (n)"),
- * by the same rules as every list (LISTED, posterRated).
+ * by the same rules as every list (LISTED, posterRated) and, item 44, only those another trader is
+ * shown in some list (`shownToOthers`: a priced currency, an available method, a band left after the
+ * minimum trade size and the poster's account limit), whoever is looking, the poster included.
  */
-export async function listedOfferCount(q: Queryable, accountId: string, now: Date): Promise<number> {
-  const { rows } = await q.query<{ n: string }>(
-    `select count(*) as n from offers o join accounts a on a.id = o.account_id
+export async function listedOfferCount(q: Queryable, accountId: string, now: Date, prices: MarketPrices): Promise<number> {
+  const { rows } = await q.query<{ id: string; amount_unit: AmountUnit }>(
+    `select o.id, o.amount_unit from offers o join accounts a on a.id = o.account_id
       where o.account_id = $1 and ${LISTED} and ${posterRated('$2::timestamptz')}`,
     [accountId, now],
   );
-  return Number(rows[0]!.n);
+  if (rows.length === 0) return 0;
+  const flex = await loadFlex(q, rows.map((r) => r.id));
+  const cap = (await limitedPosters(q, [accountId], now, await loadStarterSettings(q))).get(accountId) ?? null;
+  const minAtomic = await readMinTradeAtomic(q);
+  return rows.filter((r) => shownToOthers(r.amount_unit, flex.get(r.id)!, prices, cap, minAtomic)).length;
 }
 
 /**
@@ -582,24 +588,55 @@ export function belowMinTradeEverywhere(unit: AmountUnit, flex: Flex, prices: Pi
   return judged;
 }
 
-function toCard(
-  r: OfferRow, poster: TraderSummary, flex: Flex, currency: string, method: FlexMethod, amount: bigint | null,
-  prices: MarketPrices, methods: CardMethod[], completed: number | null, posterCapUsdCents: bigint | null = null, minAtomic: bigint | null = null,
-): OfferCard | null {
-  const posted = tiersOf(flex, currency)!;
+/**
+ * The bands of `currency` a card shows for `method`: with `minAtomic`, those that can reach the
+ * minimum trade size (`reachableTiers`); with `posterCapUsdCents`, each up to the poster's account
+ * limit (`clampTiers`). Null when either leaves no band for this method: not listed for it.
+ */
+function shownTiers(
+  unit: AmountUnit, posted: readonly Tier[], currency: string, method: FlexMethod, prices: MarketPrices,
+  posterCapUsdCents: bigint | null, minAtomic: bigint | null,
+): readonly Tier[] | null {
   let tiers: readonly Tier[] = posted;
   if (minAtomic !== null) {
-    const reachable = reachableTiers(r.amount_unit, posted, currency, method, prices, minAtomic);
+    const reachable = reachableTiers(unit, posted, currency, method, prices, minAtomic);
     // No band for this method can reach the minimum: not listed for it (as the poster's limit, below).
     if (reachable === null || !reachable.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
     tiers = reachable;
   }
   if (posterCapUsdCents !== null) {
-    const clamped = clampTiers(r.amount_unit, tiers, currency, method, prices, posterCapUsdCents);
+    const clamped = clampTiers(unit, tiers, currency, method, prices, posterCapUsdCents);
     // No band for this method left: not listed for it (as the method counts).
     if (clamped === null || !clamped.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
     tiers = clamped;
   }
+  return tiers;
+}
+
+/**
+ * Item 44: whether another trader is shown the offer (LISTED already) in some list: GET /v1/offers
+ * for a currency with a market price now and a method offered in it that may be offered now, with
+ * a band for that method (the list's `exists`) that `shownTiers` leaves. A block hides it from one
+ * trader only, so it is not judged here.
+ */
+function shownToOthers(unit: AmountUnit, flex: Flex, prices: MarketPrices, posterCapUsdCents: bigint | null, minAtomic: bigint): boolean {
+  for (const c of flex.currencies) {
+    if (prices.current(c.currency) === null) continue;
+    for (const m of flex.methods) {
+      if (!m.currencies.includes(c.currency) || !isAvailable(m.methodId)) continue;
+      if (!c.tiers.some((t) => t.methodIds === null || t.methodIds.includes(m.methodId))) continue;
+      if (shownTiers(unit, c.tiers, c.currency, m, prices, posterCapUsdCents, minAtomic) !== null) return true;
+    }
+  }
+  return false;
+}
+
+function toCard(
+  r: OfferRow, poster: TraderSummary, flex: Flex, currency: string, method: FlexMethod, amount: bigint | null,
+  prices: MarketPrices, methods: CardMethod[], completed: number | null, posterCapUsdCents: bigint | null = null, minAtomic: bigint | null = null,
+): OfferCard | null {
+  const tiers = shownTiers(r.amount_unit, tiersOf(flex, currency)!, currency, method, prices, posterCapUsdCents, minAtomic);
+  if (tiers === null) return null;
   const { rate, pricing } = priceFor(r.side, r.amount_unit, tiers, currency, method, amount, prices, completed);
   // An amount asked for that no band of a limited poster holds any more: not listed (review B1).
   if (posterCapUsdCents !== null && amount !== null && rate === null && prices.current(currency) !== null) return null;
