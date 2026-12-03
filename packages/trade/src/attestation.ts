@@ -3,7 +3,7 @@ import { canonicalJson, type Participants, type PublicKeys } from '@x2f/protocol
 import sodium from 'libsodium-wrappers';
 import { channelFor, CHANNEL_KINDS, type ChannelKind } from './channels.js';
 import { MAX_PAY_WINDOW_MIN } from './machine.js';
-import { checkFeeOwed } from './feeOwed.js';
+import { checkFeeOwed, checkFeeOwedRates, isFeeOwedRateBps } from './feeOwed.js';
 import { LIEN_RECOVERY_MIN_ATOMIC, buyerProceeds, lienRecoveryCap, sellerLienRecoveryCap } from './payouts.js';
 
 /**
@@ -87,6 +87,14 @@ export interface AttestedTerms {
    * trade and returned on every refund. Absent otherwise.
    */
   sellerFeeOwedAtomic?: string;
+  /**
+   * The collection rate each owed fee was worked out at (basis points, 1..10000; owner 2 Dec 2026:
+   * 50% for a debt's first 7 days, 75% after), pinned at take: present exactly when its figure is.
+   * Every co-signer checks the figure is at most this share of the proceeds (buyer) or the amount
+   * at take (seller) (`checkFeeOwed`), so a later change of the owner's rates never makes it wrong.
+   */
+  buyerFeeOwedRateBps?: number;
+  sellerFeeOwedRateBps?: number;
 }
 
 /** The deal as the user confirmed it on the device (bigints): the amount at take, the poster, and the locked rate and offer maximum fixed at take (OD-5). */
@@ -162,8 +170,14 @@ export function isAttestedTerms(t: unknown): t is AttestedTerms {
   if (!isRecord(t)) return false;
   const optional = ['lienRecovery', 'sellerLienRecovery'].filter((k) => Object.hasOwn(t, k));
   const owed = ['buyerFeeOwedAtomic', 'sellerFeeOwedAtomic'].filter((k) => Object.hasOwn(t, k));
-  if (!exactKeys(t, [...base, ...optional, ...owed])) return false;
+  const rates = ['buyerFeeOwedRateBps', 'sellerFeeOwedRateBps'].filter((k) => Object.hasOwn(t, k));
+  if (!exactKeys(t, [...base, ...optional, ...owed, ...rates])) return false;
   for (const k of owed) if (typeof t[k] !== 'string' || !DECIMAL.test(t[k] as string)) return false;
+  // A figure carries its pinned rate and a rate its figure.
+  for (const side of ['buyer', 'seller']) {
+    if (Object.hasOwn(t, `${side}FeeOwedAtomic`) !== Object.hasOwn(t, `${side}FeeOwedRateBps`)) return false;
+  }
+  for (const k of rates) if (!isFeeOwedRateBps(t[k])) return false;
   if (!isPayWindowMin(t.payWindowMin)) return false;
   for (const k of optional) {
     const r = t[k];
@@ -516,6 +530,13 @@ export async function verifyAttestation(
         sellerLienRecoveryAtomic: t.sellerLienRecovery === undefined ? 0n : BigInt(t.sellerLienRecovery.amountAtomic),
         buyerFeeOwedAtomic: t.buyerFeeOwedAtomic === undefined ? 0n : BigInt(t.buyerFeeOwedAtomic),
         sellerFeeOwedAtomic: t.sellerFeeOwedAtomic === undefined ? 0n : BigInt(t.sellerFeeOwedAtomic),
+      });
+      // Owner 2 Dec 2026: each figure within its pinned rate's share of the take-time deal.
+      checkFeeOwedRates({
+        proceedsAtomic: buyerProceeds(t.deal), takeAmountAtomic: BigInt(t.deal.takeAmountAtomic),
+        buyerFeeOwedAtomic: t.buyerFeeOwedAtomic === undefined ? 0n : BigInt(t.buyerFeeOwedAtomic),
+        sellerFeeOwedAtomic: t.sellerFeeOwedAtomic === undefined ? 0n : BigInt(t.sellerFeeOwedAtomic),
+        buyerFeeOwedRateBps: t.buyerFeeOwedRateBps, sellerFeeOwedRateBps: t.sellerFeeOwedRateBps,
       });
     } catch {
       throw new AttestationError('wrong-terms');

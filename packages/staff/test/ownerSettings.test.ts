@@ -1,6 +1,6 @@
 // Spec 6.6 "Settings": the link and starter-limit rules the API and the owner's Settings page share.
 import { describe, expect, it } from 'vitest';
-import { STARTER_DEFAULTS, STARTER_FIELDS, communityLink, moderatorContactLink, starterLimitsProblem, tapChallenge } from '@x2f/staff';
+import { FEE_OWED_RATE_DEFAULTS, FEE_OWED_RATE_FIELDS, STARTER_DEFAULTS, STARTER_FIELDS, communityLink, feeOwedRatesProblem, moderatorContactLink, starterLimitsProblem, tapChallenge } from '@x2f/staff';
 
 describe('moderatorContactLink (D-067)', () => {
   it('takes a matrix.to identifier or a t.me name, normalised', () => {
@@ -45,5 +45,26 @@ describe('starterLimitsProblem (spec 2.3)', () => {
   });
   it('a starter-limits tap has a challenge (a known kind, no issuedAt)', () => {
     expect(tapChallenge({ kind: 'starter-limits', ...STARTER_DEFAULTS }, new Uint8Array(16))).toHaveLength(32);
+  });
+});
+
+describe('feeOwedRatesProblem (owner 2 Dec 2026)', () => {
+  it('the defaults are 50% for 7 days, then 75%', () => {
+    expect(FEE_OWED_RATE_DEFAULTS).toEqual({ firstRateBps: 5000, laterRateBps: 7500, stepDays: 7 });
+    expect(feeOwedRatesProblem({ ...FEE_OWED_RATE_DEFAULTS })).toBeNull();
+    expect([...FEE_OWED_RATE_FIELDS].sort()).toEqual(Object.keys(FEE_OWED_RATE_DEFAULTS).sort());
+  });
+  it('rates 1..10000 and days 0..3650, whole', () => {
+    expect(feeOwedRatesProblem({ firstRateBps: 1, laterRateBps: 10_000, stepDays: 0 })).toBeNull();
+    // No order between the rates: the owner may set the later one lower.
+    expect(feeOwedRatesProblem({ firstRateBps: 7500, laterRateBps: 5000, stepDays: 7 })).toBeNull();
+    expect(feeOwedRatesProblem({ ...FEE_OWED_RATE_DEFAULTS, firstRateBps: 0 })).toEqual({ field: 'firstRateBps', why: 'bounds' });
+    expect(feeOwedRatesProblem({ ...FEE_OWED_RATE_DEFAULTS, laterRateBps: 10_001 })).toEqual({ field: 'laterRateBps', why: 'bounds' });
+    expect(feeOwedRatesProblem({ ...FEE_OWED_RATE_DEFAULTS, firstRateBps: 50.5 })).toEqual({ field: 'firstRateBps', why: 'bounds' });
+    expect(feeOwedRatesProblem({ ...FEE_OWED_RATE_DEFAULTS, stepDays: -1 })).toEqual({ field: 'stepDays', why: 'bounds' });
+    expect(feeOwedRatesProblem({ ...FEE_OWED_RATE_DEFAULTS, stepDays: 3651 })).toEqual({ field: 'stepDays', why: 'bounds' });
+  });
+  it('a fee-owed-rates tap has a challenge (a known kind)', () => {
+    expect(tapChallenge({ kind: 'fee-owed-rates', ...FEE_OWED_RATE_DEFAULTS }, new Uint8Array(16))).toHaveLength(32);
   });
 });

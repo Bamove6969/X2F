@@ -3278,7 +3278,8 @@ describe('Plan 4 Task 21 bug 2: the seller of an after-refund dispute keeps the 
 });
 
 describe('owed fees in the attested terms (docs/lien-recovery.md "Owed fees")', () => {
-  const owed = (a: Attestation): Attestation => ({ ...a, terms: { ...a.terms!, buyerFeeOwedAtomic: '4000000000', sellerFeeOwedAtomic: '3000000000' } });
+  // Owner 2 Dec 2026: each figure carries the rate pinned at take.
+  const owed = (a: Attestation): Attestation => ({ ...a, terms: { ...a.terms!, buyerFeeOwedAtomic: '4000000000', buyerFeeOwedRateBps: 5000, sellerFeeOwedAtomic: '3000000000', sellerFeeOwedRateBps: 7500 } });
 
   it('each device goes ahead only when the signed owed fee is exactly the one it confirmed; the seller\'s status carries its own', async () => {
     const t = await setup({ tamper: owed });
@@ -3297,6 +3298,20 @@ describe('owed fees in the attested terms (docs/lien-recovery.md "Owed fees")', 
     const seller = await t.mk('seller');
     await buyer.runtime.start(CODE);
     await seller.runtime.start(CODE, { ...confirmedFor('seller'), sellerFeeOwedAtomic: 3_000_000_001n });
+    expect(await buyer.status((s) => s.phase === 'error')).toMatchObject({ error: 'deal-mismatch' });
+    expect(await seller.status((s) => s.phase === 'error')).toMatchObject({ error: 'deal-mismatch' });
+    expect(t.parties.calls).toEqual([]);
+  });
+
+  it('owner 2 Dec 2026: signed terms whose owed fee is more than its pinned rate\'s share are refused even when the figure is the one confirmed', async () => {
+    // A seller's ad: the buyer's proceeds are the amount; 50% of it plus one atomic unit.
+    const overHalf = AMOUNT / 2n + 1n;
+    const t = await setup({ tamper: (a: Attestation): Attestation => ({ ...a, terms: { ...a.terms!, buyerFeeOwedAtomic: overHalf.toString(), buyerFeeOwedRateBps: 5000 } }) });
+    const buyer = await t.mk('buyer');
+    const seller = await t.mk('seller');
+    await buyer.runtime.start(CODE, { ...confirmedFor('buyer'), buyerFeeOwedAtomic: overHalf });
+    await seller.runtime.start(CODE);
+    // Both devices refuse: the buyer although it confirmed this figure, the seller from the terms alone.
     expect(await buyer.status((s) => s.phase === 'error')).toMatchObject({ error: 'deal-mismatch' });
     expect(await seller.status((s) => s.phase === 'error')).toMatchObject({ error: 'deal-mismatch' });
     expect(t.parties.calls).toEqual([]);

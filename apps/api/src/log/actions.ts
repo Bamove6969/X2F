@@ -151,8 +151,9 @@ export const LOG_ACTIONS = {
   'fee.owed': { accountId: 'uuid', amountAtomic: 'amount' },
   // Owed fees collected from the debtor's later trades (disputes/feeOwed.ts; docs/lien-recovery.md
   // "Owed fees"): reserved at take (`side` buyer or seller), collected on the settled completed
-  // payout, released on a refund; a late payout past what was still owed is logged apart.
-  'fee.owed-reserved': { feeOwedId: 'id', amountAtomic: 'amount', side: 'id' },
+  // payout, released on a refund; a late payout past what was still owed is logged apart. `rateBps`:
+  // the collection rate pinned at take (owner 2 Dec 2026), basis points as a decimal string.
+  'fee.owed-reserved': { feeOwedId: 'id', amountAtomic: 'amount', side: 'id', rateBps: 'amount' },
   'fee.owed-collected': { feeOwedId: 'id', amountAtomic: 'amount', remainingAtomic: 'amount' },
   'fee.owed-released': { feeOwedId: 'id', amountAtomic: 'amount' },
   'fee.owed-over-collected': { feeOwedId: 'id', amountAtomic: 'amount' },

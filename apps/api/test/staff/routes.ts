@@ -110,6 +110,12 @@ export const STAFF_ROUTE_ROWS: readonly StaffRouteRow[] = [
     method: 'PUT', url: '/staff/v1/starter-limits', perm: 'settings.write', allowed: OWNER,
     body: { starterCapUsd: 200, starterMaxOpenTrades: 3, buildingCapUsd: 1000, buildingMinTrades: 5, buildingMinDays: 7, graduatedMinTrades: 20, graduatedMinDays: 30, tapId: '00000000-0000-4000-8000-000000000000' },
   },
+  // Owner 2 Dec 2026: the owed-fee collection rates (the defaults unchanged need no tap).
+  { method: 'GET', url: '/staff/v1/fee-owed-rates', perm: 'settings.write', allowed: OWNER },
+  {
+    method: 'PUT', url: '/staff/v1/fee-owed-rates', perm: 'settings.write', allowed: OWNER,
+    body: { firstRateBps: 5000, laterRateBps: 7500, stepDays: 7, tapId: '00000000-0000-4000-8000-000000000000' },
+  },
   { method: 'GET', url: '/staff/v1/site', perm: 'site.control', allowed: OWNER },
   { method: 'POST', url: '/staff/v1/site/stop', perm: 'site.control', allowed: OWNER, body: { tapId: '00000000-0000-4000-8000-000000000000' }, allowedAnswer: { status: 403, error: 'tap-invalid' } },
   { method: 'POST', url: '/staff/v1/site/resume', perm: 'site.control', allowed: OWNER, body: { tapId: '00000000-0000-4000-8000-000000000000' }, allowedAnswer: { status: 403, error: 'tap-invalid' } },

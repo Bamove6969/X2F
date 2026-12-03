@@ -128,6 +128,9 @@ interface RegisteredRow {
    */
   fee_owed_buyer: string;
   fee_owed_seller: string;
+  /** The rate each side's open holds were pinned at (owner 2 Dec 2026; one per trade and side), null when none. */
+  fee_owed_buyer_rate: number | null;
+  fee_owed_seller_rate: number | null;
   fee_owed_buyer_parts: FeeOwedPartRow[] | null;
   fee_owed_seller_parts: FeeOwedPartRow[] | null;
 }
@@ -179,6 +182,8 @@ const TERMS_COLUMNS = `t.poster, coalesce(t.grown_from_atomic, t.amount_atomic):
                 t.pay_window_min, t.method_id, t.method_instructions, t.buyer_payout, t.seller_refund,${holdColumns('buyer', 'recovery')}${holdColumns('seller', 'srecovery')}${feeOwedParts('buyer')}${feeOwedParts('seller')}
                 (select coalesce(sum(h.amount_atomic), 0) from fee_owed_holds h where h.trade_code = t.code and h.debtor_side = 'buyer' and h.status = 'open')::text as fee_owed_buyer,
                 t.seller_fee_owed_atomic::text as fee_owed_seller,
+                (select max(h.rate_bps) from fee_owed_holds h where h.trade_code = t.code and h.debtor_side = 'buyer' and h.status = 'open') as fee_owed_buyer_rate,
+                (select max(h.rate_bps) from fee_owed_holds h where h.trade_code = t.code and h.debtor_side = 'seller' and h.status = 'open') as fee_owed_seller_rate,
                 t.buyer_account_id::text as buyer_account, t.seller_account_id::text as seller_account`;
 
 /** The terms the moderation service must sign for this trade, from the trade record. */
@@ -208,9 +213,10 @@ function termsOf(r: RegisteredRow): AttestedTerms {
     ...(r.srecovery_address !== null && r.srecovery_atomic !== null
       ? { sellerLienRecovery: { address: r.srecovery_address, amountAtomic: r.srecovery_atomic } }
       : {}),
-    // Owed fees (disputes/feeOwed.ts): signed only when non-zero, so other terms keep their bytes.
-    ...(BigInt(r.fee_owed_buyer) > 0n ? { buyerFeeOwedAtomic: r.fee_owed_buyer } : {}),
-    ...(BigInt(r.fee_owed_seller) > 0n ? { sellerFeeOwedAtomic: r.fee_owed_seller } : {}),
+    // Owed fees (disputes/feeOwed.ts): signed only when non-zero, so other terms keep their bytes,
+    // each with the rate its holds were pinned at take (owner 2 Dec 2026).
+    ...(BigInt(r.fee_owed_buyer) > 0n && r.fee_owed_buyer_rate !== null ? { buyerFeeOwedAtomic: r.fee_owed_buyer, buyerFeeOwedRateBps: r.fee_owed_buyer_rate } : {}),
+    ...(BigInt(r.fee_owed_seller) > 0n && r.fee_owed_seller_rate !== null ? { sellerFeeOwedAtomic: r.fee_owed_seller, sellerFeeOwedRateBps: r.fee_owed_seller_rate } : {}),
   };
 }
 
@@ -222,7 +228,8 @@ function sameTerms(a: AttestedTerms, b: AttestedTerms): boolean {
     a.deal.methodId === b.deal.methodId && a.deal.instructionsSha256 === b.deal.instructionsSha256 &&
     a.lienRecovery?.address === b.lienRecovery?.address && a.lienRecovery?.amountAtomic === b.lienRecovery?.amountAtomic &&
     a.sellerLienRecovery?.address === b.sellerLienRecovery?.address && a.sellerLienRecovery?.amountAtomic === b.sellerLienRecovery?.amountAtomic &&
-    a.buyerFeeOwedAtomic === b.buyerFeeOwedAtomic && a.sellerFeeOwedAtomic === b.sellerFeeOwedAtomic
+    a.buyerFeeOwedAtomic === b.buyerFeeOwedAtomic && a.sellerFeeOwedAtomic === b.sellerFeeOwedAtomic &&
+    a.buyerFeeOwedRateBps === b.buyerFeeOwedRateBps && a.sellerFeeOwedRateBps === b.sellerFeeOwedRateBps
   );
 }
 

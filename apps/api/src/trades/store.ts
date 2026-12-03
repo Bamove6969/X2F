@@ -494,7 +494,7 @@ export async function applyEvent(
       // Owed fees (disputes/feeOwed.ts) end by the same rule, after the liens (lock order).
       const ends = next.state !== prev.state && CLOSED_STATES.includes(next.state);
       const end = e.type === 'settled' ? (next.state === 'released' && (e.kind === 'release' || e.kind === 'dispute-buyer') ? 'completed' : 'refunded') : 'closed';
-      const recoveryLogs: Array<{ action: LogAction; detail: Record<string, string> }> = ends
+      const recoveryLogs: Array<{ action: LogAction; detail: Record<string, string>; tradeCode?: string | null }> = ends
         ? [
             ...(await settleRecovery(client, code, end, next.escrowAddress !== null, now, next.receivedAtomic)),
             ...(await settleFeeOwed(client, code, end, next.escrowAddress !== null, now, next.receivedAtomic)),

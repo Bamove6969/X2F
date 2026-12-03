@@ -32,6 +32,7 @@ function api(extra: Record<string, Parameters<typeof fakeApi>[0][string]> = {}) 
     'GET /staff/v1/settings': { body: SETTINGS },
     'GET /staff/v1/pay/settings': { body: PAY },
     'GET /staff/v1/starter-limits': { body: STARTER },
+    'GET /staff/v1/fee-owed-rates': { body: { firstRateBps: 5000, laterRateBps: 7500, stepDays: 7, updatedAt: null } },
     'GET /staff/v1/fee-sweep': { body: SWEEP },
     'GET /staff/v1/pay/staff': { body: { members: [] } },
     ...TAPS,
@@ -60,9 +61,49 @@ describe('Settings sections', () => {
   it('every section is on the page, the page keeps its one primary action, and each Save starts disabled', async () => {
     api();
     await open();
-    for (const name of ['Rulings', 'Staff pay', 'Starter limits', 'Contact and community links', 'Payroll wallet']) expect(region(name), name).not.toBeNull();
+    for (const name of ['Rulings', 'Staff pay', 'Starter limits', 'Fees owed from disputes', 'Contact and community links', 'Payroll wallet']) expect(region(name), name).not.toBeNull();
     expect(document.querySelectorAll('[data-screen="staff-settings"] [data-primary]')).toHaveLength(1);
-    for (const label of ['Save starter limits', 'Save links', 'Save payroll wallet']) expect(button(label)!.disabled, label).toBe(true);
+    for (const label of ['Save starter limits', 'Save fee owed shares', 'Save links', 'Save payroll wallet']) expect(button(label)!.disabled, label).toBe(true);
+  });
+});
+
+describe('Fees owed from disputes (owner 2 Dec 2026)', () => {
+  it('shows the rates as percentages; a change taps all three in basis points, then saves them', async () => {
+    const c = api({ 'PUT /staff/v1/fee-owed-rates': (b) => ({ body: { ...(b as object), updatedAt: '2026-12-02T10:00:00.000Z' } }) });
+    await open();
+    const s = region('Fees owed from disputes');
+    expect((field('Share at first', s) as HTMLInputElement).value).toBe('50');
+    expect((field('Share later', s) as HTMLInputElement).value).toBe('75');
+    expect((field('Later share from', s) as HTMLInputElement).value).toBe('7');
+    typeInto(field('Share at first', s), '40.5');
+    typeInto(field('Later share from', s), '14');
+    await settle();
+    await click(button('Save fee owed shares'));
+    expect(puts(c.calls, '/staff/v1/fee-owed-rates')).toEqual([]);
+    await click(button('Tap security key'));
+    const next = { firstRateBps: 4050, laterRateBps: 7500, stepDays: 14 };
+    expect(taps(c.calls)).toEqual([{ kind: 'fee-owed-rates', ...next }]);
+    expect(puts(c.calls, '/staff/v1/fee-owed-rates')[0]!.body).toEqual({ ...next, tapId: 'tap-1' });
+    expect(s.querySelector('[data-part="fee-owed-rates-saved"]')).not.toBeNull();
+    expect((field('Share at first', s) as HTMLInputElement).value).toBe('40.5');
+    expect(button('Save fee owed shares')!.disabled).toBe(true);
+  });
+
+  it('a share outside 0.01 to 100 or a bad day count is named, and Save stays disabled', async () => {
+    api();
+    await open();
+    const s = region('Fees owed from disputes');
+    for (const v of ['0', '100.01', '50.123', 'half']) {
+      typeInto(field('Share later', s), v);
+      await settle();
+      expect(s.querySelector('[data-part="fee-owed-rates-invalid"]')?.textContent, v).toContain('Share later (a percentage from 0.01 to 100)');
+      expect(button('Save fee owed shares')!.disabled, v).toBe(true);
+    }
+    typeInto(field('Share later', s), '75');
+    typeInto(field('Later share from', s), '3651');
+    await settle();
+    expect(s.querySelector('[data-part="fee-owed-rates-invalid"]')?.textContent).toContain('Later share from (a whole number from 0 to 3,650)');
+    expect(button('Save fee owed shares')!.disabled).toBe(true);
   });
 });
 

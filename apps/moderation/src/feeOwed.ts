@@ -1,5 +1,5 @@
 import { normalizeTradeCode } from '@x2f/core';
-import { buyerProceeds, checkFeeOwed, escrowPlan, type AttestedTerms } from '@x2f/trade';
+import { buyerProceeds, checkFeeOwed, checkFeeOwedRates, escrowPlan, type AttestedTerms } from '@x2f/trade';
 import type pg from 'pg';
 import { sourceFacts, type LienRulings } from './lienRecovery.js';
 
@@ -25,7 +25,11 @@ import { sourceFacts, type LienRulings } from './lienRecovery.js';
  *    names the accounts (the same gap as a lien's debtor binding: account ids are its word);
  * 5. the parts add up to exactly the signed figure, and together with a lien recovery the figure is
  *    within the caps every co-signer checks (`checkFeeOwed`: what the buyer's payout keeps; at most
- *    the trade amount for the seller), whichever comes first;
+ *    the trade amount for the seller), whichever comes first; and it is at most its pinned rate's
+ *    share of the take-time proceeds or amount (`checkFeeOwedRates`; owner 2 Dec 2026, 50% for a
+ *    debt's first 7 days, 75% after). Which of the owner's rates applies (the settings and the
+ *    debt's age) is the API's word, bounded by 100% and the caps, as the whole remaining debt was
+ *    before the owner's rule;
  * 6. under a lock per source trade and per debt, each part is at most what is left of the debt
  *    after every part this service signed for it and has not seen end without paying
  *    (`mod_fee_owed_collections`), and every unfreed part for the same source trade plus this one
@@ -36,7 +40,7 @@ import { sourceFacts, type LienRulings } from './lienRecovery.js';
  * refusal is never final (the traders did nothing wrong): the work is logged
  * (`fee-owed-refused-<reason>`) and skipped, like a lien refusal.
  */
-export type FeeOwedRefusal = 'bad-source' | 'no-source' | 'no-authority' | 'source-unknown' | 'not-poster' | 'not-owed' | 'not-debtor' | 'debt-changed' | 'over-owed' | 'over-cap';
+export type FeeOwedRefusal = 'bad-source' | 'no-source' | 'no-authority' | 'source-unknown' | 'not-poster' | 'not-owed' | 'not-debtor' | 'debt-changed' | 'over-owed' | 'over-cap' | 'over-rate';
 
 export class FeeOwedRefused extends Error {
   constructor(readonly reason: FeeOwedRefusal) {
@@ -86,6 +90,17 @@ export async function checkFeesOwed(w: FeeOwedWork, d: FeeOwedCheckDeps): Promis
     });
   } catch {
     throw new FeeOwedRefused('over-cap');
+  }
+  // Rule 5, the pinned rates (the same check every device makes in verifyAttestation).
+  try {
+    checkFeeOwedRates({
+      proceedsAtomic: buyerProceeds(t.deal), takeAmountAtomic: BigInt(t.deal.takeAmountAtomic),
+      buyerFeeOwedAtomic: t.buyerFeeOwedAtomic === undefined ? 0n : BigInt(t.buyerFeeOwedAtomic),
+      sellerFeeOwedAtomic: t.sellerFeeOwedAtomic === undefined ? 0n : BigInt(t.sellerFeeOwedAtomic),
+      buyerFeeOwedRateBps: t.buyerFeeOwedRateBps, sellerFeeOwedRateBps: t.sellerFeeOwedRateBps,
+    });
+  } catch {
+    throw new FeeOwedRefused('over-rate');
   }
   const out: CheckedFeeOwed[] = [];
   for (const side of ['buyer', 'seller'] as const) out.push(...(await checkSide(w, side, d)));

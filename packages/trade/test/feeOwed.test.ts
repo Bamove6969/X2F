@@ -1,19 +1,24 @@
 // Owed fees (Revision 2026-10-29c, R41; feeOwed.ts): a dispute loser with nothing in the escrow owes
-// the 1% from their next completed trades. Lead defaults (2 Dec 2026): liens first; the buyer pays the
-// whole remaining debt within its proceeds less what the payout keeps; the seller funds min(amount,
-// remaining) on top; collected with the 1% (split like it); only `release` and `dispute-buyer` collect.
+// the 1% from their next completed trades. Owner 2 Dec 2026: a share of each trade (50% for the debt's
+// first 7 days, 75% after) until repaid. Lead defaults: liens first; the buyer's within its proceeds less
+// what the payout keeps; the seller's funded on top; collected with the 1% (split like it); only
+// `release` and `dispute-buyer` collect.
 import { describe, expect, test } from 'vitest';
 import {
   FEE_OWED_BEFORE_LIENS,
   LIEN_BUYER_KEEPS_ATOMIC,
   apply,
   attestedFeeOwed,
+  checkFeeOwedRates,
   escrowPlan,
   expectedBuyerFeeOwed,
   expectedRecovery,
   expectedSellerFeeOwed,
   expectedSellerRecovery,
+  feeOwedRateFor,
+  feeOwedShare,
   feeSplit,
+  isFeeOwedRateBps,
   lienBasisAfterFeeOwed,
   newTrade,
   payoutsFor,
@@ -54,36 +59,100 @@ describe('the ordering switch', () => {
   });
 });
 
-describe('expected figures', () => {
-  test('buyer: the whole remaining debt when the proceeds allow it, else what they allow after the lien', () => {
-    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: OWED })).toBe(OWED);
-    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: 10n * AMOUNT })).toBe(AMOUNT - LIEN_BUYER_KEEPS_ATOMIC);
-    // Lien first: a 100% lien leaves no room at all.
+describe('expected figures (owner 2 Dec 2026: a share of each later trade until repaid)', () => {
+  const HALF = 5000;
+  test('buyer: min(floor(proceeds × rate), remaining, room after the lien)', () => {
+    // Capped at what is left of the debt.
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: OWED, rateBps: HALF })).toBe(OWED);
+    // 50% of the proceeds when the debt is bigger.
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: 10n * AMOUNT, rateBps: HALF })).toBe(AMOUNT / 2n);
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: 10n * AMOUNT, rateBps: 7500 })).toBe((AMOUNT * 3n) / 4n);
+    // Rounds down: 1 bp of 1.25 XMR, and an odd atomic amount at 50%.
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: 10n * AMOUNT, rateBps: 1 })).toBe(125_000_000n);
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT + 1n, lienRecoveryAtomic: 0n, leftAtomic: 10n * AMOUNT, rateBps: HALF })).toBe(AMOUNT / 2n);
+    // At 100% only the room after what the payout keeps.
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: 10n * AMOUNT, rateBps: 10_000 })).toBe(AMOUNT - LIEN_BUYER_KEEPS_ATOMIC);
+    // Lien first: a 100% lien leaves no room at all, so the fee waits until the lien is repaid.
     const rec = expectedRecovery({ proceedsAtomic: AMOUNT, rateBps: 10_000, leftAtomic: 10n * AMOUNT });
-    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: rec, leftAtomic: OWED })).toBe(0n);
-    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: AMOUNT - LIEN_BUYER_KEEPS_ATOMIC - 1n, leftAtomic: OWED })).toBe(1n);
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: rec, leftAtomic: OWED, rateBps: HALF })).toBe(0n);
+    // A 50% lien leaves the room after it, less than the fee's own 50%.
+    const half = expectedRecovery({ proceedsAtomic: AMOUNT, rateBps: 5000, leftAtomic: 10n * AMOUNT });
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: half, leftAtomic: 10n * AMOUNT, rateBps: HALF })).toBe(AMOUNT - LIEN_BUYER_KEEPS_ATOMIC - half);
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: AMOUNT - LIEN_BUYER_KEEPS_ATOMIC - 1n, leftAtomic: OWED, rateBps: HALF })).toBe(1n);
     // Fee first: the fee takes its share and the lien works on the rest.
-    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: rec, leftAtomic: OWED, feeFirst: true })).toBe(OWED);
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: rec, leftAtomic: OWED, rateBps: HALF, feeFirst: true })).toBe(OWED);
     expect(lienBasisAfterFeeOwed(AMOUNT, OWED, true)).toBe(AMOUNT - OWED);
     expect(lienBasisAfterFeeOwed(AMOUNT, OWED, false)).toBe(AMOUNT);
     expect(lienBasisAfterFeeOwed(OWED, AMOUNT, true)).toBe(0n);
-    expect(expectedBuyerFeeOwed({ proceedsAtomic: LIEN_BUYER_KEEPS_ATOMIC, lienRecoveryAtomic: 0n, leftAtomic: OWED })).toBe(0n);
+    // A trade too small for the payout to keep its network fee share pays nothing.
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: LIEN_BUYER_KEEPS_ATOMIC, lienRecoveryAtomic: 0n, leftAtomic: OWED, rateBps: HALF })).toBe(0n);
+    // Just above it, 50% can be more than the room: the room wins.
+    expect(expectedBuyerFeeOwed({ proceedsAtomic: LIEN_BUYER_KEEPS_ATOMIC + 10n, lienRecoveryAtomic: 0n, leftAtomic: OWED, rateBps: HALF })).toBe(10n);
   });
 
-  test('seller: min(amount at take, remaining), less the seller lien recovery when liens come first; no floor', () => {
-    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: OWED })).toBe(OWED);
-    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: 1n })).toBe(1n);
-    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: 3n * AMOUNT })).toBe(AMOUNT);
+  test('seller: min(floor(amount at take × rate), remaining), less the seller lien recovery when liens come first; no floor', () => {
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: OWED, rateBps: HALF })).toBe(OWED);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: 1n, rateBps: HALF })).toBe(1n);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: 3n * AMOUNT, rateBps: HALF })).toBe(AMOUNT / 2n);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: 3n * AMOUNT, rateBps: 7500 })).toBe((AMOUNT * 3n) / 4n);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: 3n * AMOUNT, rateBps: 10_000 })).toBe(AMOUNT);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: 3n, sellerLienRecoveryAtomic: 0n, leftAtomic: OWED, rateBps: HALF })).toBe(1n);
     const srec = expectedSellerRecovery({ takeAmountAtomic: AMOUNT, rateBps: 10_000, leftAtomic: 10n * AMOUNT });
-    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: srec, leftAtomic: OWED })).toBe(0n);
-    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: AMOUNT - 5n, leftAtomic: OWED })).toBe(5n);
-    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: srec, leftAtomic: OWED, feeFirst: true })).toBe(OWED);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: srec, leftAtomic: OWED, rateBps: HALF })).toBe(0n);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: AMOUNT - 5n, leftAtomic: OWED, rateBps: HALF })).toBe(5n);
+    expect(expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: srec, leftAtomic: OWED, rateBps: HALF, feeFirst: true })).toBe(OWED);
   });
 
-  test('negative inputs throw', () => {
-    expect(() => expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: -1n })).toThrow(RangeError);
-    expect(() => expectedSellerFeeOwed({ takeAmountAtomic: -1n, sellerLienRecoveryAtomic: 0n, leftAtomic: 1n })).toThrow(RangeError);
+  test('negative inputs and bad rates throw', () => {
+    expect(() => expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: -1n, rateBps: HALF })).toThrow(RangeError);
+    expect(() => expectedSellerFeeOwed({ takeAmountAtomic: -1n, sellerLienRecoveryAtomic: 0n, leftAtomic: 1n, rateBps: HALF })).toThrow(RangeError);
+    for (const bad of [0, 10_001, 0.5, Number.NaN]) {
+      expect(() => expectedBuyerFeeOwed({ proceedsAtomic: AMOUNT, lienRecoveryAtomic: 0n, leftAtomic: OWED, rateBps: bad })).toThrow(RangeError);
+      expect(() => expectedSellerFeeOwed({ takeAmountAtomic: AMOUNT, sellerLienRecoveryAtomic: 0n, leftAtomic: OWED, rateBps: bad })).toThrow(RangeError);
+    }
     expect(() => escrowPlan({ amountAtomic: AMOUNT, poster: 'seller', sellerFeeOwedAtomic: -1n })).toThrow(RangeError);
+  });
+});
+
+describe('the rate by the debt\'s age (owner 2 Dec 2026: 50% for 7 days, then 75%)', () => {
+  const RATES = { firstRateBps: 5000, laterRateBps: 7500, stepDays: 7 };
+  const DEBT = new Date('2026-12-01T10:00:00.000Z');
+  const after = (ms: number) => new Date(DEBT.getTime() + ms);
+  const DAY = 86_400_000;
+  test('the first rate up to the step, the later rate from it (both sides of the boundary)', () => {
+    expect(feeOwedRateFor(DEBT, DEBT, RATES)).toBe(5000);
+    expect(feeOwedRateFor(DEBT, after(7 * DAY - 1), RATES)).toBe(5000);
+    expect(feeOwedRateFor(DEBT, after(7 * DAY), RATES)).toBe(7500);
+    expect(feeOwedRateFor(DEBT, after(30 * DAY), RATES)).toBe(7500);
+    // A debt dated after the take (clock skew) counts as new.
+    expect(feeOwedRateFor(DEBT, after(-DAY), RATES)).toBe(5000);
+    // Step 0: the later rate at once.
+    expect(feeOwedRateFor(DEBT, DEBT, { ...RATES, stepDays: 0 })).toBe(7500);
+  });
+  test('bad settings throw', () => {
+    expect(() => feeOwedRateFor(DEBT, DEBT, { ...RATES, firstRateBps: 0 })).toThrow(RangeError);
+    expect(() => feeOwedRateFor(DEBT, DEBT, { ...RATES, laterRateBps: 10_001 })).toThrow(RangeError);
+    expect(() => feeOwedRateFor(DEBT, DEBT, { ...RATES, stepDays: -1 })).toThrow(RangeError);
+    expect(() => feeOwedRateFor(new Date(Number.NaN), DEBT, RATES)).toThrow(RangeError);
+  });
+  test('isFeeOwedRateBps and feeOwedShare', () => {
+    expect([1, 5000, 10_000].every(isFeeOwedRateBps)).toBe(true);
+    expect([0, 10_001, 1.5, '5000', null].some(isFeeOwedRateBps)).toBe(false);
+    expect(feeOwedShare(3n, 5000)).toBe(1n);
+    expect(feeOwedShare(AMOUNT, 10_000)).toBe(AMOUNT);
+  });
+});
+
+describe('checkFeeOwedRates: each figure within its pinned rate', () => {
+  const base = { proceedsAtomic: AMOUNT, takeAmountAtomic: AMOUNT, buyerFeeOwedAtomic: 0n, sellerFeeOwedAtomic: 0n, buyerFeeOwedRateBps: undefined, sellerFeeOwedRateBps: undefined };
+  test('at the share passes, one over fails, a figure needs a valid rate', () => {
+    expect(() => checkFeeOwedRates(base)).not.toThrow();
+    expect(() => checkFeeOwedRates({ ...base, buyerFeeOwedAtomic: AMOUNT / 2n, buyerFeeOwedRateBps: 5000 })).not.toThrow();
+    expect(() => checkFeeOwedRates({ ...base, buyerFeeOwedAtomic: AMOUNT / 2n + 1n, buyerFeeOwedRateBps: 5000 })).toThrow(RangeError);
+    expect(() => checkFeeOwedRates({ ...base, buyerFeeOwedAtomic: OWED })).toThrow(RangeError);
+    expect(() => checkFeeOwedRates({ ...base, sellerFeeOwedAtomic: (AMOUNT * 3n) / 4n, sellerFeeOwedRateBps: 7500 })).not.toThrow();
+    expect(() => checkFeeOwedRates({ ...base, sellerFeeOwedAtomic: (AMOUNT * 3n) / 4n, sellerFeeOwedRateBps: 5000 })).toThrow(RangeError);
+    expect(() => checkFeeOwedRates({ ...base, sellerFeeOwedAtomic: 1n, sellerFeeOwedRateBps: 0 })).toThrow(RangeError);
   });
 });
 
@@ -189,7 +258,7 @@ describe('payoutsFor', () => {
 describe('sweepMinimums and attestedFeeOwed', () => {
   const terms: AttestedTerms = {
     deal: { poster: 'seller', takeAmountAtomic: AMOUNT.toString(), currency: 'USD', centsPerXmr: '16250', maxFiatCents: '100000000', methodId: 'm', instructionsSha256: '0'.repeat(64) },
-    payWindowMin: 90, buyerPayout: BUYER, sellerRefund: SELLER, buyerFeeOwedAtomic: OWED.toString(), sellerFeeOwedAtomic: '7',
+    payWindowMin: 90, buyerPayout: BUYER, sellerRefund: SELLER, buyerFeeOwedAtomic: OWED.toString(), buyerFeeOwedRateBps: 5000, sellerFeeOwedAtomic: '7', sellerFeeOwedRateBps: 5000,
   };
 
   test('attestedFeeOwed reads both, 0 for none', () => {

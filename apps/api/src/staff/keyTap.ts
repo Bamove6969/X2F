@@ -11,6 +11,7 @@ import {
   tapChallenge,
   GRANTABLE_PERMS,
   LIMIT_STAGES,
+  FEE_OWED_RATE_FIELDS,
   STARTER_FIELDS,
   type AccountAction,
   type KeyTapIntent,
@@ -514,6 +515,13 @@ export function parseKeyTapIntent(v: unknown): KeyTapIntent {
       for (const f of STARTER_FIELDS) out[f] = amount(r, f, { integer: true });
       return out as KeyTapIntent;
     }
+    case 'fee-owed-rates': {
+      // Owner 2 Dec 2026: every owed-fee collection rate number, whole, in FEE_OWED_RATE_FIELDS order.
+      exactKeys(r, ['kind', ...FEE_OWED_RATE_FIELDS]);
+      const out: Record<string, unknown> = { kind: 'fee-owed-rates' };
+      for (const f of FEE_OWED_RATE_FIELDS) out[f] = amount(r, f, { integer: true });
+      return out as KeyTapIntent;
+    }
     case 'account-limit': {
       // Task 26: exactly one of a whole-dollar cap and a stage.
       exactKeys(r, ['kind', 'recId', 'accountId', 'approve', 'capUsd', 'stage']);
@@ -646,6 +654,7 @@ export function tapPermOf(i: KeyTapIntent): Perm | 'owner' {
     case 'pay-settings':
     case 'staff-pay':
     case 'starter-limits':
+    case 'fee-owed-rates':
       return 'settings.write';
     case 'ban-account':
       return 'accounts.ban';

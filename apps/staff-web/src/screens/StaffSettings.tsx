@@ -11,6 +11,7 @@ import { MinTradeSection } from './settings/MinTradeSection.js';
 import { FeeSweepSection } from './settings/FeeSweepSection.js';
 import { LinksSection } from './settings/LinksSection.js';
 import { StarterLimitsSection } from './settings/StarterLimitsSection.js';
+import { FeeOwedRatesSection } from './settings/FeeOwedRatesSection.js';
 import '../ui/staff.css';
 import { FaultLine } from '../ui/FaultLine.js';
 
@@ -190,6 +191,7 @@ export function StaffSettings() {
       <AutoAssignSection />
       <MinTradeSection />
       <StarterLimitsSection />
+      <FeeOwedRatesSection />
       <LinksSection />
       <FeeSweepSection />
       {step !== null ? (

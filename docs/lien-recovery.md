@@ -254,25 +254,50 @@ the extra.
 seller's lien extra and creditor address in the attested terms (it co-signs the release), as the
 seller's device holds the buyer's.
 
-## Owed fees (Revision 2026-10-29c; built 2 Dec 2026, migration 996)
+## Owed fees (Revision 2026-10-29c; built 2 Dec 2026, migration 996; owner's rate 2 Dec 2026)
 
 A party who lost a dispute with no money in the escrow still owes the 1% (`fees_owed`, written by
 `disputes/lien.ts` `fee-owed` steps: the debtor is always the disputed trade's poster). It is
-collected from their later trades, on the lien pattern above, with these defaults (product choices
-pending the owner; each is one place in the code):
+collected from their later trades, on the lien pattern above. Trades stay allowed while a debt is
+open.
 
+**The owner's rule (Jess, 2 Dec 2026).** Each later trade pays a share of itself until the debt is
+repaid, and the share escalates with the debt's age: **50%** during the first 7 days after the debt
+arises (`fees_owed.created_at`), **75%** from day 8 on. All three numbers are owner settings
+(`owner_settings` rows `fee_owed_first_rate_bps` 5000, `fee_owed_later_rate_bps` 7500,
+`fee_owed_step_days` 7, written by migration 996; rates 1..10000 basis points, days 0..3650; a missing
+or out-of-range row means the default, @x2f/staff `FEE_OWED_RATE_DEFAULTS` / `FEE_OWED_RATE_BOUNDS`).
+The owner changes them in Settings ("Fees owed from disputes"; `GET`/`PUT /staff/v1/fee-owed-rates`,
+perm `settings.write`, a `fee-owed-rates` key tap bound to all three, each change logged
+`settings.changed` with from and to).
+
+- **The rate a trade uses** is chosen at take from the age of the debtor's oldest debt with anything
+  left (the one the trade collects first): the first rate while that debt is younger than
+  `stepDays` whole days, the later rate from then on (@x2f/trade `feeOwedRateFor`; a debt exactly
+  7 × 24 h old is on day 8). It is **pinned at take**: written on each hold
+  (`fee_owed_holds.rate_bps`, never changed) and carried in the signed terms
+  (`buyerFeeOwedRateBps` / `sellerFeeOwedRateBps`, present exactly when their figure is). A later
+  change of the owner's settings changes new quotes only; a quote shown before the change is
+  refused at take (409 `fee-owed-changed`) and the debtor sees and accepts the new figure.
 - **Liens first.** A lien recovery takes its room before the owed fee. The order is one switch,
   `FEE_OWED_BEFORE_LIENS` (@x2f/trade `feeOwed.ts`, false); the caps hold either way:
   `lienRecovery + buyerFeeOwed ≤ lienRecoveryCap(proceeds)` (what the buyer's payout keeps) and
   `sellerLienRecovery + sellerFeeOwed ≤ take` (`checkFeeOwed`, run by the API, the moderation service
   and every co-signer). With the switch on, the lien's basis is what the fee leaves
-  (`lienBasisAfterFeeOwed`).
-- **Buyer side:** the whole remaining debt, capped at the proceeds less what the payout keeps
-  (`expectedBuyerFeeOwed`). It comes out of the buyer's proceeds.
-- **Seller side:** `min(take, remaining)`, no floor (`expectedSellerFeeOwed`), funded on top of
-  amount + fee + any lien extra (`escrowPlan` `sellerFeeOwedAtomic`). Every refund, and
-  `dispute-seller`, returns it with the balance. Together with the seller's lien extra it is at most
-  the trade amount.
+  (`lienBasisAfterFeeOwed`). A lien at 100% leaves no room, so the owed fee waits until the lien is
+  repaid.
+- **Buyer side:** `min(floor(proceeds × rate), remaining debt, room left after the lien)`
+  (`expectedBuyerFeeOwed`), where the room is `lienRecoveryCap(proceeds)` less the lien recovery. It
+  comes out of the buyer's proceeds.
+- **Seller side:** `min(floor(take × rate), remaining debt)`, and with a seller lien recovery never
+  more than the amount, no floor (`expectedSellerFeeOwed`; the same shape as seller lien recovery's
+  `min(amount × rate, left)`), funded on top of amount + fee + any lien extra (`escrowPlan`
+  `sellerFeeOwedAtomic`). Every refund, and `dispute-seller`, returns it with the balance.
+- **The rate check every signer makes:** each figure is at most its pinned rate's share of the
+  take-time proceeds (buyer) or amount at take (seller) (`checkFeeOwedRates`): the moderation service
+  before it signs (`fee-owed-refused-over-rate`), each device in `verifyAttestation`. The exact
+  figure also depends on the remaining debt, which only the API knows: the debtor's device checks it
+  is the one it accepted, the moderation service that it is within its own record of the debt.
 - **Paid like the 1%:** a completed trade adds both figures to X2F's fee outputs
   (`feeSplit(fee + buyerOwed + sellerOwed)`); nothing goes to an address anyone names.
 - **Accepted before take:** the quote (`GET /v1/account/liens/preview` `feeOwedAtomic`) and the
@@ -315,6 +340,20 @@ no fee output, so no double charge). A refusal is logged
 (MOD_LIEN_RECOVERY governs liens only).
 
 **Known edges.**
+- Which of the owner's rates applies (the settings and the debt's age at take) is the API's word: the
+  moderation service and the devices check only that the figure is within the rate the terms carry
+  (at most 100%) and the caps. A compromised API could pin 75% (or 100%) on a debt still in its first
+  7 days; the debtor's device shows and accepts the figure before anything is signed, and the money
+  still goes only to X2F and never past what the debt and the source's 1% allow. Before the owner's
+  rule the API could take the whole remaining debt, so this adds no exposure.
+- Rounding: every share is rounded down to the atomic unit (`floor`), so a debt is never collected
+  faster than the rate; on a trade of 1 atomic unit a seller's 50% is 0.
+- Small trades: a buyer's figure is also capped by the room after what the payout keeps for its
+  network fee (`LIEN_BUYER_KEEPS_ATOMIC`), so on a trade whose proceeds are near that amount the room,
+  not 50%, decides, and at or below it nothing is collected (the debt waits for a bigger trade). The
+  seller's figure has no such floor (it is funded on top, not an output of its own).
+- One rate per trade side: a trade that collects from two debts of different ages (the oldest nearly
+  paid) uses the oldest one's rate for the whole figure.
 - The debtor's account ids are the API's word (as a lien's). A compromised API can pin a genuine debt
   to the wrong account the first time this service sees it (any account it names, whose later trade
   then pays it); the pin then holds that account. The money still goes only to X2F and never past

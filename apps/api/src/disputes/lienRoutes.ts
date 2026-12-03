@@ -256,8 +256,10 @@ const ADDRESS_CLOCK_SKEW_MS = 5 * 60_000;
  *   for their own lien (`pickSellerRecovery`), for the seller's quote to show and the seller to
  *   accept; the take refuses any other figure (409 `lien-recovery-changed`). A buyer is never told
  *   of the seller's lien (the buyer's figure only leaves out an address the seller's recovery uses).
- *   Owed fees (disputes/feeOwed.ts): `feeOwedAtomic` is the 1% the taker owes from an earlier trade
- *   that this take would collect (out of a buyer's proceeds, or funded on top by a seller), for the
+ *   Owed fees (disputes/feeOwed.ts): `feeOwedAtomic` is the part of the 1% the taker owes from an
+ *   earlier trade that this take would collect at the owner's current rate (owner 2 Dec 2026: 50% of
+ *   the trade for a debt's first 7 days, 75% after; out of a buyer's proceeds, or funded on top by a
+ *   seller), for the
  *   quote to show and the taker to accept; the take refuses any other (409 `fee-owed-changed`).
  * - `POST /v1/account/liens/:id/recovery-address { statement, sig }` (Q2): the creditor's device's
  *   signed "pay my recoveries to X" (@x2f/trade RecoveryAddressStatement), signed with its trade

@@ -1583,12 +1583,14 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
   });
 
   /** A later trade of the debtor's, on `side`, whose terms carry `figure` and whose work item names `source`. */
-  async function debtorTrade(side: 'buyer' | 'seller', figure: bigint | null, source: unknown, rulings: NonNullable<ModerationDeps['lienRulings']> | null = owes, terms: AttestedTerms = N_TERMS) {
+  async function debtorTrade(side: 'buyer' | 'seller', figure: bigint | null, source: unknown, rulings: NonNullable<ModerationDeps['lienRulings']> | null = owes, terms: AttestedTerms = N_TERMS, rateBps = 10_000) {
     const code = newTradeCode();
     const buyer = await trader(code, 'buyer');
     const seller = await trader(code, 'seller');
     const key = side === 'buyer' ? 'buyerFeeOwedAtomic' : 'sellerFeeOwedAtomic';
-    const t: AttestedTerms = figure === null ? terms : { ...terms, [key]: figure.toString() };
+    // Owner 2 Dec 2026: a figure carries the rate pinned at take (100% here unless a case says otherwise).
+    const rateKey = side === 'buyer' ? 'buyerFeeOwedRateBps' : 'sellerFeeOwedRateBps';
+    const t: AttestedTerms = figure === null ? terms : { ...terms, [key]: figure.toString(), [rateKey]: rateBps };
     const srcKey = side === 'buyer' ? 'feeOwedSource' : 'sellerFeeOwedSource';
     const item = { trade: code, participants: { buyer: buyer.reg, seller: seller.reg }, terms: t, ...(source !== undefined ? { [srcKey]: source } : {}) } as WorkItem;
     const net = fakeNetwork(() => [item]);
@@ -1653,6 +1655,9 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
       ['fee-owed-refused-not-debtor', await debtorTrade('buyer', 1_000_000_000n, buyerSource([part(src, 1_000_000_000n)], OTHER))],
       // Over the buyer's cap: more than its proceeds less what its output keeps.
       ['fee-owed-refused-over-cap', await debtorTrade('buyer', 250_000_000_000n, buyerSource([part(src, 250_000_000_000n)]))],
+      // Owner 2 Dec 2026: over its pinned rate's share of the trade (0.01% of 0.25 XMR is 25000000).
+      ['fee-owed-refused-over-rate', await debtorTrade('buyer', 25_000_001n, buyerSource([part(src, 25_000_001n)]), owes, N_TERMS, 1)],
+      ['fee-owed-refused-over-rate', await debtorTrade('seller', 125_000_000_001n, sellerSource([part(src, 125_000_000_001n)]), owes, N_TERMS, 5000)],
     ];
     for (const [reason, c] of cases) {
       expect(c.done, reason).toEqual([]);
@@ -1755,15 +1760,29 @@ describe('owed fees at attestation (feeOwed.ts, migration 996)', () => {
     const d = { db, feeWallet: '5'.repeat(95), payrollWallet: '6'.repeat(95), rulings: owes };
     // Seller side: the owed fee and the seller's lien extra together at most the trade amount.
     const sellerLien = { address: '4'.padEnd(95, 'R'), amountAtomic: '249000000000' };
-    const over = { trade: newTradeCode(), terms: { ...N_TERMS, sellerLienRecovery: sellerLien, sellerFeeOwedAtomic: '1000000001' } };
+    const over = { trade: newTradeCode(), terms: { ...N_TERMS, sellerLienRecovery: sellerLien, sellerFeeOwedAtomic: '1000000001', sellerFeeOwedRateBps: 10_000 } };
     await expect(checkFeesOwed(over, d)).rejects.toThrow(new FeeOwedRefused('over-cap'));
     // At the cap exactly, the caps pass and the next rule (its source) decides.
-    const at = { trade: newTradeCode(), terms: { ...N_TERMS, sellerLienRecovery: sellerLien, sellerFeeOwedAtomic: '1000000000' } };
+    const at = { trade: newTradeCode(), terms: { ...N_TERMS, sellerLienRecovery: sellerLien, sellerFeeOwedAtomic: '1000000000', sellerFeeOwedRateBps: 10_000 } };
     await expect(checkFeesOwed(at, d)).rejects.toThrow(new FeeOwedRefused('no-source'));
     // Buyer side: the lien recovery and the owed fee together at most the proceeds less the keep.
     const room = 250_000_000_000n - LIEN_BUYER_KEEPS_ATOMIC;
     const lien = { address: '4'.padEnd(95, 'R'), amountAtomic: (room - 5n).toString() };
-    await expect(checkFeesOwed({ trade: newTradeCode(), terms: { ...N_TERMS, lienRecovery: lien, buyerFeeOwedAtomic: '6' } }, d)).rejects.toThrow(new FeeOwedRefused('over-cap'));
-    await expect(checkFeesOwed({ trade: newTradeCode(), terms: { ...N_TERMS, lienRecovery: lien, buyerFeeOwedAtomic: '5' } }, d)).rejects.toThrow(new FeeOwedRefused('no-source'));
+    await expect(checkFeesOwed({ trade: newTradeCode(), terms: { ...N_TERMS, lienRecovery: lien, buyerFeeOwedAtomic: '6', buyerFeeOwedRateBps: 10_000 } }, d)).rejects.toThrow(new FeeOwedRefused('over-cap'));
+    await expect(checkFeesOwed({ trade: newTradeCode(), terms: { ...N_TERMS, lienRecovery: lien, buyerFeeOwedAtomic: '5', buyerFeeOwedRateBps: 10_000 } }, d)).rejects.toThrow(new FeeOwedRefused('no-source'));
+  });
+
+  it('owner 2 Dec 2026: a figure over its pinned rate, or with no rate, is refused; at the share it passes to the next rule', async () => {
+    const { checkFeesOwed, FeeOwedRefused } = await import('../src/feeOwed.js');
+    const d = { db, feeWallet: '5'.repeat(95), payrollWallet: '6'.repeat(95), rulings: owes };
+    // N_TERMS: 0.25 XMR on a seller's ad; 50% is 0.125 XMR of the buyer's proceeds or the seller's amount.
+    const half = 125_000_000_000n;
+    const t = (o: Partial<AttestedTerms>) => ({ trade: newTradeCode(), terms: { ...N_TERMS, ...o } });
+    await expect(checkFeesOwed(t({ buyerFeeOwedAtomic: half.toString(), buyerFeeOwedRateBps: 5000 }), d)).rejects.toThrow(new FeeOwedRefused('no-source'));
+    await expect(checkFeesOwed(t({ buyerFeeOwedAtomic: (half + 1n).toString(), buyerFeeOwedRateBps: 5000 }), d)).rejects.toThrow(new FeeOwedRefused('over-rate'));
+    await expect(checkFeesOwed(t({ sellerFeeOwedAtomic: half.toString(), sellerFeeOwedRateBps: 5000 }), d)).rejects.toThrow(new FeeOwedRefused('no-source'));
+    await expect(checkFeesOwed(t({ sellerFeeOwedAtomic: (half + 1n).toString(), sellerFeeOwedRateBps: 5000 }), d)).rejects.toThrow(new FeeOwedRefused('over-rate'));
+    await expect(checkFeesOwed(t({ sellerFeeOwedAtomic: ((half * 3n) / 2n).toString(), sellerFeeOwedRateBps: 7500 }), d)).rejects.toThrow(new FeeOwedRefused('no-source'));
+    await expect(checkFeesOwed(t({ sellerFeeOwedAtomic: '1' }), d)).rejects.toThrow(new FeeOwedRefused('over-rate'));
   });
 });

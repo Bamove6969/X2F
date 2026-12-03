@@ -385,14 +385,19 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
     const d1 = await debt(buyer.id, '3000000000');
     const d2 = await debt(buyer.id, '5000000000');
     for (const [d, amt] of [[d1, '3000000000'], [d2, '1000000000']] as const) {
-      await deps.db.query(`insert into fee_owed_holds (fee_owed_id, trade_code, debtor_side, amount_atomic, created_at) values ($1, $2, 'buyer', $3, now())`, [d, code, amt]);
+      await deps.db.query(`insert into fee_owed_holds (fee_owed_id, trade_code, debtor_side, amount_atomic, rate_bps, created_at) values ($1, $2, 'buyer', $3, 5000, now())`, [d, code, amt]);
     }
     await buyer.b.post(`/v1/trades/${code}/identity`, identityFor(code, 'buyer').body);
     await seller.b.post(`/v1/trades/${code}/identity`, identityFor(code, 'seller').body);
+    await deps.db.query(`update owner_settings set value = 9000 where key = 'fee_owed_first_rate_bps'`);
     const work = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string; terms: AttestedTerms; feeOwedSource?: unknown; sellerFeeOwedSource?: unknown }> };
+    await deps.db.query(`update owner_settings set value = 5000 where key = 'fee_owed_first_rate_bps'`);
     const item = work.work.find((w) => w.trade === code)!;
     expect(item.terms.buyerFeeOwedAtomic).toBe('4000000000');
+    // Owner 2 Dec 2026: the rate the holds were pinned at take, whatever the owner's rates are now.
+    expect(item.terms.buyerFeeOwedRateBps).toBe(5000);
     expect(item.terms).not.toHaveProperty('sellerFeeOwedAtomic');
+    expect(item.terms).not.toHaveProperty('sellerFeeOwedRateBps');
     expect(item).not.toHaveProperty('sellerFeeOwedSource');
     expect(item.feeOwedSource).toEqual({
       buyerAccount: buyer.id,
@@ -404,7 +409,7 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
     // A trade whose seller figure is no longer backed by its open holds is not served.
     const other = await freshTrade();
     const d3 = await debt(other.seller.id, '2000000000');
-    await deps.db.query(`insert into fee_owed_holds (fee_owed_id, trade_code, debtor_side, amount_atomic, created_at) values ($1, $2, 'seller', 1000000000, now())`, [d3, other.code]);
+    await deps.db.query(`insert into fee_owed_holds (fee_owed_id, trade_code, debtor_side, amount_atomic, rate_bps, created_at) values ($1, $2, 'seller', 1000000000, 5000, now())`, [d3, other.code]);
     await deps.db.query(`alter table trades disable trigger trades_seller_fee_owed_fixed`);
     try {
       await deps.db.query(`update trades set seller_fee_owed_atomic = 2000000000 where code = $1`, [other.code]);

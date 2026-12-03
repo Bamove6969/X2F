@@ -9,7 +9,7 @@
  * behind the shell goes to Login too (the session ran out).
  */
 import { defaultDeviceLabel, type TermsSignature } from '@x2f/auth-client';
-import type { CompromisedMethod, GrantablePerm, KeyTapIntent, LoginHours, NavItem, Perm, StaffRole, StarterSettings, TicketCategory, TicketStatus } from '@x2f/staff';
+import type { CompromisedMethod, FeeOwedRateSettings, GrantablePerm, KeyTapIntent, LoginHours, NavItem, Perm, StaffRole, StarterSettings, TicketCategory, TicketStatus } from '@x2f/staff';
 import type {
   AuthenticationResponseJSON,
   PublicKeyCredentialCreationOptionsJSON,
@@ -581,6 +581,11 @@ export const putLinks = (change: Partial<LinkSettings>) => staffApi<RulingSettin
 export type StarterLimitsView = StarterSettings & { updatedAt: string | null };
 export const starterLimits = () => staffApi<StarterLimitsView>('/staff/v1/starter-limits');
 export const putStarterLimits = (next: StarterSettings, tapId: string) => staffApi<StarterLimitsView>('/staff/v1/starter-limits', { method: 'PUT', body: { ...next, tapId } });
+
+/** Owner 2 Dec 2026: the owed-fee collection rates (`apps/api/src/staff/feeOwedRates.ts`; tap `fee-owed-rates`). */
+export type FeeOwedRatesView = FeeOwedRateSettings & { updatedAt: string | null };
+export const feeOwedRates = () => staffApi<FeeOwedRatesView>('/staff/v1/fee-owed-rates');
+export const putFeeOwedRates = (next: FeeOwedRateSettings, tapId: string) => staffApi<FeeOwedRatesView>('/staff/v1/fee-owed-rates', { method: 'PUT', body: { ...next, tapId } });
 
 /** B-006 / Task 9: the fee wallet's sweep (`apps/api/src/staff/feeSweep.ts` FeeSweepView; tap `fee-sweep`). */
 export interface FeeSweepView {

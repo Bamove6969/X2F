@@ -106,20 +106,23 @@ export const SELLER_LIEN_COPY = {
 
 /**
  * Owed fees (Revision 2026-10-29c "Fees on settled disputes"; docs/lien-recovery.md "Owed fees"):
- * the 1% a trader still owes after a dispute is collected from their later trades. Only that trader
- * sees it, before the trade starts (the quote, the accept sheet for their own ad) and again on the
- * funding screen when they sell. The plan's line is "Includes 0.0040 XMR owed from an earlier
- * trade"; the rest is COPY-UNSIGNED. DESIGN: not drawn (NEEDS_DESIGN_FEE_OWED: placed as a quote row
- * and a note, like the lien notice, until design draws it).
+ * the 1% a trader still owes after a dispute is collected from their later trades, a share of each
+ * trade until it is paid (owner 2 Dec 2026: 50% for the debt's first 7 days, 75% after; the owner's
+ * settings, so the copy names no number). Only that trader sees it, before the trade starts (the
+ * quote, the accept sheet for their own ad) and again on the funding screen when they sell. The
+ * plan's line is "Includes 0.0040 XMR owed from an earlier trade"; the rest is COPY-UNSIGNED (the
+ * "part of each trade" sentence too, new 2 Dec 2026). DESIGN: not drawn (NEEDS_DESIGN_FEE_OWED:
+ * placed as a quote row and a note, like the lien notice, until design draws it).
  */
 export const FEE_OWED_COPY = {
   row: 'Owed from an earlier trade',
   fundRow: 'Includes fee owed from an earlier trade',
   buyerNote: (owed: string, kept: string) =>
-    `Includes ${owed} owed from an earlier trade (the 1% fee). It comes out of the XMR you buy, so you receive ${kept}. Tapping Trade agrees to this.`,
+    `Includes ${owed} owed from an earlier trade (the 1% fee). It comes out of the XMR you buy, so you receive ${kept}. Until it is paid, part of each of your trades goes to it. Tapping Trade agrees to this.`,
   sellerNote: (owed: string) =>
-    `Includes ${owed} owed from an earlier trade (the 1% fee). You send it on top of the sale; you get it back if the trade is refunded. Tapping Trade agrees to this.`,
-  buyerSheet: (owed: string) => `Includes ${owed} owed from an earlier trade (the 1% fee), out of the XMR you buy. Using a wallet agrees to this.`,
+    `Includes ${owed} owed from an earlier trade (the 1% fee). You send it on top of the sale; you get it back if the trade is refunded. Until it is paid, part of each of your trades goes to it. Tapping Trade agrees to this.`,
+  buyerSheet: (owed: string) =>
+    `Includes ${owed} owed from an earlier trade (the 1% fee), out of the XMR you buy. Until it is paid, part of each of your trades goes to it. Using a wallet agrees to this.`,
   sellerSheet: (owed: string) =>
-    `Includes ${owed} owed from an earlier trade (the 1% fee), sent on top of the sale; you get it back if the trade is refunded. Using a wallet agrees to this.`,
+    `Includes ${owed} owed from an earlier trade (the 1% fee), sent on top of the sale; you get it back if the trade is refunded. Until it is paid, part of each of your trades goes to it. Using a wallet agrees to this.`,
 } as const;
