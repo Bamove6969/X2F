@@ -83,7 +83,7 @@ describe('GET /v1/site', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.json()).toEqual({ maintenance: null, plannedMaintenance: null });
-    expect(await site()).toEqual({ banner: null, tradingPaused: false, maintenance: null, plannedMaintenance: null, communityLinks: { matrix: null, telegram: null } });
+    expect(await site()).toEqual({ banner: null, tradingPaused: false, maintenance: null, plannedMaintenance: null, communityLinks: { matrix: null, telegram: null }, minTradeAtomic: '4000000000' });
   });
 
   it("Plan 4 Task 29: a signed-in trader gets the owner's community links (for the stop message); outside the door nothing", async () => {
@@ -276,6 +276,7 @@ describe('maintenance', () => {
         maintenance: { message: 'Upgrading the database. Back by 14:00 UTC.', kind: 'planned', since: T0.toISOString(), backBy: null },
         plannedMaintenance: null,
         communityLinks: { matrix: null, telegram: null },
+        minTradeAtomic: '4000000000',
       });
       expect(await outside()).toEqual({ maintenance: { kind: 'planned' }, plannedMaintenance: null });
       expect((await app.inject({ method: 'GET', url: '/healthz' })).statusCode).toBe(200);

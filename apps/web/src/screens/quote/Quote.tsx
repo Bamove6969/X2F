@@ -15,7 +15,7 @@ import { fetchMarket, fetchMethod, fetchOffer, fetchWallets, previewLienRecovery
 import { LIEN_QUOTE_COPY, SELLER_LIEN_COPY } from '../liens/liensCopy.js';
 import { GiftCardTerms } from '../giftcard/GiftCardRules.js';
 import type { ConfirmedTrade } from './confirmed.js';
-import { STAGE_NAMES, amountText, currencySign, dealMaxFiat, formatMinor, maxText, quote, quoteExponent, quoteRange, rangeText, xmrText, type AdSide, type MarketNow, type Quote, type QuoteOffer, type Unit } from './quoteModel.js';
+import { STAGE_NAMES, amountText, currencySign, dealMaxFiat, formatMinor, maxText, minTradeXmr, quote, quoteExponent, quoteRange, rangeText, xmrText, type AdSide, type MarketNow, type Quote, type QuoteOffer, type Unit } from './quoteModel.js';
 import { claimTake, rememberTake } from './pendingTake.js';
 import { QuoteBands } from './QuoteBands.js';
 import { QuoteMovedError, TAKE_CANT_TITLE, takeCantDo, takeRefusal } from './takeErrors.js';
@@ -209,7 +209,9 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
   const [giftTicked, setGiftTicked] = useState<ReadonlySet<string>>(() => new Set());
   const giftTermsOk = !giftCard || giftCardTermsComplete(giftRole, giftTicked);
   const marketNow = market.kind === 'ready' ? market.value : null;
-  const q: Quote | null = o && market.kind === 'ready' ? quote({ offer: o, market: marketNow, text, unit }) : null;
+  // Owner 2 Dec 2026: the site's minimum trade size (GET /v1/site); the take checks it again.
+  const { minTradeAtomic } = useSiteInfo();
+  const q: Quote | null = o && market.kind === 'ready' ? quote({ offer: o, market: marketNow, text, unit, minTradeAtomic }) : null;
   // The addresses typed on this device (the new-address sheet, Settings → Your wallets or setup recorded
   // them, walletRecord.ts; review 17 Nov M4: kept across a trip away and a reload). A listed wallet that
   // names another address for a recorded id, or (re-verify N1) whose address, under any id, ends in the
@@ -342,6 +344,8 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
   let helpBad = false;
   if (q?.kind === 'too-low') [help, helpBad] = [`Too low: the smallest trade is ${min}.`, true];
   if (q?.kind === 'too-high') [help, helpBad] = [`Too high: the largest trade is ${max}.`, true];
+  // COPY-UNSIGNED (owner 2 Dec 2026: the minimum trade size; DESIGN: wording).
+  if (q?.kind === 'below-min') [help, helpBad] = [`Too low: the smallest trade on X2F is ${minTradeXmr(q.minAtomic)}.`, true];
   if (q?.kind === 'enter' && text.trim() !== '') [help, helpBad] = [`Enter an amount between ${min} and ${max}.`, true];
   if (q?.kind === 'price-unavailable') [help, helpBad] = ['Price unavailable right now', true];
   if (q?.kind === 'opens-at') [help, helpBad] = [`Opens at ${STAGE_NAMES[q.stage]}. Your account can take this offer once it reaches ${STAGE_NAMES[q.stage]}.`, true];

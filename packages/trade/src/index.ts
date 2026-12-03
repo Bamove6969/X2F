@@ -250,6 +250,18 @@ export {
   type Tier,
   type TierPick,
 } from './flexOffer.js';
+export {
+  MIN_TRADE_DEFAULT_ATOMIC,
+  MIN_TRADE_HIGHEST_ATOMIC,
+  MIN_TRADE_LOWEST_ATOMIC,
+  atomicAt,
+  bandBelowMinTrade,
+  belowMinTrade,
+  minTradeAllowed,
+  minTradeFiat,
+  type MinTradeBand,
+  type MinTradeMethod,
+} from './minTrade.js';
 export { TOP_CURRENCIES, currencyChoices, currencyFlag, type CurrencyChoice } from './currencyChoices.js';
 export {
   SIGNAL_MAX_ADDRESS,

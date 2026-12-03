@@ -36,6 +36,7 @@ import { assertNotBlocked } from '../traders/blocks.js';
 import { COMPLETED_TRADES_SQL, loadStarterSettings, tradeCap, usdCentsOf, type TradeCap } from '../traders/stage.js';
 import { usableWallets, useUpOneTimeWallet, type Wallet } from '../wallets/routes.js';
 import { assertWithinLaunchCap } from './launchCap.js';
+import { belowMinTradeError, readMinTradeAtomic } from './minTrade.js';
 import { largestAtomicWithin, usdValue } from './capValue.js';
 import { insertTrade, loadTradeRow, rowToTrade, type TradeSides } from './store.js';
 import { roleOf } from './view.js';
@@ -55,7 +56,8 @@ import { MARKET_PRICED, instructionsFor, loadFlex, tiersOf, type FlexMethod } fr
  *   for the taker of those whose rule they meet (409 `out-of-range` when none holds it, 409
  *   `not-enough-trades` `{ minTrades }` when the taker meets none). The rate that locks is that band
  *   and method's final rate now (the currency's market + band margin + method adjustment), and the
- *   size must fit the band at that rate (409 `out-of-range`). The trade records the chosen currency
+ *   size must fit the band at that rate (409 `out-of-range`), and the amount must be at least the
+ *   owner's minimum trade size (409 `below-min-trade` `{ minAtomic }`, owner 2 Dec 2026, trades/minTrade.ts). The trade records the chosen currency
  *   and method, that method's instructions for that currency (`method_instructions`) and the band's
  *   fiat limits (the maximum clamped to the launch cap, owner p11-6: the trade's USD value, the
  *   larger of its total and its XMR at the market, is at most $5,000 for every stage).
@@ -374,6 +376,12 @@ export function takeRoutes(app: FastifyInstance): void {
 
       // The client's total must be its amount at its rate, as the quote works it out.
       if (fiatCents(b.amountAtomic, { currency: b.currency, centsPerXmr: b.centsPerXmr }) !== b.fiatCents) throw bad();
+      // The minimum trade size (owner Jess, 2 Dec 2026; trades/minTrade.ts): the amount itself, in
+      // XMR, whatever the offer's bands say (an offer posted before the minimum, or a fiat band that
+      // has drifted below it with the price, is refused here). Before the band pick, so the refusal
+      // names the minimum rather than the offer's range.
+      const minAtomic = await readMinTradeAtomic(c);
+      if (b.amountAtomic < minAtomic) throw belowMinTradeError(minAtomic);
       // The band: that currency's bands holding the take with this method, the best for the taker
       // of those whose rule they meet (the rule goes with the refusal, Task 34 review I2).
       const pick = pickTier(tiers, r.amount_unit, b, method.methodId, r.side, completed);

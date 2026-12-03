@@ -565,6 +565,15 @@ export interface AutoAssignSettings {
 }
 export const putAutoAssign = (change: Partial<AutoAssignSettings>) => staffApi<RulingSettings & AutoAssignSettings>('/staff/v1/settings', { method: 'PUT', body: change });
 
+/**
+ * Owner Jess, 2 Dec 2026: the minimum trade size, XMR atomic units as a decimal string (1 to 10^12;
+ * migration 997). No tap: it binds no ruling (apps/api/src/staff/settings.ts).
+ */
+export interface MinTradeSettings {
+  minTradeAtomic: string;
+}
+export const putMinTrade = (change: MinTradeSettings) => staffApi<RulingSettings & MinTradeSettings>('/staff/v1/settings', { method: 'PUT', body: change });
+
 /** The links need no tap (apps/api/src/staff/settings.ts TAPPED). */
 export const putLinks = (change: Partial<LinkSettings>) => staffApi<RulingSettings & LinkSettings>('/staff/v1/settings', { method: 'PUT', body: change });
 

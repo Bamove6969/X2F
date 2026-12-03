@@ -37,6 +37,7 @@ const SETTING_WORDS: Readonly<Record<string, { name: string; unit?: string; xmr?
   communityTelegramUrl: { name: 'the community Telegram link' },
   autoAssignOn: { name: 'automatic case assignment' },
   autoAssignMin: { name: 'the automatic case assignment wait', unit: 'minutes' },
+  minTradeAtomic: { name: 'the minimum trade size', xmr: true },
   payModFeeBp: { name: "a moderator's share of the fee", unit: 'basis points (100 = 1% of the fee)' },
   paySeniorFeeBp: { name: "a senior moderator's share of the fee", unit: 'basis points (100 = 1% of the fee)' },
   payModDisputeUsdCents: { name: "a moderator's minimum per dispute", unit: 'US cents' },

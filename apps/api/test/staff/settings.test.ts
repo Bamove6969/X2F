@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Deps } from '../../src/app.js';
 import { SETTINGS_DEFAULTS, getSettings } from '../../src/staff/settings.js';
+import { readMinTradeAtomic } from '../../src/trades/minTrade.js';
 // After staff/settings.ts on purpose: see "the defaults are one module" below.
 import { DISPUTE_DEFAULTS } from '../../src/disputes/settings.js';
 import { StaffBrowser, errorOf, insertSession, logEntries, seedStaff, seedTap, staffApps } from '../helpers/staffApp.js';
@@ -25,6 +26,8 @@ const DEFAULTS = {
   moderatorContactUrl: null, communityMatrixUrl: null, communityTelegramUrl: null,
   // Owner 26 Nov 2026 ("Pool first, auto-assign if untaken"): lead defaults 15 minutes, on.
   autoAssignMin: 15, autoAssignOn: true,
+  // Owner 2 Dec 2026 (minimum trade size, migration 997): lead default 0.004 XMR, atomic units.
+  minTradeAtomic: '4000000000',
 };
 
 beforeAll(async () => {
@@ -38,7 +41,7 @@ beforeEach(async () => {
   setNow(T0);
   await deps.db.query(
     `update settings set large_trade_limit_usd = 1000, first_response_h = 4, appeal_window_h = 48, limits_tap_id = null,
-       moderator_contact_url = null, community_matrix_url = null, community_telegram_url = null`,
+       moderator_contact_url = null, community_matrix_url = null, community_telegram_url = null, min_trade_atomic = default`,
   );
 });
 
@@ -172,11 +175,40 @@ describe('PUT /staff/v1/settings', () => {
       { payModCaseUsd: 5 }, { firstResponseH: 5, extra: 1 }, { moderatorContactUrl: 'http://matrix.to/x' },
       { moderatorContactUrl: 'https://a b' }, { communityTelegramUrl: `https://t.me/${'a'.repeat(200)}` }, { firstResponseH: 5, tapId: 7 },
       { autoAssignMin: 0 }, { autoAssignMin: 1441 }, { autoAssignMin: 2.5 }, { autoAssignMin: '15' }, { autoAssignOn: 'true' }, { autoAssignOn: 1 }, { autoAssignOn: null },
+      // Owner 2 Dec 2026: the minimum trade size, atomic units as a decimal string, 1 to 1 XMR.
+      { minTradeAtomic: '0' }, { minTradeAtomic: '1000000000001' }, { minTradeAtomic: 4000000000 }, { minTradeAtomic: '0.004' },
+      { minTradeAtomic: '04000000000' }, { minTradeAtomic: '-1' }, { minTradeAtomic: null }, { minTradeAtomic: '99999999999999999999' },
     ]) {
       const res = await put(body);
       expect({ status: res.statusCode, error: errorOf(res) }, JSON.stringify(body)).toEqual({ status: 400, error: 'bad-request' });
     }
     expect(await getSettings(deps.db)).toEqual(DEFAULTS);
+  });
+
+  it('owner 2 Dec 2026: the owner changes the minimum trade size with no tap; it is logged from and to, and the trade checks read it', async () => {
+    const before = (await changes()).length;
+    const res = await put({ minTradeAtomic: '10000000000' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({ ...DEFAULTS, minTradeAtomic: '10000000000' });
+    expect((await changes()).slice(before)).toEqual([{ field: 'minTradeAtomic', from: '4000000000', to: '10000000000' }]);
+    expect(await readMinTradeAtomic(deps.db)).toBe(10_000_000_000n);
+    // The edges of the bounds.
+    expect((await put({ minTradeAtomic: '1' })).json()).toMatchObject({ minTradeAtomic: '1' });
+    expect((await put({ minTradeAtomic: '1000000000000' })).json()).toMatchObject({ minTradeAtomic: '1000000000000' });
+    // Unchanged: nothing logged.
+    const n = (await changes()).length;
+    expect((await put({ minTradeAtomic: '1000000000000' })).statusCode).toBe(200);
+    expect((await changes()).length).toBe(n);
+  });
+
+  it('owner 2 Dec 2026: a senior moderator and a moderator may not change (or read) the minimum trade size', async () => {
+    for (const role of ['senior', 'mod'] as const) {
+      const id = (await seedStaff(deps, { role })).id;
+      const b = new StaffBrowser(app).withSession((await insertSession(deps, id, 'staff')).token);
+      const res = await b.send('PUT', '/staff/v1/settings', { minTradeAtomic: '1' });
+      expect({ status: res.statusCode, error: errorOf(res) }, role).toEqual({ status: 403, error: 'forbidden' });
+    }
+    expect((await getSettings(deps.db)).minTradeAtomic).toBe('4000000000');
   });
 
   it('a moderator gets forbidden (also in the privilege matrix)', async () => {

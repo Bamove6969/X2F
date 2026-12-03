@@ -118,6 +118,9 @@ export type ApiErrorCode =
   | 'account-limit'
   // Owner p11-6: the launch cap on one trade's USD value (trades/launchCap.ts), at post and take.
   | 'launch-cap'
+  // Owner Jess, 2 Dec 2026: below the owner's minimum trade size (trades/minTrade.ts), at post,
+  // relist and take; carries `minAtomic`.
+  | 'below-min-trade'
   | 'offer-busy'
   // Plan 4, Task 5: a security-key tap that is missing, expired, used, another account's or for another intent.
   | 'tap-invalid'

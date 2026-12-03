@@ -2338,7 +2338,8 @@ describe('lien recovery at take', () => {
     expect((res.json() as { lienRecoveryAtomic?: string }).lienRecoveryAtomic).toBe((small - LIEN_BUYER_KEEPS_ATOMIC).toString());
     // 0.015 XMR: 0.004999999999 XMR would fit above the floor, under the 0.01 XMR minimum (Q5): nothing reserved, carried forward.
     const tiny = (XMR * 15n) / 1000n;
-    const res2 = await take(debtor, await postOffer(await person(), { minFiatCents: '100' }), body(debtor, tiny));
+    // $2 to start (the minimum trade size, 0.004 XMR, is $1.32 here; owner 2 Dec 2026).
+    const res2 = await take(debtor, await postOffer(await person(), { minFiatCents: '200' }), body(debtor, tiny));
     expect(res2.statusCode, res2.body).toBe(200);
     expect((res2.json() as { lienRecoveryAtomic?: string }).lienRecoveryAtomic).toBeUndefined();
   });

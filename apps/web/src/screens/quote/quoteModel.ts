@@ -106,6 +106,8 @@ export type Quote =
   /** Nothing readable typed yet. */
   | { kind: 'enter'; rate: Price }
   | { kind: 'too-low'; rate: Price }
+  /** Owner Jess, 2 Dec 2026: below X2F's minimum trade size (`GET /v1/site` `minTradeAtomic`); the take refuses it too. */
+  | { kind: 'below-min'; rate: Price; minAtomic: bigint }
   | { kind: 'too-high'; rate: Price }
   | {
       kind: 'ok';
@@ -145,7 +147,25 @@ export function parseAmount(text: string, unit: Unit, exponent = 2): bigint | nu
   return BigInt(whole === '' ? '0' : whole) * 10n ** BigInt(places) + BigInt(frac.padEnd(places, '0') || '0');
 }
 
-export function quote(i: { offer: QuoteOffer; market: MarketNow | null; text: string; unit: Unit }): Quote {
+/**
+ * The quote for what the person typed. `minTradeAtomic` (owner 2 Dec 2026) is the site's minimum
+ * trade size: an amount under it is `below-min` whatever the offer's own range says (the take
+ * refuses it with `below-min-trade`); null or absent while it is not known (the take still checks).
+ */
+export function quote(i: { offer: QuoteOffer; market: MarketNow | null; text: string; unit: Unit; minTradeAtomic?: bigint | null }): Quote {
+  const q = quoteInRange(i);
+  const min = i.minTradeAtomic ?? null;
+  if (min === null) return q;
+  if (q.kind === 'ok' && q.amountAtomic < min) return { kind: 'below-min', rate: q.rate, minAtomic: min };
+  // Under the offer's range too: the site's minimum is the one to say when it is the higher.
+  if (q.kind === 'too-low') {
+    const typed = parseAmount(i.text, i.unit, quoteExponent(i.offer, i.market));
+    if (typed !== null && (i.unit === 'xmr' ? typed : atomicForFiat(typed, q.rate)) < min) return { kind: 'below-min', rate: q.rate, minAtomic: min };
+  }
+  return q;
+}
+
+function quoteInRange(i: { offer: QuoteOffer; market: MarketNow | null; text: string; unit: Unit }): Quote {
   const { offer, market, text, unit } = i;
   if (offer.opensAt !== undefined) return { kind: 'opens-at', stage: offer.opensAt };
   const rate = offerRate(offer.pricing, offer.currency, market ? { currency: offer.currency, centsPerXmr: market.centsPerXmr } : null);
@@ -241,6 +261,11 @@ function mulDivHalfUp(a: bigint, b: bigint, d: bigint): bigint {
  * figure the user must send uses.
  */
 export const xmrText = formatXmrExact;
+
+/** The site's minimum trade size as words: "0.004 XMR" (no trailing zeros). */
+export function minTradeXmr(atomic: bigint): string {
+  return `${formatXmrExact(atomic).replace(/\.?0+$/, '')} XMR`;
+}
 
 /**
  * Minor units as a currency string with `exponent` decimals: 41250n USD → "$412.50", 41250n JPY

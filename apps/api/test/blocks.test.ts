@@ -44,6 +44,9 @@ let anon: Browser;
 
 beforeAll(async () => {
   ({ app, deps, trader } = await tradeApp({}, { prices }));
+  // Owner 2 Dec 2026's minimum trade size (0.004 XMR by default) is minTrade.test.ts's subject; this
+  // file's small offers are about blocks, so it runs with the lowest minimum the owner can set.
+  await deps.db.query('update settings set min_trade_atomic = 1');
   anon = new Browser(app);
 });
 afterAll(async () => {

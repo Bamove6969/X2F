@@ -1,4 +1,5 @@
 import { communityLink, moderatorContactLink, type KeyTapIntent } from '@x2f/staff';
+import { minTradeAllowed } from '@x2f/trade';
 import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { withTx } from '../auth/liveSession.js';
@@ -22,7 +23,9 @@ export { SETTINGS_DEFAULTS, type Settings };
 type NumberField = 'largeTradeLimitUsd' | 'firstResponseH' | 'appealWindowH' | 'autoAssignMin';
 type LinkField = 'moderatorContactUrl' | 'communityMatrixUrl' | 'communityTelegramUrl';
 type BooleanField = 'autoAssignOn';
-type Field = NumberField | LinkField | BooleanField;
+/** XMR amounts in atomic units, as decimal strings (bigint columns). */
+type AtomicField = 'minTradeAtomic';
+type Field = NumberField | LinkField | BooleanField | AtomicField;
 
 /** Whole-number bounds (Task 8), the same as migration 206's checks and `@x2f/staff`'s `checkHours`. */
 const BOUNDS: Readonly<Record<NumberField, readonly [number, number]>> = {
@@ -35,6 +38,12 @@ const BOUNDS: Readonly<Record<NumberField, readonly [number, number]>> = {
 const NUMBER_FIELDS = Object.keys(BOUNDS) as NumberField[];
 const LINK_FIELDS: readonly LinkField[] = ['moderatorContactUrl', 'communityMatrixUrl', 'communityTelegramUrl'];
 const BOOLEAN_FIELDS: readonly BooleanField[] = ['autoAssignOn'];
+/**
+ * Owner 2 Dec 2026 (minimum trade size, migration 997): atomic units as a decimal string, within
+ * @x2f/trade `minTradeAllowed` (1 to 10^12, migration 997's check).
+ */
+const ATOMIC_FIELDS: readonly AtomicField[] = ['minTradeAtomic'];
+const ATOMIC = /^[1-9]\d{0,12}$/;
 /** The fields whose change needs a tap: they bind the moderation gate. */
 const TAPPED: readonly Field[] = ['largeTradeLimitUsd', 'appealWindowH'];
 
@@ -47,6 +56,7 @@ const COLUMN: Readonly<Record<Field, string>> = {
   communityTelegramUrl: 'community_telegram_url',
   autoAssignMin: 'auto_assign_min',
   autoAssignOn: 'auto_assign_on',
+  minTradeAtomic: 'min_trade_atomic',
 };
 
 /**
@@ -66,10 +76,12 @@ interface Row {
   community_telegram_url: string | null;
   auto_assign_min: number;
   auto_assign_on: boolean;
+  min_trade_atomic: string;
 }
 
 const SELECT = `select large_trade_limit_usd, first_response_h, appeal_window_h, moderator_contact_url,
-                       community_matrix_url, community_telegram_url, auto_assign_min, auto_assign_on from settings where id = 1`;
+                       community_matrix_url, community_telegram_url, auto_assign_min, auto_assign_on,
+                       min_trade_atomic::text as min_trade_atomic from settings where id = 1`;
 
 function settingsOf(r: Row | undefined): Settings {
   if (!r) return { ...SETTINGS_DEFAULTS };
@@ -82,6 +94,7 @@ function settingsOf(r: Row | undefined): Settings {
     communityTelegramUrl: r.community_telegram_url,
     autoAssignMin: r.auto_assign_min,
     autoAssignOn: r.auto_assign_on,
+    minTradeAtomic: r.min_trade_atomic,
   };
 }
 
@@ -114,6 +127,9 @@ export function parseSettingsChange(body: unknown): { change: Partial<Settings>;
     } else if ((BOOLEAN_FIELDS as string[]).includes(k)) {
       if (typeof v !== 'boolean') throw badRequest(k);
       change[k as BooleanField] = v;
+    } else if ((ATOMIC_FIELDS as string[]).includes(k)) {
+      if (typeof v !== 'string' || !ATOMIC.test(v) || !minTradeAllowed(BigInt(v))) throw badRequest(k);
+      change[k as AtomicField] = v;
     } else {
       throw badRequest();
     }
@@ -175,7 +191,8 @@ export async function changeSettings(
  * takes any of `largeTradeLimitUsd` (1–1,000,000), `firstResponseH` (1–72), `appealWindowH`
  * (12–168), `moderatorContactUrl`, `communityMatrixUrl`, `communityTelegramUrl` (https or null),
  * `autoAssignMin` (1–1440) and `autoAssignOn` (true or false; neither needs a tap: they bind no
- * ruling), and `tapId` (required when the limit or the appeal window changes) → the settings after it.
+ * ruling), `minTradeAtomic` (the minimum trade size, owner 2 Dec 2026: XMR atomic units as a
+ * decimal string, 1 to 10^12; no tap, it binds no ruling), and `tapId` (required when the limit or the appeal window changes) → the settings after it.
  */
 export function staffSettingsRoutes(app: FastifyInstance): void {
   const perm = 'settings.write' as const;

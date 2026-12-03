@@ -109,6 +109,7 @@ describe('parseSite', () => {
       maintenance: { message: 'Back soon', kind: 'planned', since: T0, backBy: '2026-11-09T14:00:00.000Z' },
       plannedMaintenance: null,
       communityLinks: { matrix: null, telegram: null },
+      minTradeAtomic: null,
     });
     expect(parseSite(null)).toEqual(SITE_OFF);
     expect(parseSite({ banner: { text: 'Hi', kind: 'danger' }, tradingPaused: 'yes', maintenance: null })).toEqual(SITE_OFF);
@@ -118,6 +119,12 @@ describe('parseSite', () => {
     for (const kind of ['emergency', undefined, 5])
       expect(parseSite({ maintenance: { message: 5, kind, since: 'x', backBy: 'soon' } }).maintenance).toEqual({ message: null, kind: 'unplanned', since: null, backBy: null });
     expect(parseSite({ maintenance: { kind: 'unplanned' } }).maintenance!.kind).toBe('unplanned');
+  });
+
+  it('owner 2 Dec 2026: keeps the minimum trade size only as atomic units from 1 to 1 XMR', () => {
+    expect(parseSite({ minTradeAtomic: '4000000000' }).minTradeAtomic).toBe(4_000_000_000n);
+    expect(parseSite({ minTradeAtomic: '1000000000000' }).minTradeAtomic).toBe(1_000_000_000_000n);
+    for (const bad of ['0', '1000000000001', '-1', '0.004', 4000000000, null, undefined]) expect(parseSite({ minTradeAtomic: bad }).minTradeAtomic, String(bad)).toBeNull();
   });
 
   it("Plan 4 Task 29: keeps the owner's community links only as https links", () => {
