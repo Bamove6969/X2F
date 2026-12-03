@@ -13,7 +13,7 @@
     "copy-inventory": "tsx tools/copy-inventory.ts",
     "api-contract": "tsx tools/android-api-contract.ts",
     "test": "vitest run",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p scripts",
     "tokens": "tsx tools/tokens-to-css.ts",
     "copy-lint": "tsx tools/copy-lint.ts",
     "crypto-vectors": "tsx tools/android-crypto-vectors.ts",
@@ -26,7 +26,8 @@
     "demo:web": "X2F_DEMO=1 tsx tools/demo/web-redeploy.ts",
     "demo:code": "tsx tools/demo/codes.ts",
     "demo:reply": "tsx tools/demo/reply.ts",
-    "seed:android-staging": "npm run seed:android-staging -w @x2f/api --"
+    "seed:android-staging": "npm run seed:android-staging -w @x2f/api --",
+    "smoke:android-staging": "tsx scripts/android-staging-smoke.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.1",
