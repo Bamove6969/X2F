@@ -1,4 +1,4 @@
-import { MIN_TRADE_HIGHEST_ATOMIC, MIN_TRADE_LOWEST_ATOMIC, formatXmrExact } from '@x2f/trade';
+import { MIN_TRADE_HIGHEST_ATOMIC, MIN_TRADE_LOWEST_ATOMIC, minTradeXmrText } from '@x2f/trade';
 import { useEffect, useState } from 'react';
 import { putMinTrade, settings as fetchSettings, type MinTradeSettings } from '../../api.js';
 import { faultText, type StaffRefusal } from '../../refusals.js';
@@ -39,7 +39,7 @@ export function minTradeAtomicOf(typed: string): string | null {
 }
 
 /** Atomic units as the box shows them: "0.004", "1". */
-export const minTradeText = (atomic: string): string => formatXmrExact(BigInt(atomic)).replace(/\.?0+$/, '');
+export const minTradeText = (atomic: string): string => minTradeXmrText(BigInt(atomic));
 
 export function MinTradeSection() {
   const [stored, setStored] = useState<string | null>(null);

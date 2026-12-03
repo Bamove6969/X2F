@@ -12,7 +12,7 @@
  * This file is the refusal text map: tools/copy-lint.ts judges refusal wording everywhere else
  * piece by piece, and passes it here. A plain module (no React, no CSS) so the lint can read it.
  */
-import { BAN_REASON_TEXT, LAUNCH_TRADE_CAP_USD_CENTS, formatXmrExact, type BanReasonCode } from '@x2f/trade';
+import { BAN_REASON_TEXT, LAUNCH_TRADE_CAP_USD_CENTS, minTradeXmrText, type BanReasonCode } from '@x2f/trade';
 import { formatDateTime } from './dates.js';
 
 /** The launch cap as words ("$5,000"), from the one constant the API enforces. */
@@ -515,7 +515,7 @@ export function tradeBanText(ban: TradeBan | null): string {
 export function minTradeOf(extra: Record<string, unknown> | undefined): string | null {
   const v = extra?.minAtomic;
   if (typeof v !== 'string' || !/^[1-9]\d{0,12}$/.test(v) || BigInt(v) > 1_000_000_000_000n) return null;
-  return `${formatXmrExact(BigInt(v)).replace(/\.?0+$/, '')} XMR`;
+  return `${minTradeXmrText(BigInt(v))} XMR`;
 }
 
 /** COPY-UNSIGNED (owner 2 Dec 2026; DESIGN: wording): the minimum trade size's sentence, with the figure when known. */

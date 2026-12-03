@@ -10,7 +10,7 @@
  * (the post, relist and take checks) and the web (the offer form and the quote), so both count the
  * same way; the API's answer is the one that counts.
  */
-import { atomicForFiat, rateFor, type Price } from './money.js';
+import { atomicForFiat, formatXmrExact, rateFor, type Price } from './money.js';
 import type { AmountUnit } from './offerRange.js';
 
 /** The lead default the owner can change: 0.004 XMR (about 67 network fees on mainnet). */
@@ -22,6 +22,14 @@ export const MIN_TRADE_HIGHEST_ATOMIC = 1_000_000_000_000n;
 /** Whether `v` is a minimum the owner may set (an integer in the bounds above). */
 export function minTradeAllowed(v: bigint): boolean {
   return v >= MIN_TRADE_LOWEST_ATOMIC && v <= MIN_TRADE_HIGHEST_ATOMIC;
+}
+
+/**
+ * The minimum as XMR text with no trailing zeros ("0.004", "1"), as every screen that names it
+ * shows it (the web's form, quote and refusals; the staff settings field).
+ */
+export function minTradeXmrText(atomic: bigint): string {
+  return formatXmrExact(atomic).replace(/\.?0+$/, '');
 }
 
 /**

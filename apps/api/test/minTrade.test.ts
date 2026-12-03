@@ -243,3 +243,60 @@ describe('an offer from before the minimum (or before it was raised)', () => {
     expect((await p.browser.patch(`/v1/offers/${id}`, { status: 'live' })).statusCode).toBe(200);
   });
 });
+
+describe('GET /v1/methods (the counts and best rates match the lists)', () => {
+  const VENMO = { methodId: 'VENMO', adjustBps: 0, instructions: '' };
+
+  async function venmo(who: Who): Promise<{ offers: number; bestRate: string | null } | undefined> {
+    const res = await who.browser.get('/v1/methods?side=sell&currency=USD');
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { live: { id: string; offers: number; bestRate: string | null }[] }).live.find((m) => m.id === 'VENMO');
+  }
+
+  it('an offer the minimum hides is not counted, and a hidden band gives no best rate', async () => {
+    const p = await person();
+    const looker = await person();
+    const MIN = 10_000_000_000n; // 0.01 XMR: $3.30 at the market
+    await setMin(1n);
+    // 0.001 to 0.002 XMR: wholly below 0.01 XMR, so hidden.
+    await posted(p, offer('xmr', '1000000000', '2000000000', [VENMO]));
+    // $1 to $1.99 at 10% under the market ($297.00) never reaches 0.01 XMR; $2 to $100 at 5% over
+    // ($346.50) does.
+    const body = offer('fiat', '1', '1', [VENMO]);
+    (body.currencies as { bands: Record<string, unknown>[] }[])[0]!.bands = [
+      { min: '1', max: '1', marginBps: -1000, minTrades: null },
+      { min: '2', max: '100', marginBps: 500, minTrades: null },
+    ];
+    await posted(p, body);
+    // Under a minimum of 1 atomic unit both are listed, the best at the cheap band.
+    expect(await venmo(looker)).toMatchObject({ offers: 2, bestRate: '29700' });
+    // Under 0.01 XMR: only the second, at its reachable band.
+    await setMin(MIN);
+    expect(await venmo(looker)).toMatchObject({ offers: 1, bestRate: '34650' });
+    // The list agrees.
+    const list = (await looker.browser.get('/v1/offers?side=sell&method=VENMO&currency=USD')).json() as unknown[];
+    expect(list).toHaveLength(1);
+    // The poster still counts their own, as they see them on the list.
+    expect(await venmo(p)).toMatchObject({ offers: 2 });
+  });
+});
+
+describe('Away', () => {
+  it('turning Away off leaves an offer below the minimum paused, and says why', async () => {
+    const p = await person();
+    await setMin(1n);
+    const low = await posted(p, offer('xmr', '1000000000', '2000000000'));
+    const ok = await posted(p, offer('xmr', DEFAULT_MIN.toString(), XMR.toString()));
+    await setMin(null);
+    const on = await p.browser.put('/v1/account/away', { away: true });
+    expect(on.statusCode, on.body).toBe(200);
+    const off = await p.browser.put('/v1/account/away', { away: false });
+    expect(off.statusCode, off.body).toBe(200);
+    const resumed = (off.json() as { resumed: { id: string; status: string; refused?: string }[] }).resumed;
+    expect([...resumed].sort((x, y) => x.id.localeCompare(y.id))).toEqual(
+      [{ id: low, status: 'paused', refused: 'below-min-trade' }, { id: ok, status: 'live' }].sort((x, y) => x.id.localeCompare(y.id)),
+    );
+    const { rows } = await deps.db.query<{ id: string; status: string }>('select id, status from offers where id = any($1)', [[low, ok]]);
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({ [low]: 'paused', [ok]: 'live' });
+  });
+});

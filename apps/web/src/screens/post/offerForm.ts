@@ -12,8 +12,8 @@ import {
   MAX_METHODS,
   bandBelowMinTrade,
   checkBands,
-  formatXmrExact,
   minTradeFiat,
+  minTradeXmrText,
   rateFor,
   currencyChoices,
   giftCardCurrencyOk,
@@ -25,6 +25,7 @@ import {
   type GiftCardRole,
 } from '@x2f/trade';
 import { CURRENCIES } from '../browse/api.js';
+import { currencyExponent } from '../quote/quoteModel.js';
 import type { PostOfferBody, PriceQuote, Side } from './api.js';
 import { isCountryCode } from './countries.js';
 
@@ -574,7 +575,7 @@ export interface MinTradeContext {
 
 /** "0.004 XMR": the minimum with no trailing zeros. */
 export function minTradeXmr(atomic: bigint): string {
-  return `${formatXmrExact(atomic).replace(/\.?0+$/, '')} XMR`;
+  return `${minTradeXmrText(atomic)} XMR`;
 }
 
 /** COPY-UNSIGNED (owner 2 Dec 2026, minimum trade size; DESIGN: wording): the line under Trade sizes and prices. */
@@ -602,7 +603,9 @@ function minTradeError(band: PostBand, unit: AmountUnit, currency: string, metho
   const market = ctx.market(currency);
   if (market === null || market <= 0n) return null;
   const price = { currency, centsPerXmr: market };
-  const minor = BigInt(band.min) * 100n;
+  // The band's whole units in the currency's minor units (its ISO 4217 exponent, as the API's bandsToTiers).
+  const unitMinor = 10n ** BigInt(currencyExponent(currency));
+  const minor = BigInt(band.min) * unitMinor;
   if (bandBelowMinTrade('fiat', [{ min: minor, marginBps: band.marginBps }], changes, price, ctx.minAtomic) === -1) return null;
   // The highest price among the methods buys the least XMR: the start has to reach the minimum there.
   let top: bigint | null = null;
@@ -616,7 +619,10 @@ function minTradeError(band: PostBand, unit: AmountUnit, currency: string, metho
   }
   if (top === null) return minTradeBandError(ctx.minAtomic, null);
   const cents = minTradeFiat(ctx.minAtomic, { currency, centsPerXmr: top });
-  return minTradeBandError(ctx.minAtomic, formatAmount(((cents + 99n) / 100n) * 100n, currency));
+  // Up to the next whole unit (bands are whole units); formatAmount takes hundredths, and a whole
+  // amount shows with no decimals in any currency.
+  const whole = (cents + unitMinor - 1n) / unitMinor;
+  return minTradeBandError(ctx.minAtomic, formatAmount(whole * 100n, currency));
 }
 
 export interface ValidateContext {

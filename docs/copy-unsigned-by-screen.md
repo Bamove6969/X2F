@@ -2001,136 +2001,136 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4620** across **230** source
 
 ### `apps/web/src/screens/post/offerForm.ts` (46)
 
-**Marker (line 38):** The segmented control's options: string ids for RadioChips. COPY-UNSIGNED: "No minimum" (owner's list, lead's label).
+**Marker (line 39):** The segmented control's options: string ids for RadioChips. COPY-UNSIGNED: "No minimum" (owner's list, lead's label).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:41` | `No minimum` |
+| `apps/web/src/screens/post/offerForm.ts:42` | `No minimum` |
 
-**Marker (line 55):** DESIGN: wording. COPY-UNSIGNED: the two choices beside the percentage box (owner F1).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:57` | `Above market` |
-| `apps/web/src/screens/post/offerForm.ts:58` | `Below market` |
-
-**Marker (line 61):** DESIGN: wording. COPY-UNSIGNED: the percentage box's error (empty, not a number, or over 50).
+**Marker (line 56):** DESIGN: wording. COPY-UNSIGNED: the two choices beside the percentage box (owner F1).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:62` | `Enter a percentage from 0 to 50, like 0.5.` |
+| `apps/web/src/screens/post/offerForm.ts:58` | `Above market` |
+| `apps/web/src/screens/post/offerForm.ts:59` | `Below market` |
 
-**Marker (line 142):** J-17 (T-081): the inline line when a gift card's currency is not its country's. COPY-UNSIGNED // DESIGN: wording
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:143` | `Pick the currency of the card's country.` |
-
-**Marker (line 144):** J-17 (F13): the inline line until every gift-card term is ticked. COPY-UNSIGNED // DESIGN: wording
+**Marker (line 62):** DESIGN: wording. COPY-UNSIGNED: the percentage box's error (empty, not a number, or over 50).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:145` | `Tick each gift card term to post.` |
+| `apps/web/src/screens/post/offerForm.ts:63` | `Enter a percentage from 0 to 50, like 0.5.` |
 
-**Marker (line 319):** The preview's first line: "Selling XMR via Zelle, PayPal · USD, CAD · you", and the lowest trade rule when every band asks for one ("· 5+ completed trades"). COPY-UNSIGNED: the comma lists (J-16).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:324` | `${side === 'sell' ? 'Selling XMR' : 'Buying XMR'} via ${methodNames.join(', ')} · ${currencies.join(', ')} · you` |
-| `apps/web/src/screens/post/offerForm.ts:325` | `${base} · ${minTrades}+ completed trades` |
-
-**Marker (line 333):** COPY-UNSIGNED (boards v142): the line under the range boxes.
+**Marker (line 143):** J-17 (T-081): the inline line when a gift card's currency is not its country's. COPY-UNSIGNED // DESIGN: wording
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:334` | `One unit for the whole offer. Traders see both, converted at your price.` |
+| `apps/web/src/screens/post/offerForm.ts:144` | `Pick the currency of the card's country.` |
 
-**Marker (line 336):** COPY-UNSIGNED: the range boxes' error in XMR.
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:337` | `Enter an amount in XMR, like 0.5 or 2.` |
-
-**Marker (line 338):** COPY-UNSIGNED: a fiat band end (O-018: bands are whole units).
+**Marker (line 145):** J-17 (F13): the inline line until every gift-card term is ticked. COPY-UNSIGNED // DESIGN: wording
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:339` | `Enter an amount, like 50 or 2,000.` |
+| `apps/web/src/screens/post/offerForm.ts:146` | `Tick each gift card term to post.` |
 
-**Marker (line 353):** The form's words for J-16. COPY-UNSIGNED: all of them (board FlexOffer-Post's where it has them, else the lead's).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:355` | `Pick up to ${MAX_CURRENCIES}. Each currency has its own bands; nothing is converted.` |
-| `apps/web/src/screens/post/offerForm.ts:356` | `Add a currency` |
-| `apps/web/src/screens/post/offerForm.ts:357` | `That's ${MAX_CURRENCIES} currencies, the most one offer can have.` |
-| `apps/web/src/screens/post/offerForm.ts:358` | `Pick at least one currency.` |
-| `apps/web/src/screens/post/offerForm.ts:360` | `no rate` |
-| `apps/web/src/screens/post/offerForm.ts:361` | `Set a different price for different trade sizes. Bands are whole units with no gaps: one ends at 500, the next starts at 501. Two bands on the same amounts need another price or another minimum of completed trades.` |
-| `apps/web/src/screens/post/offerForm.ts:362` | `In XMR each currency has one band.` |
-| `apps/web/src/screens/post/offerForm.ts:363` | `Add a band` |
-| `apps/web/src/screens/post/offerForm.ts:364` | `Remove this band` |
-| `apps/web/src/screens/post/offerForm.ts:365` | `That's ${MAX_BANDS} bands, the most one currency can have.` |
-| `apps/web/src/screens/post/offerForm.ts:366` | `To set amounts in XMR, keep one band per currency.` |
-| `apps/web/src/screens/post/offerForm.ts:367` | `Two bands cover the same amounts with the same price and the same minimum of completed trades. Change one of them.` |
-| `apps/web/src/screens/post/offerForm.ts:369` | `Bands can't leave a gap: the next band starts at ${start}.` |
-| `apps/web/src/screens/post/offerForm.ts:370` | `Fix the bands of this currency.` |
-| `apps/web/src/screens/post/offerForm.ts:371` | `Pick every payment method you take. Each one has its own payment instructions and can change the price by a percent.` |
-| `apps/web/src/screens/post/offerForm.ts:372` | `Add a payment method` |
-| `apps/web/src/screens/post/offerForm.ts:373` | `Remove` |
-| `apps/web/src/screens/post/offerForm.ts:374` | `That's ${MAX_METHODS} payment methods, the most one offer can have.` |
-| `apps/web/src/screens/post/offerForm.ts:375` | `Pick at least one payment method.` |
-| `apps/web/src/screens/post/offerForm.ts:376` | `Price change` |
-| `apps/web/src/screens/post/offerForm.ts:377` | `Payment instructions` |
-| `apps/web/src/screens/post/offerForm.ts:378` | `What the other person needs to know to pay you or get paid.` |
-| `apps/web/src/screens/post/offerForm.ts:379` | `What the other person needs to know to pay you in ${currency}.` |
-| `apps/web/src/screens/post/offerForm.ts:380` | `Same for all currencies` |
-| `apps/web/src/screens/post/offerForm.ts:382` | `A band's price plus a payment method's price change can't pass 50% either way.` |
-| `apps/web/src/screens/post/offerForm.ts:383` | `Minimum completed trades` |
-
-**Marker (line 386):** A method's price change in words, never a signed figure (design, Wording Room w10-40): "Same as band", "2.0% more", "0.5% less". COPY-UNSIGNED: "Same as band", "… more", "… less".
+**Marker (line 320):** The preview's first line: "Selling XMR via Zelle, PayPal · USD, CAD · you", and the lowest trade rule when every band asks for one ("· 5+ completed trades"). COPY-UNSIGNED: the comma lists (J-16).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:392` | `Same as band` |
-| `apps/web/src/screens/post/offerForm.ts:393` | `${(Math.abs(bps) / 100).toFixed(1)}% ${bps > 0 ? 'more' : 'less'}` |
+| `apps/web/src/screens/post/offerForm.ts:325` | `${side === 'sell' ? 'Selling XMR' : 'Buying XMR'} via ${methodNames.join(', ')} · ${currencies.join(', ')} · you` |
+| `apps/web/src/screens/post/offerForm.ts:326` | `${base} · ${minTrades}+ completed trades` |
 
-**Marker (line 547):** COPY-UNSIGNED: the terms rule, said of payment instructions.
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:548` | `Your payment instructions contain hidden characters (for example from copying formatted text). Retype the part you pasted.` |
-
-**Marker (line 549):** COPY-UNSIGNED
+**Marker (line 334):** COPY-UNSIGNED (boards v142): the line under the range boxes.
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:550` | `Keep each set of payment instructions under ${INSTRUCTIONS_MAX} characters.` |
+| `apps/web/src/screens/post/offerForm.ts:335` | `One unit for the whole offer. Traders see both, converted at your price.` |
 
-**Marker (line 580):** COPY-UNSIGNED (owner 2 Dec 2026, minimum trade size; DESIGN: wording): the line under Trade sizes and prices.
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:581` | `The smallest trade on X2F is ${minTradeXmr(atomic)}.` |
-
-**Marker (line 583):** COPY-UNSIGNED (owner 2 Dec 2026; DESIGN: wording): a band that starts below the minimum. In XMR the minimum itself; in fiat the smallest whole amount that reaches it at the band's price (null when there is none to say).
+**Marker (line 337):** COPY-UNSIGNED: the range boxes' error in XMR.
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:589` | `The smallest trade on X2F is ${minTradeXmr(atomic)}. Start this band at that or more.` |
-| `apps/web/src/screens/post/offerForm.ts:589` | `The smallest trade on X2F is ${minTradeXmr(atomic)}, so start this band at ${start} or more.` |
+| `apps/web/src/screens/post/offerForm.ts:338` | `Enter an amount in XMR, like 0.5 or 2.` |
 
-**Marker (line 752):** COPY-UNSIGNED (J-16: an offer has several methods).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/post/offerForm.ts:754` | `One of these payment methods isn't available right now. Remove it and post again.` |
-
-**Marker (line 757):** against the trade limit, so it isn't posted (the API fails closed). COPY-UNSIGNED
+**Marker (line 339):** COPY-UNSIGNED: a fiat band end (O-018: bands are whole units).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/post/offerForm.ts:758` | `There's no price for one of your currencies right now, so your offer wasn't posted. Try again in a few minutes.` |
+| `apps/web/src/screens/post/offerForm.ts:340` | `Enter an amount, like 50 or 2,000.` |
+
+**Marker (line 354):** The form's words for J-16. COPY-UNSIGNED: all of them (board FlexOffer-Post's where it has them, else the lead's).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:356` | `Pick up to ${MAX_CURRENCIES}. Each currency has its own bands; nothing is converted.` |
+| `apps/web/src/screens/post/offerForm.ts:357` | `Add a currency` |
+| `apps/web/src/screens/post/offerForm.ts:358` | `That's ${MAX_CURRENCIES} currencies, the most one offer can have.` |
+| `apps/web/src/screens/post/offerForm.ts:359` | `Pick at least one currency.` |
+| `apps/web/src/screens/post/offerForm.ts:361` | `no rate` |
+| `apps/web/src/screens/post/offerForm.ts:362` | `Set a different price for different trade sizes. Bands are whole units with no gaps: one ends at 500, the next starts at 501. Two bands on the same amounts need another price or another minimum of completed trades.` |
+| `apps/web/src/screens/post/offerForm.ts:363` | `In XMR each currency has one band.` |
+| `apps/web/src/screens/post/offerForm.ts:364` | `Add a band` |
+| `apps/web/src/screens/post/offerForm.ts:365` | `Remove this band` |
+| `apps/web/src/screens/post/offerForm.ts:366` | `That's ${MAX_BANDS} bands, the most one currency can have.` |
+| `apps/web/src/screens/post/offerForm.ts:367` | `To set amounts in XMR, keep one band per currency.` |
+| `apps/web/src/screens/post/offerForm.ts:368` | `Two bands cover the same amounts with the same price and the same minimum of completed trades. Change one of them.` |
+| `apps/web/src/screens/post/offerForm.ts:370` | `Bands can't leave a gap: the next band starts at ${start}.` |
+| `apps/web/src/screens/post/offerForm.ts:371` | `Fix the bands of this currency.` |
+| `apps/web/src/screens/post/offerForm.ts:372` | `Pick every payment method you take. Each one has its own payment instructions and can change the price by a percent.` |
+| `apps/web/src/screens/post/offerForm.ts:373` | `Add a payment method` |
+| `apps/web/src/screens/post/offerForm.ts:374` | `Remove` |
+| `apps/web/src/screens/post/offerForm.ts:375` | `That's ${MAX_METHODS} payment methods, the most one offer can have.` |
+| `apps/web/src/screens/post/offerForm.ts:376` | `Pick at least one payment method.` |
+| `apps/web/src/screens/post/offerForm.ts:377` | `Price change` |
+| `apps/web/src/screens/post/offerForm.ts:378` | `Payment instructions` |
+| `apps/web/src/screens/post/offerForm.ts:379` | `What the other person needs to know to pay you or get paid.` |
+| `apps/web/src/screens/post/offerForm.ts:380` | `What the other person needs to know to pay you in ${currency}.` |
+| `apps/web/src/screens/post/offerForm.ts:381` | `Same for all currencies` |
+| `apps/web/src/screens/post/offerForm.ts:383` | `A band's price plus a payment method's price change can't pass 50% either way.` |
+| `apps/web/src/screens/post/offerForm.ts:384` | `Minimum completed trades` |
+
+**Marker (line 387):** A method's price change in words, never a signed figure (design, Wording Room w10-40): "Same as band", "2.0% more", "0.5% less". COPY-UNSIGNED: "Same as band", "… more", "… less".
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:393` | `Same as band` |
+| `apps/web/src/screens/post/offerForm.ts:394` | `${(Math.abs(bps) / 100).toFixed(1)}% ${bps > 0 ? 'more' : 'less'}` |
+
+**Marker (line 548):** COPY-UNSIGNED: the terms rule, said of payment instructions.
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:549` | `Your payment instructions contain hidden characters (for example from copying formatted text). Retype the part you pasted.` |
+
+**Marker (line 550):** COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:551` | `Keep each set of payment instructions under ${INSTRUCTIONS_MAX} characters.` |
+
+**Marker (line 581):** COPY-UNSIGNED (owner 2 Dec 2026, minimum trade size; DESIGN: wording): the line under Trade sizes and prices.
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:582` | `The smallest trade on X2F is ${minTradeXmr(atomic)}.` |
+
+**Marker (line 584):** COPY-UNSIGNED (owner 2 Dec 2026; DESIGN: wording): a band that starts below the minimum. In XMR the minimum itself; in fiat the smallest whole amount that reaches it at the band's price (null when there is none to say).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:590` | `The smallest trade on X2F is ${minTradeXmr(atomic)}. Start this band at that or more.` |
+| `apps/web/src/screens/post/offerForm.ts:590` | `The smallest trade on X2F is ${minTradeXmr(atomic)}, so start this band at ${start} or more.` |
+
+**Marker (line 758):** COPY-UNSIGNED (J-16: an offer has several methods).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:760` | `One of these payment methods isn't available right now. Remove it and post again.` |
+
+**Marker (line 763):** against the trade limit, so it isn't posted (the API fails closed). COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/post/offerForm.ts:764` | `There's no price for one of your currencies right now, so your offer wasn't posted. Try again in a few minutes.` |
 
 ### `apps/web/src/screens/PostOffer.tsx` (14)
 

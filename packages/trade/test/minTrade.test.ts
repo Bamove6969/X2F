@@ -8,6 +8,7 @@ import {
   belowMinTrade,
   minTradeAllowed,
   minTradeFiat,
+  minTradeXmrText,
   rateFor,
   type Price,
 } from '../src/index.js';
@@ -23,6 +24,16 @@ describe('the default and its bounds', () => {
     expect(minTradeAllowed(1_000_000_000_000n)).toBe(true);
     expect(minTradeAllowed(0n)).toBe(false);
     expect(minTradeAllowed(1_000_000_000_001n)).toBe(false);
+  });
+});
+
+describe('minTradeXmrText', () => {
+  it('shows the minimum with no trailing zeros', () => {
+    expect(minTradeXmrText(MIN)).toBe('0.004');
+    expect(minTradeXmrText(1_000_000_000_000n)).toBe('1');
+    expect(minTradeXmrText(10_000_000_000_000n)).toBe('10');
+    expect(minTradeXmrText(1n)).toBe('0.000000000001');
+    expect(minTradeXmrText(1_250_000_000n)).toBe('0.00125');
   });
 });
 

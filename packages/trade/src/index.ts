@@ -259,6 +259,7 @@ export {
   belowMinTrade,
   minTradeAllowed,
   minTradeFiat,
+  minTradeXmrText,
   type MinTradeBand,
   type MinTradeMethod,
 } from './minTrade.js';

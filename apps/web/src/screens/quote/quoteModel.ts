@@ -9,6 +9,7 @@ import {
   fiatCents,
   formatXmr,
   formatXmrExact,
+  minTradeXmrText,
   offerRate,
   posterRole,
   rangeAllows,
@@ -264,7 +265,7 @@ export const xmrText = formatXmrExact;
 
 /** The site's minimum trade size as words: "0.004 XMR" (no trailing zeros). */
 export function minTradeXmr(atomic: bigint): string {
-  return `${formatXmrExact(atomic).replace(/\.?0+$/, '')} XMR`;
+  return `${minTradeXmrText(atomic)} XMR`;
 }
 
 /**

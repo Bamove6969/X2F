@@ -921,19 +921,23 @@ export function liveOfferStats(deps: Pick<Deps, 'db' | 'prices' | 'clock'>): Liv
       [side, currency, market.toString(), viewerId, now],
     );
     const caps = await limitedPosters(deps.db, rows.filter((r) => r.account_id !== viewerId).map((r) => r.account_id), now, await loadStarterSettings(deps.db));
-    const flex = caps.size === 0 ? new Map<string, Flex>() : await loadFlex(deps.db, rows.filter((r) => caps.has(r.account_id)).map((r) => r.offer_id));
+    // Owner 2 Dec 2026: a band that can never reach the minimum trade size is left off the lists
+    // (toCard), so it is left out of the counts and best rates too; the viewer's own offers are not.
+    const minAtomic = await readMinTradeAtomic(deps.db);
+    const flex = await loadFlex(deps.db, [...new Set(rows.filter((r) => r.account_id !== viewerId).map((r) => r.offer_id))]);
     const byMethod = new Map<string, { offers: number; lo: bigint | null; hi: bigint | null }>();
     for (const r of rows) {
-      const cap = r.account_id === viewerId ? undefined : caps.get(r.account_id);
-      if (cap !== undefined) {
+      if (r.account_id !== viewerId) {
+        const cap = caps.get(r.account_id);
         const f = flex.get(r.offer_id);
         const method = f?.methods.find((x) => x.methodId === r.method_id);
         const tiers = f === undefined ? null : tiersOf(f, currency);
         if (method === undefined || tiers === null) continue;
         const forMethod = tiers.filter((t) => t.methodIds === null || t.methodIds.includes(r.method_id));
-        const left = forMethod.length === 0 ? null : clampTiers(r.amount_unit, forMethod, currency, method, deps.prices, cap);
+        const reachable = forMethod.length === 0 ? null : reachableTiers(r.amount_unit, forMethod, currency, method, deps.prices, minAtomic);
+        const left = reachable === null || cap === undefined ? reachable : clampTiers(r.amount_unit, reachable, currency, method, deps.prices, cap);
         if (left === null) continue;
-        // Review m9: the best rate only from the bands the limit leaves.
+        // Review m9: the best rate only from the bands the limit (and the minimum) leaves.
         const price = deps.prices.current(currency);
         const rates = price === null ? [] : left.map((t) => tierRate(currency, t, method, price)?.centsPerXmr ?? null).filter((x): x is bigint => x !== null);
         if (rates.length > 0) {
@@ -944,6 +948,9 @@ export function liveOfferStats(deps: Pick<Deps, 'db' | 'prices' | 'clock'>): Liv
             if (x > hi) hi = x;
           }
           [r.lo, r.hi] = [lo.toString(), hi.toString()];
+        } else {
+          // No rate from what is left: never the database's, which spans the hidden bands too.
+          [r.lo, r.hi] = [null, null];
         }
       }
       const m = byMethod.get(r.method_id) ?? { offers: 0, lo: null, hi: null };
