@@ -329,24 +329,24 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4655** across **231** source
 
 ### `apps/web/src/screens/setup/termsText.ts` (4)
 
-**Marker (line 57):** Owner 2026-11-26 (Terms section 9, "a short summary of what changed"): the summary shown on the Updated Terms screen for this version. Write a new one with every version move. COPY-UNSIGNED.
+**Marker (line 62):** Owner 2026-11-26 (Terms section 9, "a short summary of what changed"): the summary shown on the Updated Terms screen for this version. Write a new one with every version move. COPY-UNSIGNED.
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/termsText.ts:63` | `Your public name is now called your Trade Tag.` |
-| `apps/web/src/screens/setup/termsText.ts:65` | `Privacy: the line about password fingerprints is gone, since X2F no longer uses passwords.` |
+| `apps/web/src/screens/setup/termsText.ts:68` | `Disputes: closed disputes and appeals may be sanitized with our internal privacy tool and used for moderator training; their records are permanently deleted 90 days after the last dispute on the trade closes, including any appeal.` |
+| `apps/web/src/screens/setup/termsText.ts:70` | `Privacy: a disputed trade’s chat is kept for 90 days after the last dispute on the trade closes, including any appeal.` |
 
-**Marker (line 70):** COPY-UNSIGNED: draft one-liners for owner demo note #189 (25 Nov), replacing notes #109-#185's
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/setup/termsText.ts:72` | `X2F never holds your XMR: it sits in a 2-of-3 multisig escrow, and any two of the buyer, the seller and X2F must agree to move it.` |
-
-**Marker (line 85):** "updated modern version", word for word. Earlier per-note history is in git. COPY-UNSIGNED.
+**Marker (line 75):** COPY-UNSIGNED: draft one-liners for owner demo note #189 (25 Nov), replacing notes #109-#185's
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/setup/termsText.ts:87` | `1. What X2F is` |
+| `apps/web/src/screens/setup/termsText.ts:77` | `X2F never holds your XMR: it sits in a 2-of-3 multisig escrow, and any two of the buyer, the seller and X2F must agree to move it.` |
+
+**Marker (line 90):** "updated modern version", word for word. Earlier per-note history is in git. COPY-UNSIGNED.
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/setup/termsText.ts:92` | `1. What X2F is` |
 
 ---
 
