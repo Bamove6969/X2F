@@ -144,7 +144,7 @@ describe('the model', () => {
     expect(() => parseMyOffers([{ ...RAW[0], hidden: 'no-price', minTradeAtomic: '4000000000' }])).toThrow();
     // An available method only in unpriced currencies, and the poster's own account limit: no figure beside either.
     const mixed = parseMyOffers([{ ...RAW[0], hidden: 'no-priced-method' }])[0]!;
-    expect(statusLine(mixed)).toEqual({ text: 'On, hidden: no available payment method in a currency with a market price right now', tone: 'caution' });
+    expect(statusLine(mixed)).toEqual({ text: "On, hidden: none of your amounts use a payment method that's available in a currency with a market price right now", tone: 'caution' });
     const capped = parseMyOffers([{ ...RAW[0], hidden: 'over-account-limit' }])[0]!;
     expect(statusLine(capped)).toEqual({ text: "On, hidden from others: its amounts are above your account's limit per trade", tone: 'caution' });
     expect(() => parseMyOffers([{ ...RAW[0], hidden: 'over-account-limit', minTradeAtomic: '4000000000' }])).toThrow();
@@ -509,7 +509,7 @@ describe('the My offers screen', () => {
     const status = row(host, A).querySelector('[data-part="status"]')!;
     expect(status.textContent).toBe("On, hidden from others: its amounts are above your account's limit per trade");
     expect(status.getAttribute('data-tone')).toBe('caution');
-    expect(row(host, C).querySelector('[data-part="status"]')!.textContent).toBe('On, hidden: no available payment method in a currency with a market price right now');
+    expect(row(host, C).querySelector('[data-part="status"]')!.textContent).toBe("On, hidden: none of your amounts use a payment method that's available in a currency with a market price right now");
     expect(row(host, B).querySelector('[data-part="status"]')!.textContent).toBe('Off · hidden from everyone');
   });
 

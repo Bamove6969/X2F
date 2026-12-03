@@ -595,7 +595,8 @@ export function belowMinTradeEverywhere(unit: AmountUnit, flex: Flex, prices: Pi
 /**
  * The bands of `currency` a card shows for `method`: with `minAtomic`, those that can reach the
  * minimum trade size (`reachableTiers`); with `posterCapUsdCents`, each up to the poster's account
- * limit (`clampTiers`). Null when either leaves no band for this method: not listed for it.
+ * limit (`clampTiers`), then again only those that still reach the minimum. Null when either leaves
+ * no band for this method: not listed for it.
  */
 function shownTiers(
   unit: AmountUnit, posted: readonly Tier[], currency: string, method: FlexMethod, prices: MarketPrices,
@@ -613,6 +614,13 @@ function shownTiers(
     // No band for this method left: not listed for it (as the method counts).
     if (clamped === null || !clamped.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
     tiers = clamped;
+    // A band the limit cut back below the minimum can no longer be taken either: a poster's cap
+    // under the minimum trade size hides the offer, as the take would refuse every amount left.
+    if (minAtomic !== null) {
+      const still = reachableTiers(unit, tiers, currency, method, prices, minAtomic);
+      if (still === null || !still.some((t) => t.methodIds === null || t.methodIds.includes(method.methodId))) return null;
+      tiers = still;
+    }
   }
   return tiers;
 }
@@ -648,7 +656,8 @@ export type OfferHiddenReason = 'method-unavailable' | 'no-price' | 'no-priced-m
  *   4. `below-min-trade`: in every such currency and method no band reaches the minimum trade size
  *      (`reachableTiers`), whatever the poster's limit;
  *   5. `over-account-limit`: some band would reach the minimum, but the poster's own account limit
- *      (`clampTiers`, as `shownTiers` applies it after the minimum) leaves none of those.
+ *      (`clampTiers`, as `shownTiers` applies it after the minimum) leaves none of those, or cuts
+ *      every one back below the minimum.
  * A pair hidden by the minimum and another by the limit says 5: the limit is what hides the bands
  * that could otherwise be shown.
  */
@@ -660,8 +669,11 @@ export function offerHiddenReason(
   if (flex.currencies.every((c) => prices.current(c.currency) === null)) return 'no-price';
   const listable = flex.currencies.some((c) => prices.current(c.currency) !== null && flex.methods.some((m) =>
     m.currencies.includes(c.currency) && isAvailable(m.methodId) && c.tiers.some((t) => t.methodIds === null || t.methodIds.includes(m.methodId))));
+  // Also an available method in a priced currency with no band for it (every band there is for
+  // other methods): the list's `exists` leaves it out, so none of its amounts can be shown.
   if (!listable) return 'no-priced-method';
-  // Not shown, yet some band reaches the minimum: only the poster's limit can have left it off.
+  // Not shown, yet some band reaches the minimum: only the poster's limit can have left it off
+  // (wholly above it, or cut back below the minimum by it).
   return belowMinTradeEverywhere(unit, flex, prices, minAtomic) ? 'below-min-trade' : 'over-account-limit';
 }
 

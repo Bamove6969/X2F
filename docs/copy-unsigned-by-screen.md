@@ -5944,11 +5944,11 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4650** across **231** source
 |---|---|
 | `apps/web/src/ui/cantDoCodes.ts:813` | `On, hidden from others: below the smallest trade on X2F` |
 
-**Marker (line 814):** COPY-UNSIGNED (DESIGN: wording): it has a payment method available now and a currency with a
+**Marker (line 814):** COPY-UNSIGNED (DESIGN: wording): no band is for a payment method available now in a currency with
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/ui/cantDoCodes.ts:816` | `On, hidden: no available payment method in a currency with a market price right now` |
+| `apps/web/src/ui/cantDoCodes.ts:816` | `On, hidden: none of your amounts use a payment method that's available in a currency with a market price right now` |
 
 **Marker (line 817):** COPY-UNSIGNED (Plan 4 Task 26; DESIGN: wording): the poster's own account limit leaves no band
 
