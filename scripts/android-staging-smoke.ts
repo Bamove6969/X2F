@@ -10,8 +10,10 @@
  *   X2F_STAGING_STAFF_URL     optional: the staff API base (X2F_STAFF_ORIGIN / X2F_STAFF_PORT)
  *   X2F_STAGING_STAFF_ORIGIN  optional: its exact Origin (the API's X2F_STAFF_ORIGIN); both or neither
  *
- * It refuses NODE_ENV=production, X2F_MONERO_NETWORK=mainnet, any host with `prod`, `live` or
- * `mainnet` in a label, and plain http off this machine. A remote host must carry a staging word
+ * It refuses NODE_ENV=production or X2F_MONERO_NETWORK=mainnet in its own shell, any host with
+ * `prod`, `live` or `mainnet` in a label, and plain http off this machine (localhost, 127.0.0.0/8,
+ * ::1). It stops the run if a wallet the API answers holds a Monero mainnet address (the target
+ * check proper; the environment says nothing about the API). A remote host must carry a staging word
  * (staging, stage, stg, dev, test, sandbox, local) as a whole label unless `--i-know` is given;
  * `--i-know` overrides that check only.
  *

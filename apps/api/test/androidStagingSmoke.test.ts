@@ -49,15 +49,39 @@ afterAll(async () => {
 
 const failed = (rs: CheckResult[]) => rs.filter((r) => r.outcome !== 'PASS');
 
+/** Every cookie value the APIs set during the walks, seen through the fetch the walk is given. */
+const cookieValues = new Set<string>();
+const recordingFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, init);
+  for (const sc of res.headers.getSetCookie()) {
+    const value = sc.split(';')[0]!.split('=').slice(1).join('=').trim();
+    if (value !== '') cookieValues.add(value);
+  }
+  return res;
+};
+
+/** Nothing secret in what the script prints: the table and each progress row. */
+function expectNoLeak(results: CheckResult[]): void {
+  const output = `${formatTable(results)}\n${JSON.stringify(results)}`;
+  expect(output).not.toMatch(/__Host-|BEGIN PGP/);
+  for (const l of logins) {
+    expect(output, `loginName of ${l.tradeTag}`).not.toContain(l.loginName);
+    if (l.totpSecret !== undefined) expect(output, `TOTP secret of ${l.tradeTag}`).not.toContain(l.totpSecret);
+  }
+  for (const v of cookieValues) expect(output, 'a cookie value').not.toContain(v);
+}
+
 describe('smoke:android-staging against the seeded API', () => {
   it('passes every check with PGP logins, the staff API included', async () => {
-    const results = await runSmoke({ target, logins, now: clock });
+    const results = await runSmoke({ target, logins, now: clock, fetch: recordingFetch });
     expect(failed(results), formatTable(results)).toEqual([]);
+    expect(cookieValues.size).toBeGreaterThan(0);
+    expectNoLeak(results);
     expect(exitCodeFor(results)).toBe(0);
     const checks = new Set(results.map((r) => r.check));
     for (const c of [
       'POST without Origin is refused', 'login (pgp)', 'GET /v1/trades', 'GET /v1/trades/:code/dispute', 'GET /v1/account/offers',
-      'GET /v1/wallets', 'GET /v1/account/liens', 'GET /v1/account/alerts', 'SSE GET /v1/events', 'login (pgp + pgp)', 'GET /staff/v1/disputes',
+      'GET /v1/wallets', 'wallets are not on mainnet', 'GET /v1/account/liens', 'GET /v1/account/alerts', 'SSE GET /v1/events', 'login (pgp + pgp)', 'GET /staff/v1/disputes',
     ]) expect(checks, c).toContain(c);
     // Every trader logged in and out again; a second run is not held for approval.
     expect(results.filter((r) => r.check === 'POST /v1/logout' && r.outcome === 'PASS')).toHaveLength(6);
@@ -67,17 +91,17 @@ describe('smoke:android-staging against the seeded API', () => {
     // The seed spent each account's code of its own step; the next step's code (inside the API's
     // one-step window) logs in without waiting for the clock.
     const ahead = () => new Date(Date.now() + 30_000);
-    const results = await runSmoke({ target: { ...target, staff: null }, logins, traderLogin: 'totp', now: ahead, sleep: async () => undefined });
+    const results = await runSmoke({ target: { ...target, staff: null }, logins, traderLogin: 'totp', now: ahead, sleep: async () => undefined, fetch: recordingFetch });
     expect(results.filter((r) => r.outcome === 'FAIL'), formatTable(results)).toEqual([]);
+    expectNoLeak(results);
     expect(results.find((r) => r.check === 'staff API')?.outcome).toBe('SKIP');
   }, 120_000);
 
   it('fails, and says why, when the Origin is not one the API accepts', async () => {
-    const results = await runSmoke({ target: { ...target, origin: 'https://other.x2f.test', staff: null }, logins: logins.slice(0, 1) });
+    const results = await runSmoke({ target: { ...target, origin: 'https://other.x2f.test', staff: null }, logins: logins.slice(0, 1), fetch: recordingFetch });
     expect(exitCodeFor(results)).toBe(1);
     expect(results.find((r) => r.check === 'POST with X2F_STAGING_ORIGIN is accepted')).toMatchObject({ outcome: 'FAIL', detail: expect.stringMatching(/origin-refused/) });
     // Nothing secret reaches the table.
-    const table = formatTable(results);
-    expect(table).not.toMatch(/__Host-|BEGIN PGP/);
+    expectNoLeak(results);
   }, 60_000);
 });

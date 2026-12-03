@@ -5,8 +5,8 @@ Run it after `npm run seed:android-staging`, and before you point a device build
 read-only, apart from logging each seeded account in and out again.
 
 Code: `scripts/android-staging-smoke.ts` (the command line) and `scripts/androidStagingSmoke.ts`
-(the checks). Tests: `tools/test/android-staging-smoke.test.ts` (the guard, the table, the cookie jar
-and the stream reader) and `apps/api/test/androidStagingSmoke.test.ts` (the whole walk against a
+(the checks). Tests: `tools/test/android-staging-smoke.test.ts` (the guard, the table, the cookie jar,
+the stream reader, the authenticator retry and the mainnet stop, over a fake fetch) and `apps/api/test/androidStagingSmoke.test.ts` (the whole walk against a
 seeded test API over real HTTP; this needs Docker, like every API test).
 
 ## Run it
@@ -45,7 +45,8 @@ It prints one row per check (`PASS`, `FAIL` or `SKIP`), then a summary line.
 - **Each seeded trader, one at a time:** log in. Then `GET /v1/account/me`, `/v1/trades`,
   `/v1/trades?status=open`, up to three open trades with `GET /v1/trades/:code`, and
   `GET /v1/trades/:code/dispute` for each disputed one. Then `/v1/account/offers` (a vendor must have
-  at least one offer), `/v1/wallets` (at least one), `/v1/account/liens`, `/v1/account/alerts` and
+  at least one offer), `/v1/wallets` (at least one, and none on mainnet: see Safety),
+  `/v1/account/liens`, `/v1/account/alerts` and
   `/v1/account/approvals`. Last, `POST /v1/logout`. The logout matters: a login while the account
   holds a session elsewhere waits for that device's approval, so the next run, or the phone, would
   be held.
@@ -66,10 +67,17 @@ redirects.
 
 ## Safety
 
-- **Refused always:** `NODE_ENV=production`, `X2F_MONERO_NETWORK=mainnet`, and any host with
-  `prod`, `live` or `mainnet` in a label. Plain `http:` is refused anywhere except this machine
-  (`localhost`, `127.0.0.0/8`, `::1`, `*.localhost`), because the session cookies would travel in
-  clear. A URL with a path, query, fragment or credentials is refused too.
+- **Refused always:** any host with `prod`, `live` or `mainnet` in a label. Plain `http:` is
+  refused anywhere except this machine (`localhost`, `127.0.0.0/8` and `::1` only; a `*.localhost`
+  name is not trusted to resolve here), because the session cookies would travel in clear. A URL
+  with a path, query, fragment or credentials is refused too.
+- **Refused in a production shell:** `NODE_ENV=production` or `X2F_MONERO_NETWORK=mainnet` in the
+  environment the script runs in. This only catches running it from a shell set up for production.
+  It is not a check of the target: the script cannot see the API's own settings.
+- **Stopped on a mainnet target:** the target check is made on the API's answers. When a trader's
+  `GET /v1/wallets` holds a full-length Monero mainnet address (starting with `4` or `8`), the row
+  `wallets are not on mainnet` fails and the run stops there, after logging that session out. The
+  address is never printed.
 - **Refused unless `--i-know`:** a remote host without a staging word as a whole label, not counting
   the TLD. The staging words are `staging`, `stage`, `stg`, `dev`, `test`, `sandbox` and `local`, as
   in the seed's database guard. An IP address has no such label, so it needs `--i-know`.
@@ -82,6 +90,7 @@ redirects.
 
 | Detail | Likely cause |
 | --- | --- |
+| `wallets are not on mainnet` fails | The URL points at a mainnet API, not staging. Stop and check `X2F_STAGING_URL`. |
 | `GET /healthz` `unreachable: ECONNREFUSED` | Wrong `X2F_STAGING_URL`, or the API is down. |
 | `403 origin-refused` on the accepted-Origin row | `X2F_STAGING_ORIGIN` is not exactly one of `X2F_ORIGINS`. |
 | `start: the challenge did not decrypt` or `401 code-invalid` | The logins file is from another seed or another database. |
