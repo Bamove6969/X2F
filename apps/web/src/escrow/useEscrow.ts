@@ -39,7 +39,7 @@ export interface EscrowClient {
 export function workerClient(w: WorkerPort): EscrowClient {
   const latest = new Map<string, EscrowStatus>();
   const subs = new Map<string, Set<(s: EscrowStatus) => void>>();
-  const waiting = new Map<number, (ok: boolean) => void>();
+  const waiting = new Map<number, (ok: boolean, reason?: string) => void>();
   const signing = new Map<number, (signed: { statement: RecoveryAddressStatement; sig: string } | null) => void>();
   const restoringTrades = new Map<number, (codes: string[] | null) => void>();
   const holding = new Map<number, (held: boolean) => void>();
@@ -54,7 +54,7 @@ export function workerClient(w: WorkerPort): EscrowClient {
     } else if (m?.t === 'escrow-changed') {
       if (typeof m.code === 'string') announceEscrowChanged(m.code);
     } else if (m?.t === 'acted') {
-      waiting.get(m.id)?.(m.ok);
+      waiting.get(m.id)?.(m.ok, typeof m.reason === 'string' ? m.reason : undefined);
       waiting.delete(m.id);
     } else if (m?.t === 'signed-recovery-address') {
       signing.get(m.id)?.(m.signed);
@@ -80,7 +80,8 @@ export function workerClient(w: WorkerPort): EscrowClient {
     act: (code, action) =>
       new Promise((resolve, reject) => {
         const id = nextId++;
-        waiting.set(id, (ok) => (ok ? resolve() : reject(new Error('escrow action refused'))));
+        // Gap 3: the worker's reason for a refusal is the error's message (the screens map it to words).
+        waiting.set(id, (ok, reason) => (ok ? resolve() : reject(new Error(reason ?? 'escrow action refused'))));
         post({ t: 'act', id, code, action });
       }),
     retry: (code) => post({ t: 'retry', code }),

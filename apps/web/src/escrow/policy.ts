@@ -250,8 +250,12 @@ function check(c: PolicyContext, o: Outcome): boolean {
     if (route('lapse-refund')) return state === 'lapsed' && c.balance < sellerFundsAtomic;
     // Owner g67 (7 Nov): the buyer may cancel after escrow until "I've paid"; after it only a dispute.
     if (route('buyer-cancel')) return BUYER_CANCEL_STATES.includes(state) && c.trade.paidAt === null;
-    // No cancel of any kind after "I've paid" (option B, Task 39 review I2 and round 2 N4).
-    if (route('mutual-cancel')) return state !== 'paid' && c.trade.paidAt === null;
+    // No cancel of any kind after "I've paid" (option B, Task 39 review I2 and round 2 N4). Gap 3:
+    // the buyer's Accept saves its tap on this device BEFORE it posts accept-cancel, so a proposal
+    // that merely stands (secured) never gets a buyer-built cancel: only once the API settles the
+    // trade as a mutual cancel (both sides agreed) is it built. A post that fails, or a proposal
+    // withdrawn meanwhile, then leaves nothing signed that could refund the seller after the buyer pays.
+    if (route('mutual-cancel')) return state === 'settling' && c.trade.settling === 'mutual-cancel' && c.trade.paidAt === null;
     if (state === 'disputed' && is('dispute-buyer', 'mod', 'buyer') && ruled(c, o, 'buyer')) return payoutPinned;
     // Owner 26 Nov: the losing side's app may co-sign too, but only the exact set the ruling fixed.
     return state === 'disputed' && is('dispute-seller', 'mod', 'buyer') && ruled(c, o, 'seller');

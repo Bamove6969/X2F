@@ -197,19 +197,17 @@ for (const [label, size] of SIZES) {
         // is the seller's own API call; the buyer answers it in the room.
         await o.seller.api.ok('POST', `/v1/trades/${o.code}/events`, { type: 'propose-cancel' });
         await o.buyerPage.reload();
-        await o.buyerPage.getByRole('button', { name: 'Accept' }).click();
+        // Gap 3: Accept signs on the buyer's device before it posts, so it waits for the reloaded
+        // escrow to be ready again.
+        const accept = o.buyerPage.getByRole('button', { name: 'Accept' });
+        await expect(accept).toBeEnabled({ timeout: LONG });
+        await accept.click();
         // Both sides accepted: the trade settles as a mutual cancel (machine.ts keeps `settling`
         // set to the kind once the trade closes, so a fast close still passes this).
         await expect.poll(async () => {
           const t = await tradeView<TradeView>(o.seller, o.code);
           return `${t.state} ${t.settling}`;
         }, { timeout: LONG }).toMatch(/^(settling|refunded|cancelled) mutual-cancel$/);
-        // KNOWN GAP 3 (Plan 3 Task 31): a mutual cancel after funding never completes; the trade
-        // stays settling, so untilState below throws "settling, not refunded/cancelled". The fix
-        // waits on an owner decision. The marker covers only this wait and what follows it: a break
-        // in any step above is a real failure. Once the gap is fixed this spec passes, Playwright
-        // reports it as an unexpected pass, and the marker must be removed.
-        test.fail(true, 'gap 3: mutual cancel after funding stays settling (owner decision pending)');
         const v = await untilState(o.seller, o.code, ['refunded', 'cancelled']);
         expect(v.txHash).toMatch(/^[0-9a-f]{64}$/);
         await mine(12);

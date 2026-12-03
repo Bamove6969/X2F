@@ -111,15 +111,25 @@ describe('cosignPolicy: the shapes each side may settle', () => {
     }
   });
 
-  it('buyer builds a mutual cancel for the seller to co-sign', () => {
-    const c = ctx('buyer');
+  it('buyer builds a mutual cancel for the seller to co-sign, only once the trade settles as one (gap 3)', () => {
+    const c = ctx('buyer', { state: 'settling', settling: 'mutual-cancel' });
     expect(cosignPolicy(c, out(expected('mutual-cancel', c), 'buyer', 'seller'))).toBe(true);
+    // A proposal that only stands (the buyer's tap is saved before accept-cancel is posted), or a
+    // trade settling another kind: nothing is built.
+    const nots: { state: 'secured' | 'securing' | 'funding' | 'settling'; settling?: string | null }[] = [
+      { state: 'secured' }, { state: 'securing' }, { state: 'funding' },
+      { state: 'settling', settling: 'buyer-cancel' }, { state: 'settling', settling: 'release' }, { state: 'settling', settling: null },
+    ];
+    for (const o of nots) {
+      const n = ctx('buyer', o);
+      expect(cosignPolicy(n, out(expected('mutual-cancel', n), 'buyer', 'seller')), JSON.stringify(o)).toBe(false);
+    }
   });
 
   it("never a mutual cancel from the buyer once paid, nor after paid in a later state (review round 2 N4)", () => {
     const paid = ctx('buyer', { state: 'paid', paidAt: '2026-10-30T10:00:00.000Z' });
     expect(cosignPolicy(paid, out(expected('mutual-cancel', paid), 'buyer', 'seller'))).toBe(false);
-    const settling = ctx('buyer', { state: 'settling', paidAt: '2026-10-30T10:00:00.000Z' });
+    const settling = ctx('buyer', { state: 'settling', settling: 'mutual-cancel', paidAt: '2026-10-30T10:00:00.000Z' });
     expect(cosignPolicy(settling, out(expected('mutual-cancel', settling), 'buyer', 'seller'))).toBe(false);
   });
 

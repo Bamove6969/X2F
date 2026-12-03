@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EscrowStatus } from '../src/escrow/runtime.js';
 import { setEscrowClient, useEscrow, workerClient, type EscrowClient, type UseEscrow } from '../src/escrow/useEscrow.js';
 import { ESCROW_CHANGED_CHANNEL, ESCROW_CHANGED_EVENT, onEscrowChanged } from '../src/escrow/changed.js';
-import { RUNTIME_FAILED, serveEscrow, workerConfig, type FromWorker, type Port } from '../src/escrow/worker.js';
+import { ACT_REASON_MAX, actReason, RUNTIME_FAILED, serveEscrow, workerConfig, type FromWorker, type Port } from '../src/escrow/worker.js';
 import { confirmedFor } from './escrow-helpers.js';
 import { render } from './render.js';
 
@@ -96,7 +96,7 @@ describe('worker protocol', () => {
         resumeAll: async () => void calls.push('resume-all'),
         act: async (_code, a) => {
           calls.push(`act ${a.type}`);
-          if (a.type === 'release') throw new Error('no');
+          if (a.type === 'release') throw new Error('escrow not running');
         },
         retry: async (code) => void calls.push(`retry ${code}`),
         stop: async () => {},
@@ -112,8 +112,9 @@ describe('worker protocol', () => {
     emit(CODE, { phase: 'ready', error: null, retryable: false, refusal: null, checkWords: ['1', '2', '3', '4'], keepOpen: false, role: 'seller', amountAtomic: null, fiatCents: null, escrowAddress: null, deal: null, methodId: null, paymentInstructions: null, instructionsMismatch: false, receivedAtomic: null, confirmedAtomic: null, paidRecorded: false, intentKind: null, handedOff: false });
     await vi.waitFor(() => expect(seen.at(-1)?.phase).toBe('ready'));
     await expect(client.act(CODE, { type: 'buyer-cancel' })).resolves.toBeUndefined();
-    await expect(client.act(CODE, { type: 'release' })).rejects.toThrow();
-    await expect(client.act(CODE, { type: 'steal' } as never)).rejects.toThrow();
+    // Gap 3: a refusal carries the runtime's reason to the page, as the rejection's message.
+    await expect(client.act(CODE, { type: 'release' })).rejects.toThrow(/^escrow not running$/);
+    await expect(client.act(CODE, { type: 'steal' } as never)).rejects.toThrow('escrow: not an escrow action');
     expect(calls).not.toContain('act steal');
     client.retry(CODE);
     await vi.waitFor(() => expect(calls).toContain(`retry ${CODE}`));
@@ -169,7 +170,14 @@ describe('worker protocol', () => {
     client.start(CODE, confirmedFor('seller'));
     await vi.waitFor(() => expect(seen.at(-1)).toEqual(RUNTIME_FAILED));
     expect(seen.at(-1)).toMatchObject({ phase: 'error', error: 'escrow-failed', retryable: false, keepOpen: false });
-    await expect(client.act(CODE, { type: 'release' })).rejects.toThrow();
+    await expect(client.act(CODE, { type: 'release' })).rejects.toThrow('escrow not running');
+  });
+
+  it('gap 3: a refusal reason is the error message, cut to ACT_REASON_MAX; a bare throw says "escrow action refused"', () => {
+    expect(actReason(new Error('escrow not running'))).toBe('escrow not running');
+    expect(actReason(new Error('x'.repeat(ACT_REASON_MAX + 50)))).toHaveLength(ACT_REASON_MAX);
+    expect(actReason('nope')).toBe('escrow action refused');
+    expect(actReason(new Error(''))).toBe('escrow action refused');
   });
 
   it('the worker config fails closed when a value is missing', () => {

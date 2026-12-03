@@ -54,7 +54,9 @@ export type FromWorker =
   | { t: 'status'; code: string; status: EscrowStatus }
   // A trade's record was added to or deleted from this device's store (store.ts onChange).
   | { t: 'escrow-changed'; code: string }
-  | { t: 'acted'; id: number; ok: boolean }
+  // Gap 3: a refused action says why (`reason`, the runtime's message, cut to ACT_REASON_MAX), so
+  // the page can show it; never a secret (the runtime's errors name no key or address).
+  | { t: 'acted'; id: number; ok: boolean; reason?: string }
   | { t: 'signed-recovery-address'; id: number; signed: { statement: RecoveryAddressStatement; sig: string } | null }
   /** The codes restored, or null when the restore failed. Only codes cross back, never a secret. */
   | { t: 'restored-trades'; id: number; codes: string[] | null }
@@ -172,7 +174,7 @@ export function serveEscrow(
       } catch {
         // No runtime: every trade the page starts is told so, and every action is refused.
         if ((m.t === 'start' || m.t === 'retry') && typeof m.code === 'string') port.postMessage({ t: 'status', code: m.code, status: RUNTIME_FAILED });
-        if (m.t === 'act' && typeof m.id === 'number') port.postMessage({ t: 'acted', id: m.id, ok: false });
+        if (m.t === 'act' && typeof m.id === 'number') port.postMessage({ t: 'acted', id: m.id, ok: false, reason: 'escrow not running' });
         if (m.t === 'sign-recovery-address' && typeof m.id === 'number') port.postMessage({ t: 'signed-recovery-address', id: m.id, signed: null });
         if (m.t === 'restore' && typeof m.id === 'number') port.postMessage({ t: 'restored', id: m.id, result: { ok: false, error: 'failed' } });
         if (m.t === 'backup-all') await backupAll?.().catch(() => undefined);
@@ -222,17 +224,26 @@ export function serveEscrow(
           if (typeof m.id !== 'number') return;
           const a = m.action;
           const ok = typeof m.code === 'string' && isRecord(a) && typeof a.type === 'string' && ACTIONS.has(a.type);
-          if (!ok) return port.postMessage({ t: 'acted', id: m.id, ok: false });
+          if (!ok) return port.postMessage({ t: 'acted', id: m.id, ok: false, reason: 'escrow: not an escrow action' });
           try {
             await rt.act(m.code as string, a as EscrowAction);
             port.postMessage({ t: 'acted', id: m.id, ok: true });
-          } catch {
-            port.postMessage({ t: 'acted', id: m.id, ok: false });
+          } catch (e) {
+            port.postMessage({ t: 'acted', id: m.id, ok: false, reason: actReason(e) });
           }
         }
       }
     })().catch(() => undefined);
   });
+}
+
+/** Gap 3: the longest refusal reason an `acted` answer carries. */
+export const ACT_REASON_MAX = 200;
+
+/** Gap 3: why an action was refused, as the page gets it: the error's message, cut short. */
+export function actReason(e: unknown): string {
+  const msg = e instanceof Error && typeof e.message === 'string' && e.message !== '' ? e.message : 'escrow action refused';
+  return msg.slice(0, ACT_REASON_MAX);
 }
 
 /** The build config the worker needs; missing values fail closed (the runtime never starts). */

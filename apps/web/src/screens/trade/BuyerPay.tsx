@@ -18,7 +18,12 @@
  *   at all (owner, Revision 2026-10-29b; Task 39): the link is gone and the API refuses it.
  * - The seller's waiting room offers no cancel (design proto review P2, 8 Nov: no Propose cancel);
  *   a proposal that already stands can be withdrawn, and the buyer gets an accept/decline card for
- *   it, where Accept is `accept-cancel` then `escrow.proposeCancelSign()`.
+ *   it. Accept is the one exception to the order (gap 3): `escrow.proposeCancelSign()` first, then
+ *   `accept-cancel`. The buyer builds the cancel's refund only from its own tap (policy.ts ROUTE),
+ *   so the tap is saved on this device before the API moves the trade to settling; a device that
+ *   cannot take it (still loading after a reload, the trade moved on) posts nothing and says why
+ *   on the same screen. Accept waits for the escrow to be ready. The saved tap is built only once
+ *   the trade settles as a mutual cancel (policy.ts): nothing is signed before the post lands.
  */
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { formatXmr } from '@x2f/trade';
@@ -77,6 +82,23 @@ function apiRefusalText(e: unknown): string {
   return "That didn't go through. Check your connection and try again.";
 }
 
+/** Gap 3: what the worker's reason for a refused escrow step says (useEscrow rejects with it as the message). */
+function escrowReasonOf(e: unknown): 'loading' | 'moved-on' | null {
+  const reason = e instanceof Error ? e.message : '';
+  if (reason === 'escrow not running') return 'loading';
+  if (reason.startsWith('escrow: the trade does not allow')) return 'moved-on';
+  return null;
+}
+
+/** Gap 3: an escrow step's refusal as one plain sentence, never the raw reason. COPY-UNSIGNED: no board line. */
+export function escrowStepText(e: unknown, what: 'cancel' | 'refund'): string {
+  const reason = escrowReasonOf(e);
+  if (reason === 'loading') return 'Your device is still starting the escrow. Wait a moment, then try again.';
+  // This device's own check of the trade view (escrow viewSupports) says what the API's wrong-state does.
+  if (reason === 'moved-on') return REFUSALS['wrong-state']!;
+  return what === 'cancel' ? "Your device couldn't sign the cancel, so nothing was sent. Try again." : "Couldn't start the refund. Try again.";
+}
+
 /** Posts a trade event, then runs the escrow step, then re-reads the trade; one at a time. */
 function useTradeAction(p: TradeScreenProps) {
   const [busy, setBusy] = useState(false);
@@ -105,7 +127,34 @@ function useTradeAction(p: TradeScreenProps) {
       setBusy(false);
     }
   };
-  return { busy, error, setError, run };
+  /**
+   * Gap 3: the escrow step first, then the post, then a re-read. A failed escrow step posts nothing
+   * and its sentence shows on this screen (the API has not moved the trade, so the screen stays).
+   */
+  const runEscrowFirst = async (e: PayEvent, escrowStep: () => Promise<void>, escrowError: (err: unknown) => string): Promise<boolean> => {
+    if (busy) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      try {
+        await escrowStep();
+      } catch (err) {
+        setError(escrowError(err));
+        return false;
+      }
+      try {
+        await postPayEvent(p.view.code, e);
+      } catch (err) {
+        setError(apiRefusalText(err));
+        return false;
+      }
+      await p.refresh();
+      return true;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, setError, run, runEscrowFirst };
 }
 
 // ---- Parts shared by the phone and desktop rooms ----
@@ -570,7 +619,13 @@ export function BuyerPay(p: TradeScreenProps) {
       ) : null}
       {!paid ? <PayOverNote view={view} serverClock={serverClock} /> : null}
       {showProposal(view) && member === null ? (
-        <CancelProposalCard view={view} busy={action.busy} onAccept={() => void action.run({ type: 'accept-cancel' }, () => escrow.proposeCancelSign())} />
+        <CancelProposalCard
+          view={view}
+          // Gap 3: the tap is signed on this device first, so Accept waits for the escrow to be ready
+          // (or signing this very cancel, when an earlier Accept was saved but its post failed).
+          busy={action.busy || !(escrow.phase === 'ready' || (escrow.phase === 'signing' && escrow.intentKind === 'mutual-cancel'))}
+          onAccept={() => void action.runEscrowFirst({ type: 'accept-cancel' }, () => escrow.proposeCancelSign(), (err) => escrowStepText(err, 'cancel'))}
+        />
       ) : null}
       {escrow.error !== null ? (
         <div className="x2f-room__error" role="alert" data-pay-block="escrow-stopped">
@@ -752,6 +807,11 @@ export function BuyerCancelling(p: TradeScreenProps) {
   // A refusal (the attempts ran out, or the server's view drifted) is said under the card with its
   // next step, so the room never just says "Keep this page open" forever (round-3 review, Minor 1).
   const refusal = done || stopped ? null : refusalText(escrow.refusal);
+  // Gap 3: Try again is offered because the tap this refund needs is not saved here: say so, with
+  // the time left before settleBy (none once it is past or unreadable).
+  const unsigned = canRetry && !stopped;
+  const settleEnds = view.settleBy !== null ? Date.parse(view.settleBy) : NaN;
+  const signLeft = Number.isFinite(settleEnds) && settleEnds > serverClock().getTime();
 
   const again = async () => {
     if (busy) return;
@@ -763,8 +823,8 @@ export function BuyerCancelling(p: TradeScreenProps) {
     setError(null);
     try {
       await (view.settling === 'mutual-cancel' ? escrow.proposeCancelSign() : escrow.buyerCancel());
-    } catch {
-      setError("Couldn't start the refund. Try again.");
+    } catch (err) {
+      setError(escrowStepText(err, 'refund'));
     } finally {
       setBusy(false);
     }
@@ -788,6 +848,20 @@ export function BuyerCancelling(p: TradeScreenProps) {
           </p>
         )}
       </section>
+      {unsigned ? (
+        // Gap 3: the cancel being settled is not saved on this device, which alone builds its refund.
+        // COPY-UNSIGNED: gap 3's "tap Try again to sign the cancel" line (no board line).
+        <p className="x2f-room__error" role="status" data-cancel-unsigned="">
+          Your device hasn't signed this cancel yet. Tap Try again to sign it
+          {signLeft ? (
+            <>
+              {' '}in the next <Countdown deadline={view.settleBy!} serverClock={serverClock} format="minutes" />, or the cancel lapses.
+            </>
+          ) : (
+            ' now.'
+          )}
+        </p>
+      ) : null}
       {stopped ? (
         <p className="x2f-room__error" role="alert" data-pay-block="escrow-stopped">
           {errorSentence(escrow) ?? 'The escrow stopped on this device.'}
