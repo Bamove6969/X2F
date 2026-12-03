@@ -3082,46 +3082,46 @@ Total user-facing strings marked `COPY-UNSIGNED`: **4655** across **231** source
 
 ### `apps/web/src/screens/trade/BuyerPay.tsx` (11)
 
-**Marker (line 92):** Gap 3: an escrow step's refusal as one plain sentence, never the raw reason. COPY-UNSIGNED: no board line.
+**Marker (line 93):** Gap 3: an escrow step's refusal as one plain sentence, never the raw reason. COPY-UNSIGNED: no board line.
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/trade/BuyerPay.tsx:95` | `Your device is still starting the escrow. Wait a moment, then try again.` |
-| `apps/web/src/screens/trade/BuyerPay.tsx:98` | `Your device couldn't sign the cancel, so nothing was sent. Try again.` |
-| `apps/web/src/screens/trade/BuyerPay.tsx:98` | `Couldn't start the refund. Try again.` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:96` | `Your device is still starting the escrow. Wait a moment, then try again.` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:99` | `Your device couldn't sign the cancel, so nothing was sent. Try again.` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:99` | `Couldn't start the refund. Try again.` |
 
-**Marker (line 307):** COPY-UNSIGNED: "is over" (owner 8 Nov p6-1: the time to pay is not a hard end).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/trade/BuyerPay.tsx:308` | `Time to pay is over` |
-| `apps/web/src/screens/trade/BuyerPay.tsx:308` | `Time to pay` |
-
-**Marker (line 361):** COPY-UNSIGNED: the no-minutes line is not on the board (the ETA is always known while securing).
+**Marker (line 308):** COPY-UNSIGNED: "is over" (owner 8 Nov p6-1: the time to pay is not a hard end).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/trade/BuyerPay.tsx:364` | `They appear when the escrow is secured.` |
-| `apps/web/src/screens/trade/BuyerPay.tsx:366` | `They appear when the escrow is secured, in about {etaMin} min.` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:309` | `Time to pay is over` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:309` | `Time to pay` |
 
-**Marker (line 467):** After the time to pay (owner 8 Nov, p6-1): not a hard end. "I've paid" and the details stay until the seller cancels, and the buyer is told the seller may now cancel at any moment (design proto review P1). It appears by itself when payBy passes on screen. COPY-UNSIGNED (no board yet).
-
-| `file:line` | User-facing text |
-|---|---|
-| `apps/web/src/screens/trade/BuyerPay.tsx:476` | `The time to pay is over. {name} may now cancel this trade at any moment. If you've sent the money, tap I've paid now.` |
-
-**Marker (line 514):** Plan 6 Task 17 (security review): Finish waits for the payout wallet confirm (payModel finishBlock). COPY-UNSIGNED
+**Marker (line 362):** COPY-UNSIGNED: the no-minutes line is not on the board (the ETA is always known while securing).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/trade/BuyerPay.tsx:515` | `Confirm your payout wallet on this device first. Don't pay again.` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:365` | `They appear when the escrow is secured.` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:367` | `They appear when the escrow is secured, in about {etaMin} min.` |
 
-**Marker (line 852):** COPY-UNSIGNED: gap 3's "tap Try again to sign the cancel" line (no board line).
+**Marker (line 468):** After the time to pay (owner 8 Nov, p6-1): not a hard end. "I've paid" and the details stay until the seller cancels, and the buyer is told the seller may now cancel at any moment (design proto review P1). It appears by itself when payBy passes on screen. COPY-UNSIGNED (no board yet).
 
 | `file:line` | User-facing text |
 |---|---|
-| `apps/web/src/screens/trade/BuyerPay.tsx:853` | `Your device hasn't signed this cancel yet. Tap Try again to sign it` |
-| `apps/web/src/screens/trade/BuyerPay.tsx:856` | `in the next, or the cancel lapses.` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:477` | `The time to pay is over. {name} may now cancel this trade at any moment. If you've sent the money, tap I've paid now.` |
+
+**Marker (line 515):** Plan 6 Task 17 (security review): Finish waits for the payout wallet confirm (payModel finishBlock). COPY-UNSIGNED
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/trade/BuyerPay.tsx:516` | `Confirm your payout wallet on this device first. Don't pay again.` |
+
+**Marker (line 853):** COPY-UNSIGNED: gap 3's "tap Try again to sign the cancel" line (no board line).
+
+| `file:line` | User-facing text |
+|---|---|
+| `apps/web/src/screens/trade/BuyerPay.tsx:854` | `Your device hasn't signed this cancel yet. Tap Try again to sign it` |
+| `apps/web/src/screens/trade/BuyerPay.tsx:857` | `in the next, or the cancel lapses.` |
 
 ### `apps/web/src/screens/trade/CancelFinalSheet.tsx` (7)
 

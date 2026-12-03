@@ -1620,13 +1620,33 @@ describe('settling', () => {
     expect((await t.buyer.store.load(CODE))?.intent).toMatchObject({ kind: 'release', auto: true });
   });
 
+  // Gap 3 (PR review): the buyer's Accept saves the tap BEFORE accept-cancel is posted, so a
+  // proposal that only stands never hands a buyer-built cancel to the party (no export leaves this
+  // device): only once the API settles the trade as a mutual cancel.
+  it('a tapped mutual cancel is saved while the proposal stands but built only once the trade settles as one', async () => {
+    const t = await ready();
+    t.parties.funds = funded();
+    t.state.view = tradeView({ state: 'secured', cancelProposedBy: 'seller' });
+    await t.buyer.runtime.act(CODE, { type: 'propose-cancel-sign' });
+    expect((await t.buyer.store.load(CODE))?.intent).toMatchObject({ kind: 'mutual-cancel', auto: false });
+    await t.parties.ticks('buyer', 3);
+    expect(t.parties.settles.filter((s) => s.role === 'buyer')).toEqual([]);
+    expect(t.buyer.last()?.intentKind).toBe('mutual-cancel');
+    // The accept-cancel post went through: the trade settles as a mutual cancel and the buyer builds it.
+    t.state.view = tradeView({ state: 'settling', settling: 'mutual-cancel', cancelProposedBy: 'seller' });
+    await until(() => t.parties.settles.some((s) => s.role === 'buyer' && s.o.builder === 'buyer' && s.o.cosigner === 'seller'));
+    expect(t.parties.settles.filter((s) => s.role === 'buyer').map((s) => [s.o.builder, s.o.cosigner])).toEqual([['buyer', 'seller']]);
+  });
+
   it('a tapped mutual cancel stays while the proposal stands, and falls back once it is withdrawn', async () => {
     const t = await ready();
     t.parties.funds = funded();
     // Before "I've paid" (no cancel after it, Task 39): the buyer has not paid here.
     t.state.view = tradeView({ state: 'secured', cancelProposedBy: 'seller' });
     await t.buyer.runtime.act(CODE, { type: 'propose-cancel-sign' });
-    await until(() => t.parties.settles.some((s) => s.role === 'buyer' && s.o.cosigner === 'seller'));
+    await t.parties.ticks('buyer', 3);
+    // Saved, never built while the proposal only stands (gap 3).
+    expect(t.parties.settles.some((s) => s.role === 'buyer')).toBe(false);
     expect((await t.buyer.store.load(CODE))?.intent).toMatchObject({ kind: 'mutual-cancel', auto: false });
     // The proposal is gone (withdrawn) and the buyer pays: the standing release co-sign comes back.
     t.state.view = tradeView({ state: 'secured', cancelProposedBy: null });
@@ -1634,6 +1654,8 @@ describe('settling', () => {
     t.state.view = tradeView({ state: 'paid', paidAt: '2026-10-23T12:30:00.000Z', cancelProposedBy: null });
     await until(async () => (await t.buyer.store.load(CODE))?.intent?.kind === 'release');
     await until(() => t.parties.settles.at(-1)?.role === 'buyer' && t.parties.settles.at(-1)?.o.builder === 'seller');
+    // No buyer-built cancel ever left this device, so nothing blocks the honest release.
+    expect(t.parties.settles.some((s) => s.role === 'buyer' && s.o.builder === 'buyer')).toBe(false);
   });
 
   // Gap 3 (regtest "mutual cancel after funding"): after a reload the run waits for the per-trade

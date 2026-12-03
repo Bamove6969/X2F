@@ -22,7 +22,8 @@
  *   `accept-cancel`. The buyer builds the cancel's refund only from its own tap (policy.ts ROUTE),
  *   so the tap is saved on this device before the API moves the trade to settling; a device that
  *   cannot take it (still loading after a reload, the trade moved on) posts nothing and says why
- *   on the same screen. Accept waits for the escrow to be ready.
+ *   on the same screen. Accept waits for the escrow to be ready. The saved tap is built only once
+ *   the trade settles as a mutual cancel (policy.ts): nothing is signed before the post lands.
  */
 import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { formatXmr } from '@x2f/trade';

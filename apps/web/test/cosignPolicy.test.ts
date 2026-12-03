@@ -103,8 +103,8 @@ describe('cosignPolicy: the buyer is paid only at an address pinned on this devi
       expect(outcomeFor('buyer-cancel', c)).not.toBeNull();
     });
 
-    it('the mutual cancel the buyer builds (seller co-signs)', () => {
-      const c = buyer({ state: 'secured' });
+    it('the mutual cancel the buyer builds (seller co-signs), once the trade settles as one (gap 3)', () => {
+      const c = buyer({ state: 'settling', settling: 'mutual-cancel' });
       expect(cosignPolicy(c, out(expected('mutual-cancel', c), 'buyer', 'seller'))).toBe(true);
     });
 
