@@ -406,6 +406,8 @@ export async function openDesk(o: DeskOptions): Promise<Desk> {
       payrollWallet: o.payrollWallet,
       // Owner 27 Nov 2026: a refund returns the seller's extra too; it is part of the funds (escrowPlan).
       ...(terms.sellerLienRecovery !== undefined ? { sellerLienRecovery: attestedSellerRecovery(terms)! } : {}),
+      // Owed fees: a refund returns the seller's owed fee too (part of the funds); the buyer's is never refunded.
+      ...(terms.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: BigInt(terms.sellerFeeOwedAtomic) } : {}),
     });
   };
 

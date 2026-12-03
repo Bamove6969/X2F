@@ -173,6 +173,9 @@ export interface RecordedTerms {
   lienRecovery?: { address: string; amountAtomic: bigint };
   /** Seller lien recovery from the attested terms (owner 27 Nov 2026): part of `sellerFundsAtomic`; absent: none. */
   sellerLienRecovery?: { address: string; amountAtomic: bigint };
+  /** Owed fees from the attested terms (@x2f/trade feeOwed.ts): the buyer's out of its proceeds, the seller's part of `sellerFundsAtomic`; absent: none. */
+  buyerFeeOwedAtomic?: bigint;
+  sellerFeeOwedAtomic?: bigint;
 }
 
 /** The recorded terms from this process's attested terms and its own trade (the desk's shadow trade). */
@@ -200,6 +203,8 @@ export function recordedTerms(a: {
     usdCents,
     ...(a.terms.lienRecovery !== undefined ? { lienRecovery: attestedRecovery(a.terms)! } : {}),
     ...(a.terms.sellerLienRecovery !== undefined ? { sellerLienRecovery: attestedSellerRecovery(a.terms)! } : {}),
+    ...(a.terms.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: BigInt(a.terms.buyerFeeOwedAtomic) } : {}),
+    ...(a.terms.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: BigInt(a.terms.sellerFeeOwedAtomic) } : {}),
   };
 }
 
@@ -486,6 +491,9 @@ export async function authorizeRuling(g: GateState, r: RulingInput, ctx: GateCon
         ...(r.recorded.lienRecovery !== undefined ? { lienRecovery: r.recorded.lienRecovery } : {}),
         // Owner 27 Nov 2026: the seller's extra goes to its creditor for the buyer, back to the seller otherwise.
         ...(r.recorded.sellerLienRecovery !== undefined ? { sellerLienRecovery: r.recorded.sellerLienRecovery } : {}),
+        // Owed fees: collected with the 1% for the buyer; the seller's returned to the seller otherwise.
+        ...(r.recorded.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: r.recorded.buyerFeeOwedAtomic } : {}),
+        ...(r.recorded.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: r.recorded.sellerFeeOwedAtomic } : {}),
       });
       settle = { payouts, winner };
     } catch {

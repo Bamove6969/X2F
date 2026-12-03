@@ -77,6 +77,14 @@ export interface ConfirmedTrade {
    * none. Kept out of `deal` (both sides sign and compare it; the buyer is never told of it).
    */
   sellerLienRecoveryAtomic?: bigint;
+  /**
+   * Owed fees (docs/lien-recovery.md "Owed fees"): the fee this side owes from an earlier trade that
+   * this trade collects, as the take (or the poster's own trade view) told it and it accepted: the
+   * buyer's out of its proceeds, the seller's funded on top. Each side's own only; absent = none.
+   * Kept out of `deal` (the other side is never told of it).
+   */
+  buyerFeeOwedAtomic?: bigint;
+  sellerFeeOwedAtomic?: bigint;
 }
 
 /**
@@ -216,6 +224,11 @@ export interface EscrowStatus {
    * is pinned, for the seller, and for a closed trade. The page confirms it with `confirm-payout`.
    */
   payoutToConfirm?: string | null;
+  /**
+   * Owed fees, seller only: the fee owed from an earlier trade that this escrow must hold on top of
+   * amount + fee (+ any lien extra), the figure the seller accepted. Null for the buyer and when none.
+   */
+  sellerFeeOwedAtomic?: bigint | null;
 }
 
 export type EscrowAction =
@@ -398,7 +411,10 @@ function validConfirmed(c: ConfirmedTrade): boolean {
     /^[A-Z]{3}$/.test(d.currency) &&
     [d.takeAmountAtomic, d.centsPerXmr, d.maxFiatCents].every((x) => typeof x === 'bigint' && x > 0n) &&
     // Owner 27 Nov 2026: a seller's lien extra, if any, is a positive figure and only ever the seller's.
-    (c.sellerLienRecoveryAtomic === undefined || (c.role === 'seller' && typeof c.sellerLienRecoveryAtomic === 'bigint' && c.sellerLienRecoveryAtomic > 0n))
+    (c.sellerLienRecoveryAtomic === undefined || (c.role === 'seller' && typeof c.sellerLienRecoveryAtomic === 'bigint' && c.sellerLienRecoveryAtomic > 0n)) &&
+    // Owed fees: each side's figure, if any, is a positive figure and only ever that side's.
+    (c.buyerFeeOwedAtomic === undefined || (c.role === 'buyer' && typeof c.buyerFeeOwedAtomic === 'bigint' && c.buyerFeeOwedAtomic > 0n)) &&
+    (c.sellerFeeOwedAtomic === undefined || (c.role === 'seller' && typeof c.sellerFeeOwedAtomic === 'bigint' && c.sellerFeeOwedAtomic > 0n))
   );
 }
 
@@ -590,6 +606,7 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
             : null,
         sellerLienRecoveryAtomic: this.rec?.role === 'seller' ? (this.rec.sellerLienRecoveryAtomic ?? null) : null,
         payoutToConfirm: this.payoutUnconfirmed() ? this.rec.ownAddress : null,
+        sellerFeeOwedAtomic: this.rec?.role === 'seller' ? (this.rec.sellerFeeOwedAtomic ?? null) : null,
       };
       const j = JSON.stringify(s, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
       if (j !== this.last) {
@@ -765,6 +782,8 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
           deal: { ...c.deal },
           ...(c.role === 'buyer' && typeof c.lienRecoveryAtomic === 'bigint' ? { lienRecoveryAtomic: c.lienRecoveryAtomic } : {}),
           ...(c.role === 'seller' && typeof c.sellerLienRecoveryAtomic === 'bigint' ? { sellerLienRecoveryAtomic: c.sellerLienRecoveryAtomic } : {}),
+          ...(c.role === 'buyer' && typeof c.buyerFeeOwedAtomic === 'bigint' ? { buyerFeeOwedAtomic: c.buyerFeeOwedAtomic } : {}),
+          ...(c.role === 'seller' && typeof c.sellerFeeOwedAtomic === 'bigint' ? { sellerFeeOwedAtomic: c.sellerFeeOwedAtomic } : {}),
           theirDeal: null,
           sizeAtomic: c.deal.takeAmountAtomic,
           paidSeen: false,
@@ -857,6 +876,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
               ...this.rec.deal,
               ...(this.rec.lienRecoveryAtomic !== undefined ? { lienRecoveryAtomic: this.rec.lienRecoveryAtomic } : {}),
               ...(this.rec.sellerLienRecoveryAtomic !== undefined ? { sellerLienRecoveryAtomic: this.rec.sellerLienRecoveryAtomic } : {}),
+              // Owed fees: each side accepts only the owed fee it confirmed (none: none).
+              ...(this.rec.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: this.rec.buyerFeeOwedAtomic } : {}),
+              ...(this.rec.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: this.rec.sellerFeeOwedAtomic } : {}),
             },
             ownAddress: this.rec.ownAddress,
             payWindowMin: shown,
@@ -1020,8 +1042,16 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       return {
         role: r.role,
         own: r.role === 'buyer'
-          ? { ...(this.payoutPinned ? { payout: r.ownAddress } : {}), ...(r.lienRecoveryAtomic !== undefined ? { lienRecoveryAtomic: r.lienRecoveryAtomic } : {}) }
-          : { refund: r.ownAddress, ...(r.sellerLienRecoveryAtomic !== undefined ? { sellerLienRecoveryAtomic: r.sellerLienRecoveryAtomic } : {}) },
+          ? {
+              ...(this.payoutPinned ? { payout: r.ownAddress } : {}),
+              ...(r.lienRecoveryAtomic !== undefined ? { lienRecoveryAtomic: r.lienRecoveryAtomic } : {}),
+              ...(r.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: r.buyerFeeOwedAtomic } : {}),
+            }
+          : {
+              refund: r.ownAddress,
+              ...(r.sellerLienRecoveryAtomic !== undefined ? { sellerLienRecoveryAtomic: r.sellerLienRecoveryAtomic } : {}),
+              ...(r.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: r.sellerFeeOwedAtomic } : {}),
+            },
         balance,
         trade: { state: v.state, poster: v.poster, amountAtomic: refundOnly ? size : v.amountAtomic, feeWallet: deps.config.feeWallet, payrollWallet: deps.config.payrollWallet, paidAt: v.paidAt, settling: v.settling },
         deal: { poster: r.deal.poster, amountAtomic: size },
@@ -1032,6 +1062,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
           ...(this.attested?.lienRecovery !== undefined ? { lienRecovery: { address: this.attested.lienRecovery.address, amountAtomic: BigInt(this.attested.lienRecovery.amountAtomic) } } : {}),
           // Owner 27 Nov 2026: the seller's signed lien extra (both devices build the same set with it).
           ...(this.attested?.sellerLienRecovery !== undefined ? { sellerLienRecovery: { address: this.attested.sellerLienRecovery.address, amountAtomic: BigInt(this.attested.sellerLienRecovery.amountAtomic) } } : {}),
+          // Owed fees: the signed figures (verified attestation only; both devices build the same set with them).
+          ...(this.attested?.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: BigInt(this.attested.buyerFeeOwedAtomic) } : {}),
+          ...(this.attested?.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: BigInt(this.attested.sellerFeeOwedAtomic) } : {}),
         },
         ruling: statement === null ? null : { code: this.code, escrowAddress: this.address!, modSigningPublic: deps.config.modSigningPublic, statement: statement.statement, sig: statement.sig },
       };
@@ -1561,7 +1594,9 @@ export function createEscrowRuntime(deps: RuntimeDeps): EscrowRuntime {
       if ((!r.paidSeen || sellerWaiting) && (GROW_STATES.includes(v.state) || (sellerWaiting && SELLER_WAIT_STATES.includes(v.state))) && f.balance > 0n) {
         // The seller's signed lien extra is never growth (owner 27 Nov 2026).
         const extra = this.attested?.sellerLienRecovery !== undefined ? BigInt(this.attested.sellerLienRecovery.amountAtomic) : 0n;
-        const size = deviceAmount(r.deal, r.sizeAtomic, f.balance, f.unlocked, extra);
+        // Nor is the seller's signed owed fee (owed fees).
+        const owed = this.attested?.sellerFeeOwedAtomic !== undefined ? BigInt(this.attested.sellerFeeOwedAtomic) : 0n;
+        const size = deviceAmount(r.deal, r.sizeAtomic, f.balance, f.unlocked, extra, owed);
         if (size !== r.sizeAtomic) {
           r.sizeAtomic = size;
           changed = true;

@@ -11,8 +11,8 @@ import { REVIEW_PENDING_CODE } from '../../ui/cantDoCodes.js';
 import { RateFirstSheet, type RateFirstCleared } from '../review/RateFirstSheet.js';
 import { Icon } from '../../ui/icons.js';
 import { Notice } from '../../ui/Notice.js';
-import { fetchMarket, fetchMethod, fetchOffer, fetchWallets, previewLienRecovery, previewSellerLienRecovery, type PickWallet } from './api.js';
-import { LIEN_QUOTE_COPY, SELLER_LIEN_COPY } from '../liens/liensCopy.js';
+import { fetchMarket, fetchMethod, fetchOffer, fetchWallets, previewTake, type PickWallet } from './api.js';
+import { FEE_OWED_COPY, LIEN_QUOTE_COPY, SELLER_LIEN_COPY } from '../liens/liensCopy.js';
 import { GiftCardTerms } from '../giftcard/GiftCardRules.js';
 import type { ConfirmedTrade } from './confirmed.js';
 import { STAGE_NAMES, amountText, currencySign, dealMaxFiat, formatMinor, maxText, minTradeXmr, quote, quoteExponent, quoteRange, rangeText, xmrText, type AdSide, type MarketNow, type Quote, type QuoteOffer, type Unit } from './quoteModel.js';
@@ -294,16 +294,19 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
   // amount and wallet only; until it is read (or when it could not be), Trade waits (fails closed).
   // Owner 27 Nov 2026 (docs/lien-recovery.md "Debtor is the seller"): a taker who sells into a buy ad
   // likewise sees and accepts the extra they fund for their own lien (`sellerLien` below).
+  // Owed fees (docs/lien-recovery.md "Owed fees"): the same read carries the fee this taker owes
+  // from an earlier trade that this trade collects (`feeOwed`), shown and accepted the same way
+  // (409 fee-owed-changed for any other figure).
   const lienAmount = q?.kind === 'ok' ? q.amountAtomic : null;
   const lienKey = signedIn === true && lienAmount !== null && pickedWallet !== null ? `${copy.adSide}|${offerId}|${lienAmount}|${pickedWallet.id}|${lienNonce}` : null;
-  const [lienRead, setLienRead] = useState<{ key: string; atomic: bigint | null } | null>(null);
+  const [lienRead, setLienRead] = useState<{ key: string; atomic: bigint | null; feeOwed: bigint | null } | null>(null);
   useEffect(() => {
     if (lienKey === null || lienAmount === null || pickedWallet === null) return;
     const ac = new AbortController();
-    (copy.adSide === 'sell' ? previewLienRecovery : previewSellerLienRecovery)(offerId, lienAmount, pickedWallet.id, ac.signal).then(
-      (atomic) => setLienRead({ key: lienKey, atomic }),
+    previewTake(copy.adSide, offerId, lienAmount, pickedWallet.id, ac.signal).then(
+      (p) => setLienRead({ key: lienKey, atomic: p.lien, feeOwed: p.feeOwed }),
       () => {
-        if (!ac.signal.aborted) setLienRead({ key: lienKey, atomic: null });
+        if (!ac.signal.aborted) setLienRead({ key: lienKey, atomic: null, feeOwed: null });
       },
     );
     return () => ac.abort();
@@ -315,6 +318,10 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
   const sellerLien = copy.adSide === 'buy' ? read : null;
   /** The figure the taker accepts by tapping Trade (the buyer's recovery or the seller's extra): 0 when none, null while unknown. */
   const lienAccepted: bigint | null = lienKey === null ? 0n : (read?.atomic ?? null);
+  /** The owed fee the taker accepts by tapping Trade: 0 when none, null while unknown (Trade waits). */
+  const feeOwedAccepted: bigint | null = lienKey === null ? 0n : (read?.feeOwed ?? null);
+  /** The owed fee shown (read and above 0), else null. */
+  const feeOwedShown = read !== null && read.feeOwed !== null && read.feeOwed > 0n ? read.feeOwed : null;
 
   if (offer.kind === 'loading') return <Main className="x2f-quote" data-screen="quote" aria-busy="true" />;
   if (o === null) {
@@ -364,7 +371,7 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
   // Plan 4 Task 29: no take during the emergency stop (the API refuses it too, 409 trading-paused).
   const { tradingPaused } = useSiteInfo();
   const canTrade =
-    !tradingPaused && ok !== null && !state.busy && !blockedPoster && giftTermsOk && (signedIn === false || (signedIn === true && pickedWallet !== null && lienAccepted !== null));
+    !tradingPaused && ok !== null && !state.busy && !blockedPoster && giftTermsOk && (signedIn === false || (signedIn === true && pickedWallet !== null && lienAccepted !== null && feeOwedAccepted !== null));
   /**
    * What the trade room is handed (confirmed.ts): built from this screen's own figures, the ones the
    * person sees and taps Trade on. The taker of a sell ad is the buyer; of a buy ad, the seller.
@@ -379,6 +386,9 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
           ...(copy.adSide === 'sell' && lienAccepted !== null && lienAccepted > 0n ? { lienRecoveryAtomic: lienAccepted } : {}),
           // Owner 27 Nov 2026: the seller's extra shown here and accepted with the tap; the device funds only it.
           ...(copy.adSide === 'buy' && lienAccepted !== null && lienAccepted > 0n ? { sellerLienRecoveryAtomic: lienAccepted } : {}),
+          // Owed fees: the figure shown here and accepted with the tap; the device signs only it.
+          ...(copy.adSide === 'sell' && feeOwedAccepted !== null && feeOwedAccepted > 0n ? { buyerFeeOwedAtomic: feeOwedAccepted } : {}),
+          ...(copy.adSide === 'buy' && feeOwedAccepted !== null && feeOwedAccepted > 0n ? { sellerFeeOwedAtomic: feeOwedAccepted } : {}),
         }
       : null;
   /** The Trade button's take, at the quote shown now (also resumed after the rate-first sheet). */
@@ -391,6 +401,9 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
       ...(copy.adSide === 'sell' && signedIn === true && lienAccepted !== null ? { lienRecoveryAtomic: lienAccepted } : {}),
       // Owner 27 Nov 2026: a selling taker sends the extra it was shown (0: none).
       ...(copy.adSide === 'buy' && signedIn === true && lienAccepted !== null ? { sellerLienRecoveryAtomic: lienAccepted } : {}),
+      // Owed fees: the taker sends the owed fee it was shown (0: none).
+      ...(copy.adSide === 'sell' && signedIn === true && feeOwedAccepted !== null ? { buyerFeeOwedAtomic: feeOwedAccepted } : {}),
+      ...(copy.adSide === 'buy' && signedIn === true && feeOwedAccepted !== null ? { sellerFeeOwedAtomic: feeOwedAccepted } : {}),
     };
     take({
       quote: giftCard ? { ...sent, giftCardTerms: GIFT_CARD_TERMS_VERSION } : sent,
@@ -435,7 +448,9 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
   // Owner 27 Nov 2026 (review item 4): a seller who owes sends the extra too, so the headline is all
   // that goes into escrow; the extra keeps its own row.
   const sellerExtra = sellerLien !== null && sellerLien.atomic !== null && sellerLien.atomic > 0n ? sellerLien.atomic : 0n;
-  const headlineAtomic = ok ? copy.headlineXmr(ok) + sellerExtra : 0n;
+  // Owed fees: a selling taker funds its owed fee on top as well.
+  const sellerOwed = copy.adSide === 'buy' && feeOwedShown !== null ? feeOwedShown : 0n;
+  const headlineAtomic = ok ? copy.headlineXmr(ok) + sellerExtra + sellerOwed : 0n;
   // The board's 6 places ("1.250000"); exact only for a figure the person sends (headlineExact).
   // data-long (more than 6 places) takes the smaller size so 12 places fit a phone card.
   const headlineFigure = copy.headlineExact ? xmrText(headlineAtomic) : formatXmr(headlineAtomic);
@@ -583,6 +598,12 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
                 <span className="x2f-quote__mono">{xmrText(sellerLien.atomic)} XMR</span>
               </div>
             ) : null}
+            {feeOwedShown !== null ? (
+              <div className="x2f-quote__row" data-part="fee-owed">
+                <span className="x2f-quote__muted">{FEE_OWED_COPY.row}</span>
+                <span className="x2f-quote__mono">{xmrText(feeOwedShown)} XMR</span>
+              </div>
+            ) : null}
             <div className="x2f-quote__rule" />
             <div className="x2f-quote__row x2f-quote__row--total">
               <span>{copy.total(methodName)}</span>
@@ -600,7 +621,7 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
         </section>
         {lien !== null && lien.atomic !== null && lien.atomic > 0n && ok ? (
           <Notice tone="info">
-            <span data-part="lien-recovery-note">{LIEN_QUOTE_COPY.note(`${xmrText(lien.atomic)} XMR`, `${xmrText(ok.amountAtomic - lien.atomic)} XMR`)}</span>
+            <span data-part="lien-recovery-note">{LIEN_QUOTE_COPY.note(`${xmrText(lien.atomic)} XMR`, `${xmrText(ok.amountAtomic - lien.atomic - (feeOwedShown ?? 0n))} XMR`)}</span>
           </Notice>
         ) : null}
         {lienKey !== null && lien !== null && lien.atomic === null ? <p className="x2f-quote__note">{LIEN_QUOTE_COPY.failed}</p> : null}
@@ -610,6 +631,15 @@ export function QuoteScreen({ copy, pane }: { copy: QuoteCopy; pane?: { methodId
           </Notice>
         ) : null}
         {sellerLien !== null && sellerLien.atomic === null ? <p className="x2f-quote__note">{SELLER_LIEN_COPY.failed}</p> : null}
+        {feeOwedShown !== null && ok ? (
+          <Notice tone="info">
+            <span data-part="fee-owed-note">
+              {copy.adSide === 'sell'
+                ? FEE_OWED_COPY.buyerNote(`${xmrText(feeOwedShown)} XMR`, `${xmrText(ok.amountAtomic - (lien?.atomic ?? 0n) - feeOwedShown)} XMR`)
+                : FEE_OWED_COPY.sellerNote(`${xmrText(feeOwedShown)} XMR`)}
+            </span>
+          </Notice>
+        ) : null}
         <QuoteBands offer={o} quote={q} market={marketNow} />
         <Notice tone="info">
           {copy.footnote(poster)}

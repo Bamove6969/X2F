@@ -178,6 +178,29 @@ describe('TradeFund (seller)', () => {
     noFundingTraces(host);
   });
 
+  it('owed fees: a seller who owes the 1% from an earlier trade sends it on top; the device funds, links and checks amount + owed fee', async () => {
+    const OWED = 4_000_000_000n;
+    current = { ...base, sellerFeeOwedAtomic: String(OWED), funding: { ...base.funding!, sellerFundsAtomic: '1254000000000' } };
+    setTradeEscrowHook(() => verified({ sellerFeeOwedAtomic: OWED }));
+    vi.stubGlobal('navigator', { ...navigator, userAgent: 'Mozilla/5.0 (Linux; Android 14)', maxTouchPoints: 5 });
+    let host = await room();
+    expect(host.textContent).toContain('Includes fee owed from an earlier trade');
+    expect(host.textContent).toContain('0.004000 XMR');
+    expect(host.textContent).toContain('1.254000');
+    expect(host.querySelector('[data-wallet-link]')?.getAttribute('href')).toBe(moneroUri(ADDRESS, 1_254_000_000_000n));
+    // An API that asks for an owed fee this device never accepted: the security-check danger, no address.
+    setTradeEscrowHook(() => verified());
+    host = await room();
+    noFundingTraces(host);
+  });
+
+  it('owed fees: in securing with no deal on this device, the seller total includes the owed fee', async () => {
+    current = { ...base, state: 'securing', role: 'seller', poster: 'seller', fee: { atomic: '12500000000' }, funding: null, fundingSeenAt: '2026-10-25T11:20:00.000Z', fundStartedAt: '2026-10-25T11:18:00.000Z', confirmations: 3, sellerFeeOwedAtomic: '4000000000', receivedAtomic: '1266500000000' };
+    setTradeEscrowHook(() => escrow({ deal: null }));
+    const host = await room();
+    expect(host.textContent).toContain('1.266500 XMR');
+  });
+
   // `funding` is the seller's only while unfunded (apps/api/src/trades/view.ts: setup, funding), so
   // the fallback runs once the escrow is funded: `securing`, before this device has the deal again
   // (a reload). The seller's own poster fee and lien extra are both in what they sent.

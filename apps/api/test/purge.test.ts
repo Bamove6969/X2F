@@ -1,5 +1,6 @@
 import { TIMERS } from '@x2f/trade';
 import { releaseStaleRecoveryHoldsJob } from '../src/disputes/recovery.js';
+import { releaseStaleFeeOwedHoldsJob } from '../src/disputes/feeOwed.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Deps } from '../src/app.js';
 import { purgeExpired } from '../src/auth/challenges.js';
@@ -159,8 +160,8 @@ describe('trade_events is append-only', () => {
 });
 
 describe('retention scheduler jobs (X-12)', () => {
-  it('runs collectDailyStats first (Plan 7 Task 14: before every purge), then every purge in order (purgeJabberPending, purgeJabberPreKeys and purgeChatKeyEnvelopes last of them, J-23 review F5), then closeInactiveAccounts (owner answer Q77), then releaseStaleRecoveryHolds (re-review N3), then purgeEscrowBlobs', () => {
-    expect(RETENTION_JOBS).toEqual([collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob, purgeEscrowBlobs]);
+  it('runs collectDailyStats first (Plan 7 Task 14: before every purge), then every purge in order (purgeJabberPending, purgeJabberPreKeys and purgeChatKeyEnvelopes last of them, J-23 review F5), then closeInactiveAccounts (owner answer Q77), then releaseStaleRecoveryHolds (re-review N3), then purgeEscrowBlobs, then releaseStaleFeeOwedHolds (owed fees)', () => {
+    expect(RETENTION_JOBS).toEqual([collectDailyStatsJob, purgeExpired, purgeRemovedWalletAddresses, purgeTeamLeftovers, purgeStaffInviteLeftovers, purgeTradeAddressesJob, purgeNudges, purgeChatsJob, purgeProofsJob, purgeTradesJob, purgeTickets, purgeFeedbackForm, purgeBlurChecks, purgeFeedback, purgeJabberPending, purgeJabberPreKeys, purgeChatKeyEnvelopes, closeInactiveAccounts, releaseStaleRecoveryHoldsJob, purgeEscrowBlobs, releaseStaleFeeOwedHoldsJob]);
     expect(purgeTradeAddressesJob.name).toBe('purgeTradeAddresses');
   });
 

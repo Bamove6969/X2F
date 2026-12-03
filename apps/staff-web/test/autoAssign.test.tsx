@@ -93,6 +93,7 @@ describe('Settings: Case assignment', () => {
     'GET /staff/v1/settings': { body: SETTINGS },
     'GET /staff/v1/pay/settings': { body: { modDisputeUsdCents: null, seniorDisputeUsdCents: null, seniorLargeTradeBp: null, largeTradeThresholdUsd: null, modFeeBp: null, seniorFeeBp: null, modFlatUsdCents: null, seniorFlatUsdCents: null } },
     'GET /staff/v1/starter-limits': { body: { starterCapUsd: 200, buildingCapUsd: 1000, buildingMinTrades: 5, buildingMinDays: 7, graduatedMinTrades: 20, graduatedMinDays: 30, starterMaxOpenTrades: 3, updatedAt: null } },
+    'GET /staff/v1/fee-owed-rates': { body: { firstRateBps: 5000, laterRateBps: 7500, stepDays: 7, updatedAt: null } },
     'GET /staff/v1/fee-sweep': { body: { thresholdAtomic: null, floatAtomic: null, coldAddress: null, on: false, walletWired: false, lastSweep: null } },
     'GET /staff/v1/pay/staff': { body: { members: [] } },
     'PUT /staff/v1/settings': put,

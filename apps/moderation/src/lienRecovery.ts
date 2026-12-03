@@ -1,6 +1,6 @@
 import { normalizeTradeCode } from '@x2f/core';
 import type { Participants } from '@x2f/protocol';
-import { lienCreditorsOf, type LienSide } from '@x2f/staff';
+import { feeOwedByPosterOf, lienCreditorsOf, type LienSide, type RulingOutcome } from '@x2f/staff';
 import {
   LIEN_DEFAULT_RATE_BPS,
   LIEN_RECOVERY_MAX_BPS,
@@ -129,6 +129,13 @@ export interface LienRates {
 /** The creditor sides of a trade's dispute rulings, each verified by the gate; null when none verifies (or there is no gate). */
 export interface LienRulings {
   creditors(code: string, recorded: RecordedTerms): Promise<readonly LienSide[] | null>;
+  /**
+   * Owed fees (feeOwed.ts): whether the trade's verified rulings can leave its poster owing the 1%
+   * (@x2f/staff `feeOwedByPosterOf`); null when none verifies. Absent: no owed fee is ever signed.
+   * `round1RefundSettled`: this service's own watcher recorded the trade's escrow settled as a
+   * `dispute-seller` refund (no fee output; review B2).
+   */
+  feeOwedByPoster?(code: string, recorded: RecordedTerms, round1RefundSettled: boolean): Promise<boolean | null>;
 }
 
 /** A recovery this service may sign, to be recorded with the attestation (`recordLienRecovery`). */
@@ -165,7 +172,7 @@ export interface LienCheckDeps {
 }
 
 /** The source trade's terms as this service signed and posted them, and its recorded terms (its own shadow trade when it has one). */
-async function sourceFacts(db: Pick<pg.Pool, 'query'>, code: string, feeWallet: string, payrollWallet: string): Promise<{ terms: AttestedTerms; recorded: RecordedTerms; participants: Participants } | null> {
+export async function sourceFacts(db: Pick<pg.Pool, 'query'>, code: string, feeWallet: string, payrollWallet: string): Promise<{ terms: AttestedTerms; recorded: RecordedTerms; participants: Participants } | null> {
   const { rows } = await db.query<{ attestation: { terms?: AttestedTerms; participants?: Participants } }>('select attestation from signed_terms where trade = $1 and posted_at is not null', [code]);
   const terms = rows[0]?.attestation.terms;
   const participants = rows[0]?.attestation.participants;
@@ -189,7 +196,11 @@ async function sourceFacts(db: Pick<pg.Pool, 'query'>, code: string, feeWallet: 
     trade = { amountAtomic: shadow.amountAtomic, feeAtomic: shadow.feeAtomic, sellerFundsAtomic: shadow.sellerFundsAtomic, poster: shadow.poster };
   } else {
     const take = BigInt(terms.deal.takeAmountAtomic);
-    const plan = escrowPlan({ amountAtomic: take, poster: terms.deal.poster, sellerLienRecoveryAtomic: terms.sellerLienRecovery === undefined ? 0n : BigInt(terms.sellerLienRecovery.amountAtomic) });
+    const plan = escrowPlan({
+      amountAtomic: take, poster: terms.deal.poster,
+      sellerLienRecoveryAtomic: terms.sellerLienRecovery === undefined ? 0n : BigInt(terms.sellerLienRecovery.amountAtomic),
+      sellerFeeOwedAtomic: terms.sellerFeeOwedAtomic === undefined ? 0n : BigInt(terms.sellerFeeOwedAtomic),
+    });
     trade = { amountAtomic: take, feeAtomic: plan.feeAtomic, sellerFundsAtomic: plan.sellerFundsAtomic, poster: terms.deal.poster };
   }
   try {
@@ -567,6 +578,8 @@ export async function lienRateApproved(g: GateState, taps: readonly StoredTap[],
  */
 export async function unfreeLienRecoveries(db: Pick<pg.Pool, 'query'>, trade: string, side?: 'buyer' | 'seller'): Promise<void> {
   await db.query('update mod_lien_recoveries set freed_at = null where trade = $1 and freed_at is not null and ($2::text is null or debtor_side = $2)', [trade, side ?? null]);
+  // Owed fees (feeOwed.ts) are paid and refunded by the same payouts: they count again with them.
+  await db.query('update mod_fee_owed_collections set freed_at = null where trade = $1 and freed_at is not null and ($2::text is null or debtor_side = $2)', [trade, side ?? null]);
 }
 
 /**
@@ -576,6 +589,8 @@ export async function unfreeLienRecoveries(db: Pick<pg.Pool, 'query'>, trade: st
  */
 export async function freeLienRecoveries(db: Pick<pg.Pool, 'query'>, trade: string, side?: 'buyer' | 'seller'): Promise<void> {
   await db.query('update mod_lien_recoveries set freed_at = now() where trade = $1 and freed_at is null and ($2::text is null or debtor_side = $2)', [trade, side ?? null]);
+  // Owed fees (feeOwed.ts): a trade that can no longer pay its recovery can no longer pay its owed fee either.
+  await db.query('update mod_fee_owed_collections set freed_at = now() where trade = $1 and freed_at is null and ($2::text is null or debtor_side = $2)', [trade, side ?? null]);
 }
 
 /**
@@ -595,41 +610,49 @@ export async function freeLienRecoveries(db: Pick<pg.Pool, 'query'>, trade: stri
  * given round 1 (no N1 reading of past signers), and rests on round 1 as this check saw it.
  */
 export function lienRulingVerifier(o: { store: GateStore; source: Pick<RulingSource, 'storedRulings' | 'rulingTaps' | 'ownerKeys' | 'usedTaps' | 'credential' | 'invite' | 'staff'>; ctx: GateContext }): LienRulings {
+  const verified = async (code: string, recorded: RecordedTerms): Promise<{ r1: RulingOutcome; r2: RulingOutcome | null } | null> => {
+    const stored = await o.source.storedRulings(code);
+    const r1 = stored.current?.round === 1 ? stored.current : stored.round1;
+    if (r1 === null) return null;
+    const appeal = stored.current !== null && stored.current.round === 2 ? stored.current : null;
+    // The appeal must review this very round 1: its creditors are worked out from the pair. Checked
+    // here on its own, not left to examine()'s stale-round check keeping a trade to one round 1.
+    if (appeal !== null && appeal.round1Id !== r1.id) {
+      o.ctx.log({ reason: 'gate.refused.lien-round1-mismatch' });
+      return null;
+    }
+    const a1 = await gateCheck(o.store, o.source, { ruling: r1, recorded, balanceAtomic: 0n, verifyOnly: true }, o.ctx);
+    if (!a1.ok) {
+      o.ctx.log({ reason: `gate.refused.lien-round1-${a1.reason}` });
+      return null;
+    }
+    let r2 = null;
+    if (appeal !== null) {
+      const a2 = await gateCheck(o.store, o.source, { ruling: appeal, recorded, balanceAtomic: 0n, involved: stored.involved, verifyOnly: true }, o.ctx);
+      if (!a2.ok) {
+        o.ctx.log({ reason: `gate.refused.lien-round2-${a2.reason}` });
+        return null;
+      }
+      r2 = appeal.outcome;
+    } else {
+      // Re-review N2: the API may hide the appeal and serve round 1 alone. When this gate has seen
+      // a round-2 ruling for the trade that the API did not present, nothing verifies.
+      const want = normalizeTradeCode(code);
+      if (Object.values(o.store.state.rulingsSeen).some((seen) => seen.code === want && seen.round >= 2)) {
+        o.ctx.log({ reason: 'gate.refused.lien-hidden-appeal' });
+        return null;
+      }
+    }
+    return { r1: r1.outcome, r2 };
+  };
   return {
     async creditors(code, recorded) {
-      const stored = await o.source.storedRulings(code);
-      const r1 = stored.current?.round === 1 ? stored.current : stored.round1;
-      if (r1 === null) return null;
-      const appeal = stored.current !== null && stored.current.round === 2 ? stored.current : null;
-      // The appeal must review this very round 1: its creditors are worked out from the pair. Checked
-      // here on its own, not left to examine()'s stale-round check keeping a trade to one round 1.
-      if (appeal !== null && appeal.round1Id !== r1.id) {
-        o.ctx.log({ reason: 'gate.refused.lien-round1-mismatch' });
-        return null;
-      }
-      const a1 = await gateCheck(o.store, o.source, { ruling: r1, recorded, balanceAtomic: 0n, verifyOnly: true }, o.ctx);
-      if (!a1.ok) {
-        o.ctx.log({ reason: `gate.refused.lien-round1-${a1.reason}` });
-        return null;
-      }
-      let r2 = null;
-      if (appeal !== null) {
-        const a2 = await gateCheck(o.store, o.source, { ruling: appeal, recorded, balanceAtomic: 0n, involved: stored.involved, verifyOnly: true }, o.ctx);
-        if (!a2.ok) {
-          o.ctx.log({ reason: `gate.refused.lien-round2-${a2.reason}` });
-          return null;
-        }
-        r2 = appeal.outcome;
-      } else {
-        // Re-review N2: the API may hide the appeal and serve round 1 alone. When this gate has seen
-        // a round-2 ruling for the trade that the API did not present, nothing verifies.
-        const want = normalizeTradeCode(code);
-        if (Object.values(o.store.state.rulingsSeen).some((seen) => seen.code === want && seen.round >= 2)) {
-          o.ctx.log({ reason: 'gate.refused.lien-hidden-appeal' });
-          return null;
-        }
-      }
-      return lienCreditorsOf(r1.outcome, r2);
+      const v = await verified(code, recorded);
+      return v === null ? null : lienCreditorsOf(v.r1, v.r2);
+    },
+    async feeOwedByPoster(code, recorded, round1RefundSettled) {
+      const v = await verified(code, recorded);
+      return v === null ? null : feeOwedByPosterOf(v.r1, v.r2, round1RefundSettled);
     },
   };
 }

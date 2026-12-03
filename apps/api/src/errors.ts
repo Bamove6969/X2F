@@ -81,6 +81,9 @@ export type ApiErrorCode =
   | 'lien-recovery-in-flight'
   // Review B1: the take would reserve a lien recovery other than the one the buyer's quote showed.
   | 'lien-recovery-changed'
+  // Owed fees (disputes/feeOwed.ts): the take (or a posting seller's wallet route) would collect an
+  // owed fee other than the one the debtor's quote or accepted sheet showed.
+  | 'fee-owed-changed'
   // A dispute or lien change raced takes adding recovery holds on its liens LIEN_HOLD_LOCK_ATTEMPTS
   // times (disputes/lien.ts LienHoldsGrew): 503 with retryAfterSeconds, nothing written.
   | 'lien-busy'

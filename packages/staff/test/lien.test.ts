@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyDispute,
+  feeOwedByPosterOf,
   lienCreditorsOf,
   lienSteps,
   newDispute,
@@ -430,5 +431,99 @@ describe('lienCreditorsOf (review B1)', () => {
         }
       }
     }
+  });
+});
+
+// Owed fees: the moderation service signs a collection of an owed fee only when the source trade's
+// verified rulings can leave its poster owing the 1% (`feeOwedByPosterOf`). It must cover every
+// `fee-owed` step lienSteps writes, which is always the poster's.
+describe('feeOwedByPosterOf (owed fees)', () => {
+  const OUTCOMES: RulingOutcome[] = ['release-to-buyer', 'refund-to-seller', 'seller-sends-xmr', 'seller-returns-fiat', 'no-action'];
+  const AFTER: RulingOutcome[] = ['seller-sends-xmr', 'seller-returns-fiat', 'no-action'];
+
+  it('only a final restitution order leaves the poster owing it', () => {
+    expect(feeOwedByPosterOf('seller-sends-xmr', null)).toBe(true);
+    expect(feeOwedByPosterOf('seller-sends-xmr', 'seller-sends-xmr')).toBe(true);
+    expect(feeOwedByPosterOf('no-action', 'seller-sends-xmr')).toBe(true);
+    expect(feeOwedByPosterOf('seller-sends-xmr', 'no-action')).toBe(false);
+    for (const o of ['release-to-buyer', 'refund-to-seller', 'seller-returns-fiat', 'no-action'] as const) expect(feeOwedByPosterOf(o, null)).toBe(false);
+    expect(feeOwedByPosterOf('release-to-buyer', 'refund-to-seller')).toBe(false);
+  });
+
+  it('covers every fee-owed step lienSteps writes, for every outcome, poster and switch; the step is always the poster\'s', () => {
+    let seen = 0;
+    let paidSeen = 0;
+    for (const facts of [sellerPosted, buyerPosted, off(sellerPosted), off(buyerPosted)]) {
+      for (const first of OUTCOMES) {
+        const afterRefund = AFTER.includes(first);
+        const r1 = publish(opened(afterRefund), first);
+        const final1 = { ...r1, status: 'final' as const };
+        for (const s of lienSteps(r1, final1, facts, [])) {
+          if (s.op !== 'fee-owed') continue;
+          seen += 1;
+          expect(s.side).toBe(facts.poster);
+          expect(feeOwedByPosterOf(first, null)).toBe(true);
+        }
+        for (const final of afterRefund ? AFTER : ['release-to-buyer', 'refund-to-seller'] as RulingOutcome[]) {
+          for (const by of ['buyer', 'seller'] as const) {
+            let before: Dispute;
+            let after: Dispute;
+            try {
+              before = appeal(first === 'seller-sends-xmr' ? { ...r1, compliedAt: at(2.5) } : r1, by);
+              after = decide(before, final);
+            } catch {
+              continue;
+            }
+            for (const s of lienSteps(before, after, facts, [])) {
+              if (s.op !== 'fee-owed') continue;
+              seen += 1;
+              expect(s.side).toBe(facts.poster);
+              expect(feeOwedByPosterOf(first, final)).toBe(true);
+            }
+            // Review B2: round 1's escrow payout ran before the appeal was decided (paid1), or after
+            // it (the p4t22 m1 path); a refund that ran is what the moderation watcher records.
+            const ranFirst = (() => {
+              try {
+                const b = appeal(paid1(r1), by);
+                return [b, decide(b, final)] as const;
+              } catch {
+                return null;
+              }
+            })();
+            const ranLater = (() => {
+              try {
+                const d = decide(appeal(r1, by), final);
+                const done = { ...d, status: 'final' as const };
+                return [done, paid1(done)] as const;
+              } catch {
+                return null;
+              }
+            })();
+            for (const pair of [ranFirst, ranLater]) {
+              if (pair === null) continue;
+              for (const s of lienSteps(pair[0], pair[1], facts, [])) {
+                if (s.op !== 'fee-owed') continue;
+                seen += 1;
+                paidSeen += 1;
+                expect(s.side).toBe(facts.poster);
+                // Counted only on the watcher's record of round 1's refund (no fee output).
+                expect(feeOwedByPosterOf(first, final, first === 'refund-to-seller')).toBe(true);
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+    expect(paidSeen).toBeGreaterThan(0);
+  });
+
+  it('review B2: an overturned round-1 refund counts only on the watcher\'s record that it ran', () => {
+    expect(feeOwedByPosterOf('refund-to-seller', 'release-to-buyer')).toBe(false);
+    expect(feeOwedByPosterOf('refund-to-seller', 'release-to-buyer', true)).toBe(true);
+    // Not overturned, or a release (which paid the 1% from the escrow): the record changes nothing.
+    expect(feeOwedByPosterOf('refund-to-seller', null, true)).toBe(false);
+    expect(feeOwedByPosterOf('refund-to-seller', 'refund-to-seller', true)).toBe(false);
+    expect(feeOwedByPosterOf('release-to-buyer', 'refund-to-seller', true)).toBe(false);
   });
 });

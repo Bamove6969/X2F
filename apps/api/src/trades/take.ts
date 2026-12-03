@@ -3,6 +3,7 @@ import {
   GIFT_CARD_TERMS_VERSION,
   LAUNCH_TRADE_CAP_USD_CENTS,
   escrowPlan,
+  lienBasisAfterFeeOwed,
   fiatCents,
   newTrade,
   pickTier,
@@ -21,7 +22,8 @@ import { requireSession } from '../auth/sessions.js';
 import { requireLiveSessionInTx } from '../auth/liveSession.js';
 import { banHidesSql, tradeBanRefusal } from '../banState.js';
 import { LIEN_BLOCKS_SQL, lienBlocksTrading } from '../disputes/lien.js';
-import { checkSellerAccepted, chooseSellerRecovery, holdSellerRecovery, releaseHoldAt, reserveRecovery, sellerHoldAt } from '../disputes/recovery.js';
+import { checkFeeOwedAccepted, holdFeeOwed, pickBuyerFeeOwed, pickSellerFeeOwed } from '../disputes/feeOwed.js';
+import { checkSellerAccepted, chooseSellerRecovery, holdSellerRecovery, pickRecovery, pickSellerRecovery, releaseHoldAt, reserveRecovery, sellerHoldAt } from '../disputes/recovery.js';
 import { appendLog } from '../log/append.js';
 import { linkChatToTrade } from '../chat/routes.js';
 import type { Queryable } from '../db/pool.js';
@@ -115,15 +117,24 @@ interface TakeBody {
    * `lien-recovery-changed` when the trade would hold any other figure; a taker who buys never sends one.
    */
   sellerLienRecoveryAtomic: bigint | null;
+  /**
+   * Owed fees (disputes/feeOwed.ts; docs/lien-recovery.md "Owed fees"): the figure a taker who owes
+   * an earlier trade's 1% was shown on the quote and accepted ('0' or absent: none), as the buyer
+   * (out of its proceeds) or as the seller (funded on top). 409 `fee-owed-changed` on any other.
+   */
+  buyerFeeOwedAtomic: bigint | null;
+  sellerFeeOwedAtomic: bigint | null;
 }
 
 const RECOVERY_FIGURE = /^(0|[1-9]\d{0,30})$/;
 
 function parseTake(body: unknown): TakeBody {
   if (!isObject(body)) throw bad();
-  const keys = Object.keys(body).filter((k) => k !== 'giftCardTerms' && k !== 'lienRecoveryAtomic' && k !== 'sellerLienRecoveryAtomic').sort().join(',');
+  const OPTIONAL = ['giftCardTerms', 'lienRecoveryAtomic', 'sellerLienRecoveryAtomic', 'buyerFeeOwedAtomic', 'sellerFeeOwedAtomic'];
+  const keys = Object.keys(body).filter((k) => !OPTIONAL.includes(k)).sort().join(',');
   if (keys !== 'amountAtomic,centsPerXmr,currency,fiatCents,methodId,walletId') throw bad();
-  const { amountAtomic, walletId, centsPerXmr, fiatCents: cents, methodId, currency, giftCardTerms, lienRecoveryAtomic, sellerLienRecoveryAtomic } = body;
+  const { amountAtomic, walletId, centsPerXmr, fiatCents: cents, methodId, currency, giftCardTerms, lienRecoveryAtomic, sellerLienRecoveryAtomic, buyerFeeOwedAtomic, sellerFeeOwedAtomic } = body;
+  for (const x of [buyerFeeOwedAtomic, sellerFeeOwedAtomic]) if (x !== undefined && (typeof x !== 'string' || !RECOVERY_FIGURE.test(x))) throw bad();
   if (lienRecoveryAtomic !== undefined && (typeof lienRecoveryAtomic !== 'string' || !RECOVERY_FIGURE.test(lienRecoveryAtomic))) throw bad();
   if (sellerLienRecoveryAtomic !== undefined && (typeof sellerLienRecoveryAtomic !== 'string' || !RECOVERY_FIGURE.test(sellerLienRecoveryAtomic))) throw bad();
   if (typeof methodId !== 'string' || methodId.length === 0 || methodId.length > 64) throw bad();
@@ -134,22 +145,27 @@ function parseTake(body: unknown): TakeBody {
   if (typeof cents !== 'string' || !CENTS.test(cents)) throw bad();
   return { amountAtomic: BigInt(amountAtomic), walletId, centsPerXmr: BigInt(centsPerXmr), fiatCents: BigInt(cents), methodId, currency, giftCardTerms,
     lienRecoveryAtomic: lienRecoveryAtomic === undefined ? null : BigInt(lienRecoveryAtomic as string),
-    sellerLienRecoveryAtomic: sellerLienRecoveryAtomic === undefined ? null : BigInt(sellerLienRecoveryAtomic as string) };
+    sellerLienRecoveryAtomic: sellerLienRecoveryAtomic === undefined ? null : BigInt(sellerLienRecoveryAtomic as string),
+    buyerFeeOwedAtomic: buyerFeeOwedAtomic === undefined ? null : BigInt(buyerFeeOwedAtomic as string),
+    sellerFeeOwedAtomic: sellerFeeOwedAtomic === undefined ? null : BigInt(sellerFeeOwedAtomic as string) };
 }
 
 /**
- * `{ walletId, sellerLienRecoveryAtomic? }`: the poster's wallet and, for a poster who sells, the
- * extra for their lien they accepted on the accepted sheet ('0' or absent: none; owner 27 Nov 2026).
+ * `{ walletId, sellerLienRecoveryAtomic?, sellerFeeOwedAtomic? }`: the poster's wallet and, for a
+ * poster who sells, the extra for their lien (owner 27 Nov 2026) and the owed fee (feeOwed.ts) they
+ * accepted on the accepted sheet ('0' or absent: none).
  */
-function parseWalletBody(body: unknown): { walletId: string; sellerLienRecoveryAtomic: bigint | null } {
+function parseWalletBody(body: unknown): { walletId: string; sellerLienRecoveryAtomic: bigint | null; sellerFeeOwedAtomic: bigint | null } {
   if (!isObject(body)) throw bad();
-  const keys = Object.keys(body).filter((k) => k !== 'sellerLienRecoveryAtomic');
+  const keys = Object.keys(body).filter((k) => k !== 'sellerLienRecoveryAtomic' && k !== 'sellerFeeOwedAtomic');
   if (keys.length !== 1 || keys[0] !== 'walletId') throw bad();
   const id = body.walletId;
   if (typeof id !== 'string' || !UUID.test(id)) throw bad();
   const x = body.sellerLienRecoveryAtomic;
   if (x !== undefined && (typeof x !== 'string' || !RECOVERY_FIGURE.test(x))) throw bad();
-  return { walletId: id, sellerLienRecoveryAtomic: x === undefined ? null : BigInt(x as string) };
+  const f = body.sellerFeeOwedAtomic;
+  if (f !== undefined && (typeof f !== 'string' || !RECOVERY_FIGURE.test(f))) throw bad();
+  return { walletId: id, sellerLienRecoveryAtomic: x === undefined ? null : BigInt(x as string), sellerFeeOwedAtomic: f === undefined ? null : BigInt(f as string) };
 }
 
 /**
@@ -426,13 +442,22 @@ export function takeRoutes(app: FastifyInstance): void {
       // before the trade is built: it is part of what the escrow must hold (`sellerFundsAtomic`).
       // A taking seller accepted the figure on the quote; a posting seller accepts it on the
       // accepted sheet and sends it with the wallet route (`checkSellerAccepted`).
-      const sellerRecovery = await chooseSellerRecovery(c, {
-        buyerId, sellerId, now, takeAmountAtomic: b.amountAtomic,
-        ownAddresses: [wallet.address],
+      // Owed fees (disputes/feeOwed.ts): a seller who owes an earlier trade's 1% funds it on top too.
+      // The liens' rows are locked first, whichever is collected first (lock order: liens, then owed
+      // fees); `FEE_OWED_BEFORE_LIENS` (@x2f/trade) decides only which figure takes its room first.
+      const sellerFacts = {
+        buyerId, sellerId, now, ownAddresses: [wallet.address],
         feeWallet: req.server.deps.config.feeWallet ?? null,
         payrollWallet: req.server.deps.config.payrollWallet ?? null,
+      };
+      const sellerLienFirst = await pickSellerRecovery(c, { ...sellerFacts, takeAmountAtomic: b.amountAtomic }, true);
+      const sellerFeeOwed = await pickSellerFeeOwed(c, { sellerId, takeAmountAtomic: b.amountAtomic, sellerLienRecoveryAtomic: sellerLienFirst?.amountAtomic ?? 0n, now }, true);
+      const sellerRecovery = await chooseSellerRecovery(c, {
+        ...sellerFacts, takeAmountAtomic: lienBasisAfterFeeOwed(b.amountAtomic, sellerFeeOwed?.totalAtomic ?? 0n),
         accepted: sellerId === takerId ? (b.sellerLienRecoveryAtomic ?? 0n) : null,
       });
+      // A taking seller accepted the owed fee on the quote; a posting seller sends it with the wallet route.
+      checkFeeOwedAccepted(sellerFeeOwed, sellerId === takerId ? (b.sellerFeeOwedAtomic ?? 0n) : null);
       // The chosen method's confirm window (its own, a gift card's, or the Custom method's: owner
       // F9, G50) and time to pay, fixed on the trade here (owner p9-4, p9-6).
       const profile = tradeProfile(method.methodId);
@@ -451,6 +476,7 @@ export function takeRoutes(app: FastifyInstance): void {
           minFiatCents: limits.minFiatCents,
           maxFiatCents,
           ...(sellerRecovery !== null ? { sellerLienRecoveryAtomic: sellerRecovery.amountAtomic } : {}),
+          ...(sellerFeeOwed !== null ? { sellerFeeOwedAtomic: sellerFeeOwed.totalAtomic } : {}),
         },
         now,
       );
@@ -469,6 +495,7 @@ export function takeRoutes(app: FastifyInstance): void {
         throw e;
       }
       if (sellerRecovery !== null) await holdSellerRecovery(c, t.code, sellerRecovery, now);
+      const feeLogs = sellerFeeOwed !== null ? await holdFeeOwed(c, t.code, 'seller', sellerFeeOwed, now) : [];
       // Owner demo note #6: a one-time wallet is for this trade only (under the taker's account lock above).
       await useUpOneTimeWallet(c, takerId, wallet.id, t.code, now);
       // "A take reuses the chat" (Task 20): the pair's open pre-trade chat on this offer becomes the trade's.
@@ -480,18 +507,30 @@ export function takeRoutes(app: FastifyInstance): void {
       // of this trade's proceeds reserved for the creditor; the signed terms will carry it. The
       // buyer's proceeds are what a release pays them (amount, or amount − fee on a buyer's ad).
       const plan = escrowPlan({ amountAtomic: t.amountAtomic, poster });
-      const recovery = await reserveRecovery(c, {
+      const proceedsAtomic = poster === 'seller' ? t.amountAtomic : t.amountAtomic - plan.feeAtomic;
+      const buyerFacts = {
         code: t.code, buyerId: t.buyerId, sellerId: t.sellerId, now,
-        proceedsAtomic: poster === 'seller' ? t.amountAtomic : t.amountAtomic - plan.feeAtomic,
         // Review B2: never to one of this trade's own addresses (the poster's comes later: the wallet route),
         // nor to the seller recovery's (one output per address; owner 27 Nov 2026).
         ownAddresses: [sides.buyerPayout, sides.sellerRefund, sellerRecovery?.address ?? null],
         feeWallet: req.server.deps.config.feeWallet ?? null,
         payrollWallet: req.server.deps.config.payrollWallet ?? null,
+      };
+      // Owed fees: a buyer who owes an earlier trade's 1% pays it out of its proceeds, within what the
+      // payout allows after a lien recovery (liens first by default). Liens' rows are locked first.
+      const buyerLienFirst = await pickRecovery(c, { ...buyerFacts, proceedsAtomic }, true);
+      const buyerFeeOwed = await pickBuyerFeeOwed(c, { buyerId: t.buyerId, proceedsAtomic, lienRecoveryAtomic: buyerLienFirst?.amountAtomic ?? 0n, now }, true);
+      const recovery = await reserveRecovery(c, {
+        ...buyerFacts,
+        proceedsAtomic: lienBasisAfterFeeOwed(proceedsAtomic, buyerFeeOwed?.totalAtomic ?? 0n),
         // Review B1: a buying taker accepted this figure on the quote (none sent: none); the poster
         // buyer accepts it on their own screen before anything is signed (AcceptedSheet).
         accepted: t.buyerId === takerId ? (b.lienRecoveryAtomic ?? 0n) : null,
       });
+      // The same for the owed fee: a buying taker accepted it on the quote; a posting buyer's device
+      // accepts only signed terms that carry the figure it confirmed on the accepted sheet.
+      checkFeeOwedAccepted(buyerFeeOwed, t.buyerId === takerId ? (b.buyerFeeOwedAtomic ?? 0n) : null);
+      if (buyerFeeOwed !== null) feeLogs.push(...(await holdFeeOwed(c, t.code, 'buyer', buyerFeeOwed, now)));
       // Last (append.ts M2): nothing is awaited after the log lock but the commit.
       if (recovery !== null) {
         await appendLog(c, {
@@ -505,7 +544,8 @@ export function takeRoutes(app: FastifyInstance): void {
           detail: { lienId: sellerRecovery.lienId, amountAtomic: sellerRecovery.amountAtomic.toString(), side: 'seller' },
         });
       }
-      return { ...t, recovery, sellerRecovery };
+      for (const l of feeLogs) await appendLog(c, { at: now, actor: { kind: 'system' }, tradeCode: t.code, action: l.action, detail: l.detail });
+      return { ...t, recovery, sellerRecovery, buyerFeeOwed, sellerFeeOwed };
     });
 
     // "<Trade Tag> accepted your offer" to the poster, after the commit and outside the
@@ -524,12 +564,15 @@ export function takeRoutes(app: FastifyInstance): void {
       ...(trade.recovery !== null && trade.buyerId === takerId ? { lienRecoveryAtomic: trade.recovery.amountAtomic.toString() } : {}),
       // Owner 27 Nov 2026: only to a taker who is the seller (they fund it); their device confirms it.
       ...(trade.sellerRecovery !== null && trade.sellerId === takerId ? { sellerLienRecoveryAtomic: trade.sellerRecovery.amountAtomic.toString() } : {}),
+      // Owed fees: only to the taker who owes it; their device confirms it.
+      ...(trade.buyerFeeOwed !== null && trade.buyerId === takerId ? { buyerFeeOwedAtomic: trade.buyerFeeOwed.totalAtomic.toString() } : {}),
+      ...(trade.sellerFeeOwed !== null && trade.sellerId === takerId ? { sellerFeeOwedAtomic: trade.sellerFeeOwed.totalAtomic.toString() } : {}),
     };
   });
 
   app.post('/v1/trades/:code/wallet', { preHandler: requireTrader }, async (req, reply) => {
     const deps = req.server.deps;
-    const { walletId, sellerLienRecoveryAtomic } = parseWalletBody(req.body);
+    const { walletId, sellerLienRecoveryAtomic, sellerFeeOwedAtomic } = parseWalletBody(req.body);
     const raw = (req.params as { code?: unknown }).code;
     const code = typeof raw === 'string' ? normalizeTradeCode(raw) : null;
     if (code === null) throw notFound();
@@ -561,6 +604,10 @@ export function takeRoutes(app: FastifyInstance): void {
       // route, so it carries the figure they accepted on the accepted sheet (409 when it differs).
       if (role === 'seller') checkSellerAccepted(t.sellerLienRecoveryAtomic ?? 0n, sellerLienRecoveryAtomic);
       else if (sellerLienRecoveryAtomic !== null && sellerLienRecoveryAtomic !== 0n) throw bad();
+      // Owed fees (feeOwed.ts): the same for the owed fee a posting seller funds (409 `fee-owed-changed`).
+      if (role === 'seller') {
+        if ((sellerFeeOwedAtomic ?? 0n) !== (t.sellerFeeOwedAtomic ?? 0n)) throw new ApiError(409, 'fee-owed-changed');
+      } else if (sellerFeeOwedAtomic !== null && sellerFeeOwedAtomic !== 0n) throw bad();
       await c.query('select id from wallets where id = $1 and account_id = $2 for share', [walletId, me]);
       const w = await pickWallet(c, me, walletId, now);
       // The seller's extra is the funding plan the seller accepted, never released here: a poster

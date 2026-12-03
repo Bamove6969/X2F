@@ -1,5 +1,5 @@
 import { canDecideRateRequest, rateRequestRefusal } from '@x2f/staff';
-import { LIEN_RECOVERY_MAX_BPS, isRecoveryAddressStatement, recoveryAddressValid } from '@x2f/trade';
+import { LIEN_RECOVERY_MAX_BPS, isRecoveryAddressStatement, lienBasisAfterFeeOwed, recoveryAddressValid } from '@x2f/trade';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import sodium from 'libsodium-wrappers';
 import { requireLiveSessionInTx, withTx } from '../auth/liveSession.js';
@@ -8,6 +8,7 @@ import { ApiError } from '../errors.js';
 import { appendLog } from '../log/append.js';
 import { consumeKeyTap } from '../staff/keyTap.js';
 import { requireStaff } from '../staff/guard.js';
+import { pickBuyerFeeOwed, pickSellerFeeOwed } from './feeOwed.js';
 import { LIEN_FIGURES_SQL, lienFigures, lockAddresses, pickRecovery, pickSellerRecovery, type LienFiguresRow } from './recovery.js';
 import { alertRateDeciders, applyLienUncollectible, checkLienHoldTrades, lockLienHoldTrades, retryLienHolds } from './lien.js';
 import { pushRateDeciders } from './lienGrace.js';
@@ -255,6 +256,11 @@ const ADDRESS_CLOCK_SKEW_MS = 5 * 60_000;
  *   for their own lien (`pickSellerRecovery`), for the seller's quote to show and the seller to
  *   accept; the take refuses any other figure (409 `lien-recovery-changed`). A buyer is never told
  *   of the seller's lien (the buyer's figure only leaves out an address the seller's recovery uses).
+ *   Owed fees (disputes/feeOwed.ts): `feeOwedAtomic` is the part of the 1% the taker owes from an
+ *   earlier trade that this take would collect at the owner's current rate (owner 2 Dec 2026: 50% of
+ *   the trade for a debt's first 7 days, 75% after; out of a buyer's proceeds, or funded on top by a
+ *   seller), for the
+ *   quote to show and the taker to accept; the take refuses any other (409 `fee-owed-changed`).
  * - `POST /v1/account/liens/:id/recovery-address { statement, sig }` (Q2): the creditor's device's
  *   signed "pay my recoveries to X" (@x2f/trade RecoveryAddressStatement), signed with its trade
  *   identity from the disputed trade; checked here against that identity, refused for an address
@@ -313,20 +319,28 @@ export function accountLienRoutes(app: FastifyInstance): void {
     const walletId = typeof q.walletId === 'string' ? q.walletId.toLowerCase() : '';
     if (!UUID.test(offerId) || amount === null || !UUID.test(walletId)) throw new ApiError(400, 'bad-request');
     const offer = (await db.query<{ account_id: string; side: string }>('select account_id::text, side from offers where id = $1', [offerId])).rows[0];
-    if (offer === undefined || (offer.side !== 'sell' && offer.side !== 'buy') || offer.account_id === me) return { lienRecoveryAtomic: '0' };
+    if (offer === undefined || (offer.side !== 'sell' && offer.side !== 'buy') || offer.account_id === me) return { lienRecoveryAtomic: '0', feeOwedAtomic: '0' };
     const w = (await db.query<{ address: string | null }>('select address from wallets where id = $1 and account_id = $2 and removed_at is null', [walletId, me])).rows[0];
     const wallets = { feeWallet: req.server.deps.config.feeWallet ?? null, payrollWallet: req.server.deps.config.payrollWallet ?? null };
     const now = clock();
     if (offer.side === 'buy') {
       // A taker who sells: the extra for their own lien, as the take works it out (before the buyer's).
-      const s = await pickSellerRecovery(db, { buyerId: offer.account_id, sellerId: me, takeAmountAtomic: amount, ownAddresses: [w?.address ?? null], ...wallets, now }, false);
-      return { lienRecoveryAtomic: '0', sellerLienRecoveryAtomic: (s?.amountAtomic ?? 0n).toString() };
+      // Owed fees (feeOwed.ts): the owed fee they would fund too, in the take's order (the liens' first
+      // pick, the owed fee on the room left, then the lien again on its basis after the fee).
+      const facts = { buyerId: offer.account_id, sellerId: me, ownAddresses: [w?.address ?? null], ...wallets, now };
+      const first = await pickSellerRecovery(db, { ...facts, takeAmountAtomic: amount }, false);
+      const f = await pickSellerFeeOwed(db, { sellerId: me, takeAmountAtomic: amount, sellerLienRecoveryAtomic: first?.amountAtomic ?? 0n, now }, false);
+      const s = await pickSellerRecovery(db, { ...facts, takeAmountAtomic: lienBasisAfterFeeOwed(amount, f?.totalAtomic ?? 0n) }, false);
+      return { lienRecoveryAtomic: '0', sellerLienRecoveryAtomic: (s?.amountAtomic ?? 0n).toString(), feeOwedAtomic: (f?.totalAtomic ?? 0n).toString() };
     }
     // A taker who buys from a seller's ad: their proceeds' recovery. The take picks the seller's first
     // and never pays both to one address, so its address is left out here too (nothing else of it).
     const s = await pickSellerRecovery(db, { buyerId: me, sellerId: offer.account_id, takeAmountAtomic: amount, ownAddresses: [w?.address ?? null], ...wallets, now }, false);
-    const r = await pickRecovery(db, { buyerId: me, sellerId: offer.account_id, proceedsAtomic: amount, ownAddresses: [w?.address ?? null, s?.address ?? null], ...wallets, now }, false);
-    return { lienRecoveryAtomic: (r?.amountAtomic ?? 0n).toString() };
+    const facts = { buyerId: me, sellerId: offer.account_id, ownAddresses: [w?.address ?? null, s?.address ?? null], ...wallets, now };
+    const first = await pickRecovery(db, { ...facts, proceedsAtomic: amount }, false);
+    const f = await pickBuyerFeeOwed(db, { buyerId: me, proceedsAtomic: amount, lienRecoveryAtomic: first?.amountAtomic ?? 0n, now }, false);
+    const r = await pickRecovery(db, { ...facts, proceedsAtomic: lienBasisAfterFeeOwed(amount, f?.totalAtomic ?? 0n) }, false);
+    return { lienRecoveryAtomic: (r?.amountAtomic ?? 0n).toString(), feeOwedAtomic: (f?.totalAtomic ?? 0n).toString() };
   });
 
   app.post('/v1/account/liens/:id/recovery-address', { preHandler: [requireSession({ kinds: ['trader'] }), ownerDeviceOnly] }, async (req, reply) => {

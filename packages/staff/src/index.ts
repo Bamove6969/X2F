@@ -88,13 +88,20 @@ export {
   type TraderDisputeStatus,
 } from './dispute.js';
 export {
+  FEE_OWED_RATE_BOUNDS,
+  FEE_OWED_RATE_DEFAULTS,
+  FEE_OWED_RATE_FIELDS,
   STARTER_BOUNDS,
   STARTER_DEFAULTS,
   STARTER_FIELDS,
   communityLink,
+  feeOwedRateInBounds,
+  feeOwedRatesProblem,
   moderatorContactLink,
   starterInBounds,
   starterLimitsProblem,
+  type FeeOwedRateField,
+  type FeeOwedRateSettings,
   type StarterField,
   type StarterSettings,
 } from './ownerSettings.js';
@@ -112,6 +119,7 @@ export {
 export { INCIDENT_ALPHABET, INCIDENT_ID_LENGTH, incidentCheckChar, isIncidentId, normalizeIncidentId } from './incident.js';
 export {
   lienCreditor,
+  feeOwedByPosterOf,
   lienCreditorsOf,
   lienSteps,
   type LienCause,

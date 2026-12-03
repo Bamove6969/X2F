@@ -180,14 +180,19 @@ export async function bookSettlementNetworkFee(q: Queryable, code: string, txFee
   if (feeOutputAtomic(kind, t.poster, BigInt(t.fee_atomic)) <= 0n) return false;
   // The lien recovery outputs the signed terms paid bear their own shares too (27 Nov 2026): one per
   // recovery the attested terms carry (the buyer's `lienRecovery`, the seller's `sellerLienRecovery`).
-  const recoveries = (
-    await q.query<{ n: number }>(
-      `select ((a.attestation->'terms' ? 'lienRecovery')::int + (a.attestation->'terms' ? 'sellerLienRecovery')::int) as n
+  // Owed fees (security review N2): X2F's outputs paid the 1% plus any owed fees the attested terms
+  // carry (payoutsFor `feeOutputs(fee + buyerOwed + sellerOwed)`), so its outputs are counted from that sum.
+  const terms = (
+    await q.query<{ n: number; owed: string }>(
+      `select ((a.attestation->'terms' ? 'lienRecovery')::int + (a.attestation->'terms' ? 'sellerLienRecovery')::int) as n,
+              (coalesce((a.attestation->'terms'->>'buyerFeeOwedAtomic')::numeric, 0) + coalesce((a.attestation->'terms'->>'sellerFeeOwedAtomic')::numeric, 0))::text as owed
          from trade_attestations a where a.code = $1`,
       [code],
     )
-  ).rows[0]?.n ?? 0;
-  const share = feeWalletNetworkFee(kind, txFeeAtomic > MAX_NETWORK_FEE ? MAX_NETWORK_FEE : txFeeAtomic, BigInt(t.fee_atomic), recoveries);
+  ).rows[0];
+  const recoveries = terms?.n ?? 0;
+  const owed = terms === undefined ? 0n : BigInt(terms.owed);
+  const share = feeWalletNetworkFee(kind, txFeeAtomic > MAX_NETWORK_FEE ? MAX_NETWORK_FEE : txFeeAtomic, BigInt(t.fee_atomic) + owed, recoveries);
   if (share <= 0n) return false;
   const { rows } = await q.query<{ booked: boolean }>(
     `with mark as (

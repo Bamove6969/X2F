@@ -46,6 +46,7 @@ import { staffRevenueRoutes } from './revenue.js';
 import { staffEarningsRoutes } from './earnings.js';
 import { staffSettingsRoutes } from './settings.js';
 import { staffStarterLimitRoutes } from './starterLimits.js';
+import { staffFeeOwedRateRoutes } from './feeOwedRates.js';
 import { staffSiteRoutes } from './site.js';
 import { staffLogRoutes } from './activityLog.js';
 import { staffTrainingRoutes } from './training.js';
@@ -194,6 +195,8 @@ export async function buildStaffApi(
   staffSettingsRoutes(app);
   // Spec 6.6 "Settings": the starter limits (spec 2.3), owner_settings rows (settings.write, tapped).
   staffStarterLimitRoutes(app);
+  // Owner 2 Dec 2026: the owed-fee collection rates, owner_settings rows (settings.write, tapped).
+  staffFeeOwedRateRoutes(app);
   staffSiteRoutes(app);
   // Plan 4 Task 28: the owner writes News (site.control).
   staffNewsRoutes(app);

@@ -1,5 +1,6 @@
 import { addressEnd } from '@x2f/accounts';
 import { reservedAtomic } from '../disputes/recovery.js';
+import { reservedFeeOwedAtomic } from '../disputes/feeOwed.js';
 import { normalizeTradeCode } from '@x2f/core';
 import { CLIENT_EVENTS, TradeRuleError, UNLOCK_CONFIRMATIONS, type Trade, type TradeEvent } from '@x2f/trade';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -112,6 +113,7 @@ export function tradeRoutes(app: FastifyInstance, opts: TradeRouteOptions = {}):
       sellerWalletApp: row.seller_wallet_app,
       paymentInstructions: row.method_instructions,
       lienRecoveryAtomic: t.buyerId === me ? await reservedAtomic(deps.db, t.code) : null,
+      buyerFeeOwedAtomic: t.buyerId === me ? await reservedFeeOwedAtomic(deps.db, t.code, 'buyer') : null,
       // D-005: the File appeal button's deadline, only for the account owner or a member who can
       // both appeal and open the dispute page the button leads to (review S1, lead call 12 Nov:
       // File an appeal AND Answer the moderator).

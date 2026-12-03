@@ -26,6 +26,7 @@ function api(pay: object = SET, extra: Record<string, Parameters<typeof fakeApi>
     'GET /staff/v1/pay/settings': { body: pay },
     'GET /staff/v1/pay/staff': { body: { members: [] } },
     'GET /staff/v1/starter-limits': { status: 503, body: { error: 'busy' } },
+    'GET /staff/v1/fee-owed-rates': { body: { firstRateBps: 5000, laterRateBps: 7500, stepDays: 7, updatedAt: null } },
     'GET /staff/v1/fee-sweep': { status: 503, body: { error: 'busy' } },
     'GET /staff/v1/auto-assign': { status: 503, body: { error: 'busy' } },
     'POST /staff/v1/taps/start': honestTapStart('tap-1'),

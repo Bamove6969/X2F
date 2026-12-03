@@ -7,7 +7,9 @@ import { openSystemDispute } from '../disputes/store.js';
 import { ApiError } from '../errors.js';
 import { tradeHeldSql } from '../tickets/held.js';
 import { actorOfBy, appendLog, tradeLogDetail } from '../log/append.js';
+import type { LogAction } from '../log/actions.js';
 import { bookTradeRevenue } from '../staff/revenue.js';
+import { settleFeeOwed } from '../disputes/feeOwed.js';
 import { settleRecovery } from '../disputes/recovery.js';
 import { eraseReversedReviews } from '../reviews/store.js';
 import { countActionTimes, countFastPayment } from '../traders/actionTimes.js';
@@ -108,6 +110,8 @@ export interface TradeRow {
   usd_cents: string | null;
   /** Migration 891 (owner 27 Nov 2026): the seller's lien recovery fixed at take, '0' for none. */
   seller_lien_recovery_atomic?: string;
+  /** Migration 996 (owed fees, disputes/feeOwed.ts): the owed fee the seller funds, fixed at take, '0' for none. */
+  seller_fee_owed_atomic?: string;
   /** Migration 970: a settled statement is owed for this trade's sweep (Trade.settledStatementExpected). */
   settled_statement_expected?: boolean;
   /** Migration 990: why the trade was refunded (Trade.refundReason); null before 990 or when not refunded. Written only by applyEvent. */
@@ -121,6 +125,7 @@ export function rowToTrade(r: TradeRow): Trade {
   const grownFromAtomic = bigOrNull(r.grown_from_atomic);
   const grownFromFiat = bigOrNull(r.grown_from_fiat_cents);
   const sellerLien = r.seller_lien_recovery_atomic === undefined ? 0n : BigInt(r.seller_lien_recovery_atomic);
+  const sellerOwed = r.seller_fee_owed_atomic === undefined ? 0n : BigInt(r.seller_fee_owed_atomic);
   return {
     code: r.code,
     offerId: r.offer_id,
@@ -132,6 +137,7 @@ export function rowToTrade(r: TradeRow): Trade {
     feeAtomic: big(r.fee_atomic),
     sellerFundsAtomic: big(r.seller_funds_atomic),
     ...(sellerLien > 0n ? { sellerLienRecoveryAtomic: sellerLien } : {}),
+    ...(sellerOwed > 0n ? { sellerFeeOwedAtomic: sellerOwed } : {}),
     lockedRate: { currency: r.locked_currency, centsPerXmr: big(r.locked_cents_per_xmr) },
     fiatCents: big(r.fiat_cents),
     confirmWindowMin: r.confirm_window_min,
@@ -257,6 +263,8 @@ export async function insertTrade(
     // Owner 27 Nov 2026: written once, never changed (migration 891's trigger); none is the column's
     // default 0, so the column is named only when there is an extra (older schemas in migration tests).
     ...((t.sellerLienRecoveryAtomic ?? 0n) > 0n ? [['seller_lien_recovery_atomic', t.sellerLienRecoveryAtomic!.toString()] as [string, unknown]] : []),
+    // Migration 996: the seller's owed fee, the same way (written once, never changed).
+    ...((t.sellerFeeOwedAtomic ?? 0n) > 0n ? [['seller_fee_owed_atomic', t.sellerFeeOwedAtomic!.toString()] as [string, unknown]] : []),
   ];
   // Column names are the fixed literals above, never input.
   await q.query(
@@ -483,17 +491,15 @@ export async function applyEvent(
       // `released`: rule 4, evidence before enforcement); any other end releases it.
       // Review M2: a refund seen on chain releases it; a cancel with an escrow keeps it while late
       // coins could still be ruled for the buyer.
-      const recoveryLogs =
-        next.state !== prev.state && CLOSED_STATES.includes(next.state)
-          ? await settleRecovery(
-              client,
-              code,
-              e.type === 'settled' ? (next.state === 'released' && (e.kind === 'release' || e.kind === 'dispute-buyer') ? 'completed' : 'refunded') : 'closed',
-              next.escrowAddress !== null,
-              now,
-              next.receivedAtomic,
-            )
-          : [];
+      // Owed fees (disputes/feeOwed.ts) end by the same rule, after the liens (lock order).
+      const ends = next.state !== prev.state && CLOSED_STATES.includes(next.state);
+      const end = e.type === 'settled' ? (next.state === 'released' && (e.kind === 'release' || e.kind === 'dispute-buyer') ? 'completed' : 'refunded') : 'closed';
+      const recoveryLogs: Array<{ action: LogAction; detail: Record<string, string>; tradeCode?: string | null }> = ends
+        ? [
+            ...(await settleRecovery(client, code, end, next.escrowAddress !== null, now, next.receivedAtomic)),
+            ...(await settleFeeOwed(client, code, end, next.escrowAddress !== null, now, next.receivedAtomic)),
+          ]
+        : [];
       if (within) await within(client, prev, next, now);
       // Plan 4 Task 3: one activity-log entry per stored event, in the same transaction. It is the
       // last statement before the commit (M2): the log lock serialises every append on the site,

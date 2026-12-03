@@ -373,6 +373,55 @@ describe('GET /v1/trades/:code/attestation and the internal listener', () => {
     expect(item.lienSource).toMatchObject({ lienId: b.lien, buyerAccount: buyer.id, creditor: 'seller' });
   });
 
+  it('owed fees: the terms carry each side\'s figure (the buyer\'s open holds, the seller\'s fixed one) and the work item names each debt; a seller figure its holds no longer back is not served', async () => {
+    const { code, buyer, seller } = await freshTrade();
+    // The disputed source trade: this trade's buyer was its buyer (the debtor).
+    const src = await seedTrade(deps, { sellerId: (await trader()).id, buyerId: buyer.id, poster: 'seller' });
+    const debt = async (account: string, amount: string) =>
+      (await deps.db.query<{ id: string }>(
+        `insert into fees_owed (account_id, amount_atomic, from_code, dispute_seq, created_at) values ($1, $2, $3, (select coalesce(max(dispute_seq), 0) + 1 from fees_owed where from_code = $3), now()) returning id::text`,
+        [account, amount, src.code],
+      )).rows[0]!.id;
+    const d1 = await debt(buyer.id, '3000000000');
+    const d2 = await debt(buyer.id, '5000000000');
+    for (const [d, amt] of [[d1, '3000000000'], [d2, '1000000000']] as const) {
+      await deps.db.query(`insert into fee_owed_holds (fee_owed_id, trade_code, debtor_side, amount_atomic, rate_bps, created_at) values ($1, $2, 'buyer', $3, 5000, now())`, [d, code, amt]);
+    }
+    await buyer.b.post(`/v1/trades/${code}/identity`, identityFor(code, 'buyer').body);
+    await seller.b.post(`/v1/trades/${code}/identity`, identityFor(code, 'seller').body);
+    await deps.db.query(`update owner_settings set value = 9000 where key = 'fee_owed_first_rate_bps'`);
+    const work = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string; terms: AttestedTerms; feeOwedSource?: unknown; sellerFeeOwedSource?: unknown }> };
+    await deps.db.query(`update owner_settings set value = 5000 where key = 'fee_owed_first_rate_bps'`);
+    const item = work.work.find((w) => w.trade === code)!;
+    expect(item.terms.buyerFeeOwedAtomic).toBe('4000000000');
+    // Owner 2 Dec 2026: the rate the holds were pinned at take, whatever the owner's rates are now.
+    expect(item.terms.buyerFeeOwedRateBps).toBe(5000);
+    expect(item.terms).not.toHaveProperty('sellerFeeOwedAtomic');
+    expect(item.terms).not.toHaveProperty('sellerFeeOwedRateBps');
+    expect(item).not.toHaveProperty('sellerFeeOwedSource');
+    expect(item.feeOwedSource).toEqual({
+      buyerAccount: buyer.id,
+      parts: [
+        { feeOwedId: d1, fromCode: src.code, disputeSeq: 1, debtorAccount: buyer.id, debtorSide: 'buyer', owedAtomic: '3000000000', amountAtomic: '3000000000' },
+        { feeOwedId: d2, fromCode: src.code, disputeSeq: 2, debtorAccount: buyer.id, debtorSide: 'buyer', owedAtomic: '5000000000', amountAtomic: '1000000000' },
+      ],
+    });
+    // A trade whose seller figure is no longer backed by its open holds is not served.
+    const other = await freshTrade();
+    const d3 = await debt(other.seller.id, '2000000000');
+    await deps.db.query(`insert into fee_owed_holds (fee_owed_id, trade_code, debtor_side, amount_atomic, rate_bps, created_at) values ($1, $2, 'seller', 1000000000, 5000, now())`, [d3, other.code]);
+    await deps.db.query(`alter table trades disable trigger trades_seller_fee_owed_fixed`);
+    try {
+      await deps.db.query(`update trades set seller_fee_owed_atomic = 2000000000 where code = $1`, [other.code]);
+    } finally {
+      await deps.db.query(`alter table trades enable trigger trades_seller_fee_owed_fixed`);
+    }
+    await other.buyer.b.post(`/v1/trades/${other.code}/identity`, identityFor(other.code, 'buyer').body);
+    await other.seller.b.post(`/v1/trades/${other.code}/identity`, identityFor(other.code, 'seller').body);
+    const w2 = (await signedInject('GET', '/internal/v1/work')).json() as { work: Array<{ trade: string }> };
+    expect(w2.work.find((w) => w.trade === other.code)).toBeUndefined();
+  });
+
   it('review B2: a trade whose recovery address is one of its own is not served as work (checked again before any signature)', async () => {
     const { code, buyer, seller } = await freshTrade();
     const src = await freshTrade();

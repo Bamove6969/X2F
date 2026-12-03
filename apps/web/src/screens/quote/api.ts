@@ -193,6 +193,14 @@ export interface TakeRequest {
    * refuses 409 `lien-recovery-changed` for any other figure. Sent by a selling taker only.
    */
   sellerLienRecoveryAtomic?: bigint;
+  /**
+   * Owed fees (docs/lien-recovery.md "Owed fees"): the fee this buying taker owes from an earlier
+   * trade that the quote showed and they accepted by tapping Trade (0: none). The API refuses 409
+   * `fee-owed-changed` for any other figure. Sent by a buying taker only.
+   */
+  buyerFeeOwedAtomic?: bigint;
+  /** The same for a selling taker: the owed fee they fund on top of the sale (0: none). Sent by a selling taker only. */
+  sellerFeeOwedAtomic?: bigint;
 }
 
 /**
@@ -220,6 +228,22 @@ export async function previewSellerLienRecovery(offerId: string, amountAtomic: b
   return BigInt(v);
 }
 
+/**
+ * The quote's whole preview for the taker's side (`adSide`: 'sell' when the taker buys, 'buy' when
+ * they sell): the lien figure (`lien`: the buyer's recovery or the seller's extra) and the fee this
+ * taker owes from an earlier trade that this trade collects (`feeOwed`, docs/lien-recovery.md "Owed
+ * fees"). A reply without either figure is refused (the quote then waits), never read as none.
+ */
+export async function previewTake(adSide: 'sell' | 'buy', offerId: string, amountAtomic: bigint, walletId: string, signal?: AbortSignal): Promise<{ lien: bigint; feeOwed: bigint }> {
+  const q = new URLSearchParams({ offerId, amountAtomic: amountAtomic.toString(), walletId });
+  const o = obj(await api(`/v1/account/liens/preview?${q.toString()}`, signal ? { signal } : {}), 'lien preview');
+  const figure = (v: unknown): bigint => {
+    if (typeof v !== 'string' || !/^(0|[1-9]\d{0,30})$/.test(v)) throw new TypeError('lien preview');
+    return BigInt(v);
+  };
+  return { lien: figure(adSide === 'sell' ? o.lienRecoveryAtomic : o.sellerLienRecoveryAtomic), feeOwed: figure(o.feeOwedAtomic) };
+}
+
 /** What the take locked: the trade's code, and the server's rate and total (lead decision 2026-10-29). */
 export interface Taken {
   code: string;
@@ -234,6 +258,10 @@ export interface Taken {
   lienRecoveryAtomic?: bigint;
   /** Seller lien recovery (owner 27 Nov 2026): the extra this selling taker funds for their own lien; absent = none. */
   sellerLienRecoveryAtomic?: bigint;
+  /** Owed fees: what this buying taker's proceeds pay toward a fee owed from an earlier trade; absent = none. */
+  buyerFeeOwedAtomic?: bigint;
+  /** Owed fees: what this selling taker funds on top toward a fee owed from an earlier trade; absent = none. */
+  sellerFeeOwedAtomic?: bigint;
 }
 
 /** `POST /v1/offers/:id/take` (Task 5) → the new trade's code, the rate and total that locked, and its growth ceiling. */
@@ -244,5 +272,7 @@ export async function takeOffer(offerId: string, body: TakeRequest): Promise<Tak
     maxFiatCents: big(o, 'maxFiatCents', 'take'),
     ...(o.lienRecoveryAtomic !== undefined ? { lienRecoveryAtomic: big(o, 'lienRecoveryAtomic', 'take') } : {}),
     ...(o.sellerLienRecoveryAtomic !== undefined ? { sellerLienRecoveryAtomic: big(o, 'sellerLienRecoveryAtomic', 'take') } : {}),
+    ...(o.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: big(o, 'buyerFeeOwedAtomic', 'take') } : {}),
+    ...(o.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: big(o, 'sellerFeeOwedAtomic', 'take') } : {}),
   };
 }

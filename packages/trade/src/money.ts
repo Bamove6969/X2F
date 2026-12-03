@@ -122,14 +122,20 @@ export function formatFiat(cents: bigint, currency: string): string {
  * who owes a lien also funds `sellerLienRecoveryAtomic` (the signed terms' `sellerLienRecovery`),
  * which a completed trade pays to the person owed and every refund returns to the seller. It is
  * part of what the escrow must hold, so it is in `sellerFundsAtomic`; absent or 0: none.
+ *
+ * Owed fees (Revision 2026-10-29c; feeOwed.ts): a seller who owes an earlier trade's 1% also funds
+ * `sellerFeeOwedAtomic` (the signed terms' `sellerFeeOwedAtomic`), paid to X2F's fee outputs on a
+ * completed trade and returned on every refund, so it is in `sellerFundsAtomic` too.
  */
-export function escrowPlan(a: { amountAtomic: bigint; poster: 'seller' | 'buyer'; sellerLienRecoveryAtomic?: bigint }): { sellerFundsAtomic: bigint; feeAtomic: bigint } {
+export function escrowPlan(a: { amountAtomic: bigint; poster: 'seller' | 'buyer'; sellerLienRecoveryAtomic?: bigint; sellerFeeOwedAtomic?: bigint }): { sellerFundsAtomic: bigint; feeAtomic: bigint } {
   if (a.amountAtomic <= 0n) throw new RangeError('amount must be positive');
   if (a.poster !== 'seller' && a.poster !== 'buyer') throw new RangeError('unknown poster');
   const extra = a.sellerLienRecoveryAtomic ?? 0n;
   if (typeof extra !== 'bigint' || extra < 0n) throw new RangeError('seller recovery must not be negative');
+  const owed = a.sellerFeeOwedAtomic ?? 0n;
+  if (typeof owed !== 'bigint' || owed < 0n) throw new RangeError('owed fee must not be negative');
   const feeAtomic = feeFor(a.amountAtomic);
-  return { sellerFundsAtomic: a.amountAtomic + (a.poster === 'seller' ? feeAtomic : 0n) + extra, feeAtomic };
+  return { sellerFundsAtomic: a.amountAtomic + (a.poster === 'seller' ? feeAtomic : 0n) + extra + owed, feeAtomic };
 }
 
 /**

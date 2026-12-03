@@ -197,11 +197,12 @@ describe('migration 770: owner 12 Nov: Russian anything is banned (RUB, SBP, MIR
 
       // Migration 891 (owner 27 Nov 2026) adds the seller's lien extra to every trade, 0 for none;
       // 970 adds the settled-statement flag, false until a settle is recorded; 990 the refund
-      // reason, null (not recorded) for every trade from before it.
-      const { seller_lien_recovery_atomic: sellerLien, settled_statement_expected: statementExpected, refund_reason: refundReason, ...after } = await tradeRow();
+      // reason, null (not recorded) for every trade from before it; 996 the seller's owed fee, 0 for none.
+      const { seller_lien_recovery_atomic: sellerLien, settled_statement_expected: statementExpected, refund_reason: refundReason, seller_fee_owed_atomic: sellerOwed, ...after } = await tradeRow();
       expect(sellerLien).toBe('0');
       expect(statementExpected).toBe(false);
       expect(refundReason).toBeNull();
+      expect(sellerOwed).toBe('0');
       expect(after).toEqual(tradeBefore);
 
       const offers = await db.query<{ id: string; status: string; updated_at: Date }>('select id, status, updated_at from offers');

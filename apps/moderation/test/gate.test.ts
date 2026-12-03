@@ -1772,6 +1772,22 @@ describe('lienRulingVerifier (review B1)', () => {
     });
   });
 
+  it('owed fees, review B2: a round-1 refund overturned on appeal leaves the poster owing only when the refund settled (this service\'s record)', async () => {
+    const w = await world();
+    const mod = w.hire('mod');
+    const senior = w.hire('senior');
+    const r1 = ruling(mod, { outcome: 'refund-to-seller' });
+    w.api.taps.push(tapBy(mod, r1.intent('propose')));
+    const r2 = ruling(senior, { round: 2, round1Id: r1.ruling.id, code: r1.ruling.code, outcome: 'release-to-buyer' });
+    w.api.taps.push(tapBy(senior, r2.intent('propose')));
+    w.api.rulings.set(r1.ruling.code, { current: r2.ruling, round1: r1.ruling, involved: [] });
+    await withStore(w, async (store) => {
+      const v = lienRulingVerifier({ store, source: w.api, ctx: ctx() });
+      expect(await v.feeOwedByPoster!(r1.ruling.code, recorded(41_250n), false)).toBe(false);
+      expect(await v.feeOwedByPoster!(r1.ruling.code, recorded(41_250n), true)).toBe(true);
+    });
+  });
+
   it('re-review N2, compromised API: once the gate has seen a round-2 ruling for the trade, serving round 1 alone verifies nothing', async () => {
     const w = await world();
     const mod = w.hire('mod');

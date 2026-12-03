@@ -41,6 +41,13 @@
  * seller), growth never counts it (`deviceAmount`), and the seller (the debtor) co-signs only signed
  * terms whose extra is exactly the one it accepted before committing (`own.sellerLienRecoveryAtomic`).
  * The buyer loses nothing by it and is not asked; its device still builds the same set.
+ *
+ * Owed fees (docs/lien-recovery.md "Owed fees"): the signed terms' `buyerFeeOwedAtomic` comes out of
+ * the buyer's proceeds and `sellerFeeOwedAtomic` is funded by the seller on top; a completed trade
+ * pays both to X2F's fee outputs with the 1%, every refund returns the seller's (`payoutsFor`).
+ * Growth never counts the seller's (`deviceAmount`), and each side co-signs only signed terms whose
+ * own figure is exactly the one it accepted before committing (`own.buyerFeeOwedAtomic`,
+ * `own.sellerFeeOwedAtomic`).
  */
 import type { Outcome, Payout } from '@x2f/escrow';
 import { amountForFunds, escrowPlan, fiatCents, payoutsFor, rulingStatementValid, type RulingKind, type SettleKind, type TradeState } from '@x2f/trade';
@@ -84,11 +91,11 @@ export interface Deal {
  * (funding, securing, secured, and before this device knows of "I've paid"); afterwards keep
  * the last value.
  */
-export function deviceAmount(d: Deal, currentAtomic: bigint, balance: bigint, unlocked: bigint, sellerLienRecoveryAtomic = 0n): bigint {
+export function deviceAmount(d: Deal, currentAtomic: bigint, balance: bigint, unlocked: bigint, sellerLienRecoveryAtomic = 0n, sellerFeeOwedAtomic = 0n): bigint {
   const releasable = balance > 0n && balance === unlocked;
-  const currentFunds = escrowPlan({ amountAtomic: currentAtomic, poster: d.poster, sellerLienRecoveryAtomic }).sellerFundsAtomic;
-  // The seller's signed lien extra is never growth: the size is worked out on what is above it.
-  const basis = (releasable ? balance : balance < currentFunds ? balance : currentFunds) - sellerLienRecoveryAtomic;
+  const currentFunds = escrowPlan({ amountAtomic: currentAtomic, poster: d.poster, sellerLienRecoveryAtomic, sellerFeeOwedAtomic }).sellerFundsAtomic;
+  // The seller's signed lien extra and owed fee are never growth: the size is worked out on what is above them.
+  const basis = (releasable ? balance : balance < currentFunds ? balance : currentFunds) - sellerLienRecoveryAtomic - sellerFeeOwedAtomic;
   if (basis <= escrowPlan({ amountAtomic: d.takeAmountAtomic, poster: d.poster }).sellerFundsAtomic) return d.takeAmountAtomic;
   const candidate = amountForFunds(basis, d.poster);
   if (candidate <= d.takeAmountAtomic) return d.takeAmountAtomic;
@@ -103,8 +110,10 @@ export interface PolicyContext {
    * none); a buyer co-signs nothing whose signed terms carry any other figure.
    * `sellerLienRecoveryAtomic` (owner 27 Nov 2026, seller only): the extra the seller accepted before
    * committing (absent: none); a seller co-signs nothing whose signed terms carry any other figure.
+   * `buyerFeeOwedAtomic` / `sellerFeeOwedAtomic` (owed fees, each side its own): the same for the
+   * fee owed from an earlier trade this trade collects.
    */
-  own: { payout?: string; refund?: string; lienRecoveryAtomic?: bigint; sellerLienRecoveryAtomic?: bigint };
+  own: { payout?: string; refund?: string; lienRecoveryAtomic?: bigint; sellerLienRecoveryAtomic?: bigint; buyerFeeOwedAtomic?: bigint; sellerFeeOwedAtomic?: bigint };
   // Plan 6 Task 17: `own.payout` is set only from an address this device pinned (payoutPins.ts); a
   // buyer co-signs nothing that pays its payout unless it equals the signed payout address.
   /** From this device's own funds(), only when balance == unlocked. */
@@ -118,6 +127,9 @@ export interface PolicyContext {
     lienRecovery?: { address: string; amountAtomic: bigint };
     /** Owner 27 Nov 2026: the seller's signed lien extra (verified attestation only). */
     sellerLienRecovery?: { address: string; amountAtomic: bigint };
+    /** Owed fees: each side's signed figure (verified attestation only); absent: none. */
+    buyerFeeOwedAtomic?: bigint;
+    sellerFeeOwedAtomic?: bigint;
   };
   /**
    * Haveno review finding 2: the moderation service's ruling statement as the API served it
@@ -164,7 +176,10 @@ function samePayouts(a: readonly Payout[], b: readonly Payout[]): boolean {
 }
 
 function expected(kind: SettleKind | RulingKind, c: PolicyContext): Payout[] {
-  const plan = escrowPlan({ amountAtomic: c.deal.amountAtomic, poster: c.deal.poster, sellerLienRecoveryAtomic: c.signedTerms.sellerLienRecovery?.amountAtomic ?? 0n });
+  const plan = escrowPlan({
+    amountAtomic: c.deal.amountAtomic, poster: c.deal.poster,
+    sellerLienRecoveryAtomic: c.signedTerms.sellerLienRecovery?.amountAtomic ?? 0n, sellerFeeOwedAtomic: c.signedTerms.sellerFeeOwedAtomic ?? 0n,
+  });
   return payoutsFor({
     kind,
     amountAtomic: c.deal.amountAtomic,
@@ -179,6 +194,9 @@ function expected(kind: SettleKind | RulingKind, c: PolicyContext): Payout[] {
     // Lien recovery (docs/lien-recovery.md): a completed trade pays it from the buyer's proceeds.
     ...(c.signedTerms.lienRecovery !== undefined ? { lienRecovery: c.signedTerms.lienRecovery } : {}),
     ...(c.signedTerms.sellerLienRecovery !== undefined ? { sellerLienRecovery: c.signedTerms.sellerLienRecovery } : {}),
+    // Owed fees: paid with the 1% on completion (the buyer's from its proceeds, the seller's funded on top).
+    ...(c.signedTerms.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: c.signedTerms.buyerFeeOwedAtomic } : {}),
+    ...(c.signedTerms.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: c.signedTerms.sellerFeeOwedAtomic } : {}),
   });
 }
 
@@ -199,9 +217,15 @@ function check(c: PolicyContext, o: Outcome): boolean {
   if (c.role === 'buyer' && (c.signedTerms.lienRecovery?.amountAtomic ?? 0n) !== (c.own.lienRecoveryAtomic ?? 0n)) return false;
   // Owner 27 Nov 2026: the seller (who funds the extra) co-signs only the extra it accepted.
   if (c.role === 'seller' && (c.signedTerms.sellerLienRecovery?.amountAtomic ?? 0n) !== (c.own.sellerLienRecoveryAtomic ?? 0n)) return false;
+  // Owed fees: each side co-signs only the owed fee it accepted (none accepted: none).
+  if (c.role === 'buyer' && (c.signedTerms.buyerFeeOwedAtomic ?? 0n) !== (c.own.buyerFeeOwedAtomic ?? 0n)) return false;
+  if (c.role === 'seller' && (c.signedTerms.sellerFeeOwedAtomic ?? 0n) !== (c.own.sellerFeeOwedAtomic ?? 0n)) return false;
 
   const state = c.trade.state;
-  const { sellerFundsAtomic } = escrowPlan({ amountAtomic: c.deal.amountAtomic, poster: c.deal.poster, sellerLienRecoveryAtomic: c.signedTerms.sellerLienRecovery?.amountAtomic ?? 0n });
+  const { sellerFundsAtomic } = escrowPlan({
+    amountAtomic: c.deal.amountAtomic, poster: c.deal.poster,
+    sellerLienRecoveryAtomic: c.signedTerms.sellerLienRecovery?.amountAtomic ?? 0n, sellerFeeOwedAtomic: c.signedTerms.sellerFeeOwedAtomic ?? 0n,
+  });
   const is = (kind: SettleKind | RulingKind, builder: Party, cosigner: Party): boolean => {
     if (o.builder !== builder || o.cosigner !== cosigner) return false;
     let want: Payout[];

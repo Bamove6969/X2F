@@ -125,3 +125,16 @@ describe('one QR library in the web app (re-review 2026-10-27, item 4)', () => {
     expect(p.d.startsWith('M4 4h1v1h-1z')).toBe(true); // the top-left finder starts at the quiet zone's edge
   });
 });
+
+describe('owed fees: the seller funds its owed fee on top', () => {
+  const deal = { poster: 'buyer' as const, takeAmountAtomic: 1_250_000_000_000n, currency: 'USD', centsPerXmr: 33_000n, maxFiatCents: 100_000n };
+  const OWED = 4_000_000_000n;
+  it('the amount to fund is amount + fee + lien extra + owed fee, and the API must ask for exactly that', () => {
+    expect(expectedFundsAtomic(deal, 0n, OWED)).toBe(1_250_000_000_000n + OWED);
+    expect(expectedFundsAtomic(deal, 1n, OWED)).toBe(1_250_000_000_001n + OWED);
+    const e = { error: null, escrowAddress: ADDRESS, deal, sellerLienRecoveryAtomic: null, sellerFeeOwedAtomic: OWED } as const;
+    expect(integrityFailed(e, { poster: 'buyer', funding: { escrowAddress: ADDRESS, sellerFundsAtomic: '1254000000000' } })).toBe(false);
+    expect(integrityFailed(e, { poster: 'buyer', funding: { escrowAddress: ADDRESS, sellerFundsAtomic: '1250000000000' } })).toBe(true);
+    expect(integrityFailed({ ...e, sellerFeeOwedAtomic: null }, { poster: 'buyer', funding: { escrowAddress: ADDRESS, sellerFundsAtomic: '1254000000000' } })).toBe(true);
+  });
+});

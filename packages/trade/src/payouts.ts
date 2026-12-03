@@ -25,6 +25,7 @@
 import { networkFeeShares } from '@x2f/core';
 import { MAX_NETWORK_FEE, type Payout } from '@x2f/escrow';
 import type { AttestedTerms } from './attestation.js';
+import { checkFeeOwed } from './feeOwed.js';
 import { escrowPlan } from './money.js';
 
 export type SettleKind = 'release' | 'mutual-cancel' | 'buyer-cancel' | 'auto-refund' | 'lapse-refund';
@@ -109,6 +110,18 @@ export interface PayoutFacts {
    * `bearsNetworkFee` and pays its own share.
    */
   sellerLienRecovery?: { address: string; amountAtomic: bigint };
+  /**
+   * Owed fee the BUYER pays on this trade (feeOwed.ts; the attested terms' `buyerFeeOwedAtomic`):
+   * on a completed trade it comes out of the buyer's proceeds and is added to X2F's fee outputs
+   * (split like the 1%). Absent or 0: none.
+   */
+  buyerFeeOwedAtomic?: bigint;
+  /**
+   * Owed fee the SELLER funded on top (`escrowPlan`; the attested terms' `sellerFeeOwedAtomic`): a
+   * completed trade adds it to X2F's fee outputs; every refund and a full reversal return it to the
+   * seller with the rest of the balance. Absent or 0: none.
+   */
+  sellerFeeOwedAtomic?: bigint;
 }
 
 /**
@@ -283,6 +296,14 @@ export function attestedSellerRecovery(terms: Pick<AttestedTerms, 'sellerLienRec
   return r === undefined ? undefined : { address: r.address, amountAtomic: BigInt(r.amountAtomic) };
 }
 
+/** The attested owed fees as `payoutsFor` takes them (bigint; 0 for none). */
+export function attestedFeeOwed(terms: Pick<AttestedTerms, 'buyerFeeOwedAtomic' | 'sellerFeeOwedAtomic'>): { buyerFeeOwedAtomic: bigint; sellerFeeOwedAtomic: bigint } {
+  return {
+    buyerFeeOwedAtomic: terms.buyerFeeOwedAtomic === undefined ? 0n : BigInt(terms.buyerFeeOwedAtomic),
+    sellerFeeOwedAtomic: terms.sellerFeeOwedAtomic === undefined ? 0n : BigInt(terms.sellerFeeOwedAtomic),
+  };
+}
+
 /** The attested recovery as `payoutsFor` takes it (bigint), or undefined. */
 export function attestedRecovery(terms: Pick<AttestedTerms, 'lienRecovery'>): { address: string; amountAtomic: bigint } | undefined {
   const r = terms.lienRecovery;
@@ -290,7 +311,10 @@ export function attestedRecovery(terms: Pick<AttestedTerms, 'lienRecovery'>): { 
 }
 
 export function payoutsFor(f: PayoutFacts): Payout[] {
-  const plan = escrowPlan({ amountAtomic: f.amountAtomic, poster: f.poster, sellerLienRecoveryAtomic: f.sellerLienRecovery?.amountAtomic ?? 0n });
+  const buyerOwed = f.buyerFeeOwedAtomic ?? 0n;
+  const sellerOwed = f.sellerFeeOwedAtomic ?? 0n;
+  if (typeof buyerOwed !== 'bigint' || buyerOwed < 0n || typeof sellerOwed !== 'bigint' || sellerOwed < 0n) throw new RangeError('bad owed fee');
+  const plan = escrowPlan({ amountAtomic: f.amountAtomic, poster: f.poster, sellerLienRecoveryAtomic: f.sellerLienRecovery?.amountAtomic ?? 0n, sellerFeeOwedAtomic: sellerOwed });
   if (f.feeAtomic !== plan.feeAtomic) throw new RangeError('fee does not match the amount');
   if (f.sellerFundsAtomic !== plan.sellerFundsAtomic) throw new RangeError('seller funds do not match the trade');
   if (f.balanceAtomic < 0n) throw new RangeError('balance must not be negative');
@@ -310,9 +334,15 @@ export function payoutsFor(f: PayoutFacts): Payout[] {
       const rec = recoveryOf(f.lienRecovery, toBuyer, addresses);
       // The seller's recovery is extra funding, its own output: the buyer's share is untouched.
       const sellerRec = sellerRecoveryOf(f.sellerLienRecovery, f.amountAtomic, addresses, rec);
+      // Owed fees (feeOwed.ts): the buyer's out of its proceeds, the seller's funded on top; both
+      // paid with the 1% to X2F's fee outputs. Together with a lien recovery within the same caps.
+      checkFeeOwed({
+        proceedsAtomic: toBuyer, takeAmountAtomic: f.amountAtomic, lienRecoveryAtomic: rec.amountAtomic, sellerLienRecoveryAtomic: sellerRec.amountAtomic,
+        buyerFeeOwedAtomic: buyerOwed, sellerFeeOwedAtomic: sellerOwed,
+      });
       return out([
-        { address: f.buyerPayout, amountAtomic: toBuyer - rec.amountAtomic, bearsNetworkFee: true },
-        ...feeOutputs(f.feeAtomic, f.feeWallet, f.payrollWallet),
+        { address: f.buyerPayout, amountAtomic: toBuyer - rec.amountAtomic - buyerOwed, bearsNetworkFee: true },
+        ...feeOutputs(f.feeAtomic + buyerOwed + sellerOwed, f.feeWallet, f.payrollWallet),
         ...(rec.amountAtomic > 0n ? [rec] : []),
         ...(sellerRec.amountAtomic > 0n ? [sellerRec] : []),
         { address: f.sellerRefund, amountAtomic: surplus },
@@ -324,7 +354,7 @@ export function payoutsFor(f: PayoutFacts): Payout[] {
     case 'lapse-refund':
     case 'dispute-seller':
       // Every refund, and a ruling's full reversal (owner g63: no fee): the whole balance, surplus
-      // and any seller recovery included (owner 27 Nov 2026: refunded, nothing recovered), to the
+      // and any seller recovery or owed fee included (nothing is collected; the debt stays) (owner 27 Nov 2026: refunded, nothing recovered), to the
       // seller's signed refund address.
       return out([{ address: f.sellerRefund, amountAtomic: balance }]);
     default:
@@ -365,9 +395,15 @@ export function sweepMinimums(a: { kind: SettleKind; terms: AttestedTerms; feeWa
       const rec = recoveryOf(attestedRecovery(terms), toBuyer, addresses);
       // Owner 27 Nov 2026: the seller's signed recovery is paid at release too (at least its figure).
       const sellerRec = sellerRecoveryOf(attestedSellerRecovery(terms), take, addresses, rec);
+      // Owed fees: the signed figures are paid with the 1% (feeOwed.ts).
+      const { buyerFeeOwedAtomic: buyerOwed, sellerFeeOwedAtomic: sellerOwed } = attestedFeeOwed(terms);
+      checkFeeOwed({
+        proceedsAtomic: toBuyer, takeAmountAtomic: take, lienRecoveryAtomic: rec.amountAtomic, sellerLienRecoveryAtomic: sellerRec.amountAtomic,
+        buyerFeeOwedAtomic: buyerOwed, sellerFeeOwedAtomic: sellerOwed,
+      });
       return out([
-        { address: terms.buyerPayout, amountAtomic: toBuyer - rec.amountAtomic, bearsNetworkFee: true },
-        ...feeOutputs(plan.feeAtomic, feeWallet, payrollWallet),
+        { address: terms.buyerPayout, amountAtomic: toBuyer - rec.amountAtomic - buyerOwed, bearsNetworkFee: true },
+        ...feeOutputs(plan.feeAtomic + buyerOwed + sellerOwed, feeWallet, payrollWallet),
         ...(rec.amountAtomic > 0n ? [rec] : []),
         ...(sellerRec.amountAtomic > 0n ? [sellerRec] : []),
       ]);

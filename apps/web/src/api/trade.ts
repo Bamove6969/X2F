@@ -121,6 +121,13 @@ export interface TradeView {
    * `funding.sellerFundsAtomic`); absent when none. The screens show the device's own figure.
    */
   sellerLienRecoveryAtomic?: string;
+  /**
+   * Owed fees (docs/lien-recovery.md "Owed fees"): to each side only, its own fee owed from an earlier
+   * trade that this trade collects (the buyer's out of its proceeds, the seller's part of
+   * `funding.sellerFundsAtomic`); absent when none. The screens show the device's own figure.
+   */
+  buyerFeeOwedAtomic?: string;
+  sellerFeeOwedAtomic?: string;
   txHash: string | null;
   takenAt: string;
   setupBy: string | null;
@@ -207,6 +214,8 @@ export function parseTradeView(raw: unknown): TradeView {
   }
   if (v.lienRecoveryAtomic !== undefined) amount(v.lienRecoveryAtomic, 'lienRecoveryAtomic');
   if (v.sellerLienRecoveryAtomic !== undefined) amount(v.sellerLienRecoveryAtomic, 'sellerLienRecoveryAtomic');
+  if (v.buyerFeeOwedAtomic !== undefined) amount(v.buyerFeeOwedAtomic, 'buyerFeeOwedAtomic');
+  if (v.sellerFeeOwedAtomic !== undefined) amount(v.sellerFeeOwedAtomic, 'sellerFeeOwedAtomic');
   return raw as TradeView;
 }
 

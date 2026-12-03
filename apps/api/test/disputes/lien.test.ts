@@ -448,7 +448,10 @@ describe('the records (migration 400)', () => {
     for (const t of ['lien_recoveries', 'lien_recovery_holds', 'lien_rate_requests']) {
       await expect(deps.db.query(`truncate ${t}`), t).rejects.toMatchObject({ code: '42501' });
     }
-    await expect(deps.db.query('truncate fees_owed')).rejects.toMatchObject({ code: '42501' });
+    // Since 996 the owed-fee holds reference fees_owed: the same two refusals, and the holds' own guard.
+    await expect(deps.db.query('truncate fees_owed')).rejects.toMatchObject({ code: expect.stringMatching(/^(42501|0A000)$/) });
+    await expect(deps.db.query('truncate fees_owed cascade')).rejects.toMatchObject({ code: '42501' });
+    await expect(deps.db.query('truncate fee_owed_holds')).rejects.toMatchObject({ code: '42501' });
   });
 
   it('review L4: a lien or an owed fee that is over never changes again, in any column', async () => {

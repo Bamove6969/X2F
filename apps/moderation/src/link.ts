@@ -32,6 +32,13 @@ export interface WorkItem {
   lienSource?: unknown;
   /** Owner 27 Nov 2026: with a `terms.sellerLienRecovery`, its source, as `lienSource` with `sellerAccount` (lienRecovery.ts). */
   sellerLienSource?: unknown;
+  /**
+   * Owed fees: with a `terms.buyerFeeOwedAtomic` / `terms.sellerFeeOwedAtomic`, the debts it collects
+   * (`{ buyerAccount | sellerAccount, parts: [...] }`); the API's word, checked against this service's
+   * own records before anything is signed (feeOwed.ts `checkFeeOwed`).
+   */
+  feeOwedSource?: unknown;
+  sellerFeeOwedSource?: unknown;
 }
 
 /** A chat both traders registered a chat identity for (`GET /internal/v1/chat-work`, Task 20). */

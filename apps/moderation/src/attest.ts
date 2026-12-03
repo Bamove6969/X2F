@@ -77,6 +77,13 @@ export async function signAttestation(
       ...(terms.lienRecovery !== undefined ? { lienRecovery: { address: terms.lienRecovery.address, amountAtomic: terms.lienRecovery.amountAtomic } } : {}),
       // Owner 27 Nov 2026: a selling debtor's extra, signed only when present (checked first: lienRecovery.ts).
       ...(terms.sellerLienRecovery !== undefined ? { sellerLienRecovery: { address: terms.sellerLienRecovery.address, amountAtomic: terms.sellerLienRecovery.amountAtomic } } : {}),
+      // Owed fees (feeOwed.ts): signed only when present, and only once this service's own record backs them.
+      // Each with the rate pinned at take (owner 2 Dec 2026): isAttestedTerms requires a figure and its
+      // rate together, so dropping either would make every owed-fee attestation unusable.
+      ...(terms.buyerFeeOwedAtomic !== undefined ? { buyerFeeOwedAtomic: terms.buyerFeeOwedAtomic } : {}),
+      ...(terms.buyerFeeOwedRateBps !== undefined ? { buyerFeeOwedRateBps: terms.buyerFeeOwedRateBps } : {}),
+      ...(terms.sellerFeeOwedAtomic !== undefined ? { sellerFeeOwedAtomic: terms.sellerFeeOwedAtomic } : {}),
+      ...(terms.sellerFeeOwedRateBps !== undefined ? { sellerFeeOwedRateBps: terms.sellerFeeOwedRateBps } : {}),
     },
   };
   const sig = sodium.to_hex(sodium.crypto_sign_detached(attestationBytes(attestation), signingSecret));

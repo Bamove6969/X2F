@@ -151,6 +151,10 @@ export type KeyTapIntent =
       graduatedMinTrades: number;
       graduatedMinDays: number;
     }
+  // Owner 2 Dec 2026 (docs/lien-recovery.md "Owed fees"): the owed-fee collection rates as they will
+  // be after the change (`@x2f/staff`'s FEE_OWED_RATE_FIELDS). They decide how much of a debtor's
+  // later trades X2F takes, so they are tapped.
+  | { kind: 'fee-owed-rates'; firstRateBps: number; laterRateBps: number; stepDays: number }
   // Plan 4 Task 26: a senior moderator's or the owner's decision on a moderator's recommended
   // account limits, bound to the recommendation and to what it would set (a cap in whole US dollars
   // or a stage; exactly one is non-null).
@@ -229,6 +233,7 @@ export const KEY_TAP_KINDS = [
   'pay-settings',
   'staff-pay',
   'starter-limits',
+  'fee-owed-rates',
   'certify-device',
   'revoke-device',
   'account-limit',

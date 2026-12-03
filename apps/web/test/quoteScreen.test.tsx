@@ -56,6 +56,8 @@ interface TakeBody {
   fiatCents: string;
   lienRecoveryAtomic?: string;
   sellerLienRecoveryAtomic?: string;
+  buyerFeeOwedAtomic?: string;
+  sellerFeeOwedAtomic?: string;
 }
 
 interface Api {
@@ -80,6 +82,8 @@ interface Api {
   lienRecovery?: string;
   /** Owner 27 Nov 2026: the selling taker's extra for their own lien the preview answers; '0' by default. */
   sellerLienRecovery?: string;
+  /** Owed fees: the taker's fee owed from an earlier trade the preview answers; '0' by default. */
+  feeOwed?: string;
 }
 
 let stub: Api;
@@ -127,7 +131,7 @@ beforeEach(() => {
       return new Response(null, { status: url.pathname.endsWith('/skip') ? 204 : 201 });
     }
     if (/^\/v1\/trades\/[^/]+$/.test(url.pathname)) return json(200, { role: 'buyer' });
-    if (url.pathname === '/v1/account/liens/preview') return json(200, { lienRecoveryAtomic: stub.lienRecovery ?? '0', sellerLienRecoveryAtomic: stub.sellerLienRecovery ?? '0' });
+    if (url.pathname === '/v1/account/liens/preview') return json(200, { lienRecoveryAtomic: stub.lienRecovery ?? '0', sellerLienRecoveryAtomic: stub.sellerLienRecovery ?? '0', feeOwedAtomic: stub.feeOwed ?? '0' });
     const take = /^\/v1\/offers\/([^/]+)\/take$/.exec(url.pathname);
     if (take && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as TakeBody;
@@ -704,7 +708,7 @@ describe('BuyQuote', () => {
       if (url.pathname === '/v1/methods') return json(200, { live: [], all: [{ id: 'ZELLE', name: 'Zelle', group: 'x', giftCard: false, offers: 0, bestRate: null }] });
       if (url.pathname === '/v1/price') return json(200, { currency: 'EUR', centsPerXmr: '30000', exponent: 2, at: '2026-10-24T00:00:00.000Z', usdCentsPerXmr: '33000' });
       if (url.pathname === '/v1/wallets') return json(200, WALLETS);
-      if (url.pathname === '/v1/account/liens/preview') return json(200, { lienRecoveryAtomic: stub.lienRecovery ?? '0', sellerLienRecoveryAtomic: stub.sellerLienRecovery ?? '0' });
+      if (url.pathname === '/v1/account/liens/preview') return json(200, { lienRecoveryAtomic: stub.lienRecovery ?? '0', sellerLienRecoveryAtomic: stub.sellerLienRecovery ?? '0', feeOwedAtomic: stub.feeOwed ?? '0' });
       return json(404, { error: 'not-found' });
     }) as typeof fetch;
     const { host } = await open(`${quotePath('sell', 'ZELLE', 'offer-ghost', 'EUR')}&amount=300`);
@@ -722,7 +726,7 @@ describe('a 0-decimal currency', () => {
       if (url.pathname === '/v1/methods') return json(200, { live: [], all: [{ id: 'ZELLE', name: 'Zelle', group: 'x', giftCard: false, offers: 0, bestRate: null }] });
       if (url.pathname === '/v1/price') return json(200, { currency: 'JPY', centsPerXmr: '33000', exponent: 0, at: '2026-10-24T00:00:00.000Z', usdCentsPerXmr: '22000' });
       if (url.pathname === '/v1/wallets') return json(200, WALLETS);
-      if (url.pathname === '/v1/account/liens/preview') return json(200, { lienRecoveryAtomic: stub.lienRecovery ?? '0', sellerLienRecoveryAtomic: stub.sellerLienRecovery ?? '0' });
+      if (url.pathname === '/v1/account/liens/preview') return json(200, { lienRecoveryAtomic: stub.lienRecovery ?? '0', sellerLienRecoveryAtomic: stub.sellerLienRecovery ?? '0', feeOwedAtomic: stub.feeOwed ?? '0' });
       const take = /^\/v1\/offers\/([^/]+)\/take$/.exec(url.pathname);
       if (take && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as TakeBody;
@@ -847,6 +851,67 @@ describe('SellQuote', () => {
     expect(stub.takes[0]!.sellerLienRecoveryAtomic).toBe('0');
     expect(where(host)).toBeNull();
     expect(readConfirmed('K7M2-9QXA-4FTR-8WPN')).toBeNull();
+  });
+
+  it('owed fees: a buyer who owes the 1% from an earlier trade sees it on the quote; Trade sends it and the device keeps it', async () => {
+    stub.feeOwed = '4000000000';
+    stub.take = (body) => ({ status: 200, json: { code: 'K7M2-9QXA-4FTR-8WPN', centsPerXmr: body.centsPerXmr, fiatCents: body.fiatCents, maxFiatCents: '150000', buyerFeeOwedAtomic: '4000000000' } });
+    const { host } = await open(`${BUY}&amount=412.50`);
+    await pick(host, 'w-cake');
+    expect(host.querySelector('[data-part="fee-owed"]')?.textContent).toContain('Owed from an earlier trade');
+    expect(host.querySelector('[data-part="fee-owed"]')?.textContent).toContain('0.004');
+    const note = host.querySelector('[data-part="fee-owed-note"]')?.textContent ?? '';
+    expect(note).toContain('Includes 0.004000 XMR owed from an earlier trade');
+    expect(note).toContain('you receive 1.246000 XMR');
+    fire(primary(host), new MouseEvent('click', { bubbles: true }));
+    await settle();
+    expect(stub.takes[0]!.buyerFeeOwedAtomic).toBe('4000000000');
+    expect(stub.takes[0]!.sellerFeeOwedAtomic).toBeUndefined();
+    expect(where(host)).toBe('/trade/K7M2-9QXA-4FTR-8WPN');
+    expect(readConfirmed('K7M2-9QXA-4FTR-8WPN')?.buyerFeeOwedAtomic).toBe(4_000_000_000n);
+  });
+
+  it('owed fees: none sends 0; a take that reserved another owed fee is not recorded; a 409 fee-owed-changed reads it again', async () => {
+    stub.take = (body) => ({ status: 200, json: { code: 'K7M2-9QXA-4FTR-8WPN', centsPerXmr: body.centsPerXmr, fiatCents: body.fiatCents, maxFiatCents: '150000', buyerFeeOwedAtomic: '1' } });
+    const { host } = await open(`${BUY}&amount=412.50`);
+    await pick(host, 'w-cake');
+    expect(host.querySelector('[data-part="fee-owed"]')).toBeNull();
+    fire(primary(host), new MouseEvent('click', { bubbles: true }));
+    await settle();
+    expect(stub.takes[0]!.buyerFeeOwedAtomic).toBe('0');
+    expect(where(host)).toBeNull();
+    expect(readConfirmed('K7M2-9QXA-4FTR-8WPN')).toBeNull();
+    stub.take = () => ({ status: 409, json: { error: 'fee-owed-changed' } });
+    stub.feeOwed = '2000000000';
+    fire(primary(host), new MouseEvent('click', { bubbles: true }));
+    await settle();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('What this trade collects of the fee you owe from an earlier trade changed. Check it and tap Trade again.');
+    expect(host.querySelector('[data-part="fee-owed"]')?.textContent).toContain('0.002');
+  });
+
+  it('owed fees: a preview without a whole owed-fee figure keeps Trade off (fails closed)', async () => {
+    stub.feeOwed = 'x';
+    const { host } = await open(`${BUY}&amount=412.50`);
+    await pick(host, 'w-cake');
+    expect(primary(host).disabled).toBe(true);
+    expect(host.querySelector('[data-part="fee-owed"]')).toBeNull();
+  });
+
+  it('owed fees: a selling taker sees the owed fee it sends on top, in the headline too; Trade sends it and the device keeps it', async () => {
+    stub.feeOwed = '4000000000';
+    stub.take = (body) => ({ status: 200, json: { code: 'K7M2-9QXA-4FTR-8WPN', centsPerXmr: body.centsPerXmr, fiatCents: body.fiatCents, maxFiatCents: '150000', sellerFeeOwedAtomic: '4000000000' } });
+    const { host } = await open(SELL);
+    fire([...host.querySelectorAll('button')].find((b) => b.textContent === 'Max')!, new MouseEvent('click', { bubbles: true }));
+    await pick(host, 'w-cake');
+    expect(host.querySelector('[data-part="fee-owed"]')?.textContent).toContain('0.004');
+    // The headline is everything the seller sends (4.5454540 without the owed fee).
+    expect(host.querySelector('.x2f-quote__xmr')?.textContent).toContain('4.549454');
+    expect(host.querySelector('[data-part="fee-owed-note"]')?.textContent).toContain('you get it back if the trade is refunded');
+    fire(primary(host), new MouseEvent('click', { bubbles: true }));
+    await settle();
+    expect(stub.takes[0]!.sellerFeeOwedAtomic).toBe('4000000000');
+    expect(stub.takes[0]!.buyerFeeOwedAtomic).toBeUndefined();
+    expect(readConfirmed('K7M2-9QXA-4FTR-8WPN')?.sellerFeeOwedAtomic).toBe(4_000_000_000n);
   });
 });
 

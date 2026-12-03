@@ -30,9 +30,11 @@ import { releaseStaleHolds } from './recovery.js';
  * before enforcement", 16 Nov 2026): `complied` is a system event only, emitted only once the tx
  * proof is accepted (the money arrived), never on the seller's "sent" claim or on uploaded evidence
  * alone; recoveries likewise are recorded only on the settled payout.
- * NEEDS_FEE_OWED_COLLECTION: `fees_owed` rows are written; collecting them from the debtor's next
- * settled trades (Revision 2026-10-29c: `feeOwedAtomic` in the signed terms, checked by the gate and
- * every app) is not built.
+ * Owed fees: the `fees_owed` rows written here are collected from the debtor's later trades
+ * (disputes/feeOwed.ts, migration 996; Revision 2026-10-29c): each trade's signed terms carry the
+ * figure (`buyerFeeOwedAtomic` / `sellerFeeOwedAtomic`), the moderation service signs it only against
+ * its own record of the debt, every co-signer checks it, and it is recorded collected only on the
+ * chain-observed settled release (docs/lien-recovery.md "Owed fees").
  */
 
 /**

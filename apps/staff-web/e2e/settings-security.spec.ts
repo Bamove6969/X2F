@@ -94,6 +94,7 @@ async function stub(page: Page, me: object, credId: string): Promise<Stub> {
       starter = { ...rest, updatedAt: new Date(Date.UTC(2026, 10, 26, 10, 0)).toISOString() };
       return json(starter)(route);
     }
+    if (key === 'GET /staff/v1/fee-owed-rates') return json({ firstRateBps: 5000, laterRateBps: 7500, stepDays: 7, updatedAt: null })(route);
     if (key === 'GET /staff/v1/fee-sweep') return json(sweep)(route);
     if (key === 'PUT /staff/v1/fee-sweep') {
       if (typeof body.tapId !== 'string') return json({ error: 'tap-invalid' }, 403)(route);

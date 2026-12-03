@@ -5,7 +5,8 @@
  * - the moderator contact link (D-067: a matrix.to link to a Matrix identifier, or a t.me link)
  *   and the community links (Plan 4 Task 29: any https link without spaces, as migration 206 checks);
  * - the starter limits (spec 2.3, owner 2026-10-24: "The owner can change every number in
- *   Settings"), their defaults, bounds and the order between the stages.
+ *   Settings"), their defaults, bounds and the order between the stages;
+ * - the owed-fee collection rates (owner 2 Dec 2026), their defaults and bounds.
  *
  * No I/O; it runs in the browser too.
  */
@@ -110,5 +111,47 @@ export function starterLimitsProblem(s: StarterSettings): { field: StarterField;
   if (s.buildingCapUsd < s.starterCapUsd) return { field: 'buildingCapUsd', why: 'order' };
   if (s.graduatedMinTrades < s.buildingMinTrades) return { field: 'graduatedMinTrades', why: 'order' };
   if (s.graduatedMinDays < s.buildingMinDays) return { field: 'graduatedMinDays', why: 'order' };
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Owed-fee collection rates
+
+/**
+ * Owner (Jess, 2 Dec 2026): a trader who still owes an earlier trade's 1% (docs/lien-recovery.md
+ * "Owed fees") pays a share of each later trade until it is repaid: `firstRateBps` of the trade for
+ * the first `stepDays` days after the debt arises, `laterRateBps` from then on. Rates in basis points
+ * of the trade (1..10000); days whole (0 = the later rate at once). The API pins the rate a trade
+ * uses at take (@x2f/trade `feeOwedRateFor`), so a change applies to trades taken after it only.
+ */
+export interface FeeOwedRateSettings {
+  firstRateBps: number;
+  laterRateBps: number;
+  stepDays: number;
+}
+
+export type FeeOwedRateField = keyof FeeOwedRateSettings;
+
+/** Owner 2 Dec 2026: 50% for the first 7 days, then 75%. */
+export const FEE_OWED_RATE_DEFAULTS: Readonly<FeeOwedRateSettings> = Object.freeze({ firstRateBps: 5000, laterRateBps: 7500, stepDays: 7 });
+
+/** The fields in the order the page shows them and the tap signs them. */
+export const FEE_OWED_RATE_FIELDS: readonly FeeOwedRateField[] = ['firstRateBps', 'laterRateBps', 'stepDays'];
+
+/** Whole-number bounds of each (a stored row outside them is ignored: the default applies). */
+export const FEE_OWED_RATE_BOUNDS: Readonly<Record<FeeOwedRateField, readonly [number, number]>> = Object.freeze({
+  firstRateBps: [1, 10_000],
+  laterRateBps: [1, 10_000],
+  stepDays: [0, 3650],
+});
+
+export function feeOwedRateInBounds(field: FeeOwedRateField, v: unknown): v is number {
+  const [lo, hi] = FEE_OWED_RATE_BOUNDS[field];
+  return typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+}
+
+/** The first field out of bounds, or null when the set is one the owner can save. No order is imposed between the rates. */
+export function feeOwedRatesProblem(s: FeeOwedRateSettings): { field: FeeOwedRateField; why: 'bounds' } | null {
+  for (const f of FEE_OWED_RATE_FIELDS) if (!feeOwedRateInBounds(f, s[f])) return { field: f, why: 'bounds' };
   return null;
 }

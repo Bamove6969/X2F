@@ -92,6 +92,7 @@ export {
   SETTLE_KINDS,
   attestedRecovery,
   attestedSellerRecovery,
+  attestedFeeOwed,
   buyerProceeds,
   expectedRecovery,
   expectedSellerRecovery,
@@ -120,6 +121,7 @@ export {
   type LienStatement,
   type RecoveryAddressStatement,
 } from './lienStatement.js';
+export { FEE_OWED_BEFORE_LIENS, FEE_OWED_RATE_MAX_BPS, checkFeeOwed, checkFeeOwedRates, expectedBuyerFeeOwed, expectedSellerFeeOwed, feeOwedRateFor, feeOwedShare, isFeeOwedRateBps, lienBasisAfterFeeOwed, type FeeOwedRates } from './feeOwed.js';
 export { moneroUri } from './moneroUri.js';
 export { SELLER_CONFIRM_CANCEL_TIMEOUT_H, TIMERS, UNLOCK_CONFIRMATIONS } from './timers.js';
 export { LAUNCH_TRADE_CAP_USD_CENTS } from './limits.js';
