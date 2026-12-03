@@ -22,8 +22,12 @@
 //    `.appendLog` member access counts as the writer (`o.appendLog ?? appendLog`, `deps.appendLog`:
 //    the injectable writer), whatever object it is read from.
 //    A system-actor entry never counts: a call whose second argument is `{ actor: { kind: 'system' } }`
-//    (or `actor: system`, a local const of that) records a side effect (`account.reinstated` when a
-//    ban makes room, `dispute.unassigned`, lien and owed-fee entries), not the staff action itself.
+//    (or `actor: system`, a const of that: local, imported by name or through a namespace, and
+//    followed through re-exports to the module that declares it) records a side effect
+//    (`account.reinstated` when a ban makes room, `dispute.unassigned`, lien and owed-fee entries),
+//    not the staff action itself. Only a literal or a const is recognised: a system actor passed in
+//    as a parameter, returned by a function, or chosen by a condition (`x ? { kind: 'system' } : y`)
+//    is NOT recognised, so such a call still counts as the route's own log.
 //    Comments and strings are never read: it is an AST walk, not a text grep.
 //    When a shared factory registers the route (`pgpAddKeyRoutesAt(app, base, { inTx })`,
 //    `pushRoutesAt(..., { onDelete })`), the step that logs is the caller's option: the next stack
@@ -346,7 +350,7 @@ class LogReach {
           return;
         case 'CallExpression': {
           // A system-actor entry (`appendLog(c, { actor: { kind: 'system' }, ... })`, or `actor: system`
-          // with `const system = { kind: 'system' }`) is a side effect the system records, never the
+          // with `const system = { kind: 'system' }`, local or imported) is a side effect the system records, never the
           // staff member's own action: its callee does not count. The arguments are still walked.
           const args = n.arguments as Node[];
           if (args[1] && this.systemEntry(m, args[1])) {
@@ -390,27 +394,67 @@ class LogReach {
     return best;
   }
 
-  /** `expr` unwrapped from `as`/`!`/`satisfies`, and an identifier resolved to its local const's value. */
-  private valueOf(m: Module, expr: Node, depth = 0): Node {
+  /**
+   * `expr` unwrapped from `as`/`!`/`satisfies`, and an identifier resolved to its const's value: a
+   * local const, or one imported by name (`import { SYSTEM_ACTOR } from ...`, or `ns.SYSTEM_ACTOR`
+   * from a namespace import), followed through re-exports to the exporting module. Returns the
+   * module the value is written in too, so names inside it resolve there.
+   */
+  private valueOf(m: Module, expr: Node, depth = 0): [Module, Node] {
     let e = expr;
     while (TS_EXPR.has(e.type) || e.type === 'ParenthesizedExpression') e = e.expression as Node;
-    if (e.type === 'Identifier' && depth < 4) {
+    if (depth >= 8) return [m, e];
+    let imp: { from: string; name: string } | undefined;
+    if (e.type === 'Identifier') {
       const d = this.declAt(m, nameOf(e), e.start);
-      if (d && !d.opaque && !FUNCS.has(d.node.type) && d.node.type !== 'ClassDeclaration') return this.valueOf(m, d.node, depth + 1);
+      if (d) {
+        if (!d.opaque && !FUNCS.has(d.node.type) && d.node.type !== 'ClassDeclaration') return this.valueOf(m, d.node, depth + 1);
+        return [m, e];
+      }
+      imp = this.lookupImport(m, nameOf(e), e.start);
+      if (imp?.name === '*') imp = undefined;
+    } else if (e.type === 'MemberExpression' && !e.computed && (e.object as Node).type === 'Identifier') {
+      const ns = this.lookupImport(m, nameOf(e.object), e.start);
+      if (ns?.name === '*' && !this.declAt(m, nameOf(e.object), e.start)) imp = { from: ns.from, name: nameOf(e.property) };
     }
-    return e;
+    const found = imp && this.exportedValue(imp.from, imp.name);
+    return found ? this.valueOf(found[0], found[1], depth + 1) : [m, e];
   }
 
-  /** Whether `arg` is a log entry `{ ..., actor: <{ kind: 'system' }> }`. */
+  /** The top-level declaration `file` exports as `name` (through re-exports), with its module; null when not found. */
+  private exportedValue(file: string, name: string, seen = new Set<string>()): [Module, Node] | null {
+    const id = `${file}#${name}`;
+    if (seen.has(id)) return null;
+    seen.add(id);
+    const m = this.module(file);
+    if (m === null) return null;
+    const local = m.exports.get(name);
+    if (local !== undefined) {
+      const d = m.decls.find((x) => x.name === local && x.scope[0] === m.ast.start);
+      if (d) return [m, d.node];
+      const imp = m.imports.get(local);
+      return imp && imp.name !== '*' ? this.exportedValue(imp.from, imp.name, seen) : null;
+    }
+    for (const r of m.reexports) {
+      if (r.as === name && r.name !== '*') return this.exportedValue(r.from, r.name, seen);
+      if (r.as === '*' && r.name === '*') {
+        const v = this.exportedValue(r.from, name, seen);
+        if (v) return v;
+      }
+    }
+    return null;
+  }
+
+  /** Whether `arg` is a log entry `{ ..., actor: <{ kind: 'system' }> }` (each part a literal or a resolvable const, local or imported). */
   private systemEntry(m: Module, arg: Node): boolean {
-    const entry = this.valueOf(m, arg);
+    const [em, entry] = this.valueOf(m, arg);
     if (entry.type !== 'ObjectExpression') return false;
     const actor = (entry.properties as Node[]).find((p) => p.type === 'Property' && !p.computed && nameOf(p.key) === 'actor');
     if (!actor) return false;
-    const v = this.valueOf(m, actor.value as Node);
+    const [am, v] = this.valueOf(em, actor.value as Node);
     if (v.type !== 'ObjectExpression') return false;
     const kind = (v.properties as Node[]).find((p) => p.type === 'Property' && !p.computed && nameOf(p.key) === 'kind');
-    const k = kind && this.valueOf(m, kind.value as Node);
+    const k = kind && this.valueOf(am, kind.value as Node)[1];
     return k?.type === 'Literal' && k.value === 'system';
   }
 
@@ -420,7 +464,9 @@ class LogReach {
    */
   private propValues(m: Module, expr: Node, prop: string, depth = 0): Node[] {
     if (depth > 6) return [];
-    const e = this.valueOf(m, expr);
+    const [em, e] = this.valueOf(m, expr);
+    // Only the caller's own module: its nodes are reached from `m` by the caller.
+    if (em !== m) return [];
     if (e.type === 'ConditionalExpression') return [...this.propValues(m, e.consequent as Node, prop, depth + 1), ...this.propValues(m, e.alternate as Node, prop, depth + 1)];
     if (e.type === 'LogicalExpression') return [...this.propValues(m, e.left as Node, prop, depth + 1), ...this.propValues(m, e.right as Node, prop, depth + 1)];
     if (e.type !== 'ObjectExpression') return [];
@@ -669,6 +715,9 @@ describe('the log-reach analyzer (self-test on in-memory modules)', () => {
       "import type { appendLog as T } from './log/append.js';",
       "import * as store from './store.js';",
       "import { helper } from './helper.js';",
+    "import { SYSTEM_ACTOR, STAFF_ACTOR, SYSTEM_ENTRY } from './actors.js';",
+    "import { SYS, SYSTEM_ACTOR as STAR_SYS } from './barrel.js';",
+    "import * as actors from './actors.js';",
       'function quiet(x: number) { return x + 1; }',
       'export function routes(app: any, o: { appendLog?: typeof appendLog }) {',
       "  const log = o.appendLog ?? appendLog; // appendLog in a comment does not count",
@@ -686,10 +735,26 @@ describe('the log-reach analyzer (self-test on in-memory modules)', () => {
       "  app.post('/system-const', async () => { const system = { kind: 'system' as const }; await log(1, { actor: system }); });",
       "  app.post('/system-helper', async () => store.sweep());",
       "  app.post('/system-and-own', async () => { await appendLog(1, { actor: { kind: 'system' } }); await appendLog(1, { actor: { kind: 'staff' } }); });",
+      "  app.post('/system-imported', async () => { await appendLog(1, { actor: SYSTEM_ACTOR, action: 'x' }); });",
+      "  app.post('/staff-imported', async () => { await appendLog(1, { actor: STAFF_ACTOR, action: 'x' }); });",
+      "  app.post('/system-reexported', async () => { await log(1, { actor: SYS }); });",
+      "  app.post('/system-star-reexported', async () => { await appendLog(1, { actor: STAR_SYS }); });",
+      "  app.post('/system-ns', async () => { await appendLog(1, { actor: actors.SYSTEM_ACTOR }); });",
+      "  app.post('/system-entry-imported', async () => { await appendLog(1, SYSTEM_ENTRY); });",
+      "  app.post('/system-param', async (a: { kind: 'system' }) => { await appendLog(1, { actor: a }); });",
       '}',
     ].join('\n'),
     '/v/src/store.ts': "import { appendLog } from './log/append.js';\nexport const write = () => appendLog(1, 2);\nexport function read() { return 1; }\nexport const sweep = () => appendLog(1, { actor: { kind: 'system' } as const });",
     '/v/src/helper.ts': "export { write as helper } from './store.js';",
+    '/v/src/actors.ts': [
+      "import { KIND } from './kinds.js';",
+      'export const SYSTEM_ACTOR = { kind: KIND } as const;',
+      "export const STAFF_ACTOR = { kind: 'staff', id: 1 } as const;",
+      "const entry = { actor: SYSTEM_ACTOR, action: 'x' };",
+      'export { entry as SYSTEM_ENTRY };',
+    ].join('\n'),
+    '/v/src/kinds.ts': "export const KIND = 'system' as const;",
+    '/v/src/barrel.ts': "export { SYSTEM_ACTOR as SYS } from './actors.js';\nexport * from './actors.js';",
   };
   const r = new LogReach((f) => files[f] ?? null, { file: W, name: 'appendLog' });
   const lines = files['/v/src/a.ts']!.split('\n');
@@ -699,8 +764,8 @@ describe('the log-reach analyzer (self-test on in-memory modules)', () => {
     expect(call, url).not.toBeNull();
     return r.routeLogs('/v/src/a.ts', call!).logs;
   };
-  it.each(['/direct', '/alias', '/ns', '/reexport', '/callback', '/route', '/system-and-own'])('%s logs', (url) => expect(at(url)).toBe(true));
-  it.each(['/ns-quiet', '/quiet', '/shadow', '/param', '/system', '/system-const', '/system-helper'])('%s does not', (url) => expect(at(url)).toBe(false));
+  it.each(['/direct', '/alias', '/ns', '/reexport', '/callback', '/route', '/system-and-own', '/staff-imported', '/system-param'])('%s logs', (url) => expect(at(url)).toBe(true));
+  it.each(['/ns-quiet', '/quiet', '/shadow', '/param', '/system', '/system-const', '/system-helper', '/system-imported', '/system-reexported', '/system-star-reexported', '/system-ns', '/system-entry-imported'])('%s does not', (url) => expect(at(url)).toBe(false));
 });
 
 describe('every state-changing staff route writes an activity_log row', () => {
