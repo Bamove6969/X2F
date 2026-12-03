@@ -1,5 +1,6 @@
 import { MAX_NETWORK_FEE, feeSplitLayout, networkFeeShares } from '@x2f/core';
 import { EscrowError, type Payout } from './engine.js';
+import { paysChangeAddress, type PendingTxInfo } from './txset/multisigTxSet.js';
 
 /**
  * The highest network fee a co-signer accepts whatever the daemon says: 0.01 XMR (defined in
@@ -126,6 +127,12 @@ export interface DescribedTx {
   inputSum: bigint | undefined;
   outputSum: bigint | undefined;
   destinations: Payout[];
+  /**
+   * Whether an output pays a positive amount to the change address wallet2 signs with (read from
+   * the set's construction data by markChangeDestinations: describe leaves it out when the change
+   * is 0). Anything but `false` is refused.
+   */
+  paysChangeAddress: boolean | undefined;
 }
 
 function fail(detail: string): never {
@@ -162,7 +169,8 @@ export function sumPayouts(payouts: readonly Payout[]): bigint {
  * escrow to `expected`: same addresses, every amount exact except the fee bearers
  * (`feeBearers`: the marked payouts, else payouts[0]), each short by exactly its wallet2 share of
  * the network fee (`networkFeeShares`); no change output at all; no unlock time; fee within
- * `maxFee` (the co-signer passes feeCeiling) and always within MAX_NETWORK_FEE.
+ * `maxFee` (the co-signer passes feeCeiling) and always within MAX_NETWORK_FEE; no payout to the
+ * change address (`paysChangeAddress`).
  * A change output is refused because a builder can hide a payment to itself as "change".
  */
 export function checkTxSet(txs: readonly DescribedTx[], expected: readonly Payout[], escrowBalance: bigint, maxFee: bigint = MAX_NETWORK_FEE): void {
@@ -174,6 +182,9 @@ export function checkTxSet(txs: readonly DescribedTx[], expected: readonly Payou
   if (fee > MAX_NETWORK_FEE) fail('network fee too high');
   if (fee > maxFee) fail("network fee too high for the network's fee estimate");
   if (changeAmount !== 0n) fail('change output present');
+  // Review B1 (3 Dec): an output to the change address is keyed to the escrow's view key, so a
+  // payee whose address the builder named as the 0-amount change never sees it.
+  if (tx.paysChangeAddress !== false) fail('a payout goes to the change address, or the change address could not be read');
   // A non-zero unlock time would lock the payouts for as long as the builder chose.
   if (tx.unlockTime !== 0n) fail('unlock time set');
   if (sumPayouts(expected) !== escrowBalance) fail('payouts do not sweep the escrow');
@@ -192,4 +203,22 @@ export function checkTxSet(txs: readonly DescribedTx[], expected: readonly Payou
     total += got;
   });
   if (outputSum !== total || total + fee !== inputSum) fail('amounts do not balance');
+}
+
+/**
+ * Sets `paysChangeAddress` on each described tx from the set's own construction data (`pending`,
+ * read by parseMultisigTxSet), or leaves it undefined (refused) when the two do not describe the
+ * same txs: same count, inputs, outputs and unlock time.
+ */
+export function markChangeDestinations(described: readonly DescribedTx[], pending: readonly PendingTxInfo[] | null): DescribedTx[] {
+  return described.map((tx, i) => {
+    const p = pending !== null && pending.length === described.length ? pending[i] : undefined;
+    const agrees =
+      p !== undefined &&
+      p.inputSum === tx.inputSum &&
+      p.splittedDsts.reduce((s, d) => s + d.amount, 0n) === tx.outputSum &&
+      p.unlockTime === tx.unlockTime &&
+      p.outputCount === p.splittedDsts.length;
+    return { ...tx, paysChangeAddress: agrees ? paysChangeAddress(p) : undefined };
+  });
 }

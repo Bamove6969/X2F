@@ -15,6 +15,7 @@ function goodTx(): DescribedTx {
     fee: NET_FEE,
     unlockTime: 0n,
     changeAmount: 0n,
+    paysChangeAddress: false,
     inputSum: BALANCE,
     outputSum: BALANCE - NET_FEE,
     destinations: [
@@ -74,6 +75,14 @@ describe('checkTxSet', () => {
     refused([tx]);
     tx.changeAmount = undefined;
     refused([tx]);
+  });
+
+  it('refuses a payout to the change address, or a set whose change address could not be read (review B1)', () => {
+    const tx = goodTx();
+    tx.paysChangeAddress = true;
+    expect(() => checkTxSet([tx], expected, BALANCE)).toThrow(/change address/);
+    tx.paysChangeAddress = undefined;
+    expect(() => checkTxSet([tx], expected, BALANCE)).toThrow(/change address/);
   });
 
   it('refuses any unlock time', () => {
@@ -198,6 +207,7 @@ describe('checkTxSet: the network fee split between the buyer and the X2F fee ou
       fee: NET,
       unlockTime: 0n,
       changeAmount: 0n,
+      paysChangeAddress: false,
       inputSum: BALANCE,
       outputSum: BALANCE - NET,
       destinations: [

@@ -13,7 +13,8 @@
     "@x2f/core": "0.0.0",
     "monero-ts": "0.11.22",
     "@x2f/protocol": "0.0.0",
-    "libsodium-wrappers": "0.8.4"
+    "libsodium-wrappers": "0.8.4",
+    "@noble/hashes": "2.4.0"
   },
   "devDependencies": {
     "@x2f/regtest": "0.0.0",

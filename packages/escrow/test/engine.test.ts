@@ -3,6 +3,8 @@ import { feeFor } from '@x2f/core';
 import { MoneroDestination, MoneroTxConfig, type MoneroWalletFull } from 'monero-ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EscrowError, MoneroMultisigEngine, type MoneroMultisigSession, type Payout } from '../src/index.js';
+import { decryptMultisigTxSet, encryptMultisigTxSet, parseMultisigTxSet, paysChangeAddress, txSetKey } from '../src/txset/multisigTxSet.js';
+import { signTxSet } from './txset-forge.js';
 
 const XMR = 1_000_000_000_000n;
 const MAX_NET_FEE = XMR / 100n;
@@ -142,6 +144,33 @@ describe('MoneroMultisigEngine on regtest', () => {
       payouts[1]!,
     ]);
     await expect(e.buyer.cosign(set, payouts)).rejects.toThrow(/change output present/);
+  });
+
+  it("refuses a set that names the buyer's address as its 0-amount change (review B1): describe shows the agreed payouts all the same", async () => {
+    await pair(e.seller, e.buyer);
+    const { txSet } = await e.seller.buildRelease(payouts);
+    const view = await e.seller.wallet.getPrivateViewKey();
+    const key = txSetKey(view);
+    const plain = Uint8Array.from(decryptMultisigTxSet(txSet, key));
+    const [info] = parseMultisigTxSet(plain);
+    // A real wallet2 set reads as described: no payout to the change address, every output there.
+    expect(paysChangeAddress(info!)).toBe(false);
+    expect(info!.splittedDsts.filter((d) => d.amount > 0n)).toHaveLength(2);
+    const buyerSpend = await buyerWallet.getPublicSpendKey();
+    const buyerOut = info!.splittedDsts.find((d) => d.spendKey === buyerSpend)!;
+    expect(buyerOut).toBeDefined();
+    // The builder names the buyer's address as change (amount 0) and re-encrypts and signs with the
+    // escrow's view key, as a patched wallet2 would.
+    const addr = plain.slice(buyerOut.addrAt, buyerOut.addrAt + 64);
+    plain.set(addr, info!.constructionChange.addrAt);
+    plain.set(addr, info!.change.addrAt);
+    const forged = signTxSet(encryptMultisigTxSet(plain, key, crypto.getRandomValues(new Uint8Array(8))), view);
+    const dests = async (set: string) =>
+      (await e.buyer.wallet.describeMultisigTxSet(set)).getTxs()[0]!.getOutgoingTransfer().getDestinations().map((d) => [d.getAddress(), d.getAmount()]);
+    expect(await dests(forged)).toEqual(await dests(txSet));
+    expect((await e.buyer.wallet.describeMultisigTxSet(forged)).getTxs()[0]!.getChangeAmount()).toBe(0n);
+    await expect(e.buyer.cosign(forged, payouts)).rejects.toThrow(/change address/);
+    await pair(e.seller, e.buyer);
   });
 
   it('buildRelease refuses payouts that do not sweep the escrow', async () => {
