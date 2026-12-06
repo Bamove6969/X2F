@@ -130,6 +130,7 @@ describe('Q2: the creditor chooses the wallet recoveries go to, signed by this d
     });
     const MINE = '4'.padEnd(89, 'M') + 'QWE789';
     const LOOKALIKE = '4'.padEnd(89, 'Z') + 'QWE789';
+    // Kept in localStorage: screen() resets modules, so Liens reads the record from there, not this module's memory.
     const record = async (id: string, address: string) => {
       const { recordTypedAddress, forgetTypedAddresses } = await import('../src/screens/walletRecord.js');
       forgetTypedAddresses();
@@ -176,6 +177,21 @@ describe('Q2: the creditor chooses the wallet recoveries go to, signed by this d
       expect(sign).not.toHaveBeenCalled();
       expect(posted).toEqual([]);
       expect(host.textContent).toContain(LIENS_COPY.addressFailed);
+    });
+
+    it('a re-read that fails signs nothing', async () => {
+      const { host, sign, posted, fetchWallets } = await screen(signedOk);
+      fetchWallets.mockRejectedValueOnce(new Error('down'));
+      await pickAndUse(host);
+      expect(sign).not.toHaveBeenCalled();
+      expect(posted).toEqual([]);
+      expect(host.textContent).toContain(LIENS_COPY.addressFailed);
+    });
+
+    it('the same address under another id on the re-read signs nothing', async () => {
+      const { host, sign } = await screen(signedOk, WALLET, [[WALLET], [{ ...WALLET, id: 'w7' }]]);
+      await pickAndUse(host);
+      expect(sign).not.toHaveBeenCalled();
     });
 
     it('an unusable wallet or an address with surrounding spaces is never offered', async () => {

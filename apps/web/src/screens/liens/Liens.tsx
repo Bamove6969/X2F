@@ -200,7 +200,7 @@ export function RecoveryAddress({ lien, onSet }: { lien: OwedToMe; onSet: () => 
       (all) => {
         const got = lienWallets(all);
         setWallets(got.listed);
-        if (got.swapped) setNote(C.addressSwapped);
+        setNote(got.swapped ? C.addressSwapped : null);
       },
       () => {
         if (!ac.signal.aborted) setNote(C.addressFailed);
