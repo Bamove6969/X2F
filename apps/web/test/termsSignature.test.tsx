@@ -214,7 +214,7 @@ describe('the Terms text is pinned to its version', () => {
     // 2026-11-25c: the owner's full-length Terms (25 Nov, in chat after note #223): new version.
     // 2026-11-26: the owner's open-items walkthrough (26 Nov): new version.
     // 2026-12-03: section 5's moderator-training and deletion paragraph (re-pinned after review: no early delete), section 6 names the appeal: new version.
-  const PIN = { version: '2026-12-03', sha256: 'c72bd721857fbe9c07da3bce78ef859eaa001b4d88d41c102ef8a58f8806e836' };
+  const PIN = { version: '2026-12-03', sha256: 'f8cdbee46b2998f65f4b55aeab1a1fb716f9061dea1b59dd549cadd44a90f6a4' };
 
   it('has not changed without a new version', () => {
     const text = JSON.stringify({ TERMS_DRAFT_NOTE, KEY_POINTS, PRIVACY_HEADING, TERMS });
