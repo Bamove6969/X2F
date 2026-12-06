@@ -37,6 +37,8 @@ export const LIENS_COPY = {
   // not-a-refusal: a wallet choice to redo on the same screen (another account holds that address)
   addressTaken: 'That wallet cannot be used for this. Pick another one.',
   addressFailed: 'That did not work. Try again.',
+  // Same words as the Android app (Liens.kt ADDRESS_SWAPPED_HERE), after quote/addressCopy.ts NEW_ADDRESS.mismatch.
+  addressSwapped: 'X2F answered with a different address from the one you typed, so it was not offered here. Check Your wallets in Settings.',
   loadFailed: 'Could not load this. Try again later.',
   // Owner decision 26 Nov 2026 (5:43 PM): 7 days to pay the agreed way. COPY-UNSIGNED
   graceOwes: (method: string, until: string) =>

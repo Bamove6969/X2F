@@ -70,13 +70,17 @@ describe('Q2: the creditor chooses the wallet recoveries go to, signed by this d
     vi.resetModules();
   });
   const WALLET = { id: 'w1', app: 'feather', label: 'Main', address: '4'.padEnd(95, 'W'), addressEnd: 'WWWWWW', usable: true };
-  async function screen(signed: { statement: unknown; sig: string } | null, wallet: typeof WALLET = WALLET) {
+  async function screen(signed: { statement: unknown; sig: string } | null, wallet: typeof WALLET = WALLET, lists?: (typeof WALLET)[][]) {
     vi.resetModules();
     const posted: unknown[] = [];
     const sign = vi.fn(async () => signed);
+    // Each read of GET /v1/wallets takes the next list (the last one repeats); by default always [wallet].
+    const queue = lists ?? [[wallet]];
+    let reads = 0;
+    const fetchWallets = vi.fn(async () => queue[Math.min(reads++, queue.length - 1)]!.map((w) => ({ oneTime: false, isDefault: false, ...w })));
     vi.doMock('../src/session/useSession.js', () => ({ useSession: () => ({ status: 'signed-in' }) }));
     vi.doMock('../src/escrow/useEscrow.js', () => ({ escrowClient: () => ({ signRecoveryAddress: sign }) }));
-    vi.doMock('../src/screens/quote/api.js', async (orig) => ({ ...(await orig<typeof import('../src/screens/quote/api.js')>()), fetchWallets: async () => [wallet] }));
+    vi.doMock('../src/screens/quote/api.js', async (orig) => ({ ...(await orig<typeof import('../src/screens/quote/api.js')>()), fetchWallets }));
     vi.doMock('../src/screens/liens/liensApi.js', async (orig) => ({
       ...(await orig<typeof import('../src/screens/liens/liensApi.js')>()),
       fetchLiens: async () => parseLiens({ owes: [], owedTo: [OWED_TO] }),
@@ -87,7 +91,7 @@ describe('Q2: the creditor chooses the wallet recoveries go to, signed by this d
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
-    return { host, posted, sign };
+    return { host, posted, sign, fetchWallets };
   }
   const pickAndUse = async (host: HTMLElement) => {
     await act(async () => {
@@ -118,6 +122,66 @@ describe('Q2: the creditor chooses the wallet recoveries go to, signed by this d
     expect(label).not.toContain('WWWWWW');
     await pickAndUse(host);
     expect(sign).toHaveBeenCalledWith('AB12-CD34-EF56-GH78', evil.address, expect.any(String));
+  });
+
+  describe('security 6 Dec 2026: only a wallet that matches what was typed on this device is offered or signed', () => {
+    afterEach(() => {
+      window.localStorage.clear();
+    });
+    const MINE = '4'.padEnd(89, 'M') + 'QWE789';
+    const LOOKALIKE = '4'.padEnd(89, 'Z') + 'QWE789';
+    const record = async (id: string, address: string) => {
+      const { recordTypedAddress, forgetTypedAddresses } = await import('../src/screens/walletRecord.js');
+      forgetTypedAddresses();
+      recordTypedAddress(id, address);
+    };
+    const signedOk = { statement: { v: 1 }, sig: 'ab'.repeat(64) };
+    const labels = (host: HTMLElement) => [...host.querySelectorAll('[data-part="recovery-address"] label')].map((l) => l.textContent ?? '');
+
+    it('a listed wallet whose id was typed here with another address is not offered; the swap is named; nothing is signed', async () => {
+      await record('w1', MINE);
+      const { host, sign, posted } = await screen(signedOk, { ...WALLET, address: LOOKALIKE });
+      expect(host.querySelectorAll('input[type=radio]')).toHaveLength(0);
+      expect(host.textContent).toContain(LIENS_COPY.addressSwapped);
+      expect(sign).not.toHaveBeenCalled();
+      expect(posted).toEqual([]);
+    });
+
+    it('a look-alike of a typed address under another id is not offered; the typed one is, and is what gets signed', async () => {
+      await record('w1', MINE);
+      const mine = { ...WALLET, id: 'w1', label: 'Mine', address: MINE };
+      const evil = { ...WALLET, id: 'w9', label: 'Mine too', address: LOOKALIKE };
+      const { host, sign } = await screen(signedOk, mine, [[evil, mine]]);
+      expect(labels(host)).toEqual([`Mine …QWE789`]);
+      expect(host.textContent).toContain(LIENS_COPY.addressSwapped);
+      await pickAndUse(host);
+      expect(sign).toHaveBeenCalledWith('AB12-CD34-EF56-GH78', MINE, expect.any(String));
+    });
+
+    it('the list is read again right before signing: a wallet swapped after it was picked is not signed', async () => {
+      await record('w1', MINE);
+      const mine = { ...WALLET, address: MINE };
+      const { host, sign, posted, fetchWallets } = await screen(signedOk, mine, [[mine], [{ ...mine, address: LOOKALIKE }]]);
+      await pickAndUse(host);
+      expect(fetchWallets).toHaveBeenCalledTimes(2);
+      expect(sign).not.toHaveBeenCalled();
+      expect(posted).toEqual([]);
+      expect(host.textContent).toContain(LIENS_COPY.addressSwapped);
+      expect(host.querySelectorAll('input[type=radio]')).toHaveLength(0);
+    });
+
+    it('a wallet gone from the fresh list (or renamed to another address with no record here) is not signed', async () => {
+      const { host, sign, posted } = await screen(signedOk, WALLET, [[WALLET], [{ ...WALLET, address: '4'.padEnd(95, 'V') }]]);
+      await pickAndUse(host);
+      expect(sign).not.toHaveBeenCalled();
+      expect(posted).toEqual([]);
+      expect(host.textContent).toContain(LIENS_COPY.addressFailed);
+    });
+
+    it('an unusable wallet or an address with surrounding spaces is never offered', async () => {
+      const { host } = await screen(signedOk, WALLET, [[{ ...WALLET, id: 'w2', usable: false }, { ...WALLET, id: 'w3', address: ` ${WALLET.address}` }]]);
+      expect(host.querySelectorAll('input[type=radio]')).toHaveLength(0);
+    });
   });
 
   it('a device without the disputed trade\'s record says which device can; nothing is posted', async () => {

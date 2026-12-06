@@ -15,6 +15,7 @@ import { useSession } from '../../session/useSession.js';
 import { addressEnd } from '../../ui/addressEnd.js';
 import { RetryButton } from '../../ui/RetryButton.js';
 import { fetchWallets, type PickWallet } from '../quote/api.js';
+import { matchesRecord } from '../walletRecord.js';
 import { confirmPaid, fetchLiens, setRecoveryAddress, type MyLiens, type OwedToMe } from './liensApi.js';
 import { LIENS_COPY as C, deadlineText, pctOf } from './liensCopy.js';
 import '../screens.css';
@@ -169,6 +170,18 @@ export function GraceOwedTo({ lien, onPaid }: { lien: OwedToMe; onPaid: () => vo
 }
 
 /**
+ * The wallets the recovery picker may offer (security, 6 Dec 2026, as the Android app's `lienWalletsOf`):
+ * usable, with a whole address as typed (no surrounding spaces), and never a swap of an address typed on
+ * this device (walletRecord.ts `matchesRecord`), so a compromised API cannot get this device to sign
+ * recoveries to its own address. `swapped`: a listed wallet was dropped as a swap.
+ */
+export function lienWallets(all: PickWallet[]): { listed: PickWallet[]; swapped: boolean } {
+  const offered = all.filter((w) => w.usable && w.address.length > 0 && w.address === w.address.trim());
+  const listed = offered.filter((w) => matchesRecord(w));
+  return { listed, swapped: listed.length !== offered.length };
+}
+
+/**
  * Q2 (provisional owner answer, 17 Nov 2026): where recoveries on a lien owed to this account go.
  * The escrow worker signs the statement with this device's identity in the disputed trade; a device
  * without that trade's record cannot, and says which device can.
@@ -184,7 +197,11 @@ export function RecoveryAddress({ lien, onSet }: { lien: OwedToMe; onSet: () => 
     if (!open) return;
     const ac = new AbortController();
     fetchWallets(ac.signal).then(
-      (all) => setWallets(all.filter((w) => w.usable)),
+      (all) => {
+        const got = lienWallets(all);
+        setWallets(got.listed);
+        if (got.swapped) setNote(C.addressSwapped);
+      },
       () => {
         if (!ac.signal.aborted) setNote(C.addressFailed);
       },
@@ -198,6 +215,15 @@ export function RecoveryAddress({ lien, onSet }: { lien: OwedToMe; onSet: () => 
     setBusy(true);
     setNote(null);
     try {
+      // Read the list again, records checked, right before signing: the picked wallet must still be
+      // offered with this very address, or nothing is signed (as the Android app, Liens.kt).
+      const fresh = lienWallets(await fetchWallets());
+      if (!fresh.listed.some((x) => x.id === w.id && x.address === w.address)) {
+        setWallets(fresh.listed);
+        setPicked(null);
+        setNote(fresh.swapped ? C.addressSwapped : C.addressFailed);
+        return;
+      }
       const signed = await escrowClient().signRecoveryAddress?.(lien.fromCode, w.address, new Date().toISOString());
       if (!signed) {
         setNote(C.addressNoRecord(lien.fromCode));
