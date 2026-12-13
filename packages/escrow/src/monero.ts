@@ -21,7 +21,8 @@ import {
 } from './engine.js';
 import { fromBase64, toBase64 } from './base64.js';
 import { useFetchForInProcessWallets } from './inProcessHttp.js';
-import { checkPayouts, checkTxSet, feeBearers, feeCeiling, feeSplitLayout, parseFeeEstimate, sumPayouts, type DescribedTx, type FeeEstimate } from './verify.js';
+import { decryptMultisigTxSet, parseMultisigTxSet, txSetKey, type PendingTxInfo } from './txset/multisigTxSet.js';
+import { checkPayouts, checkTxSet, feeBearers, feeCeiling, feeSplitLayout, markChangeDestinations, parseFeeEstimate, sumPayouts, type DescribedTx, type FeeEstimate } from './verify.js';
 
 export type EscrowNetwork = 'regtest' | 'stagenet' | 'mainnet';
 
@@ -151,6 +152,7 @@ function describe(tx: MoneroTxWallet): DescribedTx {
     inputSum: tx.getInputSum(),
     outputSum: tx.getOutputSum(),
     destinations: dests.map((d) => ({ address: d.getAddress(), amountAtomic: d.getAmount() })),
+    paysChangeAddress: undefined, // set by markChangeDestinations
   };
 }
 
@@ -473,7 +475,7 @@ export class MoneroMultisigSession implements EscrowSession {
     if (txs.length !== 1) throw new EscrowError('build-failed', `expected 1 transaction, got ${txs.length}`);
     const txSet = txs[0]!.getTxSet()?.getMultisigTxHex();
     if (!txSet) throw new EscrowError('build-failed', 'no multisig tx set');
-    const decoded = (await this.wallet.describeMultisigTxSet(txSet)).getTxs().map(describe);
+    const decoded = await this.describeTxSet(txSet);
     checkTxSet(decoded, payouts, balance);
     const txKey = txs[0]!.getKey();
     // Review r-m1: the tx's network fee as built (it is fixed in the tx; signing does not change it).
@@ -498,7 +500,7 @@ export class MoneroMultisigSession implements EscrowSession {
   async checkRelease(txSet: string, expected: Payout[], maxFee?: bigint): Promise<bigint> {
     let txs: DescribedTx[];
     try {
-      txs = (await this.wallet.describeMultisigTxSet(txSet)).getTxs().map(describe);
+      txs = await this.describeTxSet(txSet);
     } catch {
       throw new EscrowError('payout-mismatch', 'tx set could not be decoded');
     }
@@ -511,6 +513,32 @@ export class MoneroMultisigSession implements EscrowSession {
     }
     checkTxSet(txs, expected, balance, bound);
     return bound;
+  }
+
+  /**
+   * monero-ts's description of a tx set, with `paysChangeAddress` read from the set's construction
+   * data (review B1): describe does not say where 0-amount change goes. A set that cannot be read
+   * leaves it undefined, which checkTxSet refuses.
+   */
+  private async describeTxSet(txSet: string): Promise<DescribedTx[]> {
+    const described = (await this.wallet.describeMultisigTxSet(txSet)).getTxs().map(describe);
+    let pending: PendingTxInfo[] | null = null;
+    try {
+      pending = parseMultisigTxSet(decryptMultisigTxSet(txSet, await this.txSetKey()));
+    } catch {
+      pending = null;
+    }
+    return markChangeDestinations(described, pending);
+  }
+
+  /** The key wallet2 encrypts this wallet's tx sets with; derived once (CryptoNight, about 0.25 s). */
+  private txSetKeyCache: Promise<Uint8Array> | undefined;
+  private txSetKey(): Promise<Uint8Array> {
+    this.txSetKeyCache ??= this.wallet.getPrivateViewKey().then(txSetKey);
+    this.txSetKeyCache.catch(() => {
+      this.txSetKeyCache = undefined;
+    });
+    return this.txSetKeyCache;
   }
 
   /**

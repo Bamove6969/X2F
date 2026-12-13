@@ -16,6 +16,16 @@ import {
   type Payout,
 } from '../src/index.js';
 
+// The set's own construction data is read for its change address (review B1, tested in
+// txset.test.ts); here every set reads as one that pays no output to it.
+const txSetRead = vi.hoisted(() => ({ pending: [] as unknown[] }));
+vi.mock('../src/txset/multisigTxSet.js', async (original) => ({
+  ...(await original<typeof import('../src/txset/multisigTxSet.js')>()),
+  txSetKey: () => new Uint8Array(32),
+  decryptMultisigTxSet: () => new Uint8Array(),
+  parseMultisigTxSet: () => txSetRead.pending,
+}));
+
 const XMR = 1_000_000_000_000n;
 const BUYER = 'buyer-address';
 const FEE_WALLET = 'fee-address';
@@ -37,6 +47,7 @@ function release(amountAtomic: bigint, fee: bigint) {
     fee,
     unlockTime: 0n,
     changeAmount: 0n,
+    paysChangeAddress: false,
     inputSum: balance,
     outputSum: balance - fee,
     destinations: [
@@ -51,7 +62,19 @@ const SIGNED_HASH = 'ab'.repeat(32);
 
 /** A wallet double with just what checkRelease reads: the decoded set, the balance and its outputs. */
 function walletFor(tx: DescribedTx, balance: bigint, outputs = 1) {
+  const none = { amount: 0n, spendKey: '00'.repeat(32), viewKey: '00'.repeat(32), isSubaddress: false, addrAt: 0 };
+  txSetRead.pending = [
+    {
+      change: none,
+      constructionChange: none,
+      splittedDsts: tx.destinations.map((d, i) => ({ ...none, amount: d.amountAtomic, spendKey: String(i + 1).repeat(64), viewKey: String(i + 1).repeat(64) })),
+      inputSum: tx.inputSum,
+      unlockTime: tx.unlockTime,
+      outputCount: tx.destinations.length,
+    },
+  ];
   const wallet = {
+    getPrivateViewKey: async () => '00'.repeat(32),
     describeMultisigTxSet: async () => ({
       getTxs: () => [
         {
