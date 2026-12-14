@@ -32,8 +32,8 @@
     "@x2f/trade": "0.0.0",
     "fastify": "5.12.8",
     "libsodium-wrappers": "0.8.4",
-    "monero-ts": "0.11.22",
-    "openpgp": "6.3.2",
+    "monero-ts": "0.11.23",
+    "openpgp": "6.3.3",
     "otpauth": "9.6.0",
     "pg": "8.23.1",
     "web-push": "4.0.0"

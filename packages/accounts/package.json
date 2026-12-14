@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@x2f/core": "0.0.0",
-    "openpgp": "6.3.2"
+    "openpgp": "6.3.3"
   }
 }
